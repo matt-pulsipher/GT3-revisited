@@ -502,7 +502,6 @@ private:
                     std::string name = series.empty() ? course_name(db_.event(code)->course) : series;
                     if (s->races.size() > 1)
                         name += (s->championship() ? " - Round " : " - Race ") + std::to_string(i + 1);
-                    if (series.empty() && s->races.size() == 1) name = course_name(db_.event(code)->course);
                     add(c, {code, code, name, Kind::Race, {}, {}});
                 }
             }
@@ -985,7 +984,6 @@ private:
                 int n = disc_cars_; // (the class pages' arcade cars follow them: the same cars again)
                 if (car_ >= n) car_ = std::max(find_car(cars_[size_t(car_)].label), 0);
                 car_ = std::clamp(car_ + h, 0, n - 1);
-                if (std::abs(h) == 1) car_ = (car_ + n) % n;
                 paint_ = 0;
             } else {
                 own_car_ = true;

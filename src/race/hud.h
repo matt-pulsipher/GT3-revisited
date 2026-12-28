@@ -65,7 +65,6 @@ struct HudData {
     float boost = 0;            // kgf/cm^2 (needle 0..2)
     int gear = 1;          // -1 R, 0 N
     bool automatic = true;
-    bool rev_limiter = false;
     bool onboard = false;  // onboard cluster (bumper/roof cameras) instead of the remote one
     float throttle = 0, brake = 0;
     float steer = 0;       // -1..1, positive to the right (the steering monitor)
@@ -94,8 +93,6 @@ struct HudData {
     int position = 0, cars = 0; // race: current position of `cars`
     double countdown = -1;  // race: seconds to the start (> 0), 0 = "GO", < 0 = none
     std::string car_name;    // replay item: the database name as game text (Car::latin_name's bytes)
-    std::string course_name;
-    std::string camera;
     // Mini-map: world x/z of the player and of the other cars.
     float player_x = 0, player_z = 0;
     std::vector<std::pair<float, float>> others;

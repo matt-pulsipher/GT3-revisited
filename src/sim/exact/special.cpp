@@ -149,15 +149,13 @@ void mood_step(Car& c, const MoodTables& k, int rival, bool all_soft) {
     auto& s = c.later.special;
     const MoodSteps& n = mood_steps(c);
     s[6] = 0;
-    bool rest_first = false; // (only the last case asks for the rest mood before the time's step)
     if (c.finished) set_mood(c, k, s8(c.rank) == 1 ? kMoodHappy : kMoodSad, 0);
     else if (c.x51c == 1) set_mood(c, k, kMoodWrongWay, 0);
     else if (c.x535 & 0x10) set_mood(c, k, kMoodPit, 0);
     else if (rival == 5) set_mood(c, k, kMoodPassed, n.alongside);
     else if (c.slip_filter == F::raw(0x3F800000)) set_mood(c, k, kMoodHappy, n.alongside);
     else if (all_soft) set_mood(c, k, kMoodDirt, 0);
-    else rest_first = true;
-    if (rest_first && s[2] == 0) set_mood(c, k, kMoodRest, -1);
+    else if (s[2] == 0) set_mood(c, k, kMoodRest, -1); // (before the time's step)
     // the mood's time
     if (s[2] != 0 && s[2] != 0xFF && --s[2] == 0) set_mood(c, k, kMoodRest, -1);
     // the lamps' fade: one whose mood's class is 0 ends at the shorter fade's length

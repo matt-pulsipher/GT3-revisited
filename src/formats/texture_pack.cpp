@@ -275,18 +275,17 @@ std::optional<Image> replacement(ByteSpan tex1, size_t index, const Tex1::Region
 }
 
 std::optional<Image> crop_picture(const Image& picture, u32 fw, u32 fh, const Tex1::Region& region) {
-    const Image* r = &picture;
     if (region.x == 0 && region.y == 0 && region.width == fw && region.height == fh) return picture;
-    const double sx = double(r->width) / fw, sy = double(r->height) / fh;
+    const double sx = double(picture.width) / fw, sy = double(picture.height) / fh;
     auto edge = [](double v, u32 limit) { return u32(std::clamp<long long>(std::llround(v), 0, limit)); };
-    const u32 x0 = edge(region.x * sx, r->width), x1 = edge((region.x + region.width) * sx, r->width);
-    const u32 y0 = edge(region.y * sy, r->height), y1 = edge((region.y + region.height) * sy, r->height);
+    const u32 x0 = edge(region.x * sx, picture.width), x1 = edge((region.x + region.width) * sx, picture.width);
+    const u32 y0 = edge(region.y * sy, picture.height), y1 = edge((region.y + region.height) * sy, picture.height);
     if (x1 <= x0 || y1 <= y0) return std::nullopt;
     Image out;
     out.width = x1 - x0, out.height = y1 - y0;
     out.rgba.resize(size_t(out.width) * out.height);
     for (u32 y = 0; y < out.height; ++y)
-        std::memcpy(&out.rgba[size_t(y) * out.width], &r->rgba[size_t(y0 + y) * r->width + x0], size_t(out.width) * 4);
+        std::memcpy(&out.rgba[size_t(y) * out.width], &picture.rgba[size_t(y0 + y) * picture.width + x0], size_t(out.width) * 4);
     return out;
 }
 

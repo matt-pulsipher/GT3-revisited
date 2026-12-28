@@ -734,7 +734,6 @@ void GameFlow::tick(MenuKeys held) {
                 sounds_.push_back("cursor");
             if ((pressed & key_bit(MenuKey::Start)) && !ctl_->busy()) ctl_->set_focus("free_command");
             held &= MenuKeys(~(key_bit(MenuKey::Cancel) | key_bit(MenuKey::Start)));
-            const bool cancel = false;
             ctl_->tick(held);
             if (const MenuKeys f = ctl_->fired(); f & (key_bit(MenuKey::L1) | key_bit(MenuKey::R1)))
                 if (name_box_.move((f & key_bit(MenuKey::L1)) ? -1 : 1)) sounds_.push_back("cursor");
@@ -751,7 +750,7 @@ void GameFlow::tick(MenuKeys held) {
                 } else if (e.kind == MenuEvent::Kind::Exit || e.kind == MenuEvent::Kind::Finish) {
                     name_mode_ = false;
                     open_control("memorycard", "file_operation", -1);
-                    save_page_.name_done(!cancel, name_box_.text);
+                    save_page_.name_done(true, name_box_.text);
                     return;
                 }
             }

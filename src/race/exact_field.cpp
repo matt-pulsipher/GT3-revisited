@@ -765,13 +765,13 @@ public:
         const ex::RaceOrder order_before = race_->order();
         struct Before {
             s16 laps;
-            u8 sector, finished;
+            u8 finished;
             u32 x530;
         };
         std::vector<Before> before(cars_.size());
         for (size_t i = 0; i < cars_.size(); ++i) {
             const ex::Car& c = race_->cars()[i];
-            before[i] = {shown_laps(c), c.sector, c.finished, c.x530};
+            before[i] = {shown_laps(c), c.finished, c.x530};
             cars_[i].prev = cars_[i].state;
         }
         if (failed_) return;
@@ -834,14 +834,13 @@ public:
         // The race display's sector events of the step (0x1EC520: 12 the car's lap and sector, then 14 its time since its last
         // crossing at the sector line, within the step; NTSC-J posts no 14).
         struct Sector {
-            s32 lap = 0, sector = 0;
             long long split = -1;
         };
         std::vector<std::optional<Sector>> sector_of(cars_.size());
         for (size_t e = 0; e < race_->events().size(); ++e) {
             const ex::RaceEvent& ev = race_->events()[e];
             if (ev.type != 12 || ev.car < 0 || size_t(ev.car) >= cars_.size()) continue;
-            Sector s{ev.lap, ev.sector, -1};
+            Sector s;
             if (e + 1 < race_->events().size() && race_->events()[e + 1].type == 14 && race_->events()[e + 1].car == ev.car)
                 s.split = race_->events()[e + 1].value;
             sector_of[size_t(ev.car)] = s;

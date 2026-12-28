@@ -553,7 +553,7 @@ void MusicLibrary::measure_loop() {
     }
 }
 
-bool MusicLibrary::take_measured() {
+void MusicLibrary::take_measured() {
     std::vector<Measured> landed;
     {
         std::lock_guard lock(measured_mutex_);
@@ -589,7 +589,6 @@ bool MusicLibrary::take_measured() {
     }
     // Saved as songs land (one now and then); the disc's level when it is in.
     if (list_dirty_) save_song_list();
-    return !landed.empty();
 }
 
 namespace {

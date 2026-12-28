@@ -185,7 +185,6 @@ struct Track::Impl {
     // Checkpoint gates: travel direction (= -stored dir) and half width.
     std::vector<sim::Vec3> gdir;
     std::vector<float> ghalf;
-    std::vector<float> gwidth; // racing-surface width at each gate (0 = unknown)
 
     int game_cell(float x, float z) const {
         int ix, iz;
@@ -439,9 +438,6 @@ Track::Track(course::Road road, course::AiLines ai, std::string label)
             float nx = c.x + lx * dc, nz = c.z + lz * dc;
             int ti = m.probe_index(nx, nz, best_y + 4.0f, y);
             m.cpts[i] = {nx, ti >= 0 ? y : best_y, nz};
-            m.gwidth.push_back(best_hi - best_lo);
-        } else {
-            m.gwidth.push_back(0);
         }
         ref_y = m.cpts[i].y;
     }
@@ -810,7 +806,6 @@ LapTimer::LapTimer(const Track& track, int sector_count) : track_(&track), secto
 void LapTimer::set_sector_distances(std::vector<float> ends) {
     if (ends.empty()) return;
     std::sort(ends.begin(), ends.end());
-    ends.back() = track_->length();
     sector_ends_ = std::move(ends);
     sector_count_ = int(sector_ends_.size());
 }

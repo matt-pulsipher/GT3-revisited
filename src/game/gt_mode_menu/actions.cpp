@@ -18,7 +18,6 @@ bool on_event(const MenuEvent& e, std::vector<std::string>& log) {
     GtMode& gt = s->gt();
     using K = MenuEvent::Kind;
     if (e.kind == K::PageChanged) {
-        s->last_page = e.page;
         // The trade session: the guest garage's list and car pages.
         if (e.page == "hm/hm_gr_trade") {
             if (!s->trade) s->garage_cursor = 0;
@@ -184,8 +183,6 @@ bool on_event(const MenuEvent& e, std::vector<std::string>& log) {
         } else if (a == "fit_wheel") {
             ms.sound_timers.push_back({kSoundTimerFrames, "wheel"}); // (as change_wheel's)
             gt.fit_shop_wheel(s->focus_wheel);
-        } else if (a == "set_focus_wheel") {
-            // The chosen list entry (wheel_cursor) for the focused garage car.
         } else if (a == "change_wheel") {
             // GT3's change_wheel (0x126048): the car takes the chosen entry's wheel, the
             // placeholder putting it back on its own wheels; its "wheel" effect comes a moment later.

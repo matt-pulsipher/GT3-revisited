@@ -967,7 +967,6 @@ void MenuController::add_level_draws(std::vector<ElementDraw>& out, const Level&
         if (window) {
             // Scrolling selector: the focused item sits in the middle of the window.
             float cy = window->y + window->h * 0.5f + (float(i) - lv.scroll) * -spacing;
-            box_override.has_box = true;
             box_override.box = {window->x + (window->w - e.w) * 0.5f, cy - e.h * 0.5f, e.w, e.h};
             const Element* row_win = nullptr;
             std::vector<float> xs;
@@ -977,7 +976,6 @@ void MenuController::add_level_draws(std::vector<ElementDraw>& out, const Level&
                                     e.w, e.h};
                 cy = window->y + window->h * 0.5f;
             }
-            box_override.has_clip = true;
             box_override.clip = {window->x, window->y, window->w, window->h};
             // (Concept's level band is lower than its buttons, which show whole.)
             if (window->name == "menu_difficulty") box_override.clip = {0, 0, kMenuWidth, kMenuHeight};

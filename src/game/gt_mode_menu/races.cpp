@@ -126,7 +126,6 @@ std::vector<std::string> on_result(const GameResult& r) {
     MenuState& ms = menu_state();
     std::vector<std::string> log;
     ms.round_pending = false;
-    const size_t first_show = ms.shows.size();
     GtModeSession* s = S();
     if (!s) return to_log_file(log);
     GtMode& gt = s->gt();
@@ -171,7 +170,7 @@ std::vector<std::string> on_result(const GameResult& r) {
         // each with the prize money counted into the credits; nothing without prize money.
         if (place >= 0 && a.money - a.bonus > 0 && !r.prize_shown)
             if (std::optional<Show> sh = race_prize_show(gt, r.event.empty() ? r.race_code : r.event, place, a.money - a.bonus))
-                ms.shows.insert(ms.shows.begin() + std::ptrdiff_t(first_show), std::move(*sh));
+                ms.shows.push_back(std::move(*sh));
     } else if (r.mode == "go_license") {
         if (r.license_medal >= -1) {
             // Judged race-side: take the medal as is (and cross-check with our own judgement).

@@ -377,7 +377,6 @@ void Analyzer::jump(int dir) {
 }
 
 bool Analyzer::tick(u16 held) {
-    ++frames_;
     ignore_ &= held;
     held &= u16(~ignore_);
     const u16 pressed = held & u16(~held_);

@@ -84,8 +84,7 @@ void pitch_terms(const Car& c, F& a, F& b) {
     b = sb;
 }
 
-F spawn_offset(s32 n, s32& mode, bool pal_rate) {
-    const bool pal = pal_rate; // 250 steps (NTSC 300)
+F spawn_offset(s32 n, s32& mode, bool pal) { // pal: 250 steps (NTSC 300)
     if (n >= (pal ? 225 : 270)) {
         mode = 1;
         return (ee::int_to_f((pal ? 250 : 300) - n) * kHoldHeight) / (pal ? F::raw(0x41C80000) : kThirty);
