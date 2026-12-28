@@ -56,7 +56,6 @@ public:
     // (fn_002461D8: box 32, cap 8, drift 0.5 / 0.01 / 0.5), then again with the course's Env0
     // values (fn_00246290). Nothing when the course's Env0 flag 0x20 is clear.
     void setup(const SunParams& p);
-    void clear() { particles_.clear(); }
     bool active() const { return !particles_.empty(); }
     // One 60 Hz frame (RacePS2Base::vf29 -> fn_00246320): every particle moves by its drift
     // (no time step; not reset at cuts).

@@ -801,7 +801,6 @@ private:
     void render_pause(Ui& ui);
 
     // Results (screen_race_results.cpp)
-    static std::string ascii(const std::string& s);
     std::string car_display_name(const std::string& label, bool full = false) const;
     std::vector<ResultRow> result_rows(bool full_names = false) const;
     std::vector<ResultRow> result_menu_rows() const;
@@ -873,7 +872,6 @@ private:
     std::shared_ptr<const ScrubState> scrub_state() const;
     void set_scrub_state(const ScrubState& s);
     u32 replay_frame() const;
-    void request_seek(u32 target_tick);
     void land_seek(App& app);
     void scrub_quiet(App& app);
     // Returns true when the frame belongs to the scrubbing (paused, or a seek running): the race does not advance.

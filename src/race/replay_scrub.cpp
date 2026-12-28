@@ -34,12 +34,6 @@ void ReplayTransport::cycle_speed() {
     reveal();
 }
 
-void ReplayTransport::step_speed(int delta) {
-    const int n = int(kSpeeds.size());
-    speed_index_ = size_t(std::clamp(int(speed_index_) + delta, 0, n - 1));
-    reveal();
-}
-
 void ReplayTransport::begin_drag() {
     if (dragging_) return;
     dragging_ = true;

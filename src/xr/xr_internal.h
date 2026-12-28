@@ -146,7 +146,6 @@ struct Session::Impl {
     void destroy_input();
 };
 
-XrPosef to_xr(const Pose& p);
 Pose from_xr(const XrPosef& p);
 
 // xr_runtimes.cpp: OpenXR runtimes on this computer besides the system's choice ([vr] runtime).

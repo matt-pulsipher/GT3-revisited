@@ -148,9 +148,6 @@ public:
     // the view draws before its grade (presentation §L6); `visibility` 0..1.
     void add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Frustum& fr,
              float visibility) const;
-    void add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, float fovy, float visibility) const {
-        add(b, rect, view, render::Frustum::symmetric(fovy, rect.w / rect.h), visibility);
-    }
     // Draws it with the 2D renderer (VR eyes, which have no grade).
     void draw(SDL_Renderer* r, const SDL_FRect& rect, const render::Mat4& view, const render::Frustum& fr,
               float visibility) const;

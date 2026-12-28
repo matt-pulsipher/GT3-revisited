@@ -339,8 +339,6 @@ void pad_input(Car& c, const PadConstants& k, const PadFrame& f, u8 course_kind)
     set_brake(c, c.brake_pedal);
 }
 
-bool on_pad_path(const Car& c) { return c.control == 0 && (c.driver_kind == 0 || c.hold != 0); }
-
 void driver_input_pad(Car& c, const PadConstants& k, const PadFrame& f, u8 course_kind) {
     c.full_throttle = 1;
     pad_hud(c, f);

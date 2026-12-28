@@ -70,7 +70,6 @@ namespace {
 constexpr const char* kModId = "my_events";
 constexpr int kPictureW = 640, kPictureH = 448; // the menus' full-screen pictures
 constexpr int kIconW = 51 * 4, kIconH = 27 * 4;  // a league page's strip icons (51 x 27), kept at 4x for sharp screens
-constexpr u32 kPrizeStep = 500, kPrizeBigStep = 5000;
 constexpr int kMaxLaps = 99;
 
 // Database text may hold non-ASCII bytes; the UI font is ASCII.
@@ -1282,12 +1281,6 @@ private:
         note(std::to_string(ed_.allowed.size()) + " cars pass; the list holds " + std::to_string(list_room()) +
              ": narrow the filters, or keep any car");
         ed_.allowed.resize(list_room());
-    }
-
-    void step_money(u32& v, int h, u32 cap) {
-        const s64 step = std::abs(h) >= 10 ? kPrizeBigStep : kPrizeStep;
-        v = u32(std::clamp<s64>(s64(v) + (h < 0 ? -step : step), 0, cap));
-        dirty_ = true;
     }
 
     // What the prize cars do (gt_mode §10: a set of one car is given once, of more the roulette picks one on every win).

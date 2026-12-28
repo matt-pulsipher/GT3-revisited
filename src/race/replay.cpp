@@ -68,7 +68,6 @@ public:
         pos_ += n;
         return s;
     }
-    size_t pos() const { return pos_; }
 
 private:
     ByteSpan d_;

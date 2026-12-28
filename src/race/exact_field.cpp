@@ -1111,7 +1111,6 @@ public:
     // --- the player's car ---
     const CarView& car(int i) const { return cars_[size_t(i)]; }
     const ex::Car& record(int i) const { return race_->cars()[size_t(i)]; }
-    ex::Car& record(int i) { return race_->cars()[size_t(i)]; }
     void player_step(const sim::ControlInputs& in, double dt) { step(in, dt); }
     // 0x1E3C78 on the race's AI course: the AI drives car i on.
     bool drive_on(int i) {

@@ -84,7 +84,6 @@ public:
     void set_lap_state(const LapState& s) override {
         if (const auto* t = dynamic_cast<const TimerState*>(&s)) lap_ = t->timer;
     }
-    const track::Track& track() const { return *t_; }
     const track::Track* runtime() const override { return t_.get(); }
     double race_distance() const override { return src_ ? src_->race_distance() : lap_.race_distance(); }
 

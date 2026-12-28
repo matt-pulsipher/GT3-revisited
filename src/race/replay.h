@@ -151,9 +151,6 @@ struct Replay {
 
     u32 ticks() const { return u32(inputs.size()); }
     double duration() const { return double(inputs.size()) / tick_hz; }
-    // The run-up of a rolling / flying start (physics §9.4): the leading ticks the computer
-    // drove, driver kind 1 from tick 0 to the hand-over (0 = none).
-    u32 runup_ticks() const;
 
     Bytes serialize() const;
     static Replay parse(ByteSpan data); // throws FormatError (ReplayTooOld: before 11, or no race record)
@@ -214,7 +211,6 @@ private:
 class ReplayPlayer {
 public:
     explicit ReplayPlayer(const Replay* r = nullptr) : r_(r) {}
-    void reset() { tick_ = 0; }
     // On to tick t (the ticks between not played: the Analyzer's REPLAY jump).
     void seek(u32 t) { tick_ = t; }
     bool done() const { return !r_ || tick_ >= r_->ticks(); }

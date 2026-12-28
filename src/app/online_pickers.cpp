@@ -63,18 +63,6 @@ SDL_FRect fit(const SDL_FRect& dst, float aspect) {
 
 } // namespace
 
-int course_grid_size(const Vfs& vfs, const std::string& course) {
-    std::optional<Bytes> f = vfs.read(course_file_path(vfs, course));
-    if (!f) return 0;
-    try {
-        const course::CourseFile cf = course::CourseFile::parse(*f);
-        return int(course::Road::parse(cf.section(*f, course::kSlotRoad)).grid.size());
-    } catch (const std::exception& e) {
-        LOG_WARN("%s's start grid: %s", course.c_str(), e.what());
-        return 0;
-    }
-}
-
 int course_field_size(const Vfs& vfs, const std::string& course) {
     std::optional<Bytes> f = vfs.read(course_file_path(vfs, course));
     if (!f) return 0;
@@ -339,11 +327,6 @@ bool PickerArt::draw_ref(App& app, const Ref* r, const SDL_FRect& dst, float alp
 bool PickerArt::car_icon(App& app, const std::string& car, const SDL_FRect& dst, float alpha, float bright) {
     load(app);
     return draw_ref(app, lookup(art_->car_icons, car), dst, alpha, bright);
-}
-
-bool PickerArt::has_car_icon(App& app, const std::string& car) {
-    load(app);
-    return lookup(art_->car_icons, car) != nullptr;
 }
 
 bool PickerArt::course_icon(App& app, const std::string& course, const SDL_FRect& dst, float alpha) {

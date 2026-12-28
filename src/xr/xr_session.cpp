@@ -60,13 +60,6 @@ std::string fmt(float v) {
 
 } // namespace
 
-XrPosef to_xr(const Pose& p) {
-    XrPosef r;
-    r.orientation = {p.qx, p.qy, p.qz, p.qw};
-    r.position = {p.pos.x, p.pos.y, p.pos.z};
-    return r;
-}
-
 Pose from_xr(const XrPosef& p) {
     Pose r;
     r.pos = {p.position.x, p.position.y, p.position.z};
