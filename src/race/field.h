@@ -255,6 +255,8 @@ public:
     // Opponents (index 0..n-1).
     virtual int opponents() const = 0;
     virtual const std::string& opponent_label(int i) const = 0;
+    // Equipped tire records, indexed like Standing::car. Resolved only by HUDs which need them.
+    virtual std::array<u64, 2> tire_parts(int) const { return {}; }
     virtual const std::string& opponent_model(int i) const = 0; // cars/day/<model>
     virtual const sim::VehicleState& opponent_state(int i) const = 0;
     virtual const sim::VehicleState& opponent_prev_state(int i) const = 0; // before the last tick (interpolation)

@@ -414,6 +414,7 @@ RaceSetup RaceRecord::setup(const ProgramData& d, const data::CarDatabase& db, s
     s.speed_unit = speed_unit;
     s.ghost_switch = ghost_switch;
     s.rules = &rules;
+    s.behavior = behavior;
     s.entries = entries;
     s.effects = effects;
     s.info = info, s.conductor = conductor, s.course_addr = course_addr, s.road_addr = road_addr;
@@ -442,6 +443,7 @@ RaceRecord RaceRecord::of(const RaceSetup& s, std::string course_label) {
     r.speed_unit = s.speed_unit;
     r.ghost_switch = s.ghost_switch;
     r.rules = s.rules ? *s.rules : race_config(s.event);
+    if (s.kind == Conductor::SinglePlayer) r.behavior = s.behavior;
     r.effects = s.effects;
     r.info = s.info, r.conductor = s.conductor, r.course_addr = s.course_addr, r.road_addr = s.road_addr;
     r.made_grid = s.made_grid, r.field_traffic = s.field_traffic;
@@ -492,7 +494,7 @@ PadFrame RaceRecord::pad(int i, u32 t) const {
 Bytes RaceRecord::serialize() const {
     Writer w;
     w.bytes(ByteSpan(reinterpret_cast<const u8*>(kMagic), 4));
-    w.put<u32>(kVersion);
+    w.put<u32>(behavior ? kEventVersion : kVersion);
     w.put<u64>(program);
     w.put<u64>(data);
     w.put<u8>(u8(behaviour.rules));
@@ -558,6 +560,7 @@ Bytes RaceRecord::serialize() const {
     w.put<u8>(section ? 1 : 0);
     if (section) w.put<u32>(std::bit_cast<u32>(section_start)), w.put<u32>(std::bit_cast<u32>(section_finish));
     w.put<u8>(field_traffic ? 1 : 0);
+    if (behavior) w.str(behavior->source.serialize());
     w.put<u64>(final_hash);
     return std::move(w.out);
 }
@@ -566,7 +569,7 @@ RaceRecord RaceRecord::parse(ByteSpan data) {
     Reader rd(data);
     if (std::memcmp(rd.bytes(4).data(), kMagic, 4) != 0) throw FormatError("not a race record");
     const u32 version = rd.get<u32>();
-    if (version < 1 || version > kVersion) throw FormatError("race record version " + std::to_string(version) + " is not supported");
+    if (version < 1 || version > kEventVersion) throw FormatError("race record version " + std::to_string(version) + " is not supported");
     RaceRecord r;
     r.program = rd.get<u64>();
     r.data = rd.get<u64>();
@@ -685,6 +688,15 @@ RaceRecord RaceRecord::parse(ByteSpan data) {
             throw FormatError("race record: bad section");
     }
     if (version >= 11) r.field_traffic = rd.get<u8>() != 0;
+    if (version >= kEventVersion) {
+        const u32 size = rd.var();
+        if (r.kind != Conductor::SinglePlayer || size > 128 * 1024) throw FormatError("race record: invalid event");
+        const auto bytes = rd.bytes(size);
+        std::string why;
+        const auto doc = IniDocument::parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), size));
+        r.behavior = gt3r::rules::read(doc, "", why);
+        if (!r.behavior) throw FormatError("race record: invalid event rules " + why);
+    }
     r.final_hash = rd.get<u64>();
     if (!rd.at_end()) throw FormatError("race record: bytes past the end");
     return r;
@@ -703,6 +715,15 @@ u64 race_hash(const ExactRace& race) {
         store_image(c, image.data());
         mix(image.data(), image.size());
         if (has_later(c)) word(c.later.ratio.bits), mix(c.later.special.data(), c.later.special.size()); // (never on GT3's discs)
+    }
+    if (const auto* book = race.behavior()) {
+        const std::string rules = book->source.serialize();
+        mix(rules.data(), rules.size());
+        for (size_t i = 0; i < race.cars().size(); ++i) {
+            const auto& a = race.steward(i);
+            word(u32(a.stops)), word(u32(a.penalties)), word(u32(a.contact_until_ms));
+            word(a.off), word(a.touching), word(a.finished), word(a.servicing);
+        }
     }
     // (GT3's 8 places of the order; a bigger field's every car: a race of 8 cars or fewer hashes as before)
     const size_t places = std::max(kGt3Cars, race.cars().size());

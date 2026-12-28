@@ -143,7 +143,8 @@ bool ai_request_line(Car& c, const AiCourse& k, const WearParams& cp, int line, 
     return true;
 }
 
-F ai_braking(Car& c, const AiCourse& k, const WearParams& cp, StopZone* zone, const CourseQuery* course) {
+F ai_braking(Car& c, const AiCourse& k, const WearParams& cp, StopZone* zone, const CourseQuery* course,
+             const rules::Driving* profile) {
     Driver& d = c.ai;
     const bool later = !gt3_program(c.behaviour.rule(Rule::AiBraking));
     F mult = kOne;
@@ -176,6 +177,8 @@ F ai_braking(Car& c, const AiCourse& k, const WearParams& cp, StopZone* zone, co
     // zone further on for every two places, when the point lies in the segment driven and ahead of the car)
     u8 kind = d.next_kind;
     F vn = d.v_next;
+    if (profile && profile->speed != 100 && kind && d.line != 3)
+        vn = vn * F(float(profile->speed) / 100.f);
     bool stop = false;
     if (later && zone && course && zone->active == 1 && d.stop == 0 && (u8(u8(c.control) - 1) < 2 || c.driver_kind != 0) &&
         zone->owed(c) > 0 && count > 0) {
@@ -221,8 +224,14 @@ F ai_braking(Car& c, const AiCourse& k, const WearParams& cp, StopZone* zone, co
         if (const F lo = folded(c.behaviour, kBrakeMin.bits, 0x3DCCCCCC); adjust < lo) adjust = lo;
         const F kb = d.brake_factor;
         dist = dist * adjust;
+        if (profile && profile->braking != 100 && d.line != 3 && !stop)
+            dist = dist * F(float(profile->braking) / 100.f);
         if (kb < kOne) dist = dist * kb;
-        if (d.cooldown == 0 && kZero < d.contact) dist = dist + d.contact * F::raw(0x41A00000); // 20
+        if (d.cooldown == 0 && kZero < d.contact) {
+            F extra = d.contact * F::raw(0x41A00000); // 20
+            if (profile && profile->care != 100) extra = extra * F(float(profile->care) / 100.f);
+            dist = dist + extra;
+        }
         const AiPoint& q = p[size_t(braking_point(d.next, count))];
         F qx = q.x, qy = q.y;
         if (stop && zone->has(c.index)) qx = zone->x[c.index], qy = zone->y[c.index];

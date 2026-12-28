@@ -593,14 +593,15 @@ void App::set_language(const std::string& code) {
     game::close_gt_mode(); // its data follows the language (units, money, names)
 }
 
-void App::apply_mod_shaders() {
+void App::apply_mod_effects() {
+    overlays.reload(vfs_.get(), config_);
     if (gpu_) gpu_->set_mod_shaders(vfs_ ? vfs_->shader_passes() : std::vector<render::ModShaderPass>{});
 }
 
 void App::rescan_mods() {
     if (!vfs_) return;
     vfs_->scan_mods(mods_dir(), &config_);
-    apply_mod_shaders();
+    apply_mod_effects();
     pcsx2_relister_.start(*vfs_);
     texture_pack::set_pack(vfs_->textures()); // for what loads from now on
     race::set_custom_paints(race::load_custom_paints(*vfs_));
@@ -614,7 +615,7 @@ void App::set_mod_enabled(const std::string& id, bool enabled) {
     config_.set(vfs_->mods_section(), id, enabled ? "on" : "off"); // this disc's choice
     save_config();
     vfs_->set_mod_enabled(id, enabled);
-    apply_mod_shaders();
+    apply_mod_effects();
     pcsx2_relister_.start(*vfs_); // (a registered pack turned on: listed now from its mod's listing)
     texture_pack::set_pack(vfs_->textures());
     race::set_custom_paints(race::load_custom_paints(*vfs_));
@@ -649,7 +650,7 @@ std::string App::open_disc(const std::string& path) {
         // (the Vfs keeps its disc: readers hold the Vfs, which reads the disc's volume)
         vfs_ = std::shared_ptr<Vfs>(new Vfs(&disc_->volume()), [disc = disc_](Vfs* v) { delete v; });
         vfs_->scan_mods(mods_dir(), &config_);
-        apply_mod_shaders(); // (compiled on a thread: the Building shaders page counts them)
+        apply_mod_effects(); // (compiled on a thread: the Building shaders page counts them)
         pcsx2_relister_.start(*vfs_);
         race::prepare_program_data(*vfs_); // on a thread, while the menus open
         texture_pack::set_pack(vfs_->textures());
@@ -1055,7 +1056,7 @@ void App::close_disc() {
     race::forget_program_data();
     race::forget_course_ahead(); // its thread reads this disc and uses the GPU context
     vfs_.reset();
-    apply_mod_shaders(); // (none without a disc)
+    apply_mod_effects(); // (none without a disc)
     disc_.reset();
 }
 

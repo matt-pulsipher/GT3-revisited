@@ -3,6 +3,7 @@
 #include "base/ee_math.h"
 #include "sim/exact/ai_course.h"
 #include "sim/exact/build_math.h"
+#include "sim/exact/course_query.h"
 #include "sim/exact/tick.h"
 
 namespace gt3r::sim::exact {
@@ -125,6 +126,10 @@ void ai_traffic(Car& c, AiPlan& plan) {
     // lanes, and a lane picked goes on to the rest with a cooldown of three seconds)
     const bool later = !gt3_program(c.behaviour.rule(Rule::AiTraffic));
     F contact = d.contact;
+    if (const auto* p = plan.profile(c); p && p->care != 100) {
+        contact = contact * F(float(p->care) / 100.f);
+        if (kOne < contact) contact = kOne;
+    }
     if (d.cooldown > 0) {
         if (!later) return;
         contact = kZero;
@@ -332,6 +337,13 @@ void ai_decide(Car& c, const AiInputs& in, AiPlan& plan) {
         const u8 line = d.line;
         d.pit_limit = 0;
         F aim = d.v_cur, next = d.v_next;
+        // Scale only the targets consumed this step. The native plan caches them across
+        // segments, so editing d.v_cur or d.v_next would compound the change every tick.
+        if (const auto* p = plan.profile(c); p && p->speed != 100 && line != 3 && line != 4) {
+            const F factor(float(p->speed) / 100.f);
+            if (!(aim == c.p.top_speed)) aim = aim * factor;
+            if (d.next_kind) next = next * factor;
+        }
         u8 mode = d.mode;
         if (line == 4) { // the pit stop line: 20 km/h, braking from a straight
             aim = next = k.stop_speed;
@@ -494,8 +506,27 @@ void driver_input(Car& c, const PadConstants& k, const PadFrame& f, u8 course_ki
     }
 }
 
-F CoursePlan::braking(Car& c) { return ai_braking(c, k_, cp_, zone_, course_); }
-F CoursePlan::target(const Car& c, int line, int hint, F look, F& dx, F& dy) { return ai_target(c, k_, line, hint, look, dx, dy); }
+F CoursePlan::braking(Car& c) { return ai_braking(c, k_, cp_, zone_, course_, profile(c)); }
+F CoursePlan::target(const Car& c, int line, int hint, F look, F& dx, F& dy) {
+    const F used = ai_target(c, k_, line, hint, look, dx, dy);
+    const auto* p = profile(c);
+    if (!p || !course_ || line == 3 || line == 4 || (!p->edge && p->kerbs == 100)) return used;
+    const F dist = sqrt(dx * dx + dy * dy);
+    if (dist < kOne) return used;
+    const F nx = -dy / dist, ny = dx / dist;
+    const float offset = rules::line_offset(*p, c.p.body_width.host() * .5f, [&](float side) {
+        Ground g{};
+        g.x = c.pos.x + dx + nx * F(side);
+        g.z = -(c.pos.y + dy + ny * F(side));
+        g.h = c.pos.z;
+        g.seg = c.g[0].seg;
+        course_->ground(g);
+        if (g.miss || (g.flags & 1) || (g.material >= 2 && g.material <= 4)) return rules::Surface::Outside;
+        return g.material == 1 ? rules::Surface::Kerb : rules::Surface::Road;
+    });
+    if (offset != 0) dx = dx + nx * F(offset), dy = dy + ny * F(offset);
+    return used;
+}
 F CoursePlan::line_heading(const Car&, int line, int hint, F s) { return ai_line_heading(k_, line, hint, s); }
 void CoursePlan::speed_control(Car& c, F target, F gain) { ai_speed_control(c, target, gain); }
 F CoursePlan::inside(const Car& c) { return ai_inside(c, k_); }

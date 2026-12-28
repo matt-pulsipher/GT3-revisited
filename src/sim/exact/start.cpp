@@ -1100,6 +1100,11 @@ Record start_car(const StartRace& race, const StartEntry& e, int i, Car::Later* 
     Spec spec{};
     Equipment eq = e.eq;
     build_spec(*race.db, *race.data, eq, flag, race.category == 0xFF ? 0 : race.category, false, spec);
+    if (size_t(i) < race.ballast_kg.size() && race.ballast_kg[size_t(i)] > 0) {
+        const int weight = int(rd16(spec, 0x2A)) + race.ballast_kg[size_t(i)];
+        spec[0x2A] = u8(weight);
+        spec[0x2B] = u8(weight >> 8);
+    }
     // The grid slot (0x18F9F0): its point, every car facing slot 0's yaw + pi (0x18F9C8). A slot past the course's grid table
     // reads what follows the table in the road block, as the program does (CourseQuery::slot).
     // Our bigger fields: a slot past the table made along the main line (made_grid_slot; none there: a table slot, cars

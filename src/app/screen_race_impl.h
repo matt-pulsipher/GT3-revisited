@@ -1623,6 +1623,13 @@ private:
     RumbleModel rumble_;
     CameraRig camera_;
     Hud hud_;
+    bool reset_overlays_ = true;
+    std::vector<overlay::Entry> overlay_entries_;
+    bool overlay_manual_ = false, overlay_follow_ = false;
+    bool can_direct_overlay() const;
+    bool overlay_view() const;
+    void sample_overlay(App& app);
+    std::span<const overlay::Command> prepare_overlays(App& app, Ui& ui, HudData& d);
     EngineSound engine_;
     MotorBanks motor_, motor2_; // synthesised banks when player 1's / player 2's car is an electric mod car
     // The engine sound each player's banks were loaded for (load_player_engines).

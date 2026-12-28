@@ -324,6 +324,7 @@ void Session::close() {
     offers_.clear();
     downloads_.clear();
     settings_ = {};
+    race_hud_policy_ = HudPolicy::Off;
     course_confirmed_ = false;
     host_ = false;
     my_id_ = -1;
@@ -475,7 +476,9 @@ Writer Session::settings_msg() const {
     w.u8_(u8(Msg::Settings));
     w.str(settings_.course);
     w.u8_(u8(settings_.laps));
-    w.u8_(settings_.allow_mods ? 1 : 0);
+    // Protocol 8 readers use only bit zero for mod cars. Keep the packet
+    // length and all following fields (including TT's trailer) unchanged.
+    w.u8_(u8(settings_.allow_mods) | (u8(settings_.hud_overlays) << 1));
     w.u16_(settings_.ghost_ping_ms);
     w.u8_(settings_.stock_only ? 1 : 0);
     w.u16_(settings_.max_ps);
@@ -1561,7 +1564,10 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
         Settings s;
         s.course = r.str();
         s.laps = r.u8_();
-        s.allow_mods = r.u8_() & 1;
+        const u8 mods = r.u8_();
+        s.allow_mods = mods & 1;
+        const u8 policy = (mods >> 1) & 3;
+        if (policy <= u8(HudPolicy::Full)) s.hud_overlays = HudPolicy(policy);
         s.ghost_ping_ms = r.u16_();
         s.stock_only = r.u8_() & 1;
         s.max_ps = r.u16_();
@@ -1623,6 +1629,7 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
         grid_ = e.grid;
         remotes_.clear();
         start_host_ms_ = 0;
+        race_hud_policy_ = settings_.hud_overlays;
         phase_ = Phase::Loading;
         push(std::move(e));
         break;
@@ -1644,6 +1651,7 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
         break;
     }
     case Msg::Lobby:
+        race_hud_policy_ = HudPolicy::Off;
         phase_ = Phase::Lobby;
         remotes_.clear();
         start_host_ms_ = 0;
@@ -1791,6 +1799,7 @@ void Session::set_settings(const Settings& s) {
         }
     }
     settings_ = s;
+    if (settings_.hud_overlays > HudPolicy::Full) settings_.hud_overlays = HudPolicy::Off;
     settings_.laps = std::clamp(s.laps, 1, 99);
     broadcast_reliable(settings_msg());
 }
@@ -1876,6 +1885,7 @@ int Session::relay_links_needed() const {
 }
 
 void Session::start_load() {
+    race_hud_policy_ = settings_.hud_overlays;
     phase_ = Phase::Loading;
     remotes_.clear();
     start_host_ms_ = 0;
@@ -1950,6 +1960,7 @@ void Session::lobby() {
     if (!host_) return;
     if (reserved_) release_slots(); // the race's link slots are free for the next lobby
     reserved_ = false;
+    race_hud_policy_ = HudPolicy::Off;
     phase_ = Phase::Lobby;
     remotes_.clear();
     start_host_ms_ = 0;

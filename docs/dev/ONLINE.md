@@ -148,6 +148,10 @@ newest, and a lost datagram loses no frame (what a lockstep game would need).
     tire types (u16), tire wear (u8) and the car settings rule (u8), then the CPU cars
     ("CPU cars" below), then the favorites rule (u8) and the mod course flag (u8).
     A mod course adds its package hash, size and name ("Mod courses" below).
+    The mods byte keeps the mod car flag in bit 0. Bits 1–2 carry the host's [HUD overlay rule](../OVERLAYS.md#online-races)
+    (0 off, 1 player data only, 2 full, 3 treated as off). Older hosts send zero for both bits and
+    older readers mask bit 0. Load captures the rule for that race. Only a connected session in
+    the racing phase can use it. The host preference is `[online] hud_overlays` (`off`, `player` or `full`).
   - **Capabilities.** Hello includes a byte of what the game supports
     (`net::kCaps` with flags 1 for tire wear and 2 for the favorites rule).
     The host refuses the start with tire wear on while a player's game

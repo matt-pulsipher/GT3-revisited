@@ -69,6 +69,7 @@ struct StartRace {
     // Not GT3's: a grid slot at or past the course's grid table is made along the course's main line (made_grid_slot) instead
     // of read from what follows the table. Our own bigger fields only (RaceSetup::made_grid); GT3's races read the table.
     MadeGrid made_grid = MadeGrid::Off;
+    std::span<const int> ballast_kg; // transient, by entry, before the mass and load calculation
     const collide::exact::Course* walls = nullptr; // the course's walls, which the made places keep clear of
     // Ours (RaceSetup::section): every grid place made along the main line behind `section_start` (metres along the lap).
     bool section = false;

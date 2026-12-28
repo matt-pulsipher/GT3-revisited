@@ -1,0 +1,772 @@
+#include "test_framework.h"
+
+#include "app/overlay_settings.h"
+#include "app/vehicle_catalog.h"
+#include "base/app_identity.h"
+#include "base/config.h"
+#include "base/file.h"
+#include "formats/json.h"
+#include "formats/png_reader.h"
+#include "formats/png_writer.h"
+#include "net/session.h"
+#include "overlay/overlay.h"
+#include "vfs/vfs.h"
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+
+using namespace gt3r;
+namespace {
+constexpr const char* hud_ini = "[extension]\napi=1\ntype=hud\n";
+
+struct Mods {
+    std::filesystem::path root = test::temp_dir("scripted_overlays");
+    IniDocument config;
+    Vfs fs{nullptr};
+    overlay::Host host;
+
+    void add(const std::string& id, std::string_view source, std::string_view ini = hud_ini) {
+        std::filesystem::create_directories(root / id);
+        auto write = [&](const char* path, std::string_view data) {
+            CHECK(write_host_file((root / id / path).string(), {reinterpret_cast<const u8*>(data.data()), data.size()}));
+        };
+        write("mod.ini", ini);
+        write("main.lua", source);
+    }
+    void load() {
+        fs.scan_mods(root.string(), &config);
+        host.reload(&fs, config);
+    }
+    void allow(const std::string& id) {
+        const auto* e = host.find(id);
+        CHECK(e && e->available());
+        if (e) e->allow(config, true);
+        host.reload(&fs, config);
+    }
+};
+
+struct Game {
+    AppIdentity saved = app_identity();
+    explicit Game(const std::string& stem) { set_app_identity({"Test", "1", stem}); }
+    ~Game() { set_app_identity(saved); }
+};
+} // namespace
+
+TEST(overlay_player_controls_match_the_requested_features) {
+    overlay::Extension e;
+    auto action = [&] { return std::string_view(overlay::menu_labels(e).action); };
+    CHECK(action() == "Show during races");
+    e.broadcast = true;
+    CHECK(action() == "Show during races");
+    e.director = true;
+    CHECK(action() == "Allow camera changes");
+    e.results = true;
+    CHECK(action() == "Allow camera changes and save results");
+    e.director = false;
+    CHECK(action() == "Save race results");
+    e = {};
+    e.hook = overlay::Hook::EngineCurve;
+    CHECK(action() == "Show on Engine Curve");
+
+    ModInfo mod;
+    CHECK(!overlay::standalone(mod));
+    mod.overlay = std::make_shared<overlay::Manifest>();
+    CHECK(overlay::standalone(mod));
+    mod.enabled = false;
+    CHECK(overlay::standalone(mod));
+    for (auto field : {&ModInfo::files, &ModInfo::cars, &ModInfo::makers, &ModInfo::courses, &ModInfo::events,
+                       &ModInfo::liveries, &ModInfo::wheels, &ModInfo::shaders}) {
+        (mod.*field).push_back("example");
+        CHECK(!overlay::standalone(mod));
+        (mod.*field).clear();
+    }
+    mod.pcsx2_registered = true;
+    CHECK(!overlay::standalone(mod));
+    mod.pcsx2_registered = false;
+    mod.textures.emplace_back(0, "paint");
+    CHECK(!overlay::standalone(mod));
+}
+
+TEST(overlay_manifest) {
+    auto valid = [](std::string_view s) { return overlay::manifest(IniDocument::parse(s)).error.empty(); };
+    CHECK(valid(hud_ini));
+    CHECK(valid("[extension]\napi=2\ntype=hud"));
+    CHECK(!valid("[extension]\napi=3\ntype=hud"));
+    CHECK(!valid("[extension]\napi=2\ntype=engine_curve"));
+    CHECK(!valid("[extension]\napi=2\ntype=hud\ndirector=yes"));
+    CHECK(!valid("[extension]\napi=2\ntype=hud\n[images]\nx=../foo.png"));
+    CHECK(!valid("[extension]\napi=1\ntype=physics"));
+    for (auto file : {"../x.lua", "/tmp/x.lua", "x.luac", "foo\\x.lua", "a:b.lua", ".lua"})
+        CHECK(!valid(std::string(hud_ini) + "script=" + file));
+    const std::string slider = std::string(hud_ini) + "[settings.x]\ntype=slider\nmin=5\nmax=15\n";
+    CHECK(valid(slider + "default=10\nstep=5"));
+    CHECK(!valid(slider + "default=99"));
+    CHECK(!valid(slider + "default=8\nstep=5"));
+    CHECK(!valid(slider + "default=10\nstep=0"));
+    CHECK(!valid(slider + "default=10\nstep=3"));
+    CHECK(!valid(slider + "default=10x"));
+    CHECK(!valid(slider + "default=10\n[settings.x]\ntype=toggle"));
+    CHECK(!valid(std::string(hud_ini) + "[settings.a]\ntype=toggle\ndefault=yes"));
+}
+
+TEST(overlay_activation_settings_and_restart) {
+    Mods m;
+    m.add("a", R"(
+        local n = 0
+        function on_hud(f)
+            assert(settings.show and settings.range == 15)
+            n = n + 1
+            draw.text(20, 30, n, "#face80")
+        end)", std::string(hud_ini) + R"(
+[settings.range]
+type=slider
+min=5
+max=20
+step=5
+default=10
+[settings.show]
+type=toggle
+default=off
+)");
+    m.config.set("mods", "a", "on"); // the ZIP installer's default
+    m.load();
+    CHECK(!m.host.active(overlay::Hook::Hud));
+    const auto* a = m.host.find("a");
+    CHECK(a && a->settings.size() == 2);
+    if (!a || a->settings.size() != 2) return;
+    a->set(m.config, 0, 2);
+    a->set(m.config, 1, 1);
+    m.allow("a");
+    m.config = IniDocument::parse(m.config.serialize());
+    m.load();
+    overlay::Hud h;
+    CHECK(m.host.active(overlay::Hook::Hud));
+    auto c = m.host.draw(h);
+    CHECK(c.size() == 1 && c[0].text == "1" && c[0].color == 0xface80ff);
+    m.load(); // opening the Mods page retains a healthy script's state as well
+    c = m.host.draw(h);
+    CHECK(c.size() == 1 && c[0].text == "2");
+    m.host.begin_race();
+    c = m.host.draw(h);
+    CHECK(c.size() == 1 && c[0].text == "1");
+    m.host.reload(&m.fs, m.config, "other-disc");
+    CHECK(m.host.draw(h).empty());
+    m.fs.set_mod_enabled("a", false);
+    m.host.reload(&m.fs, m.config);
+    CHECK(m.host.draw(h).empty());
+    m.add("a", "function on_hud(f) draw.circle(0,0,1) end");
+    m.load();
+    CHECK(m.host.find("a") && !m.host.find("a")->approved);
+    CHECK(m.host.draw(h).empty());
+    m.allow("a");
+    CHECK(m.host.draw(h).size() == 1);
+    m.host.find("a")->allow(m.config, false);
+    m.load();
+    CHECK(m.host.draw(h).empty());
+}
+
+TEST(overlay_frame_and_isolation) {
+    Mods m;
+    m.add("a", R"(
+        assert(io == nil and os == nil and package == nil and require == nil and debug == nil)
+        assert(load == nil and dofile == nil and loadfile == nil and collectgarbage == nil)
+        assert(coroutine == nil and pcall == nil and xpcall == nil and setmetatable == nil)
+        function on_hud(f)
+            local other = f.opponents[1]
+            assert(other.right == 3 and other.forward == -4 and other.distance == 5)
+            assert(math.abs(other.relative_heading - math.pi/2) < .001)
+            local x, y = hud.anchor("bottom_center", 5, -60)
+            draw.sprite("vehicle", x, y, other.width, other.length, other.relative_heading, "#1245fe80")
+            f.opponents[1].right = -1
+            private = 42
+        end)");
+    m.add("b", R"(
+        function on_hud(f)
+            assert(private == nil and f.opponents[1].right == 3)
+            draw.rect(1,2,3,4,0xffff00ff)
+        end)");
+    m.load();
+    m.allow("a");
+    m.allow("b");
+    overlay::Hud h;
+    h.width = 640, h.height = 360;
+    h.player = {10, 2, 1, 0, 0, 1, 2, 4};
+    h.opponents.push_back({6, 5, 0, 1, -1, 0, 2, 5});
+    const auto c = m.host.draw(h);
+    CHECK(c.size() == 2);
+    if (c.size() != 2) return;
+    CHECK(c[0].kind == overlay::Command::Sprite && c[0].x == 325 && c[0].y == 300 && c[0].color == 0x1245fe80);
+    CHECK(c[1].kind == overlay::Command::Rect && c[1].color == 0xffff00ff);
+}
+
+TEST(overlay_limits_and_failure_recovery) {
+    Mods m;
+    m.add("b", "function on_hud(f) draw.circle(1,2,3) end");
+    m.load();
+    m.allow("b");
+    for (const char* bad : {
+             "not valid lua", "\x1bLua", "function on_something_else() end", "while true do end",
+             "function on_hud(f) draw.rect(0,0,1,1) error('broken') end",
+             "function on_hud(f) while true do end end",
+             "function on_hud(f) draw.circle(0/0,0,1) end",
+             "function on_hud(f) hud.anchor('top_typo') end",
+             "function on_hud(f) draw.text(0,0,{},0) end",
+             "function on_hud(f) for i=1,257 do draw.line(1,2,3,4) end end",
+             "function on_hud(f) for i=1,103 do draw.text(1,2,'1234567890') end end",
+             "function on_hud(f) local s='a' for i=1,30 do s=s..s end end"}) {
+        m.add("a", bad);
+        m.load();
+        m.allow("a");
+        auto c = m.host.draw(overlay::Hud{});
+        CHECK(c.size() == 1 && c.front().kind == overlay::Command::Circle);
+        const auto* a = m.host.find("a");
+        CHECK(a && !a->active && !a->error.empty());
+        CHECK(m.host.draw(overlay::Hud{}).size() == 1);
+    }
+    m.add("a", std::string(65537, ' '));
+    m.load();
+    CHECK(m.host.find("a") && !m.host.find("a")->available());
+}
+
+TEST(overlay_offline_callbacks_require_no_active_session) {
+    Game game("gt4r");
+    Mods m;
+    m.add("clock", "local n=0 function on_hud(f) n=n+1 draw.text(1,2,n) end");
+    m.add("chart", "function on_engine_curve(g) draw.circle(0,0,1) end",
+          "[extension]\napi=1\ntype=engine_curve\n");
+    m.load();
+    m.allow("clock");
+    m.allow("chart");
+    auto& session = net::online();
+    if (!session.host(0, "Host", "test", 0)) SKIP("no UDP sockets here");
+    CHECK(m.host.draw(overlay::Hud{}).empty());
+    CHECK(m.host.draw(overlay::Graph{}).empty());
+    session.close();
+    const auto c = m.host.draw(overlay::Hud{});
+    CHECK(c.size() == 1 && c.front().text == "1");
+    CHECK(m.host.draw(overlay::Graph{}).size() == 1);
+}
+
+TEST(overlay_vehicle_database_uses_the_visible_chart_in_all_three_titles) {
+    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface(
+        SDL_CreateSurface(640, 360, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
+    std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer(
+        SDL_CreateSoftwareRenderer(surface.get()), SDL_DestroyRenderer);
+    CHECK(renderer);
+    if (!renderer) return;
+    for (const auto title : {MenuTitle::GT3, MenuTitle::GT4, MenuTitle::TT}) {
+        Game game(title == MenuTitle::GT3 ? "gt3r" : title == MenuTitle::GT4 ? "gt4r" : "ttr");
+        Mods m;
+        m.add("chart", R"(
+            local calls = 0
+            function on_engine_curve(g)
+                if #g.points == 0 then draw.text(0, 0, tostring(calls)) return end
+                calls = calls + 1
+                assert(g.kind == (calls == 1 and "torque" or "power"))
+                assert(g.min_rpm == 1000 and g.max_rpm == 10000 and g.width == 384)
+                assert(math.abs(g.points[2].x - 0.5) < 0.0001)
+                local peak = g.points[g.kind == "power" and 3 or 2]
+                assert(math.abs(g.height * (1 - peak.y) - 8) < 0.001)
+                draw.circle(peak.x*g.width, 8, 2, g.color)
+            end)", "[extension]\napi=1\ntype=engine_curve\n");
+        m.load();
+        m.allow("chart");
+        Ui ui(renderer.get(), title);
+        ui.set_layout(640, 360, {0, 0, 640, 360}, true);
+        VehicleSheet sheet;
+        sheet.curve = CatalogCurve{{1000, 5500, 9500}, {8, 110, 120}, {40, 85, 72}, 10000, "HP", "Nm"};
+        MenuScroll scroll;
+        sheet.draw_facts(ui, {120, 20, 480, 300}, scroll, title == MenuTitle::TT, &m.host);
+        // A below-the-fold chart should not execute code until scrolled into view.
+        for (int i = 0; i < 12; ++i) sheet.row("Label", "Value");
+        sheet.draw_facts(ui, {120, 20, 480, 100}, scroll, true, &m.host);
+        const auto commands = m.host.draw(overlay::Graph{});
+        CHECK(commands.size() == 1 && commands[0].text == "2");
+    }
+}
+
+TEST(overlay_host_enforces_online_hud_policy) {
+    using net::HudPolicy;
+    Game game("gt4r");
+    Mods m;
+    m.add("meter", R"(
+        local n = 0
+        function on_hud(f)
+            n = n + 1
+            assert(f.online and f.player.width == 2 and f.rpm == 5000)
+            if f.opponents_available then
+                assert(#f.opponents == 1 and f.opponents[1].right == 4)
+                draw.text(0, 0, "radar " .. n)
+            else
+                assert(#f.opponents == 0 and next(f.opponents) == nil)
+                draw.text(0, 0, "meter " .. n)
+            end
+        end)");
+    m.add("unapproved", "function on_hud(f) draw.text(0,0,'no') end");
+    m.add("chart", "function on_engine_curve(g) draw.circle(0,0,1) end",
+          "[extension]\napi=1\ntype=engine_curve\n");
+    m.load();
+    m.allow("meter");
+    m.allow("chart");
+    auto& session = net::online();
+    session.close();
+    if (!session.host(0, "Host", "test", 0)) SKIP("no UDP sockets here");
+    overlay::Hud frame;
+    frame.online = true;
+    frame.player.width = 2;
+    frame.rpm = 5000;
+    frame.opponents.push_back({4, 0});
+    for (auto policy : {HudPolicy::Off, HudPolicy::Full, HudPolicy::Player, HudPolicy::Off}) {
+        net::Settings rules;
+        rules.hud_overlays = policy;
+        session.set_settings(rules);
+        m.host.begin_race();
+        CHECK(m.host.draw(frame).empty()); // lobby
+        session.load();
+        CHECK(m.host.draw(frame).empty()); // loading
+        session.loaded();
+        session.go(1);
+        CHECK(m.host.draw(overlay::Hud{}).empty()); // an offline view while connected
+        CHECK(m.host.draw(overlay::Graph{}).empty());
+        CHECK(m.host.active(overlay::Hook::Hud, true) == (policy != HudPolicy::Off));
+        auto commands = m.host.draw(frame);
+        if (policy == HudPolicy::Off) CHECK(commands.empty());
+        else {
+            CHECK(commands.size() == 1);
+            if (!commands.empty()) CHECK(commands.front().text == (policy == HudPolicy::Full ? "radar 1" : "meter 1"));
+        }
+        CHECK(m.host.find("meter") && m.host.find("meter")->error.empty());
+        session.lobby();
+        CHECK(m.host.draw(frame).empty());
+    }
+    session.close();
+    CHECK(m.host.draw(frame).empty()); // a lost online race never gains offline access
+}
+
+TEST(overlay_failure_survives_mod_rescan) {
+    Mods m;
+    m.add("broken", "function on_hud(f) error('bad widget') end");
+    m.load();
+    m.allow("broken");
+    CHECK(m.host.draw(overlay::Hud{}).empty());
+    m.load();
+    const auto* e = m.host.find("broken");
+    CHECK(e && e->approved && !e->active && e->error.find("bad widget") != std::string::npos);
+    if (!e) return;
+    e->allow(m.config, false);
+    m.load();
+    m.allow("broken");
+    e = m.host.find("broken");
+    CHECK(e && e->active && e->error.empty());
+}
+
+TEST(overlay_priorities_and_slot_limit) {
+    Mods m;
+    for (int i = 0; i < 9; ++i) {
+        const auto id = std::to_string(i);
+        m.add(id, "function on_hud(f) draw.text(1,2," + id + ") end",
+              std::string(hud_ini) + "[mod]\npriority=" + std::to_string(10-i));
+    }
+    m.load();
+    for (int i = 0; i < 9; ++i) m.allow(std::to_string(i));
+    auto c = m.host.draw(overlay::Hud{});
+    CHECK(c.size() == 8 && c.front().text == "7" && c.back().text == "0");
+    const auto* last = m.host.find("8");
+    CHECK(last && !last->active && !last->error.empty());
+    m.fs.set_mod_enabled("0", false);
+    m.host.reload(&m.fs, m.config);
+    c = m.host.draw(overlay::Hud{});
+    CHECK(c.size() == 8 && c.front().text == "8" && c.back().text == "1");
+}
+
+TEST(overlay_settings_are_separate_and_revalidated) {
+    Mods m;
+    const std::string ini = std::string(hud_ini) + "[settings.n]\ntype=slider\nmin=1\nmax=11\nstep=2\ndefault=3\n";
+    for (const char* id : {"one", "two"})
+        m.add(id, "function on_hud(f) draw.text(1,2,settings.n) end", ini);
+    m.load();
+    m.allow("one");
+    m.allow("two");
+    const auto* first = m.host.find("one");
+    if (!first) { CHECK(first); return; }
+    first->set(m.config, 0, 3);
+    m.load();
+    auto c = m.host.draw(overlay::Hud{});
+    CHECK(c.size() == 2 && c[0].text == "7" && c[1].text == "3");
+    // The stored 6 is no longer on a step, and the new default takes effect.
+    m.config.set(m.host.find("one")->section, "value.n", "6");
+    m.load();
+    c = m.host.draw(overlay::Hud{});
+    CHECK(c.size() == 2 && c[0].text == "3" && c[1].text == "3");
+    m.host.reload(nullptr, m.config);
+    CHECK(!m.host.find("one") && !m.host.active(overlay::Hook::Hud));
+}
+
+TEST(overlay_example_mods) {
+    namespace fs = std::filesystem;
+    const auto src = fs::path(GT3R_SOURCE_DIR) / "examples/mods";
+    for (const auto* game : {"gt3r", "gt4r", "ttr"}) {
+        Game app(game);
+        Mods m;
+        for (const auto* id : {"engine_peaks", "proximity_radar", "shift_gauge", "lap_delta"})
+            fs::copy(src / id, m.root / id, fs::copy_options::recursive);
+        m.load();
+        for (const auto* id : {"proximity_radar", "shift_gauge", "lap_delta"}) m.allow(id);
+        overlay::Hud h;
+        h.width = 640, h.height = 360;
+        h.player.width = 2, h.player.length = 4;
+        h.opponents.assign(31, {2, 1, 0, 1, 1, 0, 2, 4});
+        h.rpm = 5500, h.redline = 7000;
+        h.lap = 1, h.lap_time = 0, h.progress = .97f; // a rolling start, before the line
+        m.host.draw(h);
+        h.time = .05, h.progress = .999f;
+        m.host.draw(h);
+        h.time = .1, h.progress = 0; // lap one starts without a change in the displayed lap
+        auto c = m.host.draw(h);
+        const std::string_view icon = std::string_view(game) == "gt4r" ? "gt4.tire_diagram_car" : "vehicle";
+        CHECK(std::count_if(c.begin(), c.end(), [icon](const auto& cmd) {
+            return cmd.kind == overlay::Command::Sprite && cmd.text == icon;
+        }) == 32);
+        CHECK(std::any_of(c.begin(), c.end(), [](const auto& cmd) {
+            return cmd.kind == overlay::Command::Line && (cmd.color >> 8) == 0xff4c40;
+        }));
+        CHECK(std::any_of(c.begin(), c.end(), [](const auto& cmd) { return cmd.text == "5500 RPM"; }));
+        h.opponents.clear();
+        for (int i = 1; i < 100; ++i) {
+            h.time = h.lap_time = i;
+            h.progress = i * .01f;
+            m.host.draw(h);
+        }
+        h.lap = 2, h.progress = 0, h.lap_time = 0, h.time = 100;
+        m.host.draw(h);
+        h.progress = .01f, h.lap_time = .75, h.time = 100.75;
+        c = m.host.draw(h);
+        CHECK(std::any_of(c.begin(), c.end(), [](const auto& cmd) { return cmd.text == "-0.25"; }));
+        for (const auto* id : {"proximity_radar", "shift_gauge", "lap_delta"}) CHECK(m.host.find(id)->active);
+        const auto* e = m.host.find("engine_peaks");
+        CHECK(e && e->available());
+        if (!e || !e->available()) continue;
+        m.allow("engine_peaks");
+        const overlay::Graph::Point points[] = {{0, .25f}, {.75f, 1}, {1, .85f}};
+        c = m.host.draw(overlay::Graph{points, 400, 200, 1000, 7000, true, 0xff3421ff});
+        CHECK(!c.empty() && c.back().text == "5500 rpm" && c.back().color == 0xff3421ff);
+    }
+}
+
+namespace {
+constexpr const char* broadcast_ini = "[extension]\napi=2\ntype=hud\ndirector=on\nresults=on\n";
+overlay::Race sample_race() {
+    overlay::Race r;
+    r.started = true;
+    r.length = 1000;
+    r.laps = 3;
+    r.course = "example";
+    r.focus = 2;
+    r.standings.resize(2);
+    r.standings[0].id = 9;
+    r.standings[0].name = "Example \"R\"\n";
+    auto& me = r.standings[1];
+    me.id = 2;
+    me.player = true;
+    me.position = 2;
+    me.distance = -10;
+    me.fuel = 55;
+    me.tires = {1, .8f, .7f, .6f};
+    me.front = "medium";
+    me.category = "GT";
+    return r;
+}
+} // namespace
+
+TEST(overlay_trackside_shots) {
+    overlay::Entry car;
+    car.offer_shot(1, 980, 1020, 15, 1000);
+    car.offer_shot(2, 980, 1020, 20, 1000);
+    car.offer_shot(3, 2000, 2025, 20, 1000);
+    car.offer_shot(4, 20, 20, 20, 1000);
+    car.offer_shot(5, 10, 25, 20, 0);
+    CHECK(car.shots.size() == 2 && car.shots[0] == 1 && car.shots[1] == 3);
+}
+
+TEST(overlay_penalty_classification_is_not_a_pass) {
+    overlay::RaceFeed feed;
+    auto r = sample_race();
+    feed.observe(r, true);
+    feed.consume();
+    std::swap(r.standings[0], r.standings[1]);
+    r.standings[0].finished = true;
+    r.standings[1].finished = true;
+    r.standings[1].penalty = 5;
+    r.elapsed += 1;
+    feed.observe(r, true);
+    CHECK(feed.events().size() == 3);
+    for (const auto& e : feed.events()) CHECK(std::string_view(e.type) != "pass");
+}
+
+TEST(overlay_laps_service_and_driver) {
+    overlay::RaceFeed feed;
+    auto r = sample_race();
+    auto& a = r.standings.front();
+    a.stops = -1;
+    a.driver = "First";
+    feed.observe(r, true);
+    a.pit = true;
+    feed.observe(r, true);
+    a.pit = false;
+    feed.observe(r, true);
+    CHECK(feed.race().standings.front().stops == 0);
+    feed.consume();
+    a.pit = a.servicing = true;
+    a.driver = "Second";
+    a.penalty = 3;
+    feed.observe(r, true);
+    CHECK(feed.events().size() == 4);
+    feed.consume();
+    feed.observe(r, true);
+    CHECK(feed.events().empty());
+    a.pit = a.servicing = false;
+    a.laps = 1;
+    a.last_lap = r.elapsed = 80;
+    feed.observe(r, true);
+    a.last_lap = -1;
+    feed.observe(r, true);
+    CHECK(feed.race().standings.front().stops == 1 && feed.race().standings.front().last_lap == 80);
+}
+
+TEST(overlay_race_feed_events_and_intervals) {
+    overlay::RaceFeed feed;
+    auto r = sample_race();
+    feed.observe(r, true);
+    auto has = [&](std::string_view type, int id, int other = 0) {
+        return std::any_of(feed.events().begin(), feed.events().end(), [&](const auto& e) {
+            return type == e.type && id == e.id && other == e.other;
+        });
+    };
+    CHECK(has("start", 0));
+    CHECK(feed.race().standings[1].gap < 0);
+    r.elapsed = 1;
+    r.standings[0].distance = 20;
+    r.standings[1].distance = 5;
+    feed.observe(r, true);
+    CHECK(feed.race().standings[1].interval == .75);
+    CHECK(feed.race().standings[1].gap_m == 15);
+    r.elapsed = 2;
+    std::swap(r.standings[0], r.standings[1]);
+    auto& e = r.standings[0];
+    e.distance = 40;
+    e.contact = 2;
+    e.other = 9;
+    e.off_track = true;
+    e.pit = true;
+    feed.observe(r, true);
+    CHECK(has("pass", 2, 9));
+    CHECK(has("contact", 2, 9));
+    CHECK(has("off_track", 2));
+    CHECK(has("pit_in", 2));
+    feed.consume();
+    feed.observe(r, true);
+    CHECK(feed.events().empty());
+    e.laps = 1;
+    e.last_lap = 67.125;
+    e.pit = false;
+    e.finished = true;
+    e.finish_time = r.elapsed = 67.125;
+    feed.observe(r, true);
+    CHECK(has("pit_out", 2) && has("lap", 2) && has("finish", 2));
+    CHECK(feed.events().front().lap_time == 67.125);
+    r.standings[1].finished = true;
+    r.standings[1].finish_time = r.elapsed = 68;
+    feed.observe(r, true);
+    CHECK(feed.race().standings.back().gap == .875);
+    r.elapsed = 10; // seek back
+    feed.observe(r, true);
+    CHECK(feed.events().empty());
+    CHECK(json::Value::parse(feed.summary())["results"][size_t(0)]["lap_times"].size() == 0);
+}
+
+TEST(overlay_broadcast_images_cuts_results_and_approval) {
+    Mods m;
+    const char* code = R"(
+        function on_hud(f)
+            local me=f.standings[2]
+            assert(me.id==2 and me.player and me.fuel==55 and #me.tires==4 and me.tire_front=="medium")
+            assert(me.class=="GT" and f.course=="example" and f.total_laps==3 and f.time_limit==0 and f.focus==2)
+            assert(f.started and f.events[1].type=="start")
+            assert(f.mode=="watch" and f.can_direct and f.cameras==3)
+            assert(#f.standings[1].shots==1 and not hud.cut(9,1))
+            assert(not hud.cut(9,4) and not hud.cut(8) and hud.cut(9,2))
+            hud.hide("order")
+            hud.hide("map")
+            assert(hud.save_results())
+            draw.image("flag", 1, 2, 3, 4)
+        end)";
+    m.add("tv", code);
+    m.load();
+    m.allow("tv");
+    m.add("tv", code, std::string(broadcast_ini) + "[images]\nflag=logo.png\n");
+    CHECK(write_host_file((m.root / "tv/logo.png").string(), encode_png(3, 2, std::vector<u32>(6, 0xffff0000))));
+    m.load();
+    CHECK(!m.host.find("tv")->approved);
+    m.allow("tv");
+    m.host.begin_race(m.root.string());
+    auto r = sample_race();
+    r.mode = overlay::Mode::Watch;
+    r.can_direct = true;
+    r.cameras = 3;
+    r.standings.front().shots = {2};
+    m.host.observe(r);
+    overlay::Hud h;
+    h.mode = r.mode;
+    const auto out = m.host.draw(h);
+    CHECK(out.size() == 1 && out[0].image && out[0].image->width == 3);
+    CHECK(m.host.cut().id == 9 && m.host.cut().camera == 2);
+    CHECK(m.host.hidden() == (overlay::Order | overlay::Map));
+    const auto file = (m.root / "race-results.json").string();
+    CHECK(!host_path_exists(file));
+    r.complete = true;
+    r.standings[1].laps = 1;
+    r.standings[1].last_lap = r.elapsed = 70;
+    r.standings[1].stops = 1;
+    m.host.observe(r);
+    auto bytes = read_host_file(file);
+    CHECK(bytes);
+    if (!bytes) return;
+    auto result = json::Value::parse(std::string(bytes->begin(), bytes->end()));
+    CHECK(result["results"][size_t(0)]["name"].string() == r.standings[0].name);
+    CHECK(result["results"][1]["stops"].integer() == 1);
+    CHECK(result["results"][1]["lap_times"][size_t(0)].number() == 70);
+    r.standings[0].finished = true;
+    r.standings[0].finish_time = r.elapsed = 81;
+    r.standings[0].penalty = 10;
+    m.host.observe(r);
+    bytes = read_host_file(file);
+    CHECK(bytes);
+    if (bytes) {
+        result = json::Value::parse(std::string(bytes->begin(), bytes->end()));
+        CHECK(result["results"][size_t(0)]["finish_time"].number() == 81);
+        CHECK(result["results"][size_t(0)]["penalty_s"].integer() == 10);
+    }
+    m.add("tv", code, "[extension]\napi=2\ntype=hud\nresults=on\n");
+    m.load();
+    CHECK(!m.host.find("tv")->approved);
+}
+
+TEST(overlay_broadcast_effects_are_transactional) {
+    Mods m;
+    m.add("broken", R"(
+        function on_hud(f)
+            assert(hud.cut(2))
+            hud.save_results()
+            hud.hide("timing")
+            draw.rect(0,0,1,1)
+            error("rollback")
+        end)", broadcast_ini);
+    m.add("old", "function on_hud(f) error('API 1 should stay in driving views') end");
+    m.load();
+    m.allow("broken");
+    m.allow("old");
+    auto r = sample_race();
+    r.mode = overlay::Mode::Watch;
+    r.can_direct = true;
+    r.complete = true;
+    m.host.begin_race(m.root.string());
+    m.host.observe(r);
+    overlay::Hud h;
+    h.mode = r.mode;
+    CHECK(m.host.draw(h).empty());
+    CHECK(m.host.hidden() == 0 && !m.host.cut().id);
+    CHECK(m.host.find("broken")->error.find("rollback") != std::string::npos);
+    CHECK(m.host.find("old")->active);
+    CHECK(!host_path_exists((m.root / "race-results.json").string()));
+}
+
+TEST(overlay_broadcast_host_policy) {
+    using net::HudPolicy;
+    Mods m;
+    m.add("tv", R"(
+        function on_hud(f)
+            assert(f.online and not f.can_direct and not hud.cut(2) and not hud.save_results())
+            if f.opponents_available then
+                assert(#f.standings==2 and f.standings[2].id==2)
+            else
+                local p=f.standings[1]
+                assert(#f.standings==1 and p.player and p.id==1 and p.position==2 and p.gap_m==nil)
+                assert(f.focus==1 and #f.opponents==0)
+                for _, event in ipairs(f.events) do
+                    assert(event.other==nil and event.type~="pass")
+                end
+            end
+            draw.text(0,0,#f.standings)
+        end)", broadcast_ini);
+    m.load();
+    m.allow("tv");
+    auto& s = net::online();
+    s.close();
+    if (!s.host(0, "Host", "test", 0)) SKIP("no UDP sockets here");
+    overlay::Hud h;
+    h.online = true;
+    for (auto policy : {HudPolicy::Off, HudPolicy::Full, HudPolicy::Player}) {
+        net::Settings cfg;
+        cfg.hud_overlays = policy;
+        s.set_settings(cfg);
+        s.load();
+        s.loaded();
+        s.go(1);
+        m.host.begin_race(m.root.string());
+        auto r = sample_race();
+        r.online = r.can_direct = r.complete = true;
+        m.host.observe(r);
+        r.standings[1].contact = 2;
+        r.standings[1].other = 9;
+        m.host.observe(r);
+        auto out = m.host.draw(h);
+        if (policy == HudPolicy::Off) CHECK(out.empty());
+        else CHECK(out.size() == 1 && out.front().text == (policy == HudPolicy::Full ? "2" : "1"));
+        CHECK(!m.host.cut().id);
+        s.lobby();
+    }
+    s.close();
+    CHECK(m.host.draw(h).empty());
+    CHECK(!host_path_exists((m.root / "race-results.json").string()));
+}
+
+TEST(overlay_broadcast_examples_large_grid) {
+    for (const auto* title : {"gt3r", "gt4r", "ttr"}) {
+        Game game(title);
+        Mods m;
+        for (auto* id : {"tv_timing", "race_report", "race_director"}) {
+            const auto folder = std::filesystem::path(GT3R_SOURCE_DIR) / "examples/mods" / id;
+            std::filesystem::copy(folder, m.root / id, std::filesystem::copy_options::recursive);
+        }
+        m.load();
+        for (auto* id : {"tv_timing", "race_report", "race_director"}) m.allow(id);
+        overlay::Hud frame;
+        frame.mode = overlay::Mode::Replay;
+        frame.width = 640;
+        frame.height = 360;
+        auto r = sample_race();
+        r.mode = frame.mode;
+        r.can_direct = true;
+        r.standings.clear();
+        for (int i = 0; i < 32; ++i) {
+            auto& e = r.standings.emplace_back();
+            e.id = i + 1;
+            e.name.assign(150, 'A');
+            e.distance = -5 * i;
+        }
+        r.focus = 31;
+        r.time_limit = 300;
+        for (int step = 0; step < 240; ++step) {
+            r.elapsed = step / 60.;
+            for (auto& e : r.standings) e.distance += .25;
+            m.host.observe(r);
+            auto c = m.host.draw(frame);
+            CHECK(c.size() >= 30 && c[1].image);
+            if (step == 0) CHECK(m.host.cut().id == 1);
+            if (step == 60) CHECK(c.size() > 2 && c[2].text == "TIME  4:59");
+            CHECK((m.host.hidden() & overlay::Order) != 0);
+            if (c.empty()) break;
+        }
+    }
+}

@@ -4,6 +4,7 @@
 
 #include "base/log.h"
 #include "game/data/car_database.h"
+#include "game/data/mod_event_def.h"
 #include "race/exact_car.h"
 #include "race/exact_demo.h"
 #include "race/interp.h"
@@ -185,6 +186,7 @@ public:
     // A car as the screen reads it, refreshed after every step.
     struct CarView {
         std::string label, model;
+        std::array<u64, 2> tire_parts{};
         sim::VehicleSetup setup;
         CarFacts facts;
         sim::VehicleState state, prev;
@@ -332,6 +334,10 @@ public:
         }
         // The setup.
         ex::RaceSetup rs;
+        if (opts_.kind == ex::Conductor::SinglePlayer && cfg_.remote.empty() && humans_ == 1) {
+            if (const auto* event = db.mod_event(cfg_.event))
+                if (const auto* race = event->race_of(cfg_.event)) rs.behavior = race->rules;
+        }
         rs.data = data_.get();
         rs.db = &db;
         rs.course = course_;
@@ -681,6 +687,7 @@ public:
             if (size_t(i) < rs.entries.size()) { // the sound its fitted parts give (issue 541)
                 const ex::Equipment& eq = rs.entries[size_t(i)].eq;
                 using T = data::TableId;
+                v.tire_parts = {eq.part[size_t(T::FrontTire)], eq.part[size_t(T::RearTire)]};
                 const data::CarDatabase::EngineSound es =
                     db.engine_sound(eq.part[size_t(T::Engine)], eq.part[size_t(T::Muffler)], eq.part[size_t(T::TurbineKit)]);
                 v.facts.sound_id = es.id, v.facts.sound_variant = es.variant, v.facts.sound_dir = es.dir;
@@ -926,6 +933,9 @@ public:
         return out;
     }
     const std::string& opponent_label(int i) const override { return opp(i).label; }
+    std::array<u64, 2> tire_parts(int car) const override {
+        return car >= 0 ? opp(car).tire_parts : cars_[car == -2 ? 1 : 0].tire_parts;
+    }
     const std::string& opponent_model(int i) const override { return opp(i).model; }
     const sim::VehicleState& opponent_state(int i) const override { return opp(i).state; }
     const sim::VehicleState& opponent_prev_state(int i) const override { return opp(i).prev; }
@@ -938,13 +948,13 @@ public:
         return double(race_->flow().clock) / 3000.0;
     }
     int player_position() const override {
-        if (!online()) return int(race_->cars()[0].rank);
+        if (!online() && !race_->behavior()) return int(race_->cars()[0].rank);
         const std::vector<Standing> st = standings();
         for (size_t i = 0; i < st.size(); ++i)
             if (st[i].car == -1) return int(i) + 1;
         return 1;
     }
-    double player_finish() const override { return cars_[0].finish; }
+    double player_finish() const override { return cars_[0].finish < 0 ? -1 : cars_[0].finish + race_->penalty(0); }
     double second_finish() const override { return humans_ > 1 ? cars_[1].finish : -1; }
     int contacts_last_tick() const override { return contacts_; }
     const std::vector<std::string>& labels() const override { return labels_; }
@@ -1001,13 +1011,19 @@ public:
             Standing s;
             s.car = id_of(k);
             s.finished = c.finished != 0;
-            s.time = s.finished ? cars_[size_t(k)].finish : 0;
+            s.time = s.finished ? cars_[size_t(k)].finish + race_->penalty(size_t(k)) : 0;
             s.laps = completed(k);
             s.distance = distance(k);
             if (const Remote* rm = remote_of(k); rm && rm->claimed) s.finished = true, s.time = rm->claim; // its owner's
             out.push_back(s);
         }
-        if (online()) std::stable_sort(out.begin(), out.end(), ranks_ahead); // the owners' finish times decide the finished
+        if (online()) std::stable_sort(out.begin(), out.end(), ranks_ahead); // the owners' times decide the finished
+        else if (race_->behavior() && !out.empty() && out.front().finished) {
+            // Preserve GT3's own order for the cars still racing, even on the
+            // starting grid, at pit entry and while crossing the line backwards.
+            const auto end = std::find_if(out.begin(), out.end(), [](const Standing& s) { return !s.finished; });
+            std::stable_sort(out.begin(), end, [](const Standing& a, const Standing& b) { return a.time < b.time; });
+        }
         return out;
     }
 

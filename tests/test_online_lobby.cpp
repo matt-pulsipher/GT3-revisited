@@ -97,6 +97,7 @@ TEST(online_lobby_remembers) {
     CHECK(side.cfg.get("online", "course").value_or("") == "two");
     CHECK(side.cfg.get("online", "laps").value_or("") == "2");
     CHECK(side.cfg.get("online", "ghost_ms").value_or("") == "150");
+    CHECK(side.cfg.get("online", "hud_overlays") == "off");
     CHECK(side.cfg.get("online", "name").value_or("") == "Player");
 }
 
@@ -175,6 +176,7 @@ TEST(online_lobby_required_course) {
     auto select = [&](const std::string& label) {
         net::Settings st;
         st.course = label;
+        st.hud_overlays = net::HudPolicy::Full;
         if (label != "one") {
             const Bytes bad(2048, u8(label[0])); // the hash is good but the contents are not a course
             st.course_mod = net::CourseMod{sha256_hex(bad), u32(bad.size()), label};
@@ -187,6 +189,10 @@ TEST(online_lobby_required_course) {
     CHECK(until([&] { return guest.joined() && !guest.course_ready(); }));
     const std::string first = host.settings().course_mod->hash;
     CHECK(!guest.download(first) && !host.course_ready());
+    // Joining a room must not overwrite the guest's own hosting preference.
+    CHECK(guest.settings().hud_overlays == net::HudPolicy::Full);
+    side.remember();
+    CHECK(host_hud_policy(side.cfg) == net::HudPolicy::Off);
     // A new question while one is open replaces it. No input goes through to the lobby.
     select("bravo");
     CHECK(until([&] { return guest.course() == "bravo"; }));
@@ -342,6 +348,63 @@ TEST(online_lobby_host_shortcuts) {
     CHECK(host.starts == 0);
     lobby_frame(host, m, PadButton::Cross);
     CHECK(host.starts == 1);
+    ns.close();
+}
+
+TEST(online_lobby_host_controls_hud_overlays) {
+    using net::HudPolicy;
+    class Host : public TestSide {
+    public:
+        bool open_host(u16, std::string* error) override { return OnlineLobby::open_host(0, error); }
+        void settings_changed() override {
+            auto& ns = net::online();
+            net::Settings st = ns.settings();
+            st.hud_overlays = hud_overlays_;
+            ns.set_settings(st);
+        }
+        HudPolicy read_config() { load_lobby_config("two"); return hud_overlays_; }
+    } host;
+    host.cfg.set("online", "hud_overlays", "unknown");
+    CHECK(host.read_config() == HudPolicy::Off);
+    MenuInput m;
+    auto& ns = net::online();
+    ns.close();
+    request_launch_session({LaunchSession::Kind::Host, {}, {}});
+    lobby_frame(host, m);
+    if (!ns.is_host()) SKIP("no UDP sockets here");
+    for (int i = 0; i < 3; ++i) lobby_frame(host, m, PadButton::Down);
+    lobby_frame(host, m, PadButton::Right);
+    CHECK(ns.settings().hud_overlays == HudPolicy::Player);
+    CHECK(host.cfg.get("online", "hud_overlays") == "player");
+    lobby_frame(host, m, PadButton::Cross);
+    lobby_frame(host, m, PadButton::Down);
+    lobby_frame(host, m, PadButton::Cross);
+    CHECK(ns.settings().hud_overlays == HudPolicy::Full);
+    CHECK(host.read_config() == HudPolicy::Full);
+    net::Session guest;
+    CHECK(guest.join("127.0.0.1:" + std::to_string(ns.port()), "Guest", "car", 0));
+    auto until = [&](auto done) {
+        for (int i = 0; i < 1500; ++i) {
+            guest.poll();
+            lobby_frame(host, m);
+            if (done()) return true;
+            SDL_Delay(2);
+        }
+        return false;
+    };
+    CHECK(until([&] { return guest.settings().hud_overlays == HudPolicy::Full; }));
+    // Recheck the lock when applying a choice if someone readies up with the picker open.
+    lobby_frame(host, m, PadButton::Cross);
+    lobby_frame(host, m, PadButton::Up);
+    guest.set_ready(true);
+    CHECK(until([&] { return ns.all_ready(); }));
+    lobby_frame(host, m, PadButton::Cross);
+    lobby_frame(host, m, PadButton::Left);
+    CHECK(ns.settings().hud_overlays == HudPolicy::Full);
+    guest.set_ready(false);
+    CHECK(until([&] { return !ns.all_ready(); }));
+    lobby_frame(host, m, PadButton::Left);
+    CHECK(until([&] { return guest.settings().hud_overlays == HudPolicy::Player; }));
     ns.close();
 }
 
