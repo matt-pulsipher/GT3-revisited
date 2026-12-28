@@ -2436,7 +2436,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     float planes[6][4];
     frustum_planes(view_proj, planes);
 
-    // (Each draw sets its own lights, fog color and tint before it is pushed.)
+    // (The lights, fog color and tint: each model draw sets its own; the wireframe's flat color reads none of them.)
     FragmentUniforms fu{};
     fu.light_dir[3] = opt.ambient;
     fu.camera_pos[0] = eye.x, fu.camera_pos[1] = eye.y, fu.camera_pos[2] = eye.z;
