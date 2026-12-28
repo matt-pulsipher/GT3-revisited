@@ -1346,7 +1346,7 @@ SDL_AppResult App::iterate() {
         // data folder; on Android it may be a picked document folder), as photo mode's are.
         const std::string dir = save_folder() + "screenshots";
         host_make_dir(dir); // (there already: fine)
-        save_screenshot(dir + "/gt3r-" + std::to_string(SDL_GetTicks()) + ".png");
+        save_screenshot(pictures_.free_path(dir + "/gt3r-" + std::to_string(SDL_GetTicks())), true);
     }
     if (gamma_frame_) gamma_pass_->end(gamma_); // (after the screenshots: they keep GT3's colours)
     const Uint64 render_end = SDL_GetTicksNS();
@@ -1531,6 +1531,10 @@ SDL_AppResult App::event(const SDL_Event& e) {
         thermal_resumed_ = true; // the same surface address can now refer to a new window
         if (thermal_allowed_ && !thermal_) thermal_vote(thermal_top_hz_);
     }
+#if defined(SDL_PLATFORM_IOS)
+    // iOS stops every thread soon after this returns, and may then end the app: pictures still being written get their time.
+    if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND || e.type == SDL_EVENT_TERMINATING) pictures_.wait(std::chrono::seconds(3));
+#endif
     menu_devices_.event(e);
     input_->handle_event(e);
     // Back in front on a computer: the controllers' motors as they should be now (a stop sent while away can be lost).
@@ -1718,7 +1722,12 @@ void App::draw_phone_mask() {
     SDL_SetRenderLogicalPresentation(renderer_, lw, lh, mode);
 }
 
-void App::save_screenshot(const std::string& path) {
+void App::save_screenshot(const std::string& path, bool background) {
+    // Scripted shots are written here and now, straight to their path (which may be a device such as /dev/null).
+    auto save = [&](const char* what, const std::string& to, u32 w, u32 h, std::vector<u32> px) {
+        if (background) pictures_.push(what, to, w, h, std::move(px));
+        else if (write_host_file(to, encode_png(w, h, px))) LOG_INFO("%s saved: %s", what, to.c_str());
+    };
     // Normally the game area only (comparison shots); GT3R_PHONE: the whole
     // window, side bars and touch controls included.
     int lw = 0, lh = 0;
@@ -1736,9 +1745,9 @@ void App::save_screenshot(const std::string& path) {
     std::vector<u32> px(size_t(rgba->w) * rgba->h);
     for (int y = 0; y < rgba->h; ++y)
         std::memcpy(&px[size_t(y) * rgba->w], static_cast<u8*>(rgba->pixels) + size_t(y) * rgba->pitch, size_t(rgba->w) * 4);
-    Bytes png = encode_png(u32(rgba->w), u32(rgba->h), px);
+    const u32 pw = u32(rgba->w), ph = u32(rgba->h);
     SDL_DestroySurface(rgba);
-    if (write_host_file(path, png)) LOG_INFO("Screenshot saved: %s", path.c_str());
+    save("Screenshot", path, pw, ph, std::move(px));
 #if GT3R_XR
     // A stereo frame: the two eyes side by side as <path>-eyes.png (the shot above is the HUD).
     if (xr_ && xr_->stereo_submitted()) {
@@ -1760,7 +1769,7 @@ void App::save_screenshot(const std::string& path) {
         SDL_SetRenderTarget(renderer_, prev);
         size_t dot = path.rfind('.');
         std::string eyes = (dot == std::string::npos ? path : path.substr(0, dot)) + "-eyes.png";
-        if (write_host_file(eyes, encode_png(u32(w) * 2, u32(h), both))) LOG_INFO("Eyes saved: %s", eyes.c_str());
+        save("Eyes", eyes, u32(w) * 2, u32(h), std::move(both));
     }
 #endif
 }
@@ -2027,7 +2036,7 @@ bool App::set_save_folder(const std::string& path, game::SaveFolderCopy* copied)
 #if defined(SDL_PLATFORM_ANDROID)
     // The access to a picked folder the game leaves.
     if (const std::string old = platform::document_tree_of(from); !old.empty() && old != platform::document_tree_of(to))
-        platform::forget_document_tree(old);
+        pictures_.finish(), platform::forget_document_tree(old); // (pictures on their way there first)
 #endif
     if (own) config_.remove("saves", "folder");
     else config_.set("saves", "folder", path);
@@ -2073,6 +2082,7 @@ void App::shutdown() {
     audio_.reset();
     input_.reset();
     ui_.reset();
+    pictures_.finish(); // (before the GPU goes: a lost one may not let go)
     if (dialog_mutex_) SDL_DestroyMutex(dialog_mutex_);
 #if GT3R_XR
     xr_.reset(); // its canvases and swapchains before the renderer and the device

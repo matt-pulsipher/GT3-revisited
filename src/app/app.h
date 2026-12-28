@@ -8,6 +8,7 @@
 #include "audio/audio_engine.h"
 #include "base/config.h"
 #include "disc/disc.h"
+#include "formats/picture_writer.h"
 #include "game/save_folder.h"
 #include "input/input_manager.h"
 #include "platform/aspect.h"
@@ -317,6 +318,7 @@ public:
     // The save folder (game/save_folder.h): [saves] folder, by default the user data folder;
     // with a trailing separator. GT Mode's saves/ and the replays/ are there.
     std::string save_folder() const;
+    PictureWriter& pictures() { return pictures_; }
     bool save_folder_chosen() const; // [saves] folder is set (not the user data folder)
     // Moves to another save folder ("": the user data folder): the saves and replays are copied
     // in where it has none (game::copy_save_folder), then it is used and kept in the config, and
@@ -374,7 +376,8 @@ public:
 
 private:
     void apply_screen_changes();
-    void save_screenshot(const std::string& path);
+    // `background`: written by pictures_ while the game goes on; else the file is there on return.
+    void save_screenshot(const std::string& path, bool background = false);
     // The device test (app/device_test.cpp).
     std::string device_test_file_;       // the test's copy: its result file
     int device_test_w_ = 0, device_test_h_ = 0; // the test's copy: the game's window size in pixels
@@ -475,6 +478,7 @@ private:
     std::string last_error_;
     std::string failed_disc_path_;
 
+    PictureWriter pictures_; // F12's screenshots and photo mode's photos
     bool screenshot_requested_ = false;
     std::string auto_shot_path_; // --shot: capture after a few frames, then exit
     std::vector<int> shot_frames_;      // GT3R_SHOT_FRAMES

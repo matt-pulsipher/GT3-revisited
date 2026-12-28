@@ -587,6 +587,7 @@ void RaceScreen::update_drive(App& app, double dt) {
             }
     }
     toast_time_ = std::max(0.0, toast_time_ - dt);
+    photo_saves_done();
     song_shown_ = std::max(0.0, song_shown_ - dt);
     lamps_.tick(dt);
     if (app.vfs()) music_cues(app);

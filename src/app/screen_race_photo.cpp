@@ -27,6 +27,7 @@
 // cancels that): the 3D picture alone, at the size it was rendered, as
 // screenshots/gt3r-photo-<date>-<time>.png in the save folder chosen in the settings ([saves]
 // folder, App::save_folder; by default the user data folder); no crosshair, menu, legend or line.
+// The file is written while the game goes on (App::pictures); the toast comes when it is there.
 //
 // Photo mode draws every car at full detail whatever the settings say (plan_detail); leaving
 // it puts back the cars' detail, and the replays' own depth of field, as the settings have them.
@@ -44,7 +45,6 @@
 
 #include "app/screen_race_impl.h"
 #include "base/file.h"
-#include "formats/png_writer.h"
 
 namespace gt3r::race_screen {
 
@@ -472,16 +472,20 @@ void RaceScreen::save_photo(App& app) {
     host_make_dir(dir); // (there already: fine)
     SDL_Time now = 0;
     SDL_DateTime t{};
-    char name[64] = "gt3r-photo.png";
+    char name[64] = "gt3r-photo";
     if (SDL_GetCurrentTime(&now) && SDL_TimeToDateTime(now, &t, true))
-        std::snprintf(name, sizeof name, "gt3r-photo-%04d%02d%02d-%02d%02d%02d-%03d.png", t.year, t.month, t.day, t.hour,
+        std::snprintf(name, sizeof name, "gt3r-photo-%04d%02d%02d-%02d%02d%02d-%03d", t.year, t.month, t.day, t.hour,
                       t.minute, t.second, t.nanosecond / 1000000);
-    const std::string path = dir + "/" + name;
-    if (write_host_file(path, encode_png(u32(w), u32(h), px))) {
-        LOG_INFO("Photo saved: %s (%dx%d)", path.c_str(), w, h);
-        toast("Photo saved");
-    } else {
-        toast("Could not save the photo");
+    PictureWriter& pictures = app.pictures();
+    photo_saves_.push_back(pictures.push("Photo", pictures.free_path(dir + "/" + name), u32(w), u32(h), std::move(px)));
+}
+
+void RaceScreen::photo_saves_done() {
+    while (!photo_saves_.empty()) { // (written in order)
+        const PictureWriter::State s = *photo_saves_.front();
+        if (s == PictureWriter::State::Writing) return;
+        toast(s == PictureWriter::State::Saved ? "Photo saved" : "Could not save the photo");
+        photo_saves_.pop_front();
     }
 }
 
