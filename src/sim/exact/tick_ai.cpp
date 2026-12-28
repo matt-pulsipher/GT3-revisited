@@ -167,25 +167,6 @@ void ai_traffic(Car& c, AiPlan& plan) {
     }
 }
 
-bool ai_company(std::span<const Car> cars, size_t i) {
-    const F one = kOne, reach = F::raw(0x41200000), side = F::raw(0x40400000); // 10 m ahead, 3 m beside
-    const F edge = F::raw(0x3E99999A), soon = F::raw(0x3F333333);              // 0.3 m of overlap, 0.7 s
-    const Car& a = cars[i];
-    for (size_t j = 0; j < cars.size(); ++j) {
-        const Car& b = cars[j];
-        PairView v;
-        if (j == i || !pair_view(a, b, v)) continue;
-        const F w = (a.p.body_width + b.p.body_width) * kHalf, across = v.va < kZero ? -v.va : v.va;
-        const F gap = v.ua - a.p.body_front - b.p.body_rear;
-        if (kZero < gap && gap < reach && across < w + edge) return true;
-        if (!(gap < one) || !(across < w + side)) continue;
-        F faster = a.fwd.x * (b.vel.x - a.vel.x) + a.fwd.y * (b.vel.y - a.vel.y) + a.fwd.z * (b.vel.z - a.vel.z);
-        if (faster < kZero) faster = kZero;
-        if (-v.ua - a.p.body_rear - b.p.body_front < one + faster * soon) return true;
-    }
-    return false;
-}
-
 // AiRoom::speed: the throttle at most 0.8 at it, 0.2 less for each m/s over it, and the brake from 1 m/s over.
 static void ai_follow(Car& c, F speed) {
     Driver& d = c.ai;
@@ -240,7 +221,7 @@ void ai_decide(Car& c, const AiInputs& in, AiPlan& plan) {
         x = x + (xo - x) * w;
         y = y + (yo - y) * w;
     }
-    if (in.field != AiField::Off && d.state == 0) { // (ours, AiField: back towards the line from inside it)
+    if (in.field_traffic && d.state == 0) { // (ours: back towards the line from inside it)
         const F out = plan.inside(c);
         x = x + c.lat.x * out, y = y + c.lat.y * out;
         if (!(in.room.shift == kZero)) { // (AiRoom)
@@ -416,7 +397,7 @@ void ai_decide(Car& c, const AiInputs& in, AiPlan& plan) {
             thr = d.throttle;
             d.arc_ticks = u16(d.arc_ticks + 1);
         } else { // the arc modes 1 / 2: the corner bonus after its delay (not on the pit surface)
-            if (!(c.x535 & 0x10) && !(s32(d.arc_ticks) < d.bonus_ticks)) aim = aim + (in.field == AiField::Off ? d.corner_bonus : d.corner_bonus * kQuarter);
+            if (!(c.x535 & 0x10) && !(s32(d.arc_ticks) < d.bonus_ticks)) aim = aim + (in.field_traffic ? d.corner_bonus * kQuarter : d.corner_bonus);
             plan.speed_control(c, aim, kMinusHalf);
             thr = d.throttle;
             if (d.status == 0) d.status = !(thr == kOne) ? 5 : mode == 1 ? 4 : 3;
