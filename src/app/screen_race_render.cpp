@@ -1024,7 +1024,9 @@ void RaceScreen::sample_overlay(App& app) {
                 break;
             }
         }
-        e.off_track = !course_dirt_ && !e.pit && track_->is_offroad(track_->query().probe(v.position.x, v.position.z, v.position.y + 2));
+        e.off_track = race && race->behavior() && slot < race->cars().size()
+            ? race->steward(slot).off
+            : !course_dirt_ && !e.pit && track_->is_offroad(track_->query().probe(v.position.x, v.position.z, v.position.y + 2));
         if (r.can_direct) {
             for (int n = 0; n < r.cameras; ++n) {
                 const auto& shot = gtrc_->records[size_t(n)];

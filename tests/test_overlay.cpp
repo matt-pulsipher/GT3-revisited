@@ -414,6 +414,21 @@ TEST(overlay_trackside_shots) {
     CHECK(car.shots.size() == 2 && car.shots[0] == 1 && car.shots[1] == 3);
 }
 
+TEST(overlay_penalty_classification_is_not_a_pass) {
+    overlay::RaceFeed feed;
+    auto r = sample_race();
+    feed.observe(r, true);
+    feed.consume();
+    std::swap(r.standings[0], r.standings[1]);
+    r.standings[0].finished = true;
+    r.standings[1].finished = true;
+    r.standings[1].penalty = 5;
+    r.elapsed += 1;
+    feed.observe(r, true);
+    CHECK(feed.events().size() == 3);
+    for (const auto& e : feed.events()) CHECK(std::string_view(e.type) != "pass");
+}
+
 TEST(overlay_laps_service_and_driver) {
     overlay::RaceFeed feed;
     auto r = sample_race();

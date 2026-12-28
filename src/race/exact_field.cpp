@@ -1016,7 +1016,13 @@ public:
             if (const Remote* rm = remote_of(k); rm && rm->claimed) s.finished = true, s.time = rm->claim; // its owner's
             out.push_back(s);
         }
-        if (online() || race_->behavior()) std::stable_sort(out.begin(), out.end(), ranks_ahead); // the owners' finish times decide the finished
+        if (online()) std::stable_sort(out.begin(), out.end(), ranks_ahead); // the owners' times decide the finished
+        else if (race_->behavior() && !out.empty() && out.front().finished) {
+            // Preserve GT3's own order for the cars still racing, even on the
+            // starting grid, at pit entry and while crossing the line backwards.
+            const auto end = std::find_if(out.begin(), out.end(), [](const Standing& s) { return !s.finished; });
+            std::stable_sort(out.begin(), end, [](const Standing& a, const Standing& b) { return a.time < b.time; });
+        }
         return out;
     }
 

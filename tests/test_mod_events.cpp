@@ -1219,6 +1219,7 @@ TEST(mod_event_reject_invalid_offline_rules) {
              "rules]\nmandatory_stops=3", "rules]\ncontact_s=-1", "rules]\nrefuel_dl_s=0",
              "rules]\ncare_pct=201", "rules]\nedge_cm=5m", "rules]\nbrake_pct=0",
              "car2]\nspeed_pct=nan", "car3]\nballast_kg=201", "car2]\nrelief_speed_pct=100",
+             "rules]\nmandatory_stops=1\n[race3.rules]\ncontact_s=5", "rules]\ncare_pct=90\n[race01.car2]\npenalty_s=5",
              "car2]\nchange_at=1\ndriver=One", "car2]\nunknown=10", "car0]\npenalty_s=3",
              "car33]\nballast_kg=50", "car1]\nballast_kg=1\nballast_kg=1",
              "corner2]\nfrom_m=0\nto_m=0\ncare_pct=105", "corner1]\nfrom_m=2\nto_m=4",

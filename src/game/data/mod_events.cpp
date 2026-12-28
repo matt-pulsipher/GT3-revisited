@@ -216,6 +216,11 @@ std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::str
     ModEventDef d;
     d.id = id;
     auto get = [&](const char* sec, const char* key) { return value_text(ini.get(sec, key).value_or("")); };
+    d.game = to_lower(get("event", "game"));
+    if (!d.game.empty() && d.game != "gt3" && d.game != "gt4" && d.game != "tt") {
+        if (error) *error = "[event] game must be gt3, gt4 or tt";
+        return std::nullopt;
+    }
     d.title = get("event", "title");
     d.description = get("event", "description");
     if (const IniDocument::Section* ev = ini.find("event"))
@@ -376,6 +381,22 @@ std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::str
         d.races.push_back(std::move(r));
     }
     for (const IniDocument::Section& sec : ini.sections()) {
+        // Never save a valid-looking event with an orphaned set of rules (e.g.
+        // race3.corner1 after a missing race2, or an accidental race01.rules).
+        if (sec.name.starts_with("race")) {
+            const auto dot = sec.name.find('.');
+            if (dot != sec.name.npos) {
+                const auto key = std::string_view(sec.name).substr(dot + 1);
+                if (key == "rules" || key.starts_with("car") || key.starts_with("corner")) {
+                    const auto part = sec.name.substr(4, dot - 4);
+                    const auto n = integer(part);
+                    if (!n || *n < 1 || size_t(*n) > d.races.size() || std::to_string(*n) != part) {
+                        if (error) *error = "[" + sec.name + "] has no matching race";
+                        return std::nullopt;
+                    }
+                }
+            }
+        }
         if (sec.name.rfind("tune:", 0) != 0) continue;
         ModEventTune t;
         t.name = sec.name.substr(5);
@@ -404,6 +425,7 @@ std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::str
 
 std::string format_mod_event(const ModEventDef& d) {
     IniDocument ini;
+    if (!d.game.empty()) ini.set("event", "game", d.game);
     ini.set("event", "title", d.title);
     if (!d.description.empty()) ini.set("event", "description", d.description);
     for (const auto& [lang, t] : d.titles)
@@ -529,6 +551,12 @@ bool add_mod_event(CarDatabase& db, const ModEventDef& def, std::string* error, 
         LOG_WARN("Mod event %s: %s", def.id.c_str(), w.c_str());
         if (warnings) warnings->push_back(std::move(w));
     };
+    if (!def.game.empty() && def.game != "gt3") return fail("this event is for " + def.game);
+    for (const auto& race : def.races)
+        if (race.rules && race.rules->refuel_dl_s) {
+            warn("GT3 has tire service only. refuel_dl_s has no effect here.");
+            break;
+        }
     if (def.races.empty()) return fail("no races");
     if (def.races.size() > size_t(ModEventDef::kMaxRaces)) return fail("more than 10 races");
     const Event* base = base_event(db, def);
@@ -785,6 +813,7 @@ void load_mod_event_files(CarDatabase& db, const std::vector<std::string>& files
         std::string err;
         std::vector<std::string> warns;
         auto def = parse_mod_event(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()), name, &err, &warns);
+        if (def && !def->game.empty() && def->game != "gt3") continue;
         for (const std::string& w : warns) LOG_WARN("Mod event %s: %s", f.c_str(), w.c_str());
         if (def) {
             def->mod = mod;

@@ -179,7 +179,9 @@ TEST(suspend_metadata_strict_scalars) {
     encoded[at] = 9;
     CHECK(throws_format([&] { xs::parse_identity(encoded); }));
     xs::Context ctx = context_fixture();
-    ctx.feature_flags = 0x80;
+    ctx.feature_flags = xs::kFeatureEventRules;
+    CHECK(xs::parse_context(xs::encode_context(ctx)).feature_flags == xs::kFeatureEventRules);
+    ctx.feature_flags = xs::kKnownFeatureFlags + 1;
     CHECK(throws_format([&] { xs::encode_context(ctx); }));
     Bytes bad = xs::encode_context(context_fixture());
     bad.back() = 1;

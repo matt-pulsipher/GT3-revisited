@@ -106,6 +106,7 @@ struct ModEventDef {
     std::string file; // host path (filled by the loader)
 
     // [event]
+    std::string game; // optional target (gt3, gt4, tt). Untagged files retain the two GT loaders.
     std::string title, description;
     // The title and description in a language of the menus (title.<code>, description.<code>), by mod_event_language's
     // code ("GB", "ES"); `title` and `description` serve the other languages (mod_event_title).

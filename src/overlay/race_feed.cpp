@@ -72,17 +72,29 @@ void RaceFeed::observe(Race next, bool full) {
     };
     if (next.started && (!seen_ || !race_.started) && !jump && (next.mode != Mode::Replay || next.elapsed < 2))
         post("start");
-    std::map<int, const Entry*> previous;
-    if (seen_ && race_.started && next.started)
-        for (const Entry& e : race_.standings) previous.emplace(e.id, &e);
+    // All three titles have at most 32 entries. Avoid creating a map every
+    // simulation tick and only compare pairs on ticks when the order changed.
+    std::array<const Entry*, 33> previous{};
+    const bool continuing = seen_ && race_.started && next.started;
+    const bool reordered = continuing && full && !std::equal(
+        next.standings.begin(), next.standings.end(), race_.standings.begin(), race_.standings.end(),
+        [](const Entry& a, const Entry& b) { return a.id == b.id; });
+    if (continuing)
+        for (const Entry& e : race_.standings)
+            if (size_t(e.id) < previous.size()) previous[size_t(e.id)] = &e;
+    auto prior = [&](int id) -> const Entry* {
+        if (size_t(id) < previous.size()) return previous[size_t(id)];
+        if (continuing)
+            for (const Entry& e : race_.standings)
+                if (e.id == id) return &e;
+        return nullptr;
+    };
     for (size_t i = 0; i < next.standings.size(); ++i) {
         Entry& e = next.standings[i];
         if (full || !e.position) e.position = int(i + 1);
         // Derive a stop from the start of actual service. A drive-through is not a stop.
-        if (e.stops < 0) {
-            const auto prev = previous.find(e.id);
-            e.stops = prev == previous.end() ? 0 : prev->second->stops + (!prev->second->servicing && e.servicing);
-        }
+        const auto* prev = prior(e.id);
+        if (e.stops < 0) e.stops = prev ? prev->stops + (!prev->servicing && e.servicing) : 0;
         if (!next.started) continue;
         History& history = histories_[e.id];
         history.record(e.distance, next.elapsed);
@@ -103,9 +115,8 @@ void RaceFeed::observe(Race next, bool full) {
             gap(next.standings.front(), e.gap_m, e.gap);
             gap(next.standings[i ? i - 1 : 0], e.interval_m, e.interval);
         }
-        const auto it = previous.find(e.id);
-        if (it == previous.end()) continue;
-        const Entry& old = *it->second;
+        if (!prev) continue;
+        const Entry& old = *prev;
         if (e.last_lap < 0 && e.laps == old.laps) e.last_lap = old.last_lap;
         if (e.laps > old.laps) {
             post("lap", e.id, 0, e.laps, e.last_lap);
@@ -115,11 +126,11 @@ void RaceFeed::observe(Race next, bool full) {
             }
         }
         // An inversion of two continuing entries is a pass. A retirement is not.
-        if (full && !old.finished) {
+        if (reordered && !old.finished && !e.finished) {
             for (size_t j = i + 1; j < next.standings.size(); ++j) {
                 const Entry& b = next.standings[j];
-                auto then = previous.find(b.id);
-                if (then != previous.end() && !then->second->finished && then->second->position < old.position)
+                const auto* then = prior(b.id);
+                if (then && !b.finished && !then->finished && then->position < old.position)
                     post("pass", e.id, b.id);
             }
         }
