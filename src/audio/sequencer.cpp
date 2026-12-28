@@ -268,7 +268,6 @@ void Sequencer::note_on(VoiceMixer& mixer, int t, u8 key, u8 velocity, s32 lengt
         if (idx < 0) continue;
         next_slot_ = idx;
         Slot& s = slots_[size_t(idx)];
-        s = Slot{};
         s.track = t;
         s.region = ri;
         s.program = tr.program;

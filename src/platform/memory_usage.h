@@ -16,7 +16,8 @@ class Log {
 public:
     void startup(std::uint64_t now_ns);
     void entering(const std::string& course);
-    void frame(std::uint64_t now_ns);
+    // True on the first frame after entering a course: its race is loaded.
+    bool frame(std::uint64_t now_ns);
     void device_lost() const;
 
 private:

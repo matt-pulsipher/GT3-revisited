@@ -44,7 +44,7 @@ Value boolean(bool b) {
 // The set table texture LOD 0 runs with (gtm1::Gtm1::texset_tables[0]).
 const std::vector<u32>& lod0_table(const gtm1::Source& s) { return s.lod_tables.empty() ? s.texset_table : s.lod_tables[0]; }
 
-// The render state a node is entered with (gtm1::Gtm1::run_at).
+// The render state a node is entered with (gtm1::Gtm1::run_at): texture set 0, the set table's first.
 gtm1::Draw entry_state() { return gtm1::Draw{}; }
 
 } // namespace
@@ -421,7 +421,6 @@ gtm1::Source native_source(const scene::Model& model, const std::vector<Value>& 
         std::vector<gtm1::SourceOp> prog;
         prog.push_back(gtm1::SourceOp{0x0A, {}, 0}); // its points and skip below
         gtm1::Draw state = entry_state();
-        state.texset = 0; // the set number in force: the table's first
         Box box;
         for (const scene::Primitive& p : mesh.primitives) {
             if (p.index_count < 3) continue;
@@ -701,7 +700,6 @@ gtm1::Source plain_source(const scene::Model& model, ByteSpan like, std::vector<
         std::vector<gtm1::SourceOp> prog;
         prog.push_back(gtm1::SourceOp{0x0A, {}, 0}); // its points and skip below
         gtm1::Draw state = entry_state();
-        state.texset = 0; // the set number in force: the table's first
         for (const scene::Primitive& p : mesh.primitives) {
             const PlainLook look = look_of(p);
             if (p.index_count < 3 || pass_over_another(p) || (look == PlainLook::Blended) != blended) continue;

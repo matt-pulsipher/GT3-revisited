@@ -699,7 +699,6 @@ void GtMode::new_game() {
     state_ = GameState{};
     state_.rng = rng;
     state_.credits = data_->starting_credits();
-    state_.day = 1;
 }
 
 void GtMode::stir_random() {
@@ -803,7 +802,6 @@ std::optional<GarageCar> GtMode::make_car(const std::string& car) const {
     g.settings = sim::stock_settings(db(), car, g.parts);
     g.ref_final = g.settings.final_drive;
     g.owned = stock_ownership(car);
-    g.cond = CarCondition{};
     return g;
 }
 
@@ -1561,7 +1559,6 @@ bool GtMode::start_championship(const std::string& first_round) {
     Championship c;
     c.series = s->id;
     c.races = s->races;
-    c.next = 0;
     for (size_t i = 0; i < c.races.size(); ++i)
         if (c.races[i] == first_round) c.next = int(i);
     state_.championship = c;

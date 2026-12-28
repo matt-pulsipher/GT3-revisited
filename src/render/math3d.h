@@ -133,13 +133,12 @@ inline Mat4 affine_inverse(const Mat4& a) {
     const float i10 = n.m[4], i11 = n.m[5], i12 = n.m[6];
     const float i20 = n.m[8], i21 = n.m[9], i22 = n.m[10];
     Mat4 r;
-    r.m[0] = i00; r.m[1] = i10; r.m[2] = i20; r.m[3] = 0.0f;
-    r.m[4] = i01; r.m[5] = i11; r.m[6] = i21; r.m[7] = 0.0f;
-    r.m[8] = i02; r.m[9] = i12; r.m[10] = i22; r.m[11] = 0.0f;
+    r.m[0] = i00; r.m[1] = i10; r.m[2] = i20;
+    r.m[4] = i01; r.m[5] = i11; r.m[6] = i21;
+    r.m[8] = i02; r.m[9] = i12; r.m[10] = i22;
     r.m[12] = -(i00 * tx + i01 * ty + i02 * tz);
     r.m[13] = -(i10 * tx + i11 * ty + i12 * tz);
     r.m[14] = -(i20 * tx + i21 * ty + i22 * tz);
-    r.m[15] = 1.0f;
     return r;
 }
 
