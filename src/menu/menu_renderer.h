@@ -15,9 +15,8 @@
 
 namespace gt3r::menu {
 
-// Text is drawn through a replaceable hook so the game font (text
-// workstream) can take over from the debug font without touching the
-// renderer. `box` is the element box in target pixels, `scale` the target
+// Text is drawn through a replaceable hook (the game font's drawer, else the
+// debug font). `box` is the element box in target pixels, `scale` the target
 // pixels per menu unit (x, y).
 struct TextDrawRequest {
     const TextStyle* style = nullptr;

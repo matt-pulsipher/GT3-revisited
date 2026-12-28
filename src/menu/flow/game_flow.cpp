@@ -1121,7 +1121,6 @@ void GameFlow::handle_gt(const MenuEvent& e) {
             logger_focus_ = 0; // REPLAY (the original's first focus)
             switch_control("logger", "top", -1);
         } else {
-            // Memory card, replays, logger, trade, ...: not reimplemented yet.
             log("not implemented: " + (a.empty() ? e.item : a) + " (page " + e.page + ")");
             if (e.page == "root" || e.page == "replay_theater") {
                 title_focus_ = e.page == "root" ? e.child : kTitleReplay;

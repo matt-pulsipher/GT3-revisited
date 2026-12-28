@@ -255,7 +255,6 @@ private:
     bool disc_dirty_ = false;    // some of the disc's songs too, its level not known yet
     bool persistent_writes_ = true;
 
-    // Loudness: the disc's songs, then the folder's songs not measured yet, on a thread.
     std::string disc_key_;
     std::vector<StreamOpener> disc_songs_;
     DiscMeasured disc_measured_; // per disc song, as they land

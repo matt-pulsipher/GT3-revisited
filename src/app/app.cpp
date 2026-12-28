@@ -1373,8 +1373,6 @@ SDL_AppResult App::iterate() {
     render_scope.reset();
     const Uint64 present_start = SDL_GetTicksNS();
     const hitch::Phases phases{now, input_start, h_u0, h_u1, render_start, present_start};
-    // The device test's copy waits for each frame's GPU work before showing it, so the wait is the GPU's time and the
-    // display's pace stays out of it (render/device_test_run.h); the player watches the scene being measured.
     Uint64 gpu_done = present_start;
     {
         PROFILE_SCOPE("Present", "Present");

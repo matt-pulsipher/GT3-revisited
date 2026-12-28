@@ -67,8 +67,6 @@ std::optional<u64> benchmark_fixed_song(App& app, BenchmarkSession* benchmark) {
 
 } // namespace
 
-// The menus' logical keys from a pad (menus §2): confirm = Circle or Cross,
-// cancel = Triangle or Square, the left stick doubles the D-pad.
 u16 menu_keys(const PadState& pad) {
     using menu::flow::MenuKey;
     u16 k = 0;
@@ -603,8 +601,7 @@ namespace gt3r {
 using race_screen::MenuLaunch;
 using race_screen::RaceScreen;
 
-// Races requested by the interactive menus start the time trial directly; the
-// menus resume when the race screen is popped.
+// Races requested by the interactive menus; the menus resume when the race screen is popped.
 static const bool race_menu_hook = [] {
     menu::flow::set_game_request_handler([](const menu::flow::GameRequest& r, App& app) {
         if (r.kind != menu::flow::GameRequest::Kind::StartRace) return false;

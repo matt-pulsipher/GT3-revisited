@@ -1,6 +1,6 @@
 // The course's ground query; see course_ground.h. 0x2280C8 with its cell lookup 0x2274A0 (RoadCells), breakpoint search
-// 0x2273F0 and neighbour test 0x227758. The program groups the records by grid cell and tests each triangle of a cell against
-// every record in it; each record's result depends only on its own point, so here each record walks its cell alone.
+// 0x2273F0 and neighbour test 0x227758. The records are grouped by grid cell and each triangle of a cell is tested
+// against every record in it.
 
 #include "sim/exact/course_ground.h"
 

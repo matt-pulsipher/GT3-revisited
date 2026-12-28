@@ -2179,8 +2179,8 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
                 SDL_EndGPUComputePass(cp);
 
                 if (ci.wet_road) {
-                    // Wet asphalt uses stochastic GGX streaks: temporally accumulate wet road pixels (leaving
-                    // car paint/glass mirror rays untouched) followed by a light bilateral polish.
+                    // Wet asphalt's rays vary per frame (a small disk around the mirror ray): temporally accumulate
+                    // wet road pixels (leaving car paint/glass mirror rays untouched), then a light bilateral polish.
                     SDL_GPUTexture* refl_src = rt_refl_raw_;
                     if (pipe_rt_temporal_ && rt_refl_hist_[0] && rt_refl_hist_[1] && rt_prev_dn_) {
                         const bool hist_ok = use_prev_vp && rt_refl_hist_valid_;

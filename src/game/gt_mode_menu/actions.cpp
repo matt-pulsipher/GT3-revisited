@@ -220,8 +220,9 @@ bool on_event(const MenuEvent& e, std::vector<std::string>& log) {
         }
         return false;
     }
-    // Finish go_save / go_load (settings root): the flow opens the save page over the
-    // car's setting files (save_list / save_run below).
+    // Finish go_save / go_load (settings root), go_save_in_home, go_save_game_menu,
+    // go_load_game_menu and go_trade: the flow opens the save page, whose files and
+    // actions come from save_backend.cpp (save_page_files / save_run).
     if (e.kind == K::Finish) {
         const std::string& a = e.action;
         if (a == "go_race") {
@@ -231,8 +232,6 @@ bool on_event(const MenuEvent& e, std::vector<std::string>& log) {
             gt.enter();
             if (a == "go_free_run") ms.free_run_course = e.item;
         }
-        // go_save_in_home / go_save_game_menu / go_load_game_menu / go_trade: the flow
-        // opens the save page (save_list / save_run below).
     }
     return false;
 }

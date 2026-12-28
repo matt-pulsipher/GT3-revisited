@@ -293,8 +293,7 @@ public:
     virtual std::optional<sim::EngineCondition> opponent_condition(int i) const { (void)i; return std::nullopt; }
     // Player 2's race pad for the next step (RaceVehicle::set_pad).
     virtual void set_second_pad(const PadState* pad) { (void)pad; }
-    // How often the race steps (the one place the screen takes the rate from: 60 for every race a player drives; a
-    // disc's own demo on a PAL disc runs at 50).
+    // How often the race steps (the one place the screen takes the rate from): 60 for every race, demos included.
     virtual double tick_hz() const { return sim::kDefaultTickHz; }
     // The brake pedal the car was given on the last tick (lamp state).
     virtual float opponent_brake(int i) const = 0;
