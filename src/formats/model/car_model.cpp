@@ -1,5 +1,6 @@
 #include "formats/model/car_model.h"
 #include "base/log.h"
+#include "formats/course/course_model.h"
 #include "formats/model/build_cache.h"
 #include "formats/model/gltf.h"
 #include "formats/model/livery_transfer.h"
@@ -192,17 +193,6 @@ void replace_tyre(std::vector<scene::Texture>& textures, size_t first, ByteSpan 
                 } catch (const std::exception&) {} // no tyre there to go by
         }
         if (r) t.width = r->width, t.height = r->height, t.rgba = r->rgba, t.nearest = false;
-    }
-}
-
-// Appends `src` to `dst`, remapping texture indices.
-void merge(scene::Model& dst, scene::Model&& src) {
-    int base = int(dst.textures.size());
-    for (scene::Texture& t : src.textures) dst.textures.push_back(std::move(t));
-    for (scene::Mesh& m : src.meshes) {
-        for (scene::Primitive& p : m.primitives)
-            if (p.texture >= 0) p.texture += base;
-        dst.meshes.push_back(std::move(m));
     }
 }
 
@@ -780,6 +770,11 @@ scene::Model load_car_model(ByteSpan data, const CarModelOptions& opt_in, const 
         if (!full_detail) full_detail = load_car_model(data, r, name);
         livery_transfer::apply(m, *full_detail);
     };
+    auto complete = [&](scene::Model& x) {
+        if (opt.body_mod.active()) apply_body_mod(x, opt.body_mod, name, own_body, opt.generate_mod_lods);
+        carry_livery(x);
+        x.compute_bounds();
+    };
     CarFile f = CarFile::parse(data);
     const gtm1::Gtm1& g = cache.model(f.body);
     // (Mod bodies keep the morph draws in place: their parts would not follow the new body.)
@@ -789,11 +784,6 @@ scene::Model load_car_model(ByteSpan data, const CarModelOptions& opt_in, const 
     if (opt.lod >= 0) {
         gtm1::MorphDraws md;
         scene::Model m = car_lod(f, g, opt, opt.lod, name, morphs ? &md : nullptr, opt.clut_sets, cache, opt.brake_body);
-        auto complete = [&](scene::Model& x) {
-            if (opt.body_mod.active()) apply_body_mod(x, opt.body_mod, name, own_body, opt.generate_mod_lods);
-            carry_livery(x);
-            x.compute_bounds();
-        };
         mark_car_glass(m);
         complete(m);
         if (opt.brake_body) mark_car_glass(*opt.brake_body), complete(*opt.brake_body);
@@ -811,8 +801,8 @@ scene::Model load_car_model(ByteSpan data, const CarModelOptions& opt_in, const 
         scene::Model m = car_lod(f, g, opt, lod, name, morphs ? &md : nullptr, opt.clut_sets ? &cluts : nullptr,
                                  cache, opt.brake_body ? &lit : nullptr);
         mark_car_glass(m);
-        merge(all, std::move(m));
-        if (opt.brake_body) mark_car_glass(lit), merge(all_lit, std::move(lit));
+        course::append_model(all, std::move(m));
+        if (opt.brake_body) mark_car_glass(lit), course::append_model(all_lit, std::move(lit));
         for (gtm1::ClutSet& c : cluts) {
             c.first += base;
             opt.clut_sets->push_back(std::move(c));
@@ -822,11 +812,6 @@ scene::Model load_car_model(ByteSpan data, const CarModelOptions& opt_in, const 
             opt.morphs->push_back(std::move(md));
         }
     }
-    auto complete = [&](scene::Model& x) {
-        if (opt.body_mod.active()) apply_body_mod(x, opt.body_mod, name, own_body, opt.generate_mod_lods);
-        carry_livery(x);
-        x.compute_bounds();
-    };
     complete(all);
     if (opt.brake_body) {
         complete(all_lit);

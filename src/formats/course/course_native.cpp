@@ -382,6 +382,24 @@ void push_draw(std::vector<gtm1::SourceOp>& prog, u32 c) {
     else prog.push_back({0x05, {u8(c), u8(c >> 8)}, 0});
 }
 
+// A node's program `prog` (its first op the 0x0A box cull) finished: the box's corners, skipping to the op after the
+// box's end (0x0B), then back to `back` for the next node, and the end; with the box's sphere.
+void close_node(gtm1::SourceNode& node, std::vector<gtm1::SourceOp> prog, const Box& box, gtm1::Draw& state,
+                const gtm1::Draw& back) {
+    Bytes pts(1, 8); // eight points
+    for (int k = 0; k < 8; ++k)
+        for (int j = 0; j < 3; ++j) put_float(pts, (k >> j & 1) ? box.hi[j] : box.lo[j]);
+    prog[0].operands = pts;
+    prog.push_back({0x0B, {}, 0});
+    prog[0].skip_to = prog.size();
+    state_ops(prog, state, back);
+    prog.push_back({0x00, {}, 0});
+    node.program = std::move(prog);
+    float r = 0;
+    for (int j = 0; j < 3; ++j) r += (box.hi[j] - box.lo[j]) * (box.hi[j] - box.lo[j]);
+    node.sphere = {(box.lo[0] + box.hi[0]) / 2, (box.lo[1] + box.hi[1]) / 2, (box.lo[2] + box.hi[2]) / 2, std::sqrt(r) / 2};
+}
+
 } // namespace
 
 gtm1::Source native_source(const scene::Model& model, const std::vector<Value>& recipes, const Value& layer,
@@ -446,23 +464,10 @@ gtm1::Source native_source(const scene::Model& model, const std::vector<Value>& 
             push_draw(prog, u32(s.chunks.size()));
             s.chunks.push_back(std::move(chunk));
         }
-        // The box cull: the mesh's box corners, skipping to the op after the box's end (0x0B).
         if (box.empty()) continue;
-        Bytes pts(1, 8); // eight points
-        for (int k = 0; k < 8; ++k)
-            for (int j = 0; j < 3; ++j) put_float(pts, (k >> j & 1) ? box.hi[j] : box.lo[j]);
-        prog[0].operands = pts;
-        prog.push_back({0x0B, {}, 0});
-        prog[0].skip_to = prog.size();
-        // Back to the entry state for the next node.
         gtm1::Draw back = entry_state();
         back.pano_set = state.pano_set, back.pano = state.pano;
-        state_ops(prog, state, back);
-        prog.push_back({0x00, {}, 0});
-        node.program = std::move(prog);
-        float r = 0;
-        for (int j = 0; j < 3; ++j) r += (box.hi[j] - box.lo[j]) * (box.hi[j] - box.lo[j]);
-        node.sphere = {(box.lo[0] + box.hi[0]) / 2, (box.lo[1] + box.hi[1]) / 2, (box.lo[2] + box.hi[2]) / 2, std::sqrt(r) / 2};
+        close_node(node, std::move(prog), box, state, back);
     }
 
     // The moving parts: their nodes' programs as they were, each chunk they draw made from its part.
@@ -761,22 +766,8 @@ gtm1::Source plain_source(const scene::Model& model, ByteSpan like, std::vector<
             push_draw(prog, u32(s.chunks.size()));
             s.chunks.push_back(std::move(c));
         }
-        if (box.empty()) {
-            node.program = {gtm1::SourceOp{0x00, {}, 0}};
-        } else {
-            Bytes pts(1, 8); // eight points
-            for (int k = 0; k < 8; ++k)
-                for (int j = 0; j < 3; ++j) put_float(pts, (k >> j & 1) ? box.hi[j] : box.lo[j]);
-            prog[0].operands = pts;
-            prog.push_back({0x0B, {}, 0});
-            prog[0].skip_to = prog.size();
-            state_ops(prog, state, entry_state()); // (back to the entry state for the next node)
-            prog.push_back({0x00, {}, 0});
-            node.program = std::move(prog);
-            float r = 0;
-            for (int j = 0; j < 3; ++j) r += (box.hi[j] - box.lo[j]) * (box.hi[j] - box.lo[j]);
-            node.sphere = {(box.lo[0] + box.hi[0]) / 2, (box.lo[1] + box.hi[1]) / 2, (box.lo[2] + box.hi[2]) / 2, std::sqrt(r) / 2};
-        }
+        if (box.empty()) node.program = {gtm1::SourceOp{0x00, {}, 0}};
+        else close_node(node, std::move(prog), box, state, entry_state());
         return node;
     };
     for (const scene::Mesh& mesh : model.meshes) s.nodes.push_back(node_of(mesh, false));

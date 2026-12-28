@@ -63,6 +63,12 @@ const std::array<int, 27> kCarPartTables = {
     24,                                                      // always 0 on disc; probably the wheel slot
 };
 
+u64 part_id(const Car& car, TableId table) {
+    for (size_t i = 0; i < kCarPartTables.size(); ++i)
+        if (kCarPartTables[i] == int(table)) return car.parts[i];
+    return 0;
+}
+
 float Engine::curve_peak_ps() const {
     float best = 0;
     for (size_t i = 0; i < rpm.size() && i < torque.size(); ++i) best = std::max(best, torque[i] * rpm[i] / 716.2f);

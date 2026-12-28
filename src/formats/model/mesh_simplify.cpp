@@ -177,13 +177,15 @@ Mesh weld_identical(const Mesh& src) {
 
 Mesh simplify_mesh(const Mesh& given, size_t target_triangles, std::vector<u32>* out_prim_map, const SimplifyOptions& opt) {
     const size_t total_tris = given.indices.size() / 3;
-    if (given.vertices.empty() || given.primitives.empty() || total_tris <= target_triangles) {
+    // The mesh as it is: each primitive its own.
+    auto unchanged = [&] {
         if (out_prim_map) {
             out_prim_map->resize(given.primitives.size());
             for (u32 i = 0; i < u32(given.primitives.size()); ++i) (*out_prim_map)[i] = i;
         }
         return given;
-    }
+    };
+    if (given.vertices.empty() || given.primitives.empty() || total_tris <= target_triangles) return unchanged();
 
     const Mesh src = weld_identical(given);
     const u32 nv = u32(src.vertices.size());
@@ -206,13 +208,7 @@ Mesh simplify_mesh(const Mesh& given, size_t target_triangles, std::vector<u32>*
             }
         }
     }
-    if (tris.size() <= target_triangles) {
-        if (out_prim_map) {
-            out_prim_map->resize(src.primitives.size());
-            for (u32 i = 0; i < u32(src.primitives.size()); ++i) (*out_prim_map)[i] = i;
-        }
-        return given;
-    }
+    if (tris.size() <= target_triangles) return unchanged();
 
     // 2. Weld spatially coincident vertices (~0.01% of model extent) into canonical positions.
     Vec3 bmin{1e30, 1e30, 1e30}, bmax{-1e30, -1e30, -1e30};
