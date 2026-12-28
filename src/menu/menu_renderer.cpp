@@ -139,8 +139,8 @@ struct DestinationClip {
     SDL_Renderer* r;
     SDL_Rect clip, old{};
     bool had;
-    DestinationClip(SDL_Renderer* r, const SDL_FRect& dst)
-        : r(r), clip{int(dst.x), int(dst.y), int(dst.w + 0.5f), int(dst.h + 0.5f)}, had(SDL_RenderClipEnabled(r)) {
+    DestinationClip(SDL_Renderer* renderer, const SDL_FRect& dst)
+        : r(renderer), clip{int(dst.x), int(dst.y), int(dst.w + 0.5f), int(dst.h + 0.5f)}, had(SDL_RenderClipEnabled(renderer)) {
         SDL_GetRenderClipRect(r, &old);
         SDL_SetRenderClipRect(r, &clip);
         SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);

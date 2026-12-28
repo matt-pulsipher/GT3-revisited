@@ -1,6 +1,7 @@
 #include "menu/flow/music_list_page.h"
 
 #include "menu/flow/page_lookup.h"
+
 #include <algorithm>
 #include <cmath>
 

@@ -1970,7 +1970,7 @@ void GameFlow::car_step_draws(std::vector<ElementDraw>& out, const MenuSet::Page
 
 namespace {
 
-// A CircleGauge centred at (gx, gy) on gauge element `ge`: a ring 22..238 degrees in the background colour and, with
+// A CircleGauge centered at (gx, gy) on gauge element `ge`: a ring 22..238 degrees in the background color and, with
 // `value_arc`, the value `f`'s arc from 230 degrees clockwise, orange up to 80 % and red beyond.
 void circle_gauge(std::vector<ElementDraw>& out, const Element& ge, float gx, float gy, float alpha, float f, bool value_arc) {
     auto arc = [&](float rx, float ry, float a0, float a1, float t, SDL_FColor col) {
@@ -1997,8 +1997,8 @@ void circle_gauge(std::vector<ElementDraw>& out, const Element& ge, float gx, fl
     }
 }
 
-// A car page's colour column around paint position `paint_pos` (centre slot at (cx, cy)): clipped to one slot above
-// and five below the centre slot, each chip filled with its colour inside its outline.
+// A car page's color column around paint position `paint_pos` (center slot at (cx, cy)): clipped to one slot above
+// and five below the center slot, each chip filled with its color inside its outline.
 void paint_chips(std::vector<ElementDraw>& out, const Element& chip, const std::vector<std::pair<std::string, u32>>& cols,
                  float cx, float cy, float alpha, float paint_pos) {
     const SDL_FRect outline_band{cx - 20, cy - 5.5f * 18.0f, 40, 7 * 18.0f};

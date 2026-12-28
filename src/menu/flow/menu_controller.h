@@ -102,7 +102,7 @@ inline int grid_top(int cursor, int cols, int rows, int top) {
 }
 
 class MenuController;
-// A map list's next building (MapButtonList, spec menus): the item with an element whose centre lies best in direction
+// A map list's next building (MapButtonList, spec menus): the item with an element whose center lies best in direction
 // (dx, dy) from the point (cx, cy), the greatest cos^2 / distance among those ahead (the first of equals); -1 when none
 // is ahead. Item `from` is not a candidate.
 int map_pick(const MenuController& ctl, int from, float cx, float cy, float dx, float dy);
@@ -274,7 +274,7 @@ private:
                         float& target) const;
     // The row's offset as drawn now (row_off, or the target before the first frame).
     float row_offset(const Level& lv, float target) const { return lv.row_off_set ? lv.row_off : target; }
-    // Item `i` (element `e`) of a list that scrolls through `window`, as drawn and tapped: its box; `cy` = the centre
+    // Item `i` (element `e`) of a list that scrolls through `window`, as drawn and tapped: its box; `cy` = the center
     // of its row (a vertical list's rows are the items' height + 8 apart when the layout stacks them in one place).
     SDL_FRect list_box(const Level& lv, const Element& window, const Element& e, int i, float& cy) const;
     void add_level_draws(std::vector<ElementDraw>& out, const Level& lv, bool is_top) const;
