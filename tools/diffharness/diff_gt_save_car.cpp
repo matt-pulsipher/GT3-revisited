@@ -87,6 +87,7 @@ DIFF_TEST(gt_save_garage_car, "garage car purchase (0x23AF78, 0x235F88, 0x1D9F60
             }
         }
         ctx.note(std::to_string(records) + " car records");
+        ctx.check(records > 0, "a car record compared");
     } catch (const EeTrap& t) {
         char b[160];
         std::snprintf(b, sizeof b, "trap at pc=%08X: %s", t.pc, t.what());

@@ -33,7 +33,8 @@ std::string quote(const std::string& s) {
 
 void run_hash(DiffContext& ctx, bool emulate_strlen) {
     ctx.ee.allow_calls({kStrlen});
-    if (!emulate_strlen) ctx.ee.hle_libc_defaults();
+    if (emulate_strlen) ctx.ee.unhle(kStrlen);
+    else ctx.ee.hle_libc_defaults();
     // Edge cases first: empty, one char, high bytes, long strings where the
     // byte sum no longer fits 16 bits (the original masks the seed).
     std::vector<std::string> inputs = {"", "a", "tk_r34_gtr_v_99_c", std::string(300, 'z'), std::string(600, '\xFF')};
