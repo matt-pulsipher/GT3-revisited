@@ -374,48 +374,126 @@ void for_each_texture(const std::string& path, ByteSpan data, const std::functio
     }
 }
 
+unsigned Dump::device_helpers() {
+    if (SDL_GetSystemRAM() < 5 * 1024) return 0; // (MB)
+    return std::clamp(std::thread::hardware_concurrency(), 3u, 6u) - 3;
+}
+
+Dump::~Dump() {
+    write_all();
+    {
+        std::lock_guard lock(mutex_);
+        stop_ = true;
+    }
+    work_.notify_all();
+    for (std::thread& t : threads_) t.join();
+}
+
+// A helper thread: encodes the pictures in turn. One it fails at is left to write_first. It has the calling thread's
+// priority, not a lower one: that thread waits for it, and a busy machine may hold a low-priority thread back for minutes.
+void Dump::help() {
+    std::unique_lock lock(mutex_);
+    for (;;) {
+        work_.wait(lock, [this] { return stop_ || taken_ < waiting_.size(); });
+        if (stop_) return;
+        Picture& p = waiting_[taken_++]; // (stays in place: only the ends of the queue change)
+        lock.unlock();
+        try {
+            p.png = encode_png(p.width, p.height, p.rgba);
+            std::vector<u32>().swap(p.rgba);
+        } catch (const std::exception&) {
+        }
+        lock.lock();
+        p.done = true;
+        encoded_.notify_one();
+    }
+}
+
+void Dump::add(Picture picture) {
+    constexpr u64 kMostBytes = 32ull << 20;
+    const u64 bytes = picture.bytes();
+    while (!waiting_.empty() && bytes_ + bytes > kMostBytes) write_first();
+    {
+        std::lock_guard lock(mutex_);
+        waiting_.push_back(std::move(picture));
+        bytes_ += bytes;
+    }
+    ++saved_;
+    try {
+        while (threads_.size() < helpers_) threads_.emplace_back([this] { help(); });
+    } catch (const std::exception&) {
+        helpers_ = unsigned(threads_.size());
+    }
+    if (threads_.empty()) write_first();
+    else work_.notify_one();
+}
+
+// Writes the first picture waiting, encoded here when no helper has begun it or its helper failed.
+void Dump::write_first() {
+    Picture& p = waiting_.front();
+    {
+        std::unique_lock lock(mutex_);
+        if (taken_ == 0) taken_ = 1;
+        else encoded_.wait(lock, [&p] { return p.done; });
+    }
+    bool written = false;
+    try {
+        if (p.png.empty()) p.png = encode_png(p.width, p.height, p.rgba);
+        if (made_dir_ != p.dir && host_make_dir(p.dir)) made_dir_ = p.dir;
+        written = write_host_file(p.path, p.png);
+        if (written && !p.animated) still_.emplace(p.key, p.path);
+    } catch (const std::exception& e) {
+        LOG_WARN("Textures: %s: %s", p.path.c_str(), e.what());
+    }
+    if (!written) failed_ = true, --saved_;
+    std::lock_guard lock(mutex_);
+    bytes_ -= p.bytes();
+    waiting_.pop_front();
+    --taken_;
+}
+
+void Dump::write_all() {
+    while (!waiting_.empty()) write_first();
+}
+
 size_t Dump::add_file(const std::string& path, ByteSpan data, bool* ok) {
-    size_t saved = 0;
+    const size_t before = saved_;
     const std::string dir = root_ + "/" + path;
-    bool made_dir = false;
     for_each_texture(path, data, [&](const FileTexture& ft) {
         const std::string name = ft.name + (ft.animated ? "-anim" : "");
         auto [it, fresh] = uses_.try_emplace(ft.key);
         it->second.push_back(path + "\t" + name);
         if (!fresh) {
+            if (!ft.animated) return;
             // Saved still, animated here (the same pixels at the animation's reset): a replacement
-            // would stop this animation, so the file is marked too.
+            // would stop this animation, so the file is marked too, once it is written.
+            while (std::any_of(waiting_.begin(), waiting_.end(), [&](const Picture& p) { return p.key == ft.key; })) write_first();
             auto still = still_.find(ft.key);
-            if (ft.animated && still != still_.end()) {
+            if (still != still_.end()) {
                 const std::string& from = still->second;
                 const std::string to = from.substr(0, from.size() - 21) + "-anim" + from.substr(from.size() - 21);
-                if (!host_rename(from, to) && ok) *ok = false;
+                if (!host_rename(from, to)) failed_ = true;
                 still_.erase(still);
             }
             return;
         }
         order_.push_back(ft.key);
-        if (!made_dir) made_dir = host_make_dir(dir);
         const scene::Texture& t = *ft.texture;
-        const std::string png = dir + "/" + name + "-" + key_name(ft.key) + ".png";
-        if (write_host_file(png, encode_png(t.width, t.height, t.rgba))) {
-            ++saved;
-            if (!ft.animated) still_.emplace(ft.key, png);
-        } else if (ok)
-            *ok = false;
+        add({dir, dir + "/" + name + "-" + key_name(ft.key) + ".png", ft.key, ft.animated, t.width, t.height, t.rgba});
     });
-    saved_ += saved;
-    return saved;
+    if (failed_ && ok) *ok = false;
+    return saved_ > before ? saved_ - before : 0;
 }
 
-bool Dump::finish() const {
+bool Dump::finish() {
+    write_all();
     std::string text = "# Texture keys and where the game uses them (docs/MODDING.md \"Texture packs\").\n"
                        "# key\tgame file\ttexture (picture or set - texture [- paint] [- anim: its colours animate,\n"
                        "# and a replacement shows as it is])\n";
     for (u64 key : order_)
         for (const std::string& use : uses_.at(key)) text += key_name(key) + "\t" + use + "\n";
     if (!host_make_dir(root_)) return false;
-    return write_host_file(root_ + "/textures.txt", ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size()));
+    return write_host_file(root_ + "/textures.txt", ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size())) && !failed_;
 }
 
 } // namespace gt3r::texture_pack

@@ -75,6 +75,48 @@ std::vector<u32> ramp(u32 w, u32 h) {
     return px;
 }
 
+// A Tex1 set of one T4 texture, 2^`log2` texels square, with texels and colours made from `seed`.
+Bytes square_set(u32 log2, u32 seed) {
+    const u32 side = 1u << log2, clut = 0xC0 + side * side / 2, width = std::max(1u, side / 64);
+    Bytes d(clut + 0x40, 0);
+    std::memcpy(&d[0], "Tex1", 4);
+    put32(d, 0x0C, u32(d.size()));
+    put16(d, 0x14, 1), put16(d, 0x16, 2);
+    put32(d, 0x18, 0x30), put32(d, 0x1C, 0x60);
+    put64(d, 0x30, u64(width) << 14 | 0x14ull << 20 | u64(log2) << 26 | u64(log2) << 30 | 1ull << 34 | 0x1000ull << 37 | 1ull << 61);
+    put32(d, 0x60, 0xC0), put16(d, 0x64, 0), d[0x66] = u8(width), d[0x67] = 0x14, put16(d, 0x68, u16(side)), put16(d, 0x6A, u16(side));
+    put32(d, 0x6C, clut), put16(d, 0x70, 0x1000), d[0x72] = 1, d[0x73] = 0, put16(d, 0x74, 8), put16(d, 0x76, 2);
+    u32 state = seed * 2654435761u + 1;
+    for (u32 i = 0xC0; i < d.size(); ++i) state = state * 1664525u + 1013904223u, d[i] = u8(state >> 24);
+    return d;
+}
+
+// Every file under `root` with its contents.
+std::unordered_map<std::string, Bytes> tree(const std::filesystem::path& root) {
+    std::unordered_map<std::string, Bytes> out;
+    for (const auto& e : std::filesystem::recursive_directory_iterator(root))
+        if (e.is_regular_file()) out[e.path().lexically_relative(root).generic_string()] = read_host_file(e.path().string()).value_or(Bytes());
+    return out;
+}
+
+// Game files whose pictures take very different times to encode, more of them than a dump keeps in memory, with textures that
+// come again, and one saved still and then animated while it may still be waiting.
+std::vector<std::pair<std::string, Bytes>> dump_files() {
+    Bytes still = synthetic_set(false);
+    put32(still, 0x104, 0x80102030u), put32(still, 0x108, 0x80405060u); // the animation's colours at its reset
+    std::vector<std::pair<std::string, Bytes>> files;
+    for (u32 f = 0; f < 12; ++f) {
+        Bytes file(16, 0);
+        auto add = [&file](const Bytes& set) { file.insert(file.end(), set.begin(), set.end()); };
+        for (u32 k = 0; k < 5; ++k) add(square_set(8, f * 16 + k)), add(square_set(3, f * 16 + k));
+        if (f) add(square_set(8, f * 16 - 16));
+        if (f == 3) add(still);
+        if (f == 3 || f == 7) add(synthetic_set(true));
+        files.emplace_back("cars/" + std::to_string(f % 11), std::move(file)); // (the last goes into the first one's folder)
+    }
+    return files;
+}
+
 std::string write_png(const std::filesystem::path& path, u32 w, u32 h, const std::vector<u32>& px) {
     std::filesystem::create_directories(path.parent_path());
     CHECK(write_host_file(path.string(), encode_png(w, h, px)));
@@ -250,12 +292,56 @@ TEST(texture_pack_dump_names_by_key) {
     texture_pack::Dump mixed(root2.string());
     CHECK(mixed.add_file("courses/US/still", look_alike, &ok) == 1 && ok);
     CHECK(mixed.add_file("courses/US/lit", animated, &ok) == 0 && ok);
+    CHECK(mixed.finish());
     const std::string base = "set0-0", tail = "-" + texture_pack::key_name(anim_key) + ".png";
     CHECK(!read_host_file((root2 / "courses/US/still" / (base + tail)).string()).has_value());
     CHECK(read_host_file((root2 / "courses/US/still" / (base + "-anim" + tail)).string()).has_value());
     CHECK(texture_pack::dump_reads("cars/day/am0006"));
     CHECK(!texture_pack::dump_reads("stream/akasaka_full.pss"));
     CHECK(!texture_pack::dump_reads("bgm/demo_a01.ads"));
+}
+
+TEST(texture_pack_dump_is_the_same_with_helpers) {
+    const std::vector<std::pair<std::string, Bytes>> files = dump_files();
+    const u64 anim_key = texture_pack::keys_of_set(synthetic_set(true))[0], blocked = texture_pack::keys_of_set(square_set(8, 33))[0];
+    // Whole; with a picture that cannot be written; with the still picture that cannot be; stopped before the end.
+    for (int run = 0; run < 4; ++run) {
+        std::unordered_map<std::string, Bytes> expected;
+        size_t saved = 0;
+        for (unsigned helpers : {0u, 1u, 3u}) {
+            const auto root = test::temp_dir("tp-dump-helpers");
+            if (run == 1) std::filesystem::create_directories(root / "cars/2" / ("set2-0-" + texture_pack::key_name(blocked) + ".png"));
+            if (run == 2) std::filesystem::create_directories(root / "cars/3" / ("set11-0-" + texture_pack::key_name(anim_key) + ".png"));
+            bool ok = true;
+            size_t total = 0;
+            {
+                texture_pack::Dump dump(root.string(), helpers);
+                for (size_t f = 0; f < (run == 3 ? 5 : files.size()); ++f) total += dump.add_file(files[f].first, files[f].second, &ok);
+                if (run != 3) ok = dump.finish() && ok, total = dump.saved();
+            }
+            const std::unordered_map<std::string, Bytes> got = tree(root);
+            CHECK(ok == (run == 0 || run == 3));
+            CHECK(got.count("textures.txt") == (run != 3));
+            CHECK(got.size() == total + (run != 3));
+            CHECK(got.count("cars/3/set11-0-anim-" + texture_pack::key_name(anim_key) + ".png") == (run != 2));
+            if (!helpers) expected = got, saved = total;
+            CHECK(got == expected && total == saved);
+        }
+        CHECK(saved == (run == 0 ? 121u : run == 3 ? 51u : 120u));
+    }
+}
+
+TEST(texture_pack_dump_says_when_nothing_can_be_written) {
+    const std::vector<std::pair<std::string, Bytes>> files = dump_files();
+    const std::string file = (test::temp_dir("tp-dump-refused") / "a file").string();
+    CHECK(write_host_file(file, ByteSpan()));
+    for (unsigned helpers : {0u, 3u}) {
+        texture_pack::Dump dump(file, helpers); // (its folders would be inside a file)
+        bool ok = true;
+        for (const auto& [path, data] : files) dump.add_file(path, data, &ok);
+        CHECK(!ok); // (known before the end)
+        CHECK(!dump.finish() && dump.saved() == 0);
+    }
 }
 
 TEST(glb_export_round_trip) {

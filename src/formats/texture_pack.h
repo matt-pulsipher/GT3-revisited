@@ -16,6 +16,8 @@
 #include "formats/tex1.h"
 #include "scene/model.h"
 
+#include <condition_variable>
+#include <deque>
 #include <functional>
 #include <list>
 #include <memory>
@@ -23,6 +25,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -140,23 +143,62 @@ void for_each_texture(const std::string& path, ByteSpan data, const std::functio
 // game file, "<set>-<texture>[-paint<n>][-anim]-<key>.png" ("-anim": FileTexture::animated in
 // any of the key's uses). A menu page's pictures are its sets; in other files every embedded
 // Tex1 set counts (models, courses, fonts...), with every car paint.
+//
+// Helper threads turn pixels into PNG files in memory and do nothing else. The calling thread decides the names and makes
+// every folder, file and rename, in the order of the textures, so the result does not depend on the helpers.
 class Dump {
 public:
-    explicit Dump(std::string root) : root_(std::move(root)) {}
+    // Helpers for this device: three fewer than it has processors and at most three, none with less than 5 GB of memory.
+    // With none each picture is written before the next is read.
+    static unsigned device_helpers();
+    explicit Dump(std::string root, unsigned helpers = device_helpers()) : root_(std::move(root)), helpers_(helpers) {}
+    // Writes the pictures still waiting.
+    ~Dump();
+    Dump(const Dump&) = delete;
+    Dump& operator=(const Dump&) = delete;
     // The textures of game file `path` (contents `data`); returns how many it saved (keys new
-    // to this dump). False in `*ok` when a picture could not be written.
+    // to this dump). With helpers the last pictures wait in memory: they are written by later calls and finish(). False in
+    // `*ok` when a picture, of this file or an earlier one, could not be written.
     size_t add_file(const std::string& path, ByteSpan data, bool* ok = nullptr);
-    // Writes <root>/textures.txt: per key, the files and textures that use it. False on failure.
-    bool finish() const;
+    // Writes the pictures still waiting and <root>/textures.txt: per key, the files and textures that use it. False when
+    // that or any picture could not be written.
+    bool finish();
+    // Pictures saved, those waiting included until one cannot be written.
     size_t saved() const { return saved_; }
     size_t textures() const { return uses_.size(); }
 
 private:
+    struct Picture {
+        std::string dir, path;
+        u64 key = 0;
+        bool animated = false;
+        u32 width = 0, height = 0;
+        std::vector<u32> rgba;
+        Bytes png{};
+        bool done = false; // a helper is through with it; `png` stays empty when it failed
+        u64 bytes() const { return 16 * u64(width) * height + (64 << 10); } // with what encoding it takes, at most
+    };
+    void add(Picture picture);
+    void write_first();
+    void write_all();
+    void help();
+
     std::string root_;
     size_t saved_ = 0;
+    bool failed_ = false;
     std::unordered_map<u64, std::vector<std::string>> uses_; // key -> "<file>\t<texture>"
     std::vector<u64> order_;                                 // keys in the order first seen
     std::unordered_map<u64, std::string> still_;             // saved without "-anim": its file
+    std::string made_dir_;                                   // the last folder made
+
+    unsigned helpers_;
+    std::vector<std::thread> threads_;
+    std::mutex mutex_; // held to change what follows, and by helpers to read it
+    std::condition_variable work_, encoded_;
+    std::deque<Picture> waiting_; // in the order they are written
+    size_t taken_ = 0;            // of these, from the first: encoded or being encoded
+    u64 bytes_ = 0;               // Picture::bytes of all
+    bool stop_ = false;
 };
 
 // Whether the dump reads a game file: not movies, music or sound streams (no textures, large).
