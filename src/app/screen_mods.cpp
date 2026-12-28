@@ -861,7 +861,7 @@ private:
     }
 
     void browse(App& app) {
-        if (!pick_ && !pack_pick_) browser_.open(kGameBananaGame, app.data_dir(), app.window(), app.vfs(), app.config());
+        if (!pick_ && !pack_pick_) browser_.open(kGameBananaGame, app);
     }
     ModBrowser browser_;
     MenuList list_;

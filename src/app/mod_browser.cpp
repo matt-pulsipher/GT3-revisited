@@ -13,7 +13,7 @@ namespace {
 using namespace gb;
 constexpr int per_page = 8;
 const char* sorts[] = {"Popular", "Newly added", "Recently updated"};
-enum Action { Listing, Details, Check, Download, Install, PictureFetch, Search, Order, Link, Slide, Local };
+enum Action { Listing, Details, Check, Download, Install, PictureFetch, Search, Order, Link, Slide, Toggle, Local };
 struct Row {
     Action action;
     std::string label, value;
@@ -33,6 +33,8 @@ struct Task : Job {
     std::vector<ModInfo> scanned;
     std::atomic<bool> done{false};
     std::string error, url, message;
+    std::string folder;
+    bool enable = false;
     std::vector<Mod> catalog;
     std::vector<Category> categories;
     Inventory installed;
@@ -60,6 +62,9 @@ void dispose(std::shared_ptr<Preview> preview) {
 struct ModBrowser::State {
     std::shared_ptr<Session> session;
     SDL_Window* window;
+    // Only the menu thread accesses the game. Workers receive snapshots.
+    Host host;
+    const Vfs* vfs = nullptr;
     MenuList list;
     MenuScroll scroll, question;
     TextKeyboard keyboard;
@@ -99,18 +104,41 @@ struct ModBrowser::State {
         dispose(std::move(preview));
     }
     bool busy() const { return task && task->action != PictureFetch; }
+    const ModInfo* local(const std::string& folder) const {
+        if (vfs && host.set_enabled)
+            for (const auto& mod : vfs->mods())
+                if (mod.id == folder) return &mod;
+        return nullptr;
+    }
+    const ModInfo* shortcut(int id) const {
+        auto it = installed.find(id);
+        if (it == installed.end() || !it->second.file || !it->second.conflict.empty() || it->second.paths.size() != 1)
+            return nullptr;
+        auto* mod = local(it->second.paths.begin()->first);
+        return mod && mod->for_disc ? mod : nullptr;
+    }
     std::string status(int id) const {
         auto i = installed.find(id);
         if (i == installed.end()) return {};
         if (!i->second.conflict.empty()) return i->second.file ? "Conflict" : "Possible external install";
-        if (updates.count(id)) return "Update available";
-        return i->second.version.empty() ? "Installed" : "Installed v" + i->second.version;
+        std::string state = "Installed";
+        if (auto* mod = shortcut(id)) state = mod->enabled ? "Enabled" : "Disabled";
+        if (updates.count(id)) return state + "   Update available";
+        return i->second.version.empty() ? state : state + " v" + i->second.version;
     }
     void build(int focus = 0) {
         rows.clear();
         reading = false;
         scroll = {};
         if (detail.id) {
+            auto it = installed.find(detail.id);
+            if (it != installed.end() && it->second.file && it->second.conflict.empty()) {
+                for (const auto& [folder, hash] : it->second.paths) {
+                    auto* mod = local(folder);
+                    if (mod)
+                        rows.push_back({Toggle, folder, !mod->for_disc ? "Other disc" : mod->enabled ? "Disable" : "Enable"});
+                }
+            }
             rows.push_back({Link, "Open on GameBanana", "Submission"});
             if (detail.images.size() > 1)
                 rows.push_back(
@@ -120,7 +148,7 @@ struct ModBrowser::State {
                 auto label = f.name + "   " + size_label(f.size);
                 if (!f.version.empty()) label += "   v" + f.version;
                 std::string action = f.blocked.empty() ? "Download & review" : f.blocked;
-                if (auto it = installed.find(detail.id); it != installed.end() && it->second.file == f.id) action = "Installed";
+                if (it != installed.end() && it->second.file == f.id) action = "Installed";
                 rows.push_back({Download, label, action, int(i)});
             }
             if (detail.files.empty()) message = "No files available. See the submission.";
@@ -157,6 +185,11 @@ struct ModBrowser::State {
         if (row.action == Install) t->preview = std::move(preview);
         if (row.action == Check) t->catalog = catalog;
         if (row.action == Download) t->detail = detail;
+        if (row.action == Toggle) {
+            t->detail = detail.id ? detail : results[row.index];
+            t->folder = row.label;
+            t->enable = !local(t->folder)->enabled;
+        }
         const int id = row.action == Details ? results[row.index].id : 0;
         std::thread([s = session, t, id, index = row.index] {
             try {
@@ -208,12 +241,20 @@ struct ModBrowser::State {
                 case PictureFetch:
                     t->image = s->client.picture(*t, t->url);
                     break;
+                case Toggle:
+                    t->installed = inventory(*t, s->data, s->game, {t->detail});
+                    break;
                 case Download:
                     t->preview = prepare(*t, s->client, s->data, t->detail, t->detail.files[index]);
                     break;
                 case Install:
-                    commit(*t, s->data, *t->preview);
-                    t->message = "Installed. Return to Mods to manage it.";
+                    t->installed[t->preview->mod.id] = commit(*t, s->data, *t->preview);
+                    t->message = "Installed.";
+                    try {
+                        t->scanned = Vfs::discover_mods(s->data + "mods", &s->config, s->key, s->serial, true);
+                    } catch (const std::exception&) {
+                        t->message = "Installed. Return to Mods to refresh the list.";
+                    }
                     break;
                 default:
                     break;
@@ -242,6 +283,23 @@ struct ModBrowser::State {
             dispose(std::move(t->preview));
             build(detail.id ? 0 : saved);
             return;
+        }
+        if (t->action == Toggle) {
+            // Recheck the exact receipt and folder contents before changing the disc preference.
+            const int id = t->detail.id;
+            auto before = installed.find(id), now = t->installed.find(id);
+            auto* mod = local(t->folder);
+            if (before == installed.end() || now == t->installed.end() || now->second.file != before->second.file ||
+                !now->second.conflict.empty() || now->second.paths != before->second.paths ||
+                !now->second.paths.count(t->folder) || !mod || !mod->for_disc || mod->enabled == t->enable) {
+                installed.erase(id);
+                installed.merge(t->installed);
+                message = t->error.empty() ? "Installation changed. Check the folder in Mods." : t->error;
+            } else {
+                host.set_enabled(t->folder, t->enable);
+                session->config.set(vfs->mods_section(), t->folder, t->enable ? "on" : "off");
+            }
+            return build(list.selected);
         }
         if (!t->error.empty()) {
             failed = true;
@@ -277,7 +335,7 @@ struct ModBrowser::State {
             installed.erase(detail.id);
             installed.merge(t->installed);
             slide = 0;
-            build(detail.files.empty() ? 0 : detail.images.size() > 1 ? 2 : 1);
+            build(installed.count(detail.id) || detail.files.empty() ? 0 : detail.images.size() > 1 ? 2 : 1);
             break;
         case Download:
             preview = std::move(t->preview);
@@ -285,8 +343,8 @@ struct ModBrowser::State {
             question = {};
             break;
         case Install: {
-            auto& f = t->preview->file;
-            installed[detail.id] = {f.id, f.added, f.version.empty() ? detail.version : f.version, {}, {}};
+            installed[detail.id] = std::move(t->installed.at(detail.id));
+            if (host.rescan && !t->scanned.empty()) host.rescan(&t->scanned);
             updates.erase(detail.id);
             dispose(std::move(t->preview));
             build();
@@ -304,6 +362,14 @@ struct ModBrowser::State {
         }
         message.clear();
         switch (row.action) {
+        case Toggle: {
+            auto* mod = local(row.label);
+            if (!mod || !mod->for_disc) {
+                message = "This mod is for another disc.";
+                return;
+            }
+            break;
+        }
         case Search:
             editing = query;
             keyboard.open("Search GameBanana", "Search", false);
@@ -450,6 +516,10 @@ struct ModBrowser::State {
         auto box = cards.row(i / columns);
         return inset({box.x + columnWidth * (i % columns), box.y, columnWidth, box.h}, 5, 5);
     }
+    UiRect toggleBox(int i) const {
+        auto box = cardBox(i);
+        return {box.right() - 100, box.bottom() - (cardCount() == 1 ? 59.f : 54.f), 92, 48};
+    }
     void focus(int i) {
         sidebar = false;
         list.selected = i;
@@ -505,6 +575,8 @@ struct ModBrowser::State {
             int i = hit(a.x, a.y);
             if (i >= 0) {
                 focus(i);
+                if (i >= firstCard && toggleBox(i - firstCard).contains(a.x, a.y))
+                    if (auto* mod = shortcut(results[rows[i].index].id)) return activate({Toggle, mod->id, {}, rows[i].index});
                 return activate(rows[i]);
             }
         }
@@ -519,6 +591,8 @@ struct ModBrowser::State {
         }
         int i = list.selected;
         if (m.pressed(PadButton::Cross)) return activate(rows[i]);
+        if (i >= firstCard && m.pressed(PadButton::R2))
+            if (auto* mod = shortcut(results[rows[i].index].id)) return activate({Toggle, mod->id, {}, rows[i].index});
         if (!dx && !dy) return;
         if (i < firstCard) {
             if ((dx < 0 && i == 0) || (dy > 0 && !cardCount())) {
@@ -594,8 +668,14 @@ struct ModBrowser::State {
         tag(mod.category, picture.y + 7, p.ink);
         tag(row.value, picture.bottom() - 30, p.edge);
         auto x = box.x + 12, y = picture.bottom();
-        ui.label({x, y + 3, box.w - 24, caption * .5f}, mod.name, cardCount() == 1 ? 24 : 19, p.ink, 0, FontFace::Title);
-        ui.label({x, y + caption * .5f, box.w - 24, caption * .45f}, byline(mod), 15, active ? p.ink : p.muted);
+        float width = box.w - 24;
+        if (auto* localMod = shortcut(mod.id)) {
+            auto toggle = toggleBox(i);
+            menu_button(ui, toggle, localMod->enabled ? "Disable" : "Enable");
+            width = toggle.x - x - 4;
+        }
+        ui.label({x, y + 3, width, caption * .5f}, mod.name, cardCount() == 1 ? 24 : 19, p.ink, 0, FontFace::Title);
+        ui.label({x, y + caption * .5f, width, caption * .45f}, byline(mod), 15, active ? p.ink : p.muted);
         if (active)
             ui.frame(box.x, box.y, box.w, box.h, p.edge);
         else if (over)
@@ -699,8 +779,12 @@ struct ModBrowser::State {
                 card(ui, i);
             cards.draw(ui);
         }
-        ui.footer(results.size() > per_page ? "{Cross} Select   {Square} Search   {L1} {R1} Page   {Triangle} Back"
-                                            : "{Cross} Select   {Square} Search   {Left} Categories   {Triangle} Back");
+        std::string hint = "{Cross} Select   {Square} Search   ";
+        if (!sidebar && list.selected >= firstCard)
+            if (auto* mod = shortcut(results[rows[list.selected].index].id))
+                hint += mod->enabled ? "{R2} Disable   " : "{R2} Enable   ";
+        hint += results.size() > per_page ? "{L1} {R1} Page   " : "{Left} Categories   ";
+        ui.footer(hint + "{Triangle} Back");
     }
     void panel(Ui& ui, UiRect r) {
         const auto* m = &detail;
@@ -764,6 +848,7 @@ struct ModBrowser::State {
                                 : task->action == Download ? "Downloading and checking ZIP"
                                 : task->action == Check    ? "Checking for updates"
                                                            : "Loading GameBanana";
+            if (task->action == Toggle) title = "Checking installed mod...";
             if (task->cancel) title = "Cancelling...";
             if (task->action == Local) title = "Reading installed mods...";
             if (total && !task->cancel) title += "   " + std::to_string(int(fraction * 100)) + "%";
@@ -779,6 +864,12 @@ struct ModBrowser::State {
             ui, left, int(rows.size()),
             [&](int i, UiRect box, bool on, bool pressed) {
                 auto& row = rows[i];
+                if (row.action == Toggle) {
+                    auto* mod = local(row.label);
+                    // Bundled variants can share a display name. Use their distinct folder IDs.
+                    const auto& label = shortcut(detail.id) ? mod->name : row.label;
+                    return menu_row(ui, box, label, row.value, on && !reading, false, mod && mod->for_disc, pressed);
+                }
                 if (row.action != Download) return menu_row(ui, box, row.label, row.value, on && !reading, false, true, pressed);
                 if ((on && !reading) || pressed)
                     ui.selection(box, pressed);
@@ -809,8 +900,10 @@ bool ModBrowser::busy() const {
     return state_ && state_->busy();
 }
 ModBrowser::~ModBrowser() = default;
-void ModBrowser::open(int game, std::string data, SDL_Window* window, const Vfs* vfs, const IniDocument& config) {
+void ModBrowser::open(int game, std::string data, SDL_Window* window, const Vfs* vfs, const IniDocument& config, Host host) {
     state_ = std::make_unique<State>();
+    state_->host = std::move(host);
+    state_->vfs = vfs;
     state_->session = std::make_shared<Session>(game, std::move(data), transport_);
     state_->session->config = config;
     if (vfs) {

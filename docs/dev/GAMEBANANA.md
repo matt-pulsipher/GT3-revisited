@@ -10,6 +10,13 @@ identity when staging its UI. Update GT3 first, then the GT4 engine link and
 finally both TT links. If TT uses an older GT4 base, port the GT4 integration
 to the pinned base before applying TT's existing patches.
 
+After an install, apply the worker's discovery result to the game before
+showing the enable controls. Resolve controls by receipt folder and disc
+compatibility. Before switching, recheck the receipt and payload on a worker.
+Only the menu thread calls the game's usual `set_mod_enabled`. Mirror its
+per-disc setting in the session config so later installs and the exit scan
+keep the choice. Toggling does not require a GameBanana request.
+
 ## Requests and lifetime
 
 Only opening Browse Mods starts a catalog request. Each open creates a new

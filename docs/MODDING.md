@@ -75,7 +75,14 @@ Pending scans, unsupported formats and unsafe archives cannot be installed here.
 **Open on GameBanana** opens the author's submission in your usual browser.
 A clean scan cannot guarantee that a mod will work. Back up saves before testing.
 
-Return to Mods to enable, disable, reorder, configure or remove a mod. ZIP import
+After installation, select **Disable** or **Enable** at the top of the details
+page. The choice applies to this disc and also appears in **Mods**. For a single
+mod, use the button on its card or press **R2** (default keyboard **C**) with the
+card selected. For a bundle, open its details to switch individual folders.
+The browser checks the installed files locally before changing the setting.
+Manage external or edited folders in **Mods**.
+
+Return to **Mods** to reorder, configure or remove a mod. ZIP import
 and local management work offline. To look for newer files, choose **Check for
 updates**, open the submission and review the new file. Check its description
 before changing variants. The game keeps the existing folder for single-mod

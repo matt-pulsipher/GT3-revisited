@@ -314,7 +314,16 @@ TEST(gamebanana_menu_touch_pad_cancel_confirm_and_offline) {
         settle();
     };
     CHECK(calls == 0);
-    browser.open(26834, s.data, nullptr, nullptr, IniDocument{});
+    Vfs vfs(nullptr);
+    IniDocument cfg;
+    int toggles = 0;
+    ModBrowser::Host host{[&](auto* mods) { vfs.apply_mods(std::move(*mods)); },
+                          [&](const std::string& id, bool on) {
+                              ++toggles;
+                              cfg.set(vfs.mods_section(), id, on ? "on" : "off");
+                              vfs.set_mod_enabled(id, on);
+                          }};
+    browser.open(26834, s.data, nullptr, &vfs, cfg, host);
     settle();
     CHECK(calls == 1);
     offline = false;
@@ -347,8 +356,6 @@ TEST(gamebanana_menu_touch_pad_cancel_confirm_and_offline) {
         browser.update({}, {tap}, .016);
         settle();
     }
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroySurface(surface);
     CHECK(calls == 5);
     press(PadButton::Cross);
     press(PadButton::Cross); // Default is cancel
@@ -357,11 +364,64 @@ TEST(gamebanana_menu_touch_pad_cancel_confirm_and_offline) {
     press(PadButton::Right);
     press(PadButton::Cross);
     CHECK(read(s.mods / "blue-sky/shaders/sky.glsl") == "one");
+    CHECK(vfs.mods().size() == 1 && vfs.mods().front().enabled);
+    const int before = calls.load();
+    offline = true;
+    press(PadButton::Cross); // First action after install, without leaving details
+    CHECK(toggles == 1 && !vfs.mods().front().enabled);
+    CHECK(cfg.get(vfs.mods_section(), "blue-sky") == "off");
+    CHECK(!cfg.get("mods", "blue-sky"));
     press(PadButton::Triangle);
+    press(PadButton::R2); // Shortcut on the selected card
+    CHECK(toggles == 2 && vfs.mods().front().enabled);
+    {
+        Ui ui(renderer, MenuTitle::TT);
+        ui.set_layout(1024, 768, {0, 0, 1024, 768}, true);
+        browser.draw(ui);
+        MenuAction tap{MenuAction::Kind::Click};
+        tap.finger = true;
+        tap.x = 550;
+        tap.y = 345;
+        browser.update({}, {tap}, .016);
+        settle();
+        CHECK(toggles == 3 && !vfs.mods().front().enabled);
+    }
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
+    CHECK(calls == before);
     press(PadButton::Triangle);
     CHECK(!browser.active());
     CHECK(browser.scanned.size() == 1);
-    CHECK(browser.scanned.front().id == "blue-sky");
+    CHECK(browser.scanned.front().id == "blue-sky" && !browser.scanned.front().enabled);
+    // Changing a payload or removing it while a card is visible invalidates its shortcut.
+    offline = false;
+    for (bool remove : {false, true}) {
+        browser.open(26834, s.data, nullptr, &vfs, cfg, host);
+        settle();
+        if (remove)
+            fs::remove_all(s.mods / "blue-sky");
+        else
+            std::ofstream(s.mods / "blue-sky/shaders/sky.glsl") << "local edits";
+        press(PadButton::R2);
+        CHECK(toggles == 3);
+        press(PadButton::Triangle);
+        CHECK(!browser.active());
+        if (!remove) std::ofstream(s.mods / "blue-sky/shaders/sky.glsl") << "one";
+    }
+    // Same display name, separate folders. No bulk shortcut or change on an incompatible disc.
+    s.zip = write_zip({{"a/mod.ini", blob(ini)}, {"b/mod.ini", blob("[mod]\nname = Blue Sky\ndiscs = other\n")}});
+    s.install();
+    vfs.scan_mods(s.mods.string(), &cfg);
+    browser.open(26834, s.data, nullptr, &vfs, cfg, host);
+    settle();
+    press(PadButton::R2);
+    CHECK(toggles == 3);
+    press(PadButton::Cross);
+    press(PadButton::Cross);
+    CHECK(toggles == 4 && cfg.get(vfs.mods_section(), "a") == "off");
+    press(PadButton::Down);
+    press(PadButton::Cross);
+    CHECK(toggles == 4 && !cfg.get(vfs.mods_section(), "b"));
 }
 
 TEST(gamebanana_staging_links_limits_and_concurrent_conflicts) {

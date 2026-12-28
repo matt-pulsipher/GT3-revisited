@@ -281,10 +281,10 @@ void save(const fs::path& file, const Preview& p, const Installed& r) {
     v.set("submission", Value::of_number(p.mod.id));
     v.set("source", Value::of_string("GameBanana"));
     v.set("url", Value::of_string(p.mod.page()));
-    v.set("file", Value::of_number(p.file.id));
+    v.set("file", Value::of_number(r.file));
     v.set("archive", Value::of_string(p.file.name));
-    v.set("added", Value::of_number(p.file.added));
-    v.set("version", Value::of_string(p.file.version.empty() ? p.mod.version : p.file.version));
+    v.set("added", Value::of_number(r.added));
+    v.set("version", Value::of_string(r.version));
     v.set("paths", std::move(folders));
     if (!write_host_file(utf8(file), bytes(v.dump()))) throw FormatError("Cannot write install record.");
 }
@@ -387,7 +387,7 @@ std::shared_ptr<Preview> prepare(Job& job, Client& client, const std::string& da
     return p;
 }
 
-void commit(Job& job, const std::string& data, Preview& p) {
+Installed commit(Job& job, const std::string& data, Preview& p) {
     static std::mutex transaction;
     std::lock_guard lock(transaction);
     job.check();
@@ -399,7 +399,7 @@ void commit(Job& job, const std::string& data, Preview& p) {
         throw FormatError("Mods changed. Review the download again.");
     if (!fs::is_directory(fs::symlink_status(temp)) || !fs::is_directory(fs::symlink_status(temp / "unpacked")))
         throw FormatError("Staging folder changed.");
-    Installed next;
+    Installed next{p.file.id, p.file.added, p.file.version.empty() ? p.mod.version : p.file.version, {}, {}};
     for (auto& dest : p.destinations) {
         auto fresh = temp / "unpacked" / dest;
         if (fingerprint(job, fresh, true) != p.staged_hashes.at(dest)) throw FormatError("Staged files changed. Download again.");
@@ -438,5 +438,6 @@ void commit(Job& job, const std::string& data, Preview& p) {
         }
         throw;
     }
+    return next;
 }
 } // namespace gt3r::gb

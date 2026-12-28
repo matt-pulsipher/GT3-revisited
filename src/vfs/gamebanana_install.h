@@ -23,5 +23,5 @@ struct Preview {
     ~Preview();
 };
 std::shared_ptr<Preview> prepare(Job&, Client&, const std::string& data, const Mod&, const FileInfo&);
-void commit(Job&, const std::string& data, Preview&);
+Installed commit(Job&, const std::string& data, Preview&);
 } // namespace gt3r::gb
