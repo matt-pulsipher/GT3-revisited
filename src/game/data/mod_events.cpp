@@ -210,8 +210,15 @@ const char* drivetrain_key(int v) { return kDrives[std::clamp(v, 0, 5)]; }
 const char* aspiration_key(int v) { return kAspirations[std::clamp(v, 0, 2)]; }
 const char* car_class_key(int v) { return kClasses[std::clamp(v, 0, 3)]; }
 
+bool mod_event_rule_section(std::string_view section) {
+    const auto dot = section.find('.');
+    if (!section.starts_with("race") || dot == section.npos) return false;
+    const auto key = section.substr(dot + 1);
+    return key == "rules" || key.starts_with("car") || key.starts_with("corner");
+}
+
 std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::string& id, std::string* error,
-                                           std::vector<std::string>* warnings) {
+                                           std::vector<std::string>* warnings, int round_limit) {
     IniDocument ini = IniDocument::parse(text);
     ModEventDef d;
     d.id = id;
@@ -319,7 +326,7 @@ std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::str
         }
     }
     d.field = parse_lineup(get("field", "opponents"));
-    for (int k = 1; k <= ModEventDef::kMaxRaces; ++k) {
+    for (int k = 1; k <= round_limit; ++k) {
         const std::string sec = "race" + std::to_string(k);
         if (!ini.find(sec)) break;
         ModEventRace r;
@@ -383,18 +390,12 @@ std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::str
     for (const IniDocument::Section& sec : ini.sections()) {
         // Never save a valid-looking event with an orphaned set of rules (e.g.
         // race3.corner1 after a missing race2, or an accidental race01.rules).
-        if (sec.name.starts_with("race")) {
-            const auto dot = sec.name.find('.');
-            if (dot != sec.name.npos) {
-                const auto key = std::string_view(sec.name).substr(dot + 1);
-                if (key == "rules" || key.starts_with("car") || key.starts_with("corner")) {
-                    const auto part = sec.name.substr(4, dot - 4);
-                    const auto n = integer(part);
-                    if (!n || *n < 1 || size_t(*n) > d.races.size() || std::to_string(*n) != part) {
-                        if (error) *error = "[" + sec.name + "] has no matching race";
-                        return std::nullopt;
-                    }
-                }
+        if (mod_event_rule_section(sec.name)) {
+            const auto part = sec.name.substr(4, sec.name.find('.') - 4);
+            const auto n = integer(part);
+            if (!n || *n < 1 || size_t(*n) > d.races.size() || std::to_string(*n) != part) {
+                if (error) *error = "[" + sec.name + "] has no matching race";
+                return std::nullopt;
             }
         }
         if (sec.name.rfind("tune:", 0) != 0) continue;

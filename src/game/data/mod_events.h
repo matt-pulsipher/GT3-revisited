@@ -23,9 +23,11 @@
 namespace gt3r::data {
 
 // Parses a definition (`id`: the file's name without .ini). nullopt with *error on a hard error;
-// unknown keys and dropped values go to *warnings.
+// unknown keys and dropped values go to *warnings. GT4 campaigns have longer championships.
 std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::string& id, std::string* error,
-                                           std::vector<std::string>* warnings = nullptr);
+                                           std::vector<std::string>* warnings = nullptr, int round_limit = ModEventDef::kMaxRaces);
+// Recognize a race's optional sections before validating their round, keys and values.
+bool mod_event_rule_section(std::string_view section);
 // The definition as a file parse_mod_event reads back. `picture` and `icon` are written as given
 // (the creator passes them relative to the mod folder).
 std::string format_mod_event(const ModEventDef& def);

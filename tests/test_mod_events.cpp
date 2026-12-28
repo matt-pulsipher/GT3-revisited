@@ -1214,6 +1214,25 @@ laps = 2
     CHECK(missed.seconds(*b, 1) == 50);
 }
 
+TEST(mod_event_long_championship_rule_scope) {
+    std::string text = "[event]\ntitle=Tour\nchampionship=yes\n";
+    for (int i = 1; i <= 11; ++i)
+        text += "[race" + std::to_string(i) + "]\ncourse=mini\nlaps=3\n";
+    text += "[race11.rules]\nmandatory_stops=1\n[race11.car2]\nballast_kg=21\n";
+    std::string error;
+    CHECK(!data::parse_mod_event(text, "tour", &error));
+    CHECK(error.find("race11.rules") != error.npos);
+    const auto tour = data::parse_mod_event(text, "tour", &error, nullptr, 99);
+    CHECK(tour && tour->races.size() == 11);
+    if (!tour || tour->races.size() != 11) return;
+    CHECK(!tour->races[9].rules);
+    const auto& last = tour->races[10];
+    CHECK(last.rules && last.rules->cars[1].ballast_kg == 21 && last.wear == 1);
+    text += "[race12.corner1]\nfrom_m=5\nto_m=45\nspeed_pct=95\n";
+    CHECK(!data::parse_mod_event(text, "tour", &error, nullptr, 99));
+    CHECK(error.find("race12.corner1") != error.npos);
+}
+
 TEST(mod_event_reject_invalid_offline_rules) {
     for (const auto* invalid : {
              "rules]\nmandatory_stops=3", "rules]\ncontact_s=-1", "rules]\nrefuel_dl_s=0",
