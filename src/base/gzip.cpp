@@ -6,12 +6,17 @@
 
 namespace gt3r {
 
-// `expected_size` comes from the data, so the output grows as the stream fills it rather than being allocated up front:
-// a wrong size costs no more memory than the stream really holds.
+// The declared size comes from the data. Bound the initial allocation by the compressed input and only
+// grow beyond that as the stream fills the output.
 static Bytes inflate_with(ByteSpan src, size_t expected_size, int window_bits) {
     // One byte past the expected size: a stream that runs longer fills it, and an empty file (some VOL entries are gzip
     // members of empty files) still gets the non-null buffer zlib needs.
-    Bytes out(std::min(expected_size, src.size() * 4) + 1);
+    const size_t initial = std::min(expected_size, src.size() * 4) + 1;
+    // When the next doubling would finish, reserve space for it now. This avoids holding two large
+    // buffers while copying the first into the second. Still expose only the initial size to zlib.
+    Bytes out;
+    if (initial <= expected_size && expected_size - initial < initial) out.reserve(expected_size + 1);
+    out.resize(initial);
     z_stream zs{};
     if (inflateInit2(&zs, window_bits) != Z_OK) throw FormatError("inflateInit2 failed");
     zs.next_in = const_cast<Bytef*>(src.data());

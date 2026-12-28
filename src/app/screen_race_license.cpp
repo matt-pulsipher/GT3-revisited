@@ -138,8 +138,6 @@ void RaceScreen::begin_license() {
     if (!ev) return;
     license_times_ = license_times(*ev);
     LicenseRun::Rules r;
-    r.kind = license_times_.kind;
-    r.laps = std::max<int>(1, ev->laps);
     r.standing = !tt_start_.flying();
     license_.begin(r);
 }

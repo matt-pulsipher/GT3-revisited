@@ -90,6 +90,7 @@ struct RoadReflectionModels {
 // and road_reflection_mask layers when it has them, else made from its scenery (make_road_reflection). Empty when
 // nothing in it reflects. Throws FormatError on malformed files.
 RoadReflectionModels glb_road_reflection(ByteSpan glb);
+RoadReflectionModels glb_road_reflection(const GlbDocument& glb);
 
 // The road reflection of a scenery model whose surfaces have glTF roughness (`roughness`: per mesh, per primitive,
 // the roughness and the texture of its texels' roughness, null for none: gltf.h GlbSurface):

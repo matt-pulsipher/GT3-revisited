@@ -542,17 +542,9 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         int tex = pbr["baseColorTexture"].is_object() ? texture_for(pbr["baseColorTexture"]["index"].integer(), ours, texel_scale)
                   : ours                              ? -1
                                                       : 0;
-        float emissive[3] = {0, 0, 0};
-        for (int k = 0; k < 3; ++k)
-            if (mat["emissiveFactor"].size() == 3) emissive[k] = shown(float(mat["emissiveFactor"][size_t(k)].number()));
-        bool blend = mat["alphaMode"].string() == "BLEND" || (role == Role::Glass && base[3] < 0.999f && !ours);
-        // MASK: cut out where the alpha is under the cutoff (alpha-cut spokes, grilles).
-        const bool mask = ours ? (state.flags & scene::kAlphaTest) != 0 : !blend && mat["alphaMode"].string() == "MASK";
-        const float cutoff = float(mat["alphaCutoff"].number(0.5));
 
         // Normal matrix: inverse transpose of the upper 3x3 (uniform scale: the matrix itself).
         Mat4 nm = world;
-        nm.m[12] = nm.m[13] = nm.m[14] = 0;
         u32 first = u32(body.vertices.size());
         body.vertices.resize(first + pos.count);
         const u32 const_color = rgba8(base[0], base[1], base[2], base[3]);
@@ -606,7 +598,8 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         float det = world.m[0] * (world.m[5] * world.m[10] - world.m[9] * world.m[6]) -
                     world.m[4] * (world.m[1] * world.m[10] - world.m[9] * world.m[2]) +
                     world.m[8] * (world.m[1] * world.m[6] - world.m[5] * world.m[2]);
-        scene::Primitive p;
+        // (an exported material's draw state exactly as exported, else the default; the texture and geometry are this file's)
+        scene::Primitive p = state;
         p.first_index = u32(body.indices.size());
         const size_t tri_idx = (idx.size() / 3) * 3;
         body.indices.resize(p.first_index + tri_idx);
@@ -622,11 +615,6 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         }
         p.index_count = u32(tri_idx);
         p.texture = tex;
-        if (blend) p.flags |= scene::kAlphaBlend | scene::kNoDepthWrite;
-        if (mask) p.flags |= scene::kAlphaTest, p.alpha_ref = std::clamp(cutoff, 0.0f, 1.0f);
-        if (mat["doubleSided"].boolean()) p.flags |= scene::kDoubleSided;
-        if (role == Role::Paint) p.flags |= scene::kTintable;
-        if (role == Role::Glass) p.flags |= scene::kGlass;
         // GT3-style fixed-function material: the base colour is in the vertex colours, lit as the role's (GlbRoleLooks).
         const GlbRoleLook& look = role == Role::Paint       ? opt.looks.paint
                                   : role == Role::Glass     ? opt.looks.glass
@@ -634,21 +622,29 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
                                   : role == Role::BrakeLamp ? opt.looks.brake_lamp
                                   : role == Role::Lamp      ? opt.looks.lamp
                                                             : opt.looks.plain;
-        p.material.valid = true;
-        for (int k = 0; k < 3; ++k) {
-            p.material.ambient[k] = look.ambient;
-            p.material.diffuse[k] = look.diffuse;
-            p.material.specular[k] = look.specular;
-            // (the glTF's own emissive factor on a material whose role has no glow)
-            p.material.emission[k] = role == Role::BrakeLamp ? 0.0f : look.emission > 0 ? look.emission : emissive[k];
-            p.material.lamp_emission[k] = role == Role::BrakeLamp ? look.emission : 0.0f;
-        }
-        p.material.shininess = look.shininess;
-        if (mat["extensions"].has("KHR_materials_unlit")) p.flags |= scene::kUnlit; // (vertex colours only)
-        if (ours) { // the draw state as exported, exactly (the texture and the geometry are this file's)
-            const u32 first_index = p.first_index, count = p.index_count;
-            p = state;
-            p.first_index = first_index, p.index_count = count, p.texture = tex;
+        if (!ours) {
+            const bool blend = mat["alphaMode"].string() == "BLEND" || (role == Role::Glass && base[3] < 0.999f);
+            if (blend) p.flags |= scene::kAlphaBlend | scene::kNoDepthWrite;
+            // MASK: cut out where the alpha is under the cutoff (alpha-cut spokes, grilles).
+            if (!blend && mat["alphaMode"].string() == "MASK")
+                p.flags |= scene::kAlphaTest, p.alpha_ref = std::clamp(float(mat["alphaCutoff"].number(0.5)), 0.0f, 1.0f);
+            if (mat["doubleSided"].boolean()) p.flags |= scene::kDoubleSided;
+            if (role == Role::Paint) p.flags |= scene::kTintable;
+            if (role == Role::Glass) p.flags |= scene::kGlass;
+            float emissive[3] = {0, 0, 0};
+            for (int k = 0; k < 3; ++k)
+                if (mat["emissiveFactor"].size() == 3) emissive[k] = shown(float(mat["emissiveFactor"][size_t(k)].number()));
+            p.material.valid = true;
+            for (int k = 0; k < 3; ++k) {
+                p.material.ambient[k] = look.ambient;
+                p.material.diffuse[k] = look.diffuse;
+                p.material.specular[k] = look.specular;
+                // (the glTF's own emissive factor on a material whose role has no glow)
+                p.material.emission[k] = role == Role::BrakeLamp ? 0.0f : look.emission > 0 ? look.emission : emissive[k];
+                p.material.lamp_emission[k] = role == Role::BrakeLamp ? look.emission : 0.0f;
+            }
+            p.material.shininess = look.shininess;
+            if (mat["extensions"].has("KHR_materials_unlit")) p.flags |= scene::kUnlit; // (vertex colours only)
         }
         // The material's own settings (GlbOptions::materials), over the role's and the extras'.
         const GlbMaterialSettings* own = glb_material_settings(opt.materials, mat["name"].string());
@@ -962,10 +958,24 @@ std::vector<GlbLiveryTexture> glb_livery_textures(ByteSpan d, const std::optiona
     return out;
 }
 
+struct GlbDocument::Data {
+    explicit Data(ByteSpan d) : file(parse_glb(d)) {}
+    Glb file;
+};
+
+GlbDocument::GlbDocument(ByteSpan file) : data_(std::make_unique<Data>(file)) {}
+GlbDocument::~GlbDocument() = default;
+
 scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_texture_dim,
                             std::vector<std::vector<GlbSurface>>* surfaces, gtm1::MovingParts* moving,
                             std::vector<gtm1::ClutSet>* clut_sets, GlbNative* native) {
-    const Glb g = parse_glb(d);
+    return GlbDocument(d).model(layer, max_texture_dim, surfaces, moving, clut_sets, native);
+}
+
+scene::Model GlbDocument::model(const std::string& layer, u32 max_texture_dim,
+                                std::vector<std::vector<GlbSurface>>* surfaces, gtm1::MovingParts* moving,
+                                std::vector<gtm1::ClutSet>* clut_sets, GlbNative* native) const {
+    const Glb& g = data_->file;
     const Value& nodes = g.doc["nodes"];
     // The layer's roots, and the root node's record of its textures.
     std::vector<int> roots;
@@ -1018,7 +1028,8 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
         read_sampler(g.doc["samplers"][size_t(tv["sampler"].integer(-1))], out);
         decode_image(im, out, float(tv["extras"]["gt3r"]["texelScale"].number(1)));
     };
-    const Value& layer_textures = layer_root ? (*layer_root)["extras"]["gt3r"]["textures"] : Value{};
+    const Value empty;
+    const Value& layer_textures = layer_root ? (*layer_root)["extras"]["gt3r"]["textures"] : empty;
     std::map<std::string, std::pair<int, float>> image_texture; // image name -> (model texture, its texel scale)
     if (layer_textures.is_array()) {
         std::map<std::string, int> image_of;
@@ -1084,7 +1095,6 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
     // A primitive's draw state and texture from its material (and its surface).
     auto finish = [&](const Value& mat, scene::Primitive& p, scene::Mesh& mesh, bool want_surfaces) {
         const Value& pbr = mat["pbrMetallicRoughness"];
-        const u32 first_index = p.first_index, index_count = p.index_count;
         float texel_scale = 1;
         if (!read_state(mat, p, &texel_scale)) { // a material without the exported state: glTF's own fields
             const std::string mode = mat["alphaMode"].string();
@@ -1093,7 +1103,6 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
             if (mat["doubleSided"].boolean()) p.flags |= scene::kDoubleSided;
             if (mat["extensions"].has("KHR_materials_unlit")) p.flags |= scene::kUnlit;
         }
-        p.first_index = first_index, p.index_count = index_count;
         if (native)
             if (const Value& n = mat["extras"]["gt3r"]["native"]; n.is_object()) {
                 auto [it, added] = native_of.emplace(&mat, int(native->recipes.size()));
@@ -1459,8 +1468,10 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
     return model;
 }
 
-std::vector<std::pair<std::string, Bytes>> glb_blobs(ByteSpan d) {
-    const Glb g = parse_glb(d);
+std::vector<std::pair<std::string, Bytes>> glb_blobs(ByteSpan d) { return GlbDocument(d).blobs(); }
+
+std::vector<std::pair<std::string, Bytes>> GlbDocument::blobs() const {
+    const Glb& g = data_->file;
     std::vector<std::pair<std::string, Bytes>> out;
     const Value& scenes = g.doc["scenes"];
     if (!scenes.size()) return out;
@@ -1473,8 +1484,10 @@ std::vector<std::pair<std::string, Bytes>> glb_blobs(ByteSpan d) {
     return out;
 }
 
-std::vector<std::string> glb_layers(ByteSpan d) {
-    const Glb g = parse_glb(d);
+std::vector<std::string> glb_layers(ByteSpan d) { return GlbDocument(d).layers(); }
+
+std::vector<std::string> GlbDocument::layers() const {
+    const Glb& g = data_->file;
     std::vector<std::string> out;
     const Value& scenes = g.doc["scenes"];
     if (!scenes.size()) return out;
@@ -1537,8 +1550,10 @@ std::vector<std::string> glb_extras_problems(ByteSpan d) {
 // grow with its reach).
 constexpr float kPlainReach = 32000;
 
-GlbPlainLayer glb_plain_layer(ByteSpan d, const std::string& layer) {
-    const Glb g = parse_glb(d);
+GlbPlainLayer glb_plain_layer(ByteSpan d, const std::string& layer) { return GlbDocument(d).plain_layer(layer); }
+
+GlbPlainLayer GlbDocument::plain_layer(const std::string& layer) const {
+    const Glb& g = data_->file;
     const Value& nodes = g.doc["nodes"];
     GlbPlainLayer out;
     out.name = layer;
@@ -1789,6 +1804,19 @@ std::vector<std::string> glb_image_warnings(ByteSpan d) {
                           ", shows white (use PNG)");
     }
     return out;
+}
+
+std::vector<std::string> glb_image_warnings(Reader& file) {
+    constexpr u64 kStart = 64 << 10; // (the example mod car has 12 KB of JSON)
+    const u64 size = file.size();
+    Bytes d = file.read_at(0, size_t(std::min(size, kStart)));
+    if (d.size() < 20 || std::memcmp(d.data(), "glTF", 4) != 0) return {};
+    const u64 first_end = 20 + u64(rd32(d, 12));
+    if (first_end > size) return {}; // cut short
+    const size_t want = size_t(rd32(d, 16) == 0x4E4F534A ? first_end : size), have = std::min(d.size(), want);
+    d.resize(want);
+    if (want > have) file.read_at(have, d.data() + have, want - have);
+    return glb_image_warnings(ByteSpan(d));
 }
 
 } // namespace gt3r

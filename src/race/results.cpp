@@ -668,8 +668,7 @@ bool QuickMenu::item_enabled(const std::string& item) const {
 bool QuickMenu::open_page(const std::string& name) {
     if (!ctl_) return false;
     if (name == "root") {
-        std::string f = ctl_->depth() == 0 ? focused() : std::string();
-        if (ctl_->depth() > 0 || !ctl_->has_page()) reopen_root(f);
+        if (ctl_->depth() != 0) reopen_root({});
         return true;
     }
     if (!set_->page(name)) return false;

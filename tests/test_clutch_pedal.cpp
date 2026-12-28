@@ -223,6 +223,7 @@ struct DriveLog {
     int grabs = 0;          // open -> slipping while the pedal is off home (more than one: it grabs and lets go)
     float worst_jolt = 0;   // the largest step-to-step change of the acceleration (m/s^2)
     float launch_kmh = 0;   // the speed 3 s after the release began
+    int gear_before = 0, gear_after = 0; // the gear at 6 s (before the shift's R2) and at 6.5 s
 };
 
 DriveLog drive_clutch(Disc& disc, const data::CarDatabase& db, const char* car, float release, float revs, bool log) {
@@ -266,6 +267,8 @@ DriveLog drive_clutch(Disc& disc, const data::CarDatabase& db, const char* car, 
             if (t > 1.05f) out.worst_jolt = std::max(out.worst_jolt, std::fabs(a - prev_a));
         }
         if (t >= 4 && t < 4 + 1 / hz) out.launch_kmh = speed * 3.6f;
+        if (t >= 6 && t < 6 + 1 / hz) out.gear_before = int(c.gear);
+        if (t >= 6.5f && t < 6.5f + 1 / hz) out.gear_after = int(c.gear);
         if (log && t >= 0 && t < 9)
             std::printf("    %5.2f pedal %.2f thr %.2f gear %d clutch %d rpm %5d %6.1f km/h a %6.2f tc %7.1f\n", t, pedal, throttle,
                         int(c.gear), int(c.clutch), int(c.rpm), speed * 3.6f, a, c.clutch_torque.host());
@@ -289,6 +292,7 @@ TEST(clutch_pedal_drive) {
             std::printf("  %s release %.1f s: %d grabs, %d lock flips, worst jolt %.1f m/s^2, %.0f km/h at 4 s\n", car, release,
                         d.grabs, d.lock_flips, d.worst_jolt, d.launch_kmh);
             CHECK(d.grabs <= 2); // (the launch's, and the shift's)
+            CHECK(d.launch_kmh > 0 && d.gear_before == 1 && d.gear_after == 2);
             CHECK(d.lock_flips == 0 && d.worst_jolt < 2.5f);
         }
 }

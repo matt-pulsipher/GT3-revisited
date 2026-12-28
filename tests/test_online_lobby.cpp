@@ -16,6 +16,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <utility>
 
 #include <SDL3/SDL_render.h>
@@ -60,6 +63,7 @@ public:
     using OnlineLobby::Lan;
     using OnlineLobby::course_label;
     using OnlineLobby::remember;
+    using OnlineLobby::status_text;
     const std::string& code() const { return code_; }
 };
 
@@ -97,6 +101,7 @@ TEST(online_lobby_remembers) {
     CHECK(side.cfg.get("online", "course").value_or("") == "two");
     CHECK(side.cfg.get("online", "laps").value_or("") == "2");
     CHECK(side.cfg.get("online", "ghost_ms").value_or("") == "150");
+    CHECK(side.cfg.get("online", "hud_overlays") == "off");
     CHECK(side.cfg.get("online", "name").value_or("") == "Player");
 }
 
@@ -175,6 +180,7 @@ TEST(online_lobby_required_course) {
     auto select = [&](const std::string& label) {
         net::Settings st;
         st.course = label;
+        st.hud_overlays = net::HudPolicy::Full;
         if (label != "one") {
             const Bytes bad(2048, u8(label[0])); // the hash is good but the contents are not a course
             st.course_mod = net::CourseMod{sha256_hex(bad), u32(bad.size()), label};
@@ -187,6 +193,10 @@ TEST(online_lobby_required_course) {
     CHECK(until([&] { return guest.joined() && !guest.course_ready(); }));
     const std::string first = host.settings().course_mod->hash;
     CHECK(!guest.download(first) && !host.course_ready());
+    // Joining a room must not overwrite the guest's own hosting preference.
+    CHECK(guest.settings().hud_overlays == net::HudPolicy::Full);
+    side.remember();
+    CHECK(host_hud_policy(side.cfg) == net::HudPolicy::Off);
     // A new question while one is open replaces it. No input goes through to the lobby.
     select("bravo");
     CHECK(until([&] { return guest.course() == "bravo"; }));
@@ -342,6 +352,63 @@ TEST(online_lobby_host_shortcuts) {
     CHECK(host.starts == 0);
     lobby_frame(host, m, PadButton::Cross);
     CHECK(host.starts == 1);
+    ns.close();
+}
+
+TEST(online_lobby_host_controls_hud_overlays) {
+    using net::HudPolicy;
+    class Host : public TestSide {
+    public:
+        bool open_host(u16, std::string* error) override { return OnlineLobby::open_host(0, error); }
+        void settings_changed() override {
+            auto& ns = net::online();
+            net::Settings st = ns.settings();
+            st.hud_overlays = hud_overlays_;
+            ns.set_settings(st);
+        }
+        HudPolicy read_config() { load_lobby_config("two"); return hud_overlays_; }
+    } host;
+    host.cfg.set("online", "hud_overlays", "unknown");
+    CHECK(host.read_config() == HudPolicy::Off);
+    MenuInput m;
+    auto& ns = net::online();
+    ns.close();
+    request_launch_session({LaunchSession::Kind::Host, {}, {}});
+    lobby_frame(host, m);
+    if (!ns.is_host()) SKIP("no UDP sockets here");
+    for (int i = 0; i < 3; ++i) lobby_frame(host, m, PadButton::Down);
+    lobby_frame(host, m, PadButton::Right);
+    CHECK(ns.settings().hud_overlays == HudPolicy::Player);
+    CHECK(host.cfg.get("online", "hud_overlays") == "player");
+    lobby_frame(host, m, PadButton::Cross);
+    lobby_frame(host, m, PadButton::Down);
+    lobby_frame(host, m, PadButton::Cross);
+    CHECK(ns.settings().hud_overlays == HudPolicy::Full);
+    CHECK(host.read_config() == HudPolicy::Full);
+    net::Session guest;
+    CHECK(guest.join("127.0.0.1:" + std::to_string(ns.port()), "Guest", "car", 0));
+    auto until = [&](auto done) {
+        for (int i = 0; i < 1500; ++i) {
+            guest.poll();
+            lobby_frame(host, m);
+            if (done()) return true;
+            SDL_Delay(2);
+        }
+        return false;
+    };
+    CHECK(until([&] { return guest.settings().hud_overlays == HudPolicy::Full; }));
+    // Recheck the lock when applying a choice if someone readies up with the picker open.
+    lobby_frame(host, m, PadButton::Cross);
+    lobby_frame(host, m, PadButton::Up);
+    guest.set_ready(true);
+    CHECK(until([&] { return ns.all_ready(); }));
+    lobby_frame(host, m, PadButton::Cross);
+    lobby_frame(host, m, PadButton::Left);
+    CHECK(ns.settings().hud_overlays == HudPolicy::Full);
+    guest.set_ready(false);
+    CHECK(until([&] { return !ns.all_ready(); }));
+    lobby_frame(host, m, PadButton::Left);
+    CHECK(until([&] { return guest.settings().hud_overlays == HudPolicy::Player; }));
     ns.close();
 }
 
@@ -667,8 +734,216 @@ TEST(online_lobby_link_through_another_server) {
     TestSide own("localhost");
     own.discord_join = "gt3r://join/ABCD-2345?server=LocalHost:" + std::to_string(net::kDefaultRelayPort);
     lobby_frame(own, m);
+    CHECK(own.status_text() == "Looking for session ABCD-2345..."); // joining, not asking
+    for (int i = 0; i < 2000 && !ns.active(); ++i) lobby_frame(own, m), SDL_Delay(5);
     CHECK(ns.active() && ns.session_code() == "ABCD2345");
     net::online().close();
+}
+
+namespace {
+
+// Names looked up by the test: each lookup of a name waits until the test answers it. "<name>.fail" cannot be found, any
+// other name is this machine. Addresses in numbers are answered at once and not counted.
+class Names {
+public:
+    Names() {
+        std::lock_guard lock(mu_);
+        asked_ = answered_ = left_ = 0, on_test_thread_ = false, test_thread_ = std::this_thread::get_id();
+        net::set_resolver(&resolve);
+    }
+    ~Names() { // every lookup ends before the system's names are back
+        answer(1000);
+        std::unique_lock lock(mu_);
+        cv_.wait(lock, [] { return left_ == asked_; });
+        net::set_resolver(nullptr);
+    }
+    static void answer(int count = 1) { // the oldest lookups still waiting
+        std::lock_guard lock(mu_);
+        answered_ += count;
+        cv_.notify_all();
+    }
+    static int asked() {
+        std::lock_guard lock(mu_);
+        return asked_;
+    }
+    static bool on_test_thread() {
+        std::lock_guard lock(mu_);
+        return on_test_thread_;
+    }
+
+private:
+    static bool resolve(const std::string& text, u16 port, net::Address& out, std::string* error) {
+        if (net::parse_address(text, port, out)) return true;
+        std::unique_lock lock(mu_);
+        if (std::this_thread::get_id() == test_thread_) {
+            on_test_thread_ = true; // (and never waits here)
+        } else {
+            const int turn = asked_++;
+            cv_.notify_all();
+            cv_.wait(lock, [&] { return answered_ > turn; });
+            ++left_;
+            cv_.notify_all();
+        }
+        if (!text.ends_with(".fail")) return net::parse_address("127.0.0.1:9", port, out); // (nobody there)
+        if (error) *error = "cannot resolve " + text + ": unknown";
+        return false;
+    }
+    static inline std::mutex mu_;
+    static inline std::condition_variable cv_;
+    static inline int asked_ = 0, answered_ = 0, left_ = 0;
+    static inline bool on_test_thread_ = false;
+    static inline std::thread::id test_thread_;
+};
+
+struct NamedSide : TestSide {
+    int left = 0;
+    explicit NamedSide(const std::string& server) : TestSide(server) {}
+    void leave_screen() override { ++left; }
+    void begin(int how, const std::string& to) { // 0 create, 1 by code, 2 by address
+        code_ = "ABCD2345";
+        (how == 2 ? address_ : server_) = to;
+        if (how == 0) create();
+        else if (how == 1) join_code();
+        else join();
+    }
+};
+
+template <class Done> bool lobby_frames_until(OnlineLobby& l, MenuInput& m, Done done) {
+    for (int i = 0; i < 4000 && !done(); ++i) {
+        lobby_frame(l, m);
+        if (!done()) SDL_Delay(2);
+    }
+    return done();
+}
+
+} // namespace
+
+TEST(online_lobby_slow_name) {
+    // Creating a session, joining by code and joining by address go on drawing while the name is looked up.
+    net::online().close();
+    net::Session& ns = net::online();
+    const std::string progress[] = {"Connecting...", "Looking for session ABCD-2345...", "Connecting to slow.test..."};
+    for (int how = 0; how < 3; ++how) {
+        Names names;
+        MenuInput m;
+        NamedSide side("");
+        side.begin(how, "slow.test");
+        // The start page, showing what it waits for. The lookup keeps the rows from doing anything.
+        for (PadButton b : {PadButton::Cross, PadButton::Down, PadButton::Circle, PadButton::Cross}) lobby_frame(side, m, b);
+        CHECK(!ns.active() && side.page() == OnlineLobby::kPageStart && side.status_text() == progress[how]);
+        CHECK(lobby_frames_until(side, m, [&] { return names.asked() == 1; }));
+        CHECK(side.saves == 0 && side.start_actions == 0 && side.left == 0);
+        names.answer();
+        if (!lobby_frames_until(side, m, [&] { return ns.active(); })) SKIP("no UDP sockets here");
+        CHECK(side.page() == OnlineLobby::kPageLobby && side.saves == 1 && ns.is_host() == (how == 0));
+        CHECK(side.status_text() == (how ? progress[how] : ""));
+        CHECK(ns.server_text() == (how == 2 ? "" : "slow.test") && ns.via_server() == (how != 2));
+        CHECK(names.asked() == 1 && !names.on_test_thread());
+        ns.close();
+    }
+}
+
+TEST(online_lobby_name_not_found) {
+    // The lookup fails: the start page says why, nothing is kept, and the next try starts over.
+    net::online().close();
+    net::Session& ns = net::online();
+    for (int how = 0; how < 3; ++how) {
+        Names names;
+        MenuInput m;
+        NamedSide side("");
+        for (int tries = 1; tries <= 2; ++tries) {
+            side.begin(how, "gone.fail");
+            const std::string waiting = side.status_text();
+            CHECK(waiting.ends_with("..."));
+            names.answer();
+            CHECK(lobby_frames_until(side, m, [&] { return side.status_text() != waiting; }));
+            CHECK(side.status_text() == std::string(how ? "Cannot join: " : "Cannot create a session: ") + "cannot resolve gone.fail: unknown");
+            CHECK(!ns.active() && side.page() == OnlineLobby::kPageStart && side.saves == 0 && names.asked() == tries);
+        }
+        lobby_frame(side, m, PadButton::Triangle); // nothing is waited for: Back leaves the page
+        CHECK(side.left == 1);
+    }
+}
+
+TEST(online_lobby_name_given_up) {
+    // Back gives up. What the abandoned lookup finds opens nothing, whether it ends before or after the next one.
+    net::online().close();
+    net::Session& ns = net::online();
+    Names names;
+    MenuInput m;
+    {
+        NamedSide side("");
+        side.begin(1, "first.test");
+        CHECK(lobby_frames_until(side, m, [&] { return names.asked() == 1; }));
+        lobby_frame(side, m, PadButton::Triangle);
+        CHECK(side.left == 0 && side.page() == OnlineLobby::kPageStart && side.status_text() == "Left the session");
+        side.begin(0, "second.test");
+        CHECK(lobby_frames_until(side, m, [&] { return names.asked() == 2; }));
+        names.answer(); // the first
+        for (int i = 0; i < 20; ++i) lobby_frame(side, m), SDL_Delay(1);
+        CHECK(!ns.active() && side.status_text() == "Connecting...");
+        names.answer();
+        if (!lobby_frames_until(side, m, [&] { return ns.active(); })) SKIP("no UDP sockets here");
+        CHECK(ns.is_host() && ns.server_text() == "second.test");
+        ns.close();
+        lobby_frame(side, m);
+        side.begin(2, "third.test"); // the page goes while this one runs
+        CHECK(lobby_frames_until(side, m, [&] { return names.asked() == 3; }));
+    }
+    names.answer(100);
+    CHECK(!ns.active());
+}
+
+TEST(online_lobby_no_lookup_needed) {
+    // An address in numbers opens at once, and a code that cannot be one is refused at once.
+    net::online().close();
+    net::Session& ns = net::online();
+    Names names;
+    for (int how = 0; how < 3; ++how)
+        for (const char* to : {"127.0.0.1:7650", "[::1]:7650"}) {
+            NamedSide side("");
+            side.begin(how, to);
+            if (!ns.active() && to[0] == '[') continue; // no IPv6 here
+            if (!ns.active()) SKIP("no UDP sockets here");
+            CHECK(side.page() == OnlineLobby::kPageLobby);
+            ns.close();
+        }
+    struct Typo : TestSide {
+        Typo() : TestSide("slow.test") {
+            code_ = "ABC";
+            join_code();
+        }
+    } typo;
+    CHECK(!ns.active() && typo.status_text() == "Cannot join: a session code is 8 letters and digits");
+    CHECK(names.asked() == 0 && !names.on_test_thread());
+}
+
+TEST(online_lobby_slow_name_from_discord) {
+    // A Join taken in another session leaves it for the start page while the friend's server is looked up; the player's own
+    // server and code stay theirs. A session asked for at launch waits its turn.
+    net::online().close();
+    net::Session& ns = net::online();
+    Names names;
+    MenuInput m;
+    NamedSide side("127.0.0.1:7650");
+    side.discord_join = "ABCD2345|127.0.0.1:7650";
+    lobby_frame(side, m);
+    if (!ns.active()) SKIP("no UDP sockets here");
+    side.discord_join = "EFGH2345|friend.test";
+    lobby_frame(side, m);
+    lobby_frame(side, m, PadButton::Cross); // leaves this session
+    CHECK(!ns.active() && side.page() == OnlineLobby::kPageStart);
+    CHECK(side.status_text() == "Looking for session EFGH-2345...");
+    request_launch_session({LaunchSession::Kind::Join, "WXYZ2345", "other.test"});
+    CHECK(lobby_frames_until(side, m, [&] { return names.asked() == 1; }));
+    for (int i = 0; i < 5; ++i) lobby_frame(side, m);
+    CHECK(launch_session_requested() && names.asked() == 1);
+    names.answer();
+    CHECK(lobby_frames_until(side, m, [&] { return ns.active(); }));
+    CHECK(ns.session_code() == "EFGH2345" && ns.server_text() == "friend.test" && side.page() == OnlineLobby::kPageLobby);
+    CHECK(side.cfg.get("online", "server").value_or("") == "127.0.0.1:7650" && side.code().empty());
+    request_launch_session({});
+    ns.close();
 }
 
 TEST(online_lobby_lan) {
@@ -1146,15 +1421,17 @@ TEST(opponent_grid_skill_names) {
     grid.action(OpponentGrid::kCountRow, 1, false);
     grid.action(OpponentGrid::kCountRow, 1, false);
     CHECK(grid.shown() == 2 && grid.car(0).car == 0 && grid.car(1).car == 1 && grid.car(0).skill == 1);
-    for (int k = 0; k < 4; ++k) grid.action(OpponentGrid::kSkillRow, 1, false);
-    CHECK(grid.car(0).skill >= 0 && grid.car(0).skill < 3 && grid.car(0).skill == grid.car(1).skill);
+    for (int want : {2, 0, 1, 2}) { // (round the three names)
+        grid.action(OpponentGrid::kSkillRow, 1, false);
+        CHECK(grid.car(0).skill == want && grid.car(1).skill == want);
+    }
     IniDocument cfg;
     grid.write(cfg, "cpu");
     OpponentGrid again;
     again.attach(cars, side, [&](const std::string& l) { return l == "a" ? 0 : l == "b" ? 1 : -1; });
     again.set_skill_names({"Beginner", "Professional", "Extreme"}, 1);
     again.read(cfg, "cpu");
-    CHECK(again.count() == 2 && again.car(1).label == "b" && again.car(1).skill == grid.car(1).skill);
+    CHECK(again.count() == 2 && again.car(1).label == "b" && again.car(1).skill == 2);
 }
 
 // The choices' two boxes: the kinds a car has (Default first), a kind's sets, a stage not among them read as Default, none on

@@ -145,7 +145,6 @@ void Discovery::receive(const Answer* answer) {
             inet_ntop(AF_INET, &from.sin_addr, ip, sizeof ip);
             f.address = std::string(ip) + ":" + std::to_string(port);
             f.heard_ms = now_ms();
-            // (a machine heard on several of its addresses: the first one stands, this machine's own last)
             auto same = [&](const FoundLobby& o) { return o.address == f.address; };
             if (auto it = std::find_if(found_.begin(), found_.end(), same); it != found_.end()) *it = f;
             else if (found_.size() < 32) found_.push_back(f);
