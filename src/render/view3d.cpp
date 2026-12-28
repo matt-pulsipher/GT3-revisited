@@ -176,7 +176,7 @@ bool plain_pass(const DrawItem& item, const scene::Primitive& p, const DrawOptio
     if ((opt.fog && !opt.fog_gt3) || (p.flags & scene::kDepthOnly)) return false;
     if (p.flags & scene::kEnvironmentMap) {
         const bool textured =
-            item.texture || (p.texture >= 0 && item.model->textures()[size_t(p.texture)].texture != nullptr);
+            item.texture || (p.texture >= 0 && item.model->textures()[size_t(p.texture)].has_texture());
         if (!item.sphere_map || !textured || p.env_kind == 0) return false;
     }
     return (p.flags & scene::kUnlit) || p.material.valid;
@@ -2924,7 +2924,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         }
         const GpuModel* model = v.item->model;
         const bool textured_p =
-            v.item->texture || (p.texture >= 0 && model->textures()[size_t(p.texture)].texture != nullptr);
+            v.item->texture || (p.texture >= 0 && model->textures()[size_t(p.texture)].has_texture());
         const bool blended_p = key.blend != BlendMode::Opaque;
         const bool vertex_env_p = v.item->sphere_map && (p.flags & scene::kEnvironmentMap) && textured_p && p.env_kind != 0;
         // Opaque-texture alpha-test elision: when min_tex_alpha * min_vert_alpha is guaranteed above
@@ -2936,7 +2936,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             u8 tex_min = 255;
             if (p.texture >= 0) {
                 const GpuModel::TextureInfo& ti = model->textures()[size_t(p.texture)];
-                if (ti.texture)
+                if (ti.has_texture())
                     tex_min = (!ti.dynamic && pi < v.mesh->primitive_tex_min_alpha.size())
                                   ? v.mesh->primitive_tex_min_alpha[pi]
                                   : ti.min_alpha;
@@ -3028,12 +3028,12 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             textured = true;
         } else if (p.texture >= 0) {
             const GpuModel::TextureInfo& t = model->textures()[size_t(p.texture)];
-            if (t.texture) {
-                sb = {t.texture, ctx_.sampler(t.clamp_u || (p.flags & scene::kClampU), t.clamp_v || (p.flags & scene::kClampV),
+            if (SDL_GPUTexture* tex = model->sampled_texture(size_t(p.texture))) {
+                sb = {tex, ctx_.sampler(t.clamp_u || (p.flags & scene::kClampU), t.clamp_v || (p.flags & scene::kClampV),
                                               t.no_mips)};
                 tex_w = std::max(t.width, 1u), tex_h = std::max(t.height, 1u);
             }
-            textured = t.texture != nullptr;
+            textured = t.has_texture();
             base_only = t.no_mips;
         }
         // Hot fast_plain / fast_uvr path: 1 sampler + 48/64-byte UBO, skipping the 528-byte FragmentUniforms fill.
@@ -3654,7 +3654,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                             u8 tmin = 255;
                             if (p.texture >= 0) {
                                 const GpuModel::TextureInfo& ti = mdl->textures()[size_t(p.texture)];
-                                if (ti.texture)
+                                if (ti.has_texture())
                                     tmin = (!ti.dynamic && pi < vk.mesh->primitive_tex_min_alpha.size())
                                                ? vk.mesh->primitive_tex_min_alpha[pi]
                                                : ti.min_alpha;
