@@ -57,6 +57,31 @@ inline FrameRates frame_rates(FrameRateTarget target, double refresh_hz, double 
     return {draw, std::max(draw, frame_limit_hz(FrameRateTarget::Fps60, refresh_hz))};
 }
 
+// What decides whether pictures nobody can see may be drawn less often.
+struct UnseenRun {
+    bool minimized = false, hidden = false; // the window's flags; one only covered by others is still seen (captured, in an overview)
+    bool shown_again = true;                // the window's last event of the kind brought it back
+    bool focused = false;                   // it has the keyboard: it is on the screen, whatever the flags say
+    bool mobile = false;                    // the system stops an app that is away
+    bool windowless = false, scripted = false, fixed_clock = false, benchmark = false; // a run without a player: every picture counts
+    bool unpaced = false;                   // a video export
+    bool device_test = false, headset = false;
+    bool film = false;                      // a replay in film frames: each picture is made over its own time
+    bool loading = false;                   // shaders being built, or a load that goes on once its picture is up
+};
+
+inline bool unseen(const UnseenRun& r) {
+    if (!(r.minimized || r.hidden) || r.shown_again || r.focused) return false;
+    return !(r.mobile || r.windowless || r.scripted || r.fixed_clock || r.benchmark || r.unpaced || r.device_test || r.headset || r.film || r.loading);
+}
+
+// Ten pictures a second while unseen (a tenth of a second is the longest step the game takes in one go). The updates
+// keep their rate: where the display held them, its refresh rate.
+inline FrameRates unseen_rates(FrameRates seen, double refresh_hz) {
+    constexpr double kDraw = 10;
+    return {seen.draw > 0 ? std::min(seen.draw, kDraw) : kDraw, seen.update > 0 ? seen.update : refresh_hz > 0 ? refresh_hz : 60};
+}
+
 // Keep the deadline across callbacks so jitter doesn't cost a whole refresh.
 // Drop missed slots after a stall. Also used to pace iOS display link callbacks.
 class FrameDeadline {
