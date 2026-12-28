@@ -413,7 +413,6 @@ void RaceScreen::resolve_launch() {
         two_player_ = true;
         if (db_.event(code)) race_event_ = code; // A2P0001: laps
         // Player 2's car page: car, paint, AT/MT and RACING/DRIFT (own pad).
-        car2_paint_ = -1, manual2_ = -1;
         if constexpr (requires { rq.car2; }) {
             if (!rq.car2.empty()) {
                 std::string c2 = base_car(rq.car2);

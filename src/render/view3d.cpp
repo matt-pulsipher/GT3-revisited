@@ -148,9 +148,7 @@ Placed place(const DrawItem& item, const GpuModel::MeshInfo& mesh, const Vec3& e
     const bool item_id = mat4_is_id(item.transform);
     m.world = mesh_id ? item.transform : (item_id ? mesh.transform : (item.transform * mesh.transform));
     m.center = (mesh_id && item_id) ? mesh.center : m.world.transform_point(mesh.center);
-    if (mesh_id && item_id) {
-        m.scale = 1.0f;
-    } else {
+    if (!mesh_id || !item_id) {
         float sc2 = 0.0f;
         for (int col = 0; col < 3; ++col) {
             const float x = m.world.at(0, col), y = m.world.at(1, col), z = m.world.at(2, col);
@@ -2388,7 +2386,6 @@ bool View3D::blur_to(SDL_GPUTexture* src, int sw, int sh, SDL_GPUTexture* tmp, S
         r.clamp[2] = (float(sw) - 0.5f) / float(sw), r.clamp[3] = (float(sh) - 0.5f) / float(sh);
         r.taps[0] = float(nx), r.taps[1] = float(ny);
         r.step[0] = 1.0f / float(dw * nx), r.step[1] = 1.0f / float(dh * ny);
-        r.sigma[0] = r.sigma[1] = 0.0f; // box mean
         encode_resample(cmd, gp, src, r, 1.0f, 0.0f, true);
         SDL_EndGPURenderPass(gp);
         h_src = dst;
@@ -2408,12 +2405,9 @@ bool View3D::blur_to(SDL_GPUTexture* src, int sw, int sh, SDL_GPUTexture* tmp, S
         Resample r;
         r.clamp[0] = 0.5f / fw, r.clamp[1] = 0.5f / fh;
         r.clamp[2] = (fw - 0.5f) / fw, r.clamp[3] = (fh - 0.5f) / fh;
-        r.taps[0] = pass_idx == 0 ? n : 1.0f;
-        r.taps[1] = pass_idx == 0 ? 1.0f : n;
-        r.step[0] = pass_idx == 0 ? 1.0f / fw : 0.0f;
-        r.step[1] = pass_idx == 0 ? 0.0f : 1.0f / fh;
-        r.sigma[0] = pass_idx == 0 ? sigma : 0.0f;
-        r.sigma[1] = pass_idx == 0 ? 0.0f : sigma;
+        r.taps[pass_idx] = n;
+        r.step[pass_idx] = pass_idx == 0 ? 1.0f / fw : 1.0f / fh;
+        r.sigma[pass_idx] = sigma;
         encode_resample(cmd, gp, from, r, 1.0f, 0.0f, true);
         SDL_EndGPURenderPass(gp);
     }
@@ -2929,7 +2923,6 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         if (osp_pass_ == 1 && !key.clipped && !key.spin_copy && !key.half_samples &&
             prim_no_clip && v.item->fade >= 1.0f && !alpha_test_active && half == 0) {
             key.depth_only = true;
-            key.no_discard = true;
             key.plain = key.fast_plain = key.fast_uvr = key.fx = key.gs_filter = false;
         }
         if (key.depth_only && !key.prepass && !key.clipped && !key.spin_copy && !key.half_samples &&
@@ -4033,7 +4026,6 @@ bool View3D::ensure_cube(int size) {
     ti.layer_count_or_depth = 1;
     ti.format = ctx_.depth_format();
     ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
-    ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
     cube_depth_ = SDL_CreateGPUTexture(dev, &ti);
     if (!cube_ || !cube_depth_) {
         LOG_WARN("Environment cube %d creation failed: %s", size, SDL_GetError());

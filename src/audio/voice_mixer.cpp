@@ -567,7 +567,6 @@ void VoiceMixer::render_block(s16* out, size_t frames) {
     for (int k = 0; k < sounding_count_; ++k) {
         const size_t i = sounding_[size_t(k)];
         voices_[i] = std::move(block_[i]);
-        block_[i].data.reset();
     }
     rendering_ = false;
     for (const Change& c : changes_) apply(c);

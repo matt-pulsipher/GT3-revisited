@@ -202,10 +202,7 @@ void EngineSound::run_player(VoiceMixer& mixer, Player& p, int rpm, u16 pitch_sc
         st.layer[k] = want[k];
         st.gain[k] = 0;
         st.pitch[k] = 0;
-        if (want[k] < 0) {
-            slot = Slot{};
-            continue;
-        }
+        if (want[k] < 0) continue;
         const sound::EngineLayer& L = layers[want[k]];
         const bool fresh = !slot.voice.valid();
 

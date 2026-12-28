@@ -97,7 +97,6 @@ void SavePage::open(Mode m, Backend b, std::string title) {
     for (size_t i = 0; i < files_.size(); ++i)
         if (files_[i].current && (m == Mode::LoadGame || m == Mode::SaveGame)) cursor_ = int(i);
     top_ = std::max(0, cursor_ / kCols - (kRows - 1));
-    if (files_.empty() && !extra_.empty()) panel_ = 1;
     prev_ = std::numeric_limits<MenuKeys>::max(); // keys held when the page opens do not count
 }
 
