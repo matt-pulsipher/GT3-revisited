@@ -18,6 +18,8 @@ using namespace gt3r::gb;
     willPerformHTTPRedirection:(NSHTTPURLResponse*)response
                     newRequest:(NSURLRequest*)request
              completionHandler:(void (^)(NSURLRequest*))completion {
+    result.status = int(response.statusCode);
+    if (NSString* location = [response valueForHTTPHeaderField:@"Location"]) result.location = location.UTF8String;
     completion(nil);
 }
 - (void)URLSession:(NSURLSession*)session

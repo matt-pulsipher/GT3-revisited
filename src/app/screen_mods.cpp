@@ -202,7 +202,7 @@ public:
     void update(App& app, double dt) override {
         const auto actions = pointer_.take();
         if (browser_.active()) {
-            if (browser_.update(app.menu(), actions, dt)) rescan(app);
+            if (browser_.update(app.menu(), actions, dt)) rescan(app, &browser_.scanned);
             return;
         }
         const bool was_asking = bool(confirm_);
@@ -391,10 +391,10 @@ private:
         return out;
     }
 
-    void rescan(App& app) {
+    void rescan(App& app, std::vector<ModInfo>* scanned = nullptr) {
         const auto& mods = app.vfs()->mods();
         const std::string keep = list_.selected < int(mods.size()) ? mods[size_t(list_.selected)].id : std::string();
-        app.rescan_mods();
+        app.rescan_mods(scanned);
         cars_loaded_ = false;
         select(app, keep);
     }
@@ -861,7 +861,7 @@ private:
     }
 
     void browse(App& app) {
-        if (!pick_ && !pack_pick_) browser_.open(kGameBananaGame, app.data_dir(), app.window());
+        if (!pick_ && !pack_pick_) browser_.open(kGameBananaGame, app.data_dir(), app.window(), app.vfs(), app.config());
     }
     ModBrowser browser_;
     MenuList list_;

@@ -138,3 +138,8 @@ else()
           RENAME PromptFont-OFL.txt)
   gt3r_install_shader_compiler_licenses(${CMAKE_INSTALL_DATADIR}/doc/gt3r)
 endif()
+
+# Every desktop package puts the launcher profile beside the executable or app.
+if(NOT ANDROID AND NOT IOS)
+  install(FILES ${CMAKE_SOURCE_DIR}/recomplauncher.json DESTINATION . COMPONENT launcher)
+endif()

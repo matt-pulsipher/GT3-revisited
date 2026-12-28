@@ -147,8 +147,18 @@ bool mod_for_disc(const std::vector<std::string>& discs, std::string_view key, s
 }
 
 void Vfs::scan_mods(const std::string& mods_dir, const IniDocument* config) {
-    mods_.clear();
-    const std::string key = disc_key(), section = mods_section(), serial = base_ ? base_->serial() : std::string();
+    apply_mods(discover_mods(mods_dir, config, disc_key(), base_ ? base_->serial() : std::string(), false));
+}
+
+void Vfs::apply_mods(std::vector<ModInfo> mods) {
+    mods_ = std::move(mods);
+    rebuild_index();
+}
+
+std::vector<ModInfo> Vfs::discover_mods(const std::string& mods_dir, const IniDocument* config,
+                                        const std::string& key, const std::string& serial, bool all_textures) {
+    std::vector<ModInfo> found;
+    const std::string section = "mods." + key;
     for (const std::string& id : list_host_dir(mods_dir)) {
         std::string root = mods_dir + "/" + id;
         if (!host_is_directory(root)) continue;
@@ -207,18 +217,18 @@ void Vfs::scan_mods(const std::string& mods_dir, const IniDocument* config) {
         if (mod.shaders.empty() && !shader_list) // (every shaders/*.glsl by name)
             for (const std::string& name : list_host_dir(root + "/shaders"))
                 if (name.size() > 5 && to_lower(name.substr(name.size() - 5)) == ".glsl") mod.shaders.push_back(root + "/shaders/" + name);
-        if (mod.active()) list_mod_textures(mod); // (one that is off: when it is turned on, or the mods page counts them)
+        if (all_textures || mod.active()) list_mod_textures(mod); // (one that is off: when it is turned on, or the mods page counts them)
         LOG_INFO("Mod '%s' (%s): %zu files, %zu cars, %zu events, %zu wheels, %s textures, %zu shader passes, priority %d, %s",
                  mod.name.c_str(), mod.id.c_str(), mod.files.size(), mod.cars.size(), mod.events.size(), mod.wheels.size(),
                  mod.textures_listed ? std::to_string(mod.texture_count()).c_str() : "unlisted", mod.shaders.size(), mod.priority,
                  !mod.for_disc ? "for other discs" : mod.enabled ? "enabled" : "disabled");
-        mods_.push_back(std::move(mod));
+        found.push_back(std::move(mod));
     }
     // Stable order: priority, then id, so load order is deterministic.
-    std::sort(mods_.begin(), mods_.end(), [](const ModInfo& a, const ModInfo& b) {
+    std::sort(found.begin(), found.end(), [](const ModInfo& a, const ModInfo& b) {
         return a.priority != b.priority ? a.priority < b.priority : a.id < b.id;
     });
-    rebuild_index();
+    return found;
 }
 
 std::vector<render::ModShaderPass> Vfs::shader_passes() const {

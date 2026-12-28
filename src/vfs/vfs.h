@@ -107,6 +107,11 @@ public:
     // Scans `mods_dir` for mods; the player's choices come from `config`: [mods.<disc key>] for
     // this disc, else [mods] (the choices before discs had their own).
     void scan_mods(const std::string& mods_dir, const IniDocument* config);
+    // Discover folders on a worker from a snapshot of the disc and config.
+    // Only the main thread replaces the active index.
+    static std::vector<ModInfo> discover_mods(const std::string& mods_dir, const IniDocument* config,
+                                              const std::string& key, const std::string& serial, bool all_textures);
+    void apply_mods(std::vector<ModInfo> mods);
     const std::vector<ModInfo>& mods() const { return mods_; }
     // The active mods' shader passes, in the order drawn: the mods from the lowest priority up, each mod's in its own order.
     std::vector<render::ModShaderPass> shader_passes() const;

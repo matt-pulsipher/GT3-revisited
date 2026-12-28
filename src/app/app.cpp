@@ -597,9 +597,10 @@ void App::apply_mod_shaders() {
     if (gpu_) gpu_->set_mod_shaders(vfs_ ? vfs_->shader_passes() : std::vector<render::ModShaderPass>{});
 }
 
-void App::rescan_mods() {
+void App::rescan_mods(std::vector<gt3r::ModInfo>* scanned) {
     if (!vfs_) return;
-    vfs_->scan_mods(mods_dir(), &config_);
+    if (scanned) vfs_->apply_mods(std::move(*scanned));
+    else vfs_->scan_mods(mods_dir(), &config_);
     apply_mod_shaders();
     pcsx2_relister_.start(*vfs_);
     texture_pack::set_pack(vfs_->textures()); // for what loads from now on

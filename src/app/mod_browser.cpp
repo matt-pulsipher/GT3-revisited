@@ -1,5 +1,6 @@
 #include "app/mod_browser.h"
 #include "app/text_keyboard.h"
+#include "base/config.h"
 #include "vfs/gamebanana_install.h"
 #include <SDL3/SDL_misc.h>
 #include <SDL3/SDL_render.h>
@@ -12,22 +13,7 @@ namespace {
 using namespace gb;
 constexpr int per_page = 8;
 const char* sorts[] = {"Popular", "Newly added", "Recently updated"};
-enum Action {
-    Listing,
-    Details,
-    Check,
-    Download,
-    Install,
-    PictureFetch,
-    Search,
-    Order,
-    Category,
-    Previous,
-    Next,
-    Link,
-    Slide,
-    Close
-};
+enum Action { Listing, Details, Check, Download, Install, PictureFetch, Search, Order, Category, Previous, Next, Link, Slide, Local };
 struct Row {
     Action action;
     std::string label, value;
@@ -36,12 +22,15 @@ struct Row {
 struct Session {
     int game;
     std::string data;
+    IniDocument config;
+    std::string key, serial;
     Client client;
     std::mutex access;
     Session(int g, std::string dir) : game(g), data(std::move(dir)), client(g) {}
 };
 struct Task : Job {
     Action action;
+    std::vector<ModInfo> scanned;
     std::atomic<bool> done{false};
     std::string error, url, message;
     std::vector<Mod> catalog;
@@ -156,6 +145,11 @@ struct ModBrowser::State {
         const int id = row.action == Details ? results[row.index].id : 0;
         std::thread([s = session, t, id, index = row.index] {
             try {
+                if (t->action == Local) {
+                    t->scanned = Vfs::discover_mods(s->data + "mods", &s->config, s->key, s->serial, true);
+                    t->done = true;
+                    return;
+                }
                 std::lock_guard lock(s->access);
                 t->check();
                 switch (t->action) {
@@ -328,6 +322,7 @@ struct ModBrowser::State {
     }
     bool update(const MenuInput& m, const std::vector<MenuAction>& a, double dt) {
         if (task && task->done) {
+            if (task->action == Local && task->error.empty()) return true;
             bool swallow = busy();
             poll();
             if (swallow) return false;
@@ -347,7 +342,7 @@ struct ModBrowser::State {
         for (auto& p : a)
             if (p.kind == MenuAction::Kind::Back || (p.kind == MenuAction::Kind::Click && back.contains(p.x, p.y))) leave = true;
         if (busy()) {
-            if (leave || m.pressed(PadButton::Cross)) task->cancel = true;
+            if (task->action != Local && leave) task->cancel = true;
             return false;
         }
         if (preview) {
@@ -379,7 +374,7 @@ struct ModBrowser::State {
                 failed = false;
                 build(saved);
             } else
-                return true;
+                launch({Local, "", ""});
             return false;
         }
         scroll.tick(dt);
@@ -460,8 +455,9 @@ struct ModBrowser::State {
     }
     void draw(Ui& ui) {
         auto& p = ui.palette();
-        std::string hint =
-            detail.id ? "Files and screenshots" : std::to_string(results.size()) + " mods   /   Page " + std::to_string(page + 1);
+        std::string hint = detail.id ? "Files and screenshots"
+                                     : std::to_string(results.size()) + (results.size() == 1 ? " mod" : " mods") +
+                                           "   /   Page " + std::to_string(page + 1);
         menu_header(ui, "GameBanana", busy() ? "" : hint, &back, busy() ? "Cancel" : "Back");
         if (keyboard.is_open()) return keyboard.draw(ui, editing);
         auto r = menu_body(ui);
@@ -473,9 +469,10 @@ struct ModBrowser::State {
                                 : task->action == Check    ? "Checking for updates"
                                                            : "Loading GameBanana";
             if (task->cancel) title = "Cancelling...";
+            if (task->action == Local) title = "Reading installed mods...";
             ui.label({r.x, r.y + r.h * .38f, r.w, 38}, title, 21, p.ink, .5f, FontFace::Title);
             if (total) ui.bar(r.x + r.w * .2f, r.y + r.h * .38f + 46, r.w * .6f, 7, fraction, p.edge);
-            ui.footer("{Triangle} Cancel");
+            if (task->action != Local) ui.footer("{Triangle} Cancel");
             return;
         }
         if (!message.empty()) r = menu_message(ui, r, message, failed);
@@ -512,9 +509,14 @@ struct ModBrowser::State {
 
 ModBrowser::ModBrowser() = default;
 ModBrowser::~ModBrowser() = default;
-void ModBrowser::open(int game, std::string data, SDL_Window* window) {
+void ModBrowser::open(int game, std::string data, SDL_Window* window, const Vfs* vfs, const IniDocument& config) {
     state_ = std::make_unique<State>();
     state_->session = std::make_shared<Session>(game, std::move(data));
+    state_->session->config = config;
+    if (vfs) {
+        state_->session->key = vfs->disc_key();
+        if (vfs->base()) state_->session->serial = vfs->base()->serial();
+    }
     state_->window = window;
     state_->launch({Listing, "", ""});
 }
@@ -537,6 +539,7 @@ void ModBrowser::cancel_contact() {
 }
 bool ModBrowser::update(const MenuInput& menu, const std::vector<MenuAction>& actions, double dt) {
     if (!state_->update(menu, actions, dt)) return false;
+    scanned = std::move(state_->task->scanned);
     state_.reset();
     return true;
 }

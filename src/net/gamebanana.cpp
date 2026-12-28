@@ -21,6 +21,15 @@ bool resource(std::string_view url, std::string_view base) {
            url.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_") == url.npos;
 }
 
+// GameBanana's /dl/<id> redirects to files, then to a numbered file cache.
+bool distribution(const std::string& url) {
+    if (resource(url, files)) return true;
+    constexpr std::string_view prefix = "https://filecache";
+    if (!url.starts_with(prefix)) return false;
+    auto end = url.find_first_not_of("0123456789", prefix.size());
+    return end > prefix.size() && end <= prefix.size() + 3 && resource(url, url.substr(0, end) + ".gamebanana.com/mods/");
+}
+
 std::string plain(std::string_view html, size_t limit = 4096) {
     std::string out;
     bool tag = false, space = false;
@@ -188,7 +197,7 @@ void Client::request(Job& job, const std::string& url, size_t limit, bool archiv
         if (response.status < 300 || response.status >= 400)
             throw FormatError(response.status ? "GameBanana HTTP " + std::to_string(response.status)
                                               : "Cannot reach GameBanana. Check your connection and retry.");
-        if (!archive || received || !resource(response.location, files)) throw FormatError("Untrusted download redirect.");
+        if (!archive || received || !distribution(response.location)) throw FormatError("Untrusted download redirect.");
         next = response.location;
     }
     throw FormatError("Too many redirects.");
