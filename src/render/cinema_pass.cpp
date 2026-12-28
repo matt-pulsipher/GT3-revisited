@@ -2892,7 +2892,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
                 SprayFragUBO fu{};
                 fu.inv_res[0] = 1.0f / float(pw);
                 fu.inv_res[1] = 1.0f / float(ph);
-                    fu.proj_info[0] = p22;
+                fu.proj_info[0] = p22;
                 fu.proj_info[1] = p23;
                 SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof(fu));
 
