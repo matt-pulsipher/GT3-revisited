@@ -46,6 +46,31 @@ Android and release packaging) are in [README](README.md#building),
 [docs/dev/PLATFORMS.md](docs/dev/PLATFORMS.md) and
 [android/README.md](android/README.md).
 
+### Cached desktop builds
+
+For a fresh worktree, the optional `dev` preset builds the Release app, `gt3tool`
+and `gt3r_tests`. Install Ninja and a recent ccache (tested with 4.14.4) on
+your PATH.
+If you reached the checkout through a symbolic link such as `/tmp` on macOS,
+run `cd -P .` first. This keeps CMake and ccache on the same physical path.
+
+```sh
+cmake --preset dev
+cmake --build --preset dev
+ctest --preset dev
+```
+
+Configure once per worktree. For subsequent edits, build only the target you
+need, for example `cmake --build build --target gt3r_tests`. If `build/`
+already uses a different generator or build type, keep using its existing
+configuration. Give each worktree its own build directory.
+
+The preset sets ccache's base directory to this checkout in the compiler
+commands, so later builds can reuse matching objects across worktrees even
+in a new shell. Keep the same compiler, flags and ccache directory. The first
+build fills the cache. Fetching dependencies and linking still take time.
+See the [build measurements](docs/dev/BUILD_PERFORMANCE.md) for details.
+
 ## Tests
 
 ```bash
