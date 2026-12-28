@@ -761,6 +761,58 @@ TEST(modcar_electric_direction_change) {
     CHECK(s.gear == 1 && s.speed_kmh >= 15 && run.field->race_time() - t0 < 8);
 }
 
+// The reverse gear of a mod car made from a car whose gearbox GT3 computes (racing gearboxes: +0x28 set, -0.999 in the
+// record's ratios): it drives the car backwards, with its own ratio, the first gear's without one, and an electric car's.
+TEST(modcar_reverse_computed_gearbox) {
+    Disc* disc = test_disc();
+    if (!disc) SKIP("GT3R_DISC not set");
+    data::CarDatabase db;
+    CHECK(db.load(disc->volume()));
+    std::string donor;
+    for (const data::Car& c : db.cars())
+        if (const auto g = db.gearbox(c.parts[18]); g && g->reverse < 0 && donor.empty()) donor = c.label;
+    CHECK(!donor.empty());
+    if (donor.empty()) return;
+    const std::string head = "[car]\nname = Reverse\ndonor = " + donor + "\nlabel = ";
+    const std::string gears = "[drivetrain]\ngears = 3.20 2.10 1.50 1.15 0.95 0.80\nfinal_drive = 4.30\n";
+    const std::pair<std::string, float> mods[] = {
+        {head + "test_reverse\n" + gears + "reverse = 2.70\n", 2.70f},
+        {head + "test_no_reverse\n" + gears, 3.20f},
+        {head + "test_ev_reverse\n[powertrain]\ntype = electric\npower_kw = 300\ntorque_nm = 600\nmax_rpm = 16000\n[drivetrain]\ngears = 9.04\n", 1.0f}};
+    std::string err;
+    for (const auto& [text, ratio] : mods) {
+        const auto def = data::parse_mod_car(text, &err);
+        CHECK(def && data::add_mod_car(db, *def, &err));
+    }
+    db.rebuild();
+    std::vector<std::pair<std::string, float>> cars = {{donor, 0.0f}};
+    for (const auto& [text, ratio] : mods) cars.push_back({data::parse_mod_car(text, &err)->label, ratio});
+    for (const auto& [label, ratio] : cars) {
+        const data::Car* c = db.car(label);
+        const auto g = c ? db.gearbox(c->parts[18]) : std::nullopt;
+        CHECK(g.has_value());
+        if (!g) continue;
+        if (ratio > 0) CHECK(std::fabs(g->reverse - ratio) < 0.002f);
+        StraightRun run = straight_run(*disc, db, label);
+        CHECK(run.field != nullptr);
+        if (!run.field) continue;
+        const sim::VehicleState& s = run.field->player().state();
+        sim::ControlInputs in;
+        in.controller_kind = 2;
+        in.throttle = 1;
+        while (run.field->race_time() < 1) run.step(in);
+        const auto ahead = s.velocity; // (off the line, forwards)
+        in.throttle = 0, in.brake = 1;
+        while (run.field->race_time() < 6) run.step(in);
+        in.brake = 0;
+        run.field->player().set_reverse_request(true);
+        while (run.field->race_time() < 9) run.step(in);
+        const float along = (s.velocity.x * ahead.x + s.velocity.z * ahead.z) / std::hypot(ahead.x, ahead.z) * 3.6f;
+        std::printf("    %s: reverse ratio %.3f, after 3 s in reverse %.1f km/h along the car\n", label.c_str(), double(g->reverse), double(along));
+        CHECK(s.gear == -1 && along < -5);
+    }
+}
+
 // Regen far past the driven axle's grip (rear drive, 2,000 N m at the motor, 1 MW): it eases off as the rear tyres
 // slip, so they keep turning near the road's speed instead of being dragged down while the car slides on.
 TEST(modcar_electric_regen_grip) {
@@ -1309,6 +1361,78 @@ TEST(mod_car_glb_image_warnings) {
         CHECK(w[1] == "texture 2: separate file, shows white (embed it)");
     }
     CHECK(glb_image_warnings(Bytes{'n', 'o'}).empty());
+}
+
+// A start lists those warnings for every mod car: from an open file they are the same as from its bytes, and the
+// pictures and meshes after the JSON are not read.
+TEST(mod_car_glb_image_warnings_read_the_json_only) {
+    struct Counted : Reader {
+        Bytes data;
+        std::string name = "test.glb";
+        u64 read = 0;
+        u64 size() const override { return data.size(); }
+        const std::string& path() const override { return name; }
+        void read_at(u64 offset, void* out, size_t len) override {
+            if (offset > data.size() || data.size() - offset < len) throw FormatError("read past the end");
+            std::copy_n(data.begin() + std::ptrdiff_t(offset), len, static_cast<u8*>(out));
+            read += len;
+        }
+    };
+    constexpr u32 kJson = 0x4E4F534A, kBin = 0x004E4942;
+    constexpr size_t kStart = 64 << 10, kBinSize = 300000;
+    const auto chunk = [](u32 type, const std::string& body, u32 wrong_by) {
+        Bytes c;
+        for (const u32 v : {u32(body.size()) + wrong_by, type})
+            for (int i = 0; i < 4; ++i) c.push_back(u8(v >> (8 * i)));
+        c.insert(c.end(), body.begin(), body.end());
+        return c;
+    };
+    const std::string white = R"({"images":[{"bufferView":0,"mimeType":"image/jpeg","name":"door"},{"uri":"x.png"}]})";
+    int warned = 0;
+    for (const std::string& text : {white, std::string(R"({"images":[{"bufferView":0,"mimeType":"image/png"}]})"), std::string("{broken")})
+        // The JSON short, ending around the end of the first read, and far longer.
+        for (const size_t json_size : {size_t(100), kStart - 24, kStart - 20, kStart - 16, size_t(200000)})
+            for (const bool json_first : {true, false})
+                for (const u32 json_wrong : {0u, 4u, 0xFFFF0000u})
+                    for (const u32 bin_wrong : {0u, 4u, 0xFFFF0000u}) {
+                        const Bytes json = chunk(kJson, text + std::string(json_size - text.size(), ' '), json_wrong);
+                        const Bytes bin = chunk(kBin, std::string(kBinSize, 'x'), bin_wrong);
+                        Counted f;
+                        f.data = {'g', 'l', 'T', 'F', 2, 0, 0, 0, 0, 0, 0, 0};
+                        for (const Bytes* c : {json_first ? &json : &bin, json_first ? &bin : &json}) f.data.insert(f.data.end(), c->begin(), c->end());
+                        const Bytes whole = f.data;
+                        for (const size_t cut : {whole.size(), whole.size() - 1, size_t(20) + json_size, size_t(19) + json_size, kStart, size_t(20), size_t(19), size_t(3), size_t(0)}) {
+                            f.data.assign(whole.begin(), whole.begin() + std::ptrdiff_t(std::min(cut, whole.size())));
+                            f.read = 0;
+                            const std::vector<std::string> want = glb_image_warnings(ByteSpan(f.data));
+                            CHECK(glb_image_warnings(f) == want);
+                            warned += !want.empty();
+                            if (json_first) CHECK(f.read <= std::max(kStart, 20 + json_size + json_wrong));
+                        }
+                    }
+    CHECK(warned > 0);
+
+    // Through a car's definition, with the file there, cut short, empty and missing.
+    const std::string dir = temp_dir("mod-car-glb-warnings").generic_string();
+    CHECK(host_make_dir(dir + "/cars"));
+    const std::string ini = dir + "/cars/white.ini", glb = dir + "/body.glb";
+    CHECK(write_file(ini, "[car]\nlabel = white\nname = Test\ndonor = syn_donor\n[model]\nfile = body.glb\n"));
+    const auto warnings = [&]() -> std::vector<std::string> {
+        auto db = mod_car_donor();
+        if (!db) return {};
+        data::load_mod_car_files(*db, {ini}, "test");
+        CHECK(db->mod_car("white") && db->mod_car_errors().empty());
+        return db->mod_car_warnings();
+    };
+    Bytes file = {'g', 'l', 'T', 'F', 2, 0, 0, 0, 0, 0, 0, 0};
+    for (const Bytes& c : {chunk(kJson, white, 0), chunk(kBin, std::string(kBinSize, 'x'), 0)}) file.insert(file.end(), c.begin(), c.end());
+    CHECK(write_host_file(glb, file));
+    CHECK(warnings() == std::vector<std::string>({ini + ": texture \"door\": JPEG, shows white (use PNG)",
+                                                  ini + ": texture 1: separate file, shows white (embed it)"}));
+    file.resize(40);
+    CHECK(write_host_file(glb, file) && warnings().empty());
+    CHECK(write_host_file(glb, {}) && warnings().empty());
+    CHECK(host_remove(glb) && warnings().empty());
 }
 
 // --- a mod car's own tire picture ([model] tire) --------------------------------------

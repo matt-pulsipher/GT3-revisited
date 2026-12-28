@@ -41,7 +41,6 @@ std::string hex(u32 v) {
 } // namespace
 
 void set_program(std::optional<Program> p) { g_set = true, g_program = p; }
-std::optional<Program> disc_program() { return g_program; }
 Program program() { return g_program.value_or(Program::NtscU); }
 bool ntsc_u() { return program() == Program::NtscU; }
 
@@ -239,11 +238,7 @@ using T = sim::exact::ProgramData::Table;
 constexpr u32 kTableStarts[sim::exact::ProgramData::kTables] = {
     0x002D28B0, 0x002D35B8, 0x002D4628, 0x002D4948, 0x002D53D8, 0x002D9A08, 0x002DA508, 0x002DA030, 0x003529C0, 0x002EC550,
     0x00352900, 0x00352910, 0x0033C368, 0x00352968, 0x002D32F0, 0x002D75F0, 0x003416F8, 0x003306D0, 0x00330730, 0x002D3510};
-} // namespace
 
-u32 ntsc_u_table(T t) { return kTableStarts[size_t(t)]; }
-
-namespace {
 bool table_place(u32 a, u32& out) {
     for (int i = 0; i < sim::exact::ProgramData::kTables; ++i)
         if (a >= kTableStarts[i] && a - kTableStarts[i] < sim::exact::ProgramData::size(T(i)) && g_table_at[i]) {
@@ -267,13 +262,6 @@ TableByte table_byte(u32 a) {
 void poke_table(sim::exact::ProgramData& d, u32 a, u8 v) {
     const TableByte t = table_byte(a);
     d.poke(t.table, t.off, v);
-}
-
-u32 ntsc_u_address(u32 x) {
-    if (ntsc_u()) return x;
-    for (const Row& r : kRows)
-        if (r.at[int(program())] == x) return r.at[0];
-    return x;
 }
 
 } // namespace gt3r::diff

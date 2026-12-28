@@ -9,6 +9,7 @@
 #include "vfs/vfs.h"
 
 #include <cstring>
+#include <utility>
 
 using namespace gt3r;
 
@@ -16,28 +17,30 @@ TEST(gs_roundtrip) {
     // Uploading and sampling in the same format must be the identity, for
     // every format, including odd sizes and non-zero base pointers. Because
     // the rect spans several pages, this also catches address collisions.
-    for (u32 psm : {0x00u, 0x02u, 0x13u, 0x14u}) {
-        GsMemory gs;
-        const u32 w = 200, h = 130, bw = 4, bp = 96;
-        u32 bits = psm_bits(psm);
-        Bytes src(size_t(w) * h * bits / 8);
-        for (size_t i = 0; i < src.size(); ++i) src[i] = u8(i * 131 + 7);
-        gs.upload(bp, bw, psm, w, h, src);
-        bool ok = true;
-        for (u32 y = 0; y < h && ok; ++y)
-            for (u32 x = 0; x < w && ok; ++x) {
-                size_t i = size_t(y) * w + x;
-                u32 expect = 0;
-                switch (bits) {
-                case 32: std::memcpy(&expect, &src[i * 4], 4); break;
-                case 16: std::memcpy(&expect, &src[i * 2], 2); break;
-                case 8: expect = src[i]; break;
-                case 4: expect = (src[i / 2] >> ((i & 1) * 4)) & 0xF; break;
+    for (u32 psm : {0x00u, 0x01u, 0x02u, 0x0Au, 0x13u, 0x14u})
+        for (auto [w, h] : {std::pair<u32, u32>{200, 130}, {201, 131}}) {
+            GsMemory gs;
+            const u32 bw = 4, bp = 96;
+            u32 bits = psm_bits(psm);
+            Bytes src((size_t(w) * h * bits + 7) / 8);
+            for (size_t i = 0; i < src.size(); ++i) src[i] = u8(i * 131 + 7);
+            gs.upload(bp, bw, psm, w, h, src);
+            bool ok = true;
+            for (u32 y = 0; y < h && ok; ++y)
+                for (u32 x = 0; x < w && ok; ++x) {
+                    size_t i = size_t(y) * w + x;
+                    u32 expect = 0;
+                    switch (bits) {
+                    case 32: std::memcpy(&expect, &src[i * 4], 4); break;
+                    case 24: std::memcpy(&expect, &src[i * 3], 3); break;
+                    case 16: std::memcpy(&expect, &src[i * 2], 2); break;
+                    case 8: expect = src[i]; break;
+                    case 4: expect = (src[i / 2] >> ((i & 1) * 4)) & 0xF; break;
+                    }
+                    ok = gs.read_texel(bp, bw, psm, x, y) == expect;
                 }
-                ok = gs.read_texel(bp, bw, psm, x, y) == expect;
-            }
-        CHECK(ok);
-    }
+            CHECK(ok);
+        }
 }
 
 TEST(gs_cross_format) {

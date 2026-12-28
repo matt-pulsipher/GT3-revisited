@@ -53,14 +53,9 @@ std::vector<ReplayEntry> list_replay_entries(const std::string& dir) {
         ReplayEntry e;
         e.path = f.path, e.name = f.name, e.size = b->size();
         try {
-            e.header = Replay::parse(*b);
-            e.ticks = e.header.ticks();
-            e.header.inputs.clear(), e.header.inputs.shrink_to_fit();
-            e.header.inputs2.clear(), e.header.inputs2.shrink_to_fit();
-            e.header.driver_kind.clear(), e.header.driver_kind.shrink_to_fit();
-            e.header.reverse.clear(), e.header.reverse.shrink_to_fit();
-            e.header.reverse2.clear(), e.header.reverse2.shrink_to_fit();
-            e.header.exact.reset(); // (the race record: loaded with the replay)
+            u32 ticks = 0; // (kept only when the file reads: an old one lists 0)
+            e.header = Replay::parse_header(*b, ticks);
+            e.ticks = ticks;
         } catch (const ReplayTooOld&) {
             e.too_old = true; // (its header as a default one)
         } catch (const std::exception& ex) {

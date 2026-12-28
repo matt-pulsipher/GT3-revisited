@@ -472,15 +472,29 @@ Bytes encode_sext(const ExactRaceSnapshot& s) {
         for (u8 v : c.later.special) w.u8v(v);
         boolean(w,c.ev.on),fw(w,c.ev.regen_torque),fw(w,c.ev.regen_power),w.u8v(c.ev.waiting);
     }
+    need(s.stewards.empty() || s.stewards.size() == s.cars.size(), "event steward count mismatch");
+    for (const auto& a : s.stewards) {
+        w.s32v(a.stops), w.s32v(a.penalties), w.s32v(a.contact_until_ms);
+        boolean(w,a.off), boolean(w,a.touching), boolean(w,a.finished), boolean(w,a.servicing);
+    }
     return w.finish();
 }
-void parse_sext(ByteSpan bytes, ExactRaceSnapshot& s) {
+void parse_sext(ByteSpan bytes, ExactRaceSnapshot& s, bool event) {
     Reader r(bytes);
     for (Car& c : s.cars) {
         c.later.ratio=fr(r);
         for (u8& v : c.later.special) v=r.u8v();
         c.ev.on=boolean(r),c.ev.regen_torque=fr(r),c.ev.regen_power=fr(r),c.ev.waiting=r.u8v();
         need(c.ev.waiting <= 1, "invalid electric waiting byte");
+    }
+    if (event) {
+        s.stewards.resize(s.cars.size());
+        for (auto& a : s.stewards) {
+            a.stops=r.s32v(), a.penalties=r.s32v(), a.contact_until_ms=r.s32v();
+            need(a.stops >= 0 && a.stops <= 1000000 && a.penalties >= 0 && a.penalties <= 86400 &&
+                 a.contact_until_ms >= -1, "invalid event steward state");
+            a.off=boolean(r), a.touching=boolean(r), a.finished=boolean(r), a.servicing=boolean(r);
+        }
     }
     r.require_done("SEXT");
 }
@@ -505,6 +519,7 @@ u32 exact_snapshot_features(const ExactRaceSnapshot& s) {
         electric = electric || c.ev.on || c.ev.waiting != 0;
     }
     if (s.section) flags |= kFeaturePointToPoint;
+    if (!s.stewards.empty()) flags |= kFeatureEventRules;
     if (later || s.flow.zone.active) flags |= kFeatureLaterBuild;
     if (electric) flags |= kFeatureElectricDrive;
     if (s.sparks.leaves_on || std::any_of(s.sparks.leaf.begin(),s.sparks.leaf.end(),[](u8 v){return v != 0;})) flags |= kFeatureLeafParticles;
@@ -577,7 +592,7 @@ ExactSnapshotPackage parse_exact_snapshot(ByteSpan bytes) {
         out.state.recorders=read_recorders(sr);
         sr.require_done("SREC");
     } else need((out.feature_flags & suspend::kFeatureSoloRecorders) == 0, "missing solo recorder state");
-    parse_sext(payloads[7],out.state);
+    parse_sext(payloads[7],out.state,(out.feature_flags & suspend::kFeatureEventRules) != 0);
     need(out.state.cars.size() == out.car_count, "snapshot car count mismatch");
     return out;
 }
@@ -587,6 +602,7 @@ ExactRaceSnapshot capture_exact_snapshot(const ExactRace& race) {
     out.info=race.info_,out.flow_byte=race.flow_byte_,out.time_scale=race.time_scale_,out.x70=race.x70_,out.ghost_switch=race.ghost_switch_;
     out.kind=race.kind_,out.category=race.category_,out.effects=race.effects_,out.section=race.section_marks_.has_value();
     out.cars=race.cars_;
+    out.stewards=race.stewards_;
     for (Car& c : out.cars) c.pedal = {};
     out.bodies=race.bodies_;
     for (cx::Body& b : out.bodies) {
@@ -603,6 +619,7 @@ ExactRaceSnapshot capture_exact_snapshot(const ExactRace& race) {
 
 void install_exact_snapshot(ExactRace& race, const ExactRaceSnapshot& state) {
     need(state.cars.size() == race.cars_.size(), "snapshot car count mismatch");
+    need(state.stewards.size() == race.stewards_.size(), "snapshot event rules mismatch");
     need(state.bodies.size() == race.bodies_.size(), "snapshot body count mismatch");
     need(state.posed.size() == race.cars_.size(), "snapshot posed count mismatch");
     std::vector<Behaviour> behaviour;
@@ -612,6 +629,7 @@ void install_exact_snapshot(ExactRace& race, const ExactRaceSnapshot& state) {
     race.info_=state.info,race.flow_byte_=state.flow_byte,race.time_scale_=state.time_scale,race.x70_=state.x70,race.ghost_switch_=state.ghost_switch;
     race.kind_=state.kind,race.category_=state.category,race.effects_=state.effects;
     race.cars_=state.cars;
+    race.stewards_=state.stewards;
     for (size_t k=0;k<race.cars_.size();++k) {
         race.cars_[k].behaviour=behaviour[k];
         race.cars_[k].pedal={};

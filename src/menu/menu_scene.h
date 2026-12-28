@@ -1,13 +1,13 @@
 #pragma once
 
 // Static model of a menu screen: a decoded .pmb file plus its images, and the
-// rules for turning one page into an ordered list of things to draw. This is
-// the foundation for the reimplementation of the original menu system;
-// animation, input and game-code widgets come later.
+// rules for turning one page into an ordered list of things to draw. Animation
+// and input (menu/flow/menu_controller.h) and game-code widgets build on it.
 
 #include "formats/menu/pmb.h"
-#include "formats/tex1.h"
+#include "formats/texture_pack.h"
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -42,21 +42,30 @@ struct DrawItem {
 
 class MenuScene {
 public:
-    // Decodes a pmb file and all of its images. Throws FormatError.
-    static MenuScene load(ByteSpan pmb_data, std::string path = {});
+    // Reads a pmb file's layout. The scene keeps the file and decodes an image when it is asked for,
+    // with the texture pack of the load. Throws FormatError; an image that does not decode is empty.
+    static MenuScene load(Bytes pmb_data, std::string path = {});
     static MenuScene load(const Vfs& vfs, const std::string& path);
 
     const std::string& path() const { return path_; }
     const PmbFile& file() const { return file_; }
-    const std::vector<MenuImage>& images() const { return images_; }
+    size_t image_count() const { return images_.size(); }
+    // This load's own number: another load in the same place in memory has another.
+    u64 load_id() const { return load_id_; }
+    // Image `i` for one use (an upload): the scene does not keep what it decodes for it.
+    MenuImage decode_image(size_t i) const;
+    // Image `i`, decoded once and kept as long as the scene. One thread at a time.
+    const MenuImage& image(size_t i) const;
+    size_t images_decoded() const { return decoded_; } // so far, for the tests
     // Content patches (mods, src/menu/flow/menu_set.h MenuPatches): edit the layout and add
     // images (decoded RGBA) for new elements to reference. Only before the scene is drawn.
     PmbFile& mutable_file() { return file_; }
     u32 add_image(MenuImage img) {
-        images_.push_back(std::move(img));
+        images_.push_back({std::move(img), true});
         return u32(images_.size() - 1);
     }
-    size_t image_failures() const { return image_failures_; }
+    // How many of the file's images do not decode. Decodes them all.
+    size_t image_failures() const;
 
     // Whether a layer is shown when the user has not chosen: pages with a
     // "defaultLayer" show only it; otherwise everything but "hidden".
@@ -68,9 +77,16 @@ public:
 
 private:
     std::string path_;
+    u64 load_id_ = 0;
     PmbFile file_;
-    std::vector<MenuImage> images_;
-    size_t image_failures_ = 0;
+    Bytes data_; // the file, for the images still to decode
+    std::shared_ptr<const texture_pack::Pack> pack_;
+    struct Slot {
+        MenuImage image;
+        bool kept = false; // `image` is final: added, or decoded by image()
+    };
+    mutable std::vector<Slot> images_;
+    mutable size_t decoded_ = 0;
 };
 
 // Menu file naming: "menu/<LANG>/<screen><n>.pmb".

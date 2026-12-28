@@ -72,6 +72,8 @@ bool write_pcsx2_listing(const std::string& root, const std::string& dir,
 std::string register_pcsx2_pack(const std::string& mods, const std::string& picked, const std::string& serial,
                                std::string& error);
 
+// Whether replacement_for_set has a picture to try for the texture; with the same arguments, without reading one.
+bool has_picture_for(const Pack& pack, const Tex1& set, size_t index, const GsMemory* gs, u64 native_key, const Tex0& tex0);
 // Resolve one replacement from the already uploaded GS texture set. The base image is
 // the whole decoded texture, used to calibrate alpha and retain pixels outside a region.
 std::shared_ptr<const Image> replacement_for_set(const Pack& pack, const Tex1& set, size_t index, const GsMemory* gs,

@@ -10,6 +10,12 @@
 
 namespace gt3r::sim::exact {
 
+RaceEvent race_event(s32 type, s32 word, s32 prio) {
+    RaceEvent e;
+    e.type = type, e.car = word, e.arg = prio;
+    return e;
+}
+
 namespace {
 
 const F kZero{}, kHalf = F::raw(0x3F000000), kOne = F::raw(0x3F800000), kTen = F::raw(0x41200000), kFifty = F::raw(0x42480000);
@@ -29,11 +35,6 @@ bool pal_rules(const RaceFlowInputs& in, Rule r) { return in.behaviour.rule(r) =
 bool later_judge(const RaceFlowInputs& in) { return !gt3_program(in.behaviour.rule(Rule::LicenceJudge)); }
 bool ntsc_j_rules(const RaceFlowInputs& in, Rule r) { return in.behaviour.rule(r) == Program::NtscJ; }
 
-RaceEvent race_event(s32 type, s32 word, s32 prio) {
-    RaceEvent e;
-    e.type = type, e.car = word, e.arg = prio;
-    return e;
-}
 RecorderEvent recorder_event(RecorderEvent::Kind kind, int car, u32 time = 0) {
     RecorderEvent e;
     e.kind = kind, e.car = car, e.time = time;
@@ -828,37 +829,29 @@ void race_mode_lap(std::span<Car> cars, std::span<const s32> order, int i, s32 l
         if (in.config[2] == 3 && in.laps == laps) return licence_end(cars, i, lap, in, flow, events, hooks);
         sector_time(cars, i, laps, laps * sector_count(in.kind, in.config[1], *in.course) - 1, lap, c.course_out, in, flow, events);
         return;
-    case Conductor::Battle2P: { // 0x1F0118: the leader finished or the laps done; the AI takes the other pad cars over
-        if (!pod_line(cars, i, in, flow, events, hooks)) return;
-        lap_time(cars, i, laps, lap, c.course_out, in, flow, events);
-        bool end = cars[size_t(order[0])].finished != 0;
-        if (in.laps != 0 && laps == in.laps) end = true;
-        if (end) {
-            events.push_back(race_event(5, i, 2));
-            finish_car(c, i, 3, hooks);
+    default: break;
+    }
+    // The base conductor's 0x1EFB70 (single races, the i.LINK battle): the leader finished, the race's laps done, or the time
+    // limit passed. The split-screen battle's 0x1F0118: the leader finished or the laps done; at a finish the AI takes the
+    // other pad cars over (no end countdown).
+    const bool split = in.kind == Conductor::Battle2P;
+    if (!pod_line(cars, i, in, flow, events, hooks)) return;
+    lap_time(cars, i, laps, lap, c.course_out, in, flow, events);
+    bool end = cars[size_t(order[0])].finished != 0;
+    if (in.laps != 0 && laps == in.laps) end = true;
+    if (const u32 limit = u32(in.time_limit) * 60000u; !split && limit != 0 && !(t < limit)) end = true;
+    if (end) {
+        events.push_back(race_event(5, i, 2));
+        finish_car(c, i, 3, hooks);
+        if (split) {
             for (int j = 0; j < int(cars.size()); ++j) {
                 if (j == i || cars[size_t(j)].control != 0) continue;
                 cars[size_t(j)].control = 2;
                 if (hooks.ai_takeover) hooks.ai_takeover(cars[size_t(j)], j);
             }
+        } else if (i == 0) {
+            end_countdown(in, flow);
         }
-        clear_course_out(c);
-        c.x530 = t;
-        return;
-    }
-    default: break;
-    }
-    // The base conductor's 0x1EFB70 (single races, the i.LINK battle): the leader finished, the race's laps done, or the time
-    // limit passed.
-    if (!pod_line(cars, i, in, flow, events, hooks)) return;
-    lap_time(cars, i, laps, lap, c.course_out, in, flow, events);
-    bool end = cars[size_t(order[0])].finished != 0;
-    if (in.laps != 0 && laps == in.laps) end = true;
-    if (const u32 limit = u32(in.time_limit) * 60000u; limit != 0 && !(t < limit)) end = true;
-    if (end) {
-        events.push_back(race_event(5, i, 2));
-        finish_car(c, i, 3, hooks);
-        if (i == 0) end_countdown(in, flow);
     }
     clear_course_out(c);
     c.x530 = t;

@@ -95,7 +95,7 @@ TEST(mod_course_disc) {
     menu::flow::MenuSet gt(read, "gt_mode", "US");
     if (const menu::flow::MenuSet::PageRef p = gt.page("r/beginner/gsunday_e")) {
         const menu::Element *tile = hidden(p.layout(), "test_ring"), *name = hidden(p.layout(), "test_ring_doc");
-        CHECK(tile && tile->image && tile->image->image < p.scene->images().size() && p.scene->images()[tile->image->image].width == 110);
+        CHECK(tile && tile->image && tile->image->image < p.scene->image_count() && p.scene->image(tile->image->image).width == 110);
         CHECK(name && name->text && name->text->text == "Test Ring");
     }
     // The arcade course page keeps the pickers' art, without the text that would list the course in its strip.

@@ -26,7 +26,7 @@ struct LicenseTimes {
 LicenseTimes license_times(const data::Event& ev);
 LicenseTimes license_times(ByteSpan event_record);
 
-// A licence run as the race screen keeps it: the test's rules (its kind and laps, a standing or a flying start) and, once
+// A licence run as the race screen keeps it: the test's rules (a standing or a flying start) and, once
 // the race flow has judged it (the licence conductor, sim/exact/race_flow.h), its result: finished with its time, or failed.
 // The test (docs/dev/RACE.md "Licence tests"): kind 1 a stop test, 2 a section, 3 full lap(s); a standing test is timed
 // from GO, a flying one from its first line crossing.
@@ -34,8 +34,6 @@ class LicenseRun {
 public:
     enum class State { Running, Finished, Failed };
     struct Rules {
-        int kind = 3;
-        int laps = 1;
         bool standing = true; // standing start (V0 = 0): timed from GO
     };
     void begin(const Rules& r) { rules_ = r, state_ = State::Running, time_ = -1, failure_.clear(); }

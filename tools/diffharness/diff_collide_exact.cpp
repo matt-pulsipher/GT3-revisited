@@ -105,7 +105,6 @@ void make_course(Ee& ee, Rng& rng, Scene& sc) {
         }
     const u32 nw = u32(all.size());
     sc.walls = zalloc(ee, 16 * nw);
-    sc.road = {};
     for (u32 i = 0; i < nw; ++i) {
         F x = fh(all[i].x), z = fh(-all[i].y);
         ee.w32(sc.walls + 16 * i, x.bits);
@@ -159,7 +158,6 @@ void make_course(Ee& ee, Rng& rng, Scene& sc) {
     sc.course_ptr = zalloc(ee, 0x10);
     ee.w32(sc.course_ptr, container);
     sc.course = std::make_unique<sim::CourseCollision>(sc.road);
-    sc.loop0.clear();
     for (const Pt& q : loops[0]) sc.loop0.push_back({q.x, q.y});
 }
 
@@ -234,7 +232,6 @@ DIFF_TEST_ALL(model_collide_exact_build, "collision body build 0x1FAE38 (chamfer
         const int n = int(ctx.rng.range(1, 8));
         std::vector<ex::Body> ours(static_cast<size_t>(n));
         const u32 cm = ctx.ee.alloc(ce::kBody0 + ce::kBodySize * 8);
-        for (u32 a = 0; a < ce::kBody0 + ce::kBodySize * 8; a += 4) ctx.ee.w32(cm + a, 0);
         for (int i = 0; i < n; ++i) {
             F a = fh(ctx.rng.uniform(0.8f, 3.0f)), r = fh(ctx.rng.uniform(0.8f, 3.0f)), w = fh(ctx.rng.uniform(1.2f, 2.4f)),
               m = fh(ctx.rng.uniform(500, 2500)), iz = fh(ctx.rng.uniform(300, 5000));

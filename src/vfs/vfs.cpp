@@ -2,6 +2,7 @@
 #include "formats/pcsx2_textures.h"
 
 #include "base/config.h"
+#include "overlay/overlay.h"
 #include "base/log.h"
 #include "disc/disc.h"
 #include "formats/course/course_recipe.h"
@@ -62,9 +63,9 @@ namespace {
 
 void collect_files(const std::string& root, const std::string& rel, std::vector<std::string>& out, int depth) {
     if (depth > 16) return;
-    for (const std::string& name : list_host_dir(rel.empty() ? root : root + "/" + rel)) {
+    for (const auto& [name, dir] : host_dir_names(rel.empty() ? root : root + "/" + rel)) {
         std::string child = rel.empty() ? name : rel + "/" + name;
-        if (host_is_directory(root + "/" + child))
+        if (dir)
             collect_files(root, child, out, depth + 1);
         else
             out.push_back(child);
@@ -174,6 +175,7 @@ void Vfs::scan_mods(const std::string& mods_dir, const IniDocument* config) {
                 mod.pcsx2_folder = rel == "." ? *folder : *folder + "/" + rel;
             }
             mod.priority = std::atoi(ini->get("mod", "priority").value_or("0").c_str());
+            if (ini->find("extension")) mod.overlay = std::make_shared<overlay::Manifest>(overlay::manifest(*ini));
             shader_list = read_mod_shaders(*ini, root, mod);
             const std::string discs = ini->get("mod", "discs").value_or("");
             for (std::string_view d : split(discs, ','))

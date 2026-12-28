@@ -150,7 +150,6 @@ public:
 private:
     std::optional<menu::MenuScene> scene_;
     std::unique_ptr<menu::MenuRenderer> renderer_;
-    std::vector<float> slide_; // per bar: current distance to the previous bar's centre
     bool drawer_set_ = false;
 };
 

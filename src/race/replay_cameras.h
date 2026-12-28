@@ -239,6 +239,8 @@ public:
     // `search_first` (the attract demo's change every 300 frames, mode 2's manual change)
     // searches at once, the current record included.
     void car_changed(double manual_seconds, bool search_first);
+    // A course shot chosen by an offline broadcast. Revalidate its stretch on the actual cut.
+    void request_record(int record) { requested_ = record; }
     // After it, mode 2's TOP / AUTO switch to another car: searches at once when it ends the
     // shot or the car is far off the view (off_view).
     void target_switched() { switched_ = true; }
@@ -414,6 +416,7 @@ private:
     const GtrcScript* s_;
     int mode_ = 0;
     GameRandom rng_;
+    int requested_ = -1;
     int cur_ = -1, k_ = 0;     // the course camera's record (kept by mode 1's procedural cuts); mode 1's variant
     CourseCameraAim aim_;      // the course shot's aim and zoom (the camera operator)
     bool aim_restart_ = true;  // the next course-shot frame is a shot's first
