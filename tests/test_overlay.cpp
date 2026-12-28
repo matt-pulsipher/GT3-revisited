@@ -587,3 +587,41 @@ TEST(overlay_broadcast_host_policy) {
     CHECK(m.host.draw(h).empty());
     CHECK(!host_path_exists((m.root / "race-results.json").string()));
 }
+
+TEST(overlay_broadcast_examples_large_grid) {
+    for (const auto* title : {"gt3r", "gt4r", "ttr"}) {
+        Game game(title);
+        Mods m;
+        for (auto* id : {"tv_timing", "race_report", "race_director"}) {
+            const auto folder = std::filesystem::path(GT3R_SOURCE_DIR) / "examples/mods" / id;
+            std::filesystem::copy(folder, m.root / id, std::filesystem::copy_options::recursive);
+        }
+        m.load();
+        for (auto* id : {"tv_timing", "race_report", "race_director"}) m.allow(id);
+        overlay::Hud frame;
+        frame.mode = overlay::Mode::Replay;
+        frame.width = 640;
+        frame.height = 360;
+        auto r = sample_race();
+        r.mode = frame.mode;
+        r.can_direct = true;
+        r.standings.clear();
+        for (int i = 0; i < 32; ++i) {
+            auto& e = r.standings.emplace_back();
+            e.id = i + 1;
+            e.name.assign(150, 'A');
+            e.distance = -5 * i;
+        }
+        r.focus = 31;
+        for (int step = 0; step < 240; ++step) {
+            r.elapsed = step / 60.;
+            for (auto& e : r.standings) e.distance += .25;
+            m.host.observe(r);
+            auto c = m.host.draw(frame);
+            CHECK(c.size() >= 30 && c[1].image);
+            if (step == 0) CHECK(m.host.cut().id == 1);
+            CHECK((m.host.hidden() & overlay::Order) != 0);
+            if (c.empty()) break;
+        }
+    }
+}

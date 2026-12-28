@@ -68,7 +68,10 @@ void render(Ui& ui, std::span<const Command> commands, Canvas canvas) {
         switch (cmd.kind) {
         case Command::Rect: ui.fill(x, y, w, h, c); break;
         case Command::Circle: ui.fill_circle(x, y, w, c); break;
-        case Command::Text: ui.label({x - 2048, y - h, 4096, 2 * h}, cmd.text, h, c, .5f); break;
+        case Command::Text:
+            if (w > 0) ui.label({x, y - h, w, 2 * h}, cmd.text, h, c, cmd.angle);
+            else ui.label({x - 2048, y - h, 4096, 2 * h}, cmd.text, h, c, .5f);
+            break;
         case Command::Line: {
             const float x2 = canvas.x + w, y2 = canvas.y + h;
             const float dx = x2 - x, dy = y2 - y, length = std::hypot(dx, dy);

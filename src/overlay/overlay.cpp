@@ -144,6 +144,10 @@ struct Vm {
             if ((vm.text_bytes += len) > kTextBytes) return luaL_error(l, "too much text");
             rgba = color(l, 4);
             h = lua_isnoneornil(l, 5) ? 12 : number(l, 5, 4, 64);
+            if (vm.mod.broadcast && !lua_isnoneornil(l, 6)) {
+                w = number(l, 6, 1, 4096);
+                angle = lua_isnoneornil(l, 7) ? 0 : number(l, 7, 0, 1);
+            }
             break;
         case Command::Circle:
             w = number(l, 3, 0, 2048);
