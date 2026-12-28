@@ -158,6 +158,7 @@ private:
 
     SDL_Renderer* r_;
     const MenuScene* scene_ = nullptr;
+    u64 scene_load_ = 0; // its load_id()
     const MenuScene* drawing_ = nullptr; // drawing_scene()
     Textures textures_; // scene_'s
     std::map<const MenuScene*, Textures> cache_;

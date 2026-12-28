@@ -124,9 +124,10 @@ SDL_Texture* MenuRenderer::texture(const MenuScene* scene, const Element& e) {
 }
 
 void MenuRenderer::set_scene(const MenuScene* scene) {
-    if (scene == scene_) return; // (some callers set it before every draw)
+    const u64 load = scene ? scene->load_id() : 0;
+    if (scene == scene_ && load == scene_load_) return; // (some callers set it before every draw)
     destroy(textures_);
-    scene_ = scene;
+    scene_ = scene, scene_load_ = load;
 }
 
 void MenuRenderer::draw_elements(const std::vector<ElementDraw>& list, const RenderOptions& ro,

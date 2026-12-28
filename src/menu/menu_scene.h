@@ -51,6 +51,8 @@ public:
     const std::string& path() const { return path_; }
     const PmbFile& file() const { return file_; }
     size_t image_count() const { return images_.size(); }
+    // This load's own number: another load in the same place in memory has another.
+    u64 load_id() const { return load_id_; }
     // Image `i` for one use (an upload): the scene does not keep what it decodes for it.
     MenuImage decode_image(size_t i) const;
     // Image `i`, decoded once and kept as long as the scene. One thread at a time.
@@ -76,6 +78,7 @@ public:
 
 private:
     std::string path_;
+    u64 load_id_ = 0;
     PmbFile file_;
     Bytes data_; // the file, for the images still to decode
     std::shared_ptr<const texture_pack::Pack> pack_;

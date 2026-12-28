@@ -4,14 +4,17 @@
 #include "vfs/vfs.h"
 
 #include <algorithm>
+#include <atomic>
 
 namespace gt3r::menu {
 
 const char* const kMenuLanguages[] = {"US", "JP", "BR", "FR", "GR", "IT", "SP", nullptr};
 
 MenuScene MenuScene::load(Bytes data, std::string path) {
+    static std::atomic<u64> loads{0};
     MenuScene s;
     s.path_ = std::move(path);
+    s.load_id_ = ++loads;
     s.file_ = PmbFile::parse(data);
     s.images_.resize(s.file_.images.size());
     s.data_ = std::move(data);

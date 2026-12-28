@@ -177,7 +177,7 @@ Bytes with_pictures(Bytes pmb, const std::vector<Bytes>& pictures) {
 
 // Page "a" shows picture 0 on the left and, in a hidden layer, 1 on the right; page "b" shows the
 // broken 2 on the left and 1 on the right.
-MenuScene picture_scene() {
+MenuScene picture_scene(u32 first = 0x800000FF) {
     auto el = [](const char* name, float x) {
         test::menusynth::SynElement e;
         e.name = name, e.x = x, e.w = 320, e.h = 448, e.image = true;
@@ -187,7 +187,7 @@ MenuScene picture_scene() {
     put32(broken, 0x14, 0); // no textures
     const Bytes pmb = test::menusynth::write_pmb({{"a", {}, {{"defaultLayer", {el("p0", 0)}}, {"hidden", {el("p1", 320)}}}},
                                                   {"b", {}, {{"defaultLayer", {el("p2", 0), el("p1", 320)}}}}});
-    MenuScene s = MenuScene::load(with_pictures(pmb, {solid_picture(0x800000FF), solid_picture(0x8000FF00), broken}), "synthetic");
+    MenuScene s = MenuScene::load(with_pictures(pmb, {solid_picture(first), solid_picture(0x8000FF00), broken}), "synthetic");
     for (Page& p : s.mutable_file().pages)
         for (Layer& l : p.layers)
             for (Element& e : l.elements) e.image = ImageRef{u32(e.name[1] - '0'), {0, 0, 1, 0, 1, 1, 0, 1}};
@@ -255,6 +255,21 @@ TEST(menu_pictures_decode_when_drawn) {
     CHECK(&s.image(0) == kept && s.decode_image(0).rgba == kept->rgba && s.image(2).rgba.empty() && s.image(2).rgba.empty());
     CHECK(s.images_decoded() == 5);
     CHECK(s.image_failures() == 1);
+}
+
+// A scene loaded again in the same place in memory (a menu's member) shows its own pictures.
+TEST(menu_pictures_of_a_reloaded_scene) {
+    SoftwareTarget t;
+    CHECK(t.r != nullptr);
+    if (!t.r) return;
+    MenuRenderer mr(t.r);
+    MenuScene s = picture_scene();
+    for (u32 color : {0x800000FFu, 0x80FF0000u}) {
+        s = picture_scene(color);
+        mr.set_scene(&s);
+        mr.draw(0, SceneOptions{}, RenderOptions{}, SDL_FRect{0, 0, 64, 44});
+        CHECK(target_pixel(t.r, 10, 20) == (color | 0xFF000000u));
+    }
 }
 
 // The pictures come from the texture pack a scene was loaded with, whatever pack is set when they are drawn.
