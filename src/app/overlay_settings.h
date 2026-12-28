@@ -14,8 +14,10 @@ struct MenuLabels {
 
 inline MenuLabels menu_labels(const auto& feature) {
     if (feature.hook == Hook::EngineCurve) return {"Engine Curve", "Show on Engine Curve"};
-    if (feature.director && feature.results) return {"Cameras and results", "Allow camera changes and save results"};
-    if (feature.director) return {"Race cameras", "Allow camera changes"};
+    // (One switch covers both camera permissions: cuts between shots and a view's lens and eye.)
+    const bool cameras = feature.director || feature.camera;
+    if (cameras && feature.results) return {"Cameras and results", "Allow camera changes and save results"};
+    if (cameras) return {"Race cameras", "Allow camera changes"};
     if (feature.results) return {"Race results", "Save race results"};
     return {"Race display", "Show during races"};
 }

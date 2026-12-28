@@ -10,6 +10,8 @@ Copy a folder from [examples/mods](../examples/mods) into the game's `mods` dire
 - [Proximity Radar](../examples/mods/proximity_radar) shows nearby vehicles. Start a race with opponents.
 - [TV Timing](../examples/mods/tv_timing) shows a running order and gaps. The highlighted row follows the camera.
 - [Race Director](../examples/mods/race_director) follows close battles in offline TV views.
+- [Sense of Speed](../examples/mods/sense_of_speed) widens the driving views as the car speeds up. The design is Akbarlosers'.
+- [Car Framing](../examples/mods/car_framing) widens trackside replay shots just enough to keep the whole car in view. The design is Alexun78's.
 - [Race Report](../examples/mods/race_report) exports the last offline result.
 - [Lap Delta](../examples/mods/lap_delta) estimates a live gap from sampled lap progress. It needs a full uninterrupted lap in this run before it can compare times.
 - [Engine Curve Peaks](../examples/mods/engine_peaks) labels the highest plotted power and torque samples in each vehicle database and on GT4's enlarged Engine Curve graph. The catalog may quote a different RPM.
@@ -25,13 +27,13 @@ Set the first switch to **On**. Its name tells you what the mod can do.
 | --- | --- |
 | TV Timing, Proximity Radar, Lap Delta, Shift Gauge | Show during races |
 | Engine Curve Peaks | Show on Engine Curve |
-| Race Director | Allow camera changes |
+| Race Director, Sense of Speed, Car Framing | Allow camera changes |
 | Race Report | Save race results |
 | A mod that requests both permissions | Allow camera changes and save results |
 
 A mod with other content, such as cars or events, has a separate **Enable** or **Status** control. You can use that content while leaving the optional feature off. Turning off the whole pack stops both.
 
-Approval belongs to this disc, folder and script contents. Changing the script, moving to API 2 or changing the camera or results permissions requires fresh approval. Reopen the game after editing files.
+Approval belongs to this disc, folder and script contents. Changing the script, moving to API 2 or changing the director, camera or results permissions requires fresh approval. Reopen the game after editing files.
 
 If a script fails, the game discards its drawing for that frame, stops that script and reports the error on the mod's page and in the log. Other overlays can keep drawing. The error stays visible when the game rescans your mods. Toggle the script off and on to retry it, or restart the game. For a display issue, first try disabling the mod. Report issues with a specific script to its author. For an engine issue include the game version, disc, log and a minimal example.
 
@@ -45,7 +47,7 @@ The host sets **Race display mods** under **Race rules** in the lobby. Everyone 
 | **Player only** | The player's instruments, race position, timing and lap progress. Shift Gauge and Lap Delta work. The opponents table is empty. API 2 returns only the local entry with ID 1, without gaps, passing events or other entry IDs. |
 | **Full** | Opponent data, running order, telemetry and events. Proximity Radar and TV Timing can use the full field. |
 
-A room grants access to data. It never distributes or enables scripts. Each player still installs and approves their own mods. The policy applies to all Lua HUD scripts, independent of car or bike rules. It stays fixed for the race and access ends if the connection is lost. The game keeps menu overlays off while connected. Even Full keeps camera direction, results export and event rules disabled online.
+A room grants access to data. It never distributes or enables scripts. Each player still installs and approves their own mods. The policy applies to all Lua HUD scripts, independent of car or bike rules. It stays fixed for the race and access ends if the connection is lost. The game keeps menu overlays off while connected. Even Full keeps camera direction, camera lens changes, results export and event rules disabled online.
 
 This rule governs the shared overlay API. It cannot control a separate radar built into a custom game client.
 
@@ -254,6 +256,38 @@ The return value tells you whether the host accepted the request. The last valid
 Add `results = on` in `[extension]` and call `hud.save_results()` during an offline race, as in [Race Report](../examples/mods/race_report). A true result arms the export for this race. Request it early, before the results screen covers the HUD. The host writes `race-results.json` in the game's data directory at the local finish and refreshes it as more entries finish. Each race replaces the previous file. Copy it before another finish if you want an archive.
 
 The JSON object has `version` (1), `course`, `elapsed` and `results` in running order. Each result includes the entry ID, position, player and finish flags, vehicle and driver information, class, laps, stops, required stops, ballast and penalty. It includes `finish_time` and `best_lap` when known. `lap_times` contains observed lap times with `null` for missed splits. An entry can remain unfinished when the player exits. Scripts cannot choose the file or its contents. Online races and replays refuse the request.
+
+### Offline camera lens and eye
+
+Add `camera = on` in `[extension]` and define `on_camera(view)`. The game calls it once per picture in offline single-view races, watched races and replays, before it draws. The function can return a table that widens or narrows the lens or moves the eye slightly. It never runs online or in split screen, during the camera editor, photo mode or a benchmark. The change affects only the picture. The simulation, replays and the game's own cameras never see it. `on_hud` is optional for a camera mod. Draw calls inside `on_camera` are ignored.
+
+The player approves this with the same **Allow camera changes** switch as `director = on`. Adding `camera = on` to an approved mod requires fresh approval.
+
+```lua
+function on_camera(view)
+    if view.mode == "replay" or view.view ~= "chase" then return nil end
+    local fast = math.min(1, math.max(0, (view.speed - 10) / 50))
+    return {widen = 1 + 0.15 * fast}
+end
+```
+
+| `view` field | Meaning |
+| --- | --- |
+| `view` | The view or shot. Driving views: `in_car`, `bumper`, `roof`, `chase`, `far_chase`, `high_chase` and `custom` (the player's own cameras). Shots: `trackside` (a course camera that follows the car), `onboard` (a shot fixed to a car) and `start` (the shots before the start). Anything else is `other`. The views depend on the game. |
+| `mode` | `"drive"`, `"watch"` or `"replay"`, as for HUDs. |
+| `cut`, `time`, `dt` | Whether a new view or shot starts with this picture, the race clock of the picture and the seconds since the previous picture. `dt` is 0 at a cut and while the picture stands still. |
+| `fov`, `zoom` | The lens in degrees across the 4:3 picture every screen shows, and the player's zoom on this shot (1 without one), already included in `fov`. |
+| `focus` | The ID of the followed entry. |
+| `speed`, `accel` | The followed vehicle's speed along its length in metres per second, and its acceleration in m/s² as a table with `forward`, `right` and `up`, measured from its motion between pictures. Both are 0 at a cut. |
+| `distance` | Metres from the eye to the vehicle. |
+| `box`, `behind` | The vehicle's bounding box in the 4:3 picture: `left`, `right`, `bottom` and `top`, with −1 at the left and bottom edges and 1 at the right and top. When part of the vehicle is beside or behind the eye, `box` is nil and `behind` is true. |
+
+| Returned field | Effect | Range |
+| --- | --- | --- |
+| `widen` | Multiplies the tangent of half the lens angle. 1.25 shows a quarter more across, 0.8 narrows it. | 0.125 to 8. The final lens stays between 1 and 120 degrees across the 4:3 width. |
+| `right`, `up`, `back` | Moves the eye along the view's own axes in metres. The aim's direction stays. | −0.5 to 0.5 each |
+
+Return nil, or leave out a field, to keep the original value. Values outside the range are clamped. A field that is not a number stops the script. With several camera mods the game multiplies their `widen` values and adds their offsets in priority order, then applies the same limits. Without an approved camera mod every picture is the game's own. Scripts can keep state between pictures, so reset it when `cut` is true or `time` goes backwards. See [Sense of Speed](../examples/mods/sense_of_speed) and [Car Framing](../examples/mods/car_framing).
 
 For event settings that change the simulation, see [Offline event rules](EVENT_RULES.md).
 

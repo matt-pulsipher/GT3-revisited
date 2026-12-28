@@ -675,6 +675,7 @@ void RaceScreen::update_race_camera(const PadState& pad, double dt) {
         if (v) camera_.set_replay_mounts(&v->mounts());
         bind_camera_car(camera_, camera_car_, v);
         camera_.update(fs, field_->opponent_setup(replay_focus_), pad, dt);
+        mod_camera(fs, field_->opponent_setup(replay_focus_), replay_focus_ + 2);
         return;
     }
     camera_.set_track_distance(track_->distance_of(render_state_.position));
@@ -682,6 +683,35 @@ void RaceScreen::update_race_camera(const PadState& pad, double dt) {
     if (car_visual_) camera_.set_replay_mounts(&car_visual_->mounts());
     bind_camera_car(camera_, camera_car_, car_visual_.get());
     camera_.update(render_state_, vehicle_->setup(), pad, dt);
+    mod_camera(render_state_, vehicle_->setup(), 1);
+}
+
+// Camera mods (docs/OVERLAYS.md, on_camera): offline single-view races, replays and watched races. The
+// change is the picture's only: the camera's own state and the simulation never see it.
+void RaceScreen::mod_camera(const sim::VehicleState& s, const sim::VehicleSetup& setup, int focus) {
+    if (!app_ || online_ || two_player_ || editor_ || benchmark_ || preview_ || backdrop_ || camera_.free_view() ||
+        !app_->overlays.camera_active()) {
+        mod_camera_cut_ = true;
+        return;
+    }
+    const race::CameraCar car = CameraRig::camera_car(s, setup);
+    // GT3's frustum on a 4:3 screen is (4:3 x kPixelAspect) wide per unit of height.
+    constexpr float kWidth = 4.0f / 3.0f * CameraRig::kPixelAspect;
+    overlay::Camera c;
+    c.view = camera_.mod_view();
+    c.mode = replaying_ ? overlay::Mode::Replay : demo_replay() || attract_ ? overlay::Mode::Watch : overlay::Mode::Drive;
+    c.cut = mod_camera_cut_ || camera_.shot() != mod_camera_shot_;
+    mod_camera_cut_ = false, mod_camera_shot_ = camera_.shot();
+    c.time = (field_ ? field_->race_time() : race_time_) - (1.0 - step_.alpha()) * step_.step();
+    c.eye = camera_.eye(), c.view_matrix = camera_.view();
+    c.fov = 2 * std::atan(std::tan(camera_.fovy() * 0.5f) * kWidth);
+    c.focus = focus;
+    c.body = car.body;
+    c.box_lo = {-car.half_width, -car.below, -car.front}, c.box_hi = {car.half_width, car.height - car.below, car.rear};
+    c.velocity = car.velocity;
+    overlay::CameraPose out;
+    if (app_->overlays.camera(c, out))
+        camera_.set_mod_pose({out.eye, out.view, 2 * std::atan(std::tan(out.fov * 0.5f) / kWidth)});
 }
 
 // View mode 1's look (presentation §G6) belongs to its cuts (ReplayDirector::roll_look); our

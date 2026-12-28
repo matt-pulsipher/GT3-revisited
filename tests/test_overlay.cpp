@@ -770,3 +770,165 @@ TEST(overlay_broadcast_examples_large_grid) {
         }
     }
 }
+
+namespace {
+constexpr const char* camera_ini = "[extension]\napi=2\ntype=hud\ncamera=on\n";
+// A chase view 6 m behind a car at the origin facing -z, lens 60 degrees across the 4:3 width.
+overlay::Camera chase_view() {
+    overlay::Camera c;
+    c.view = "chase";
+    c.time = 10;
+    c.eye = {0, 1, 6};
+    c.view_matrix = render::translate({0, -1, -6});
+    c.fov = 60 * 3.14159265f / 180;
+    c.focus = 1;
+    c.box_lo = {-1, 0, -2}, c.box_hi = {1, 1, 2};
+    c.velocity = {0, 0, -20};
+    return c;
+}
+} // namespace
+
+TEST(overlay_camera_hook) {
+    Mods m;
+    m.add("lens", R"(
+        local calls = 0
+        function on_camera(v)
+            calls = calls + 1
+            assert(v.view == "chase" and v.mode == "drive" and v.focus == 1)
+            assert(math.abs(v.fov - 60) < 1e-3 and math.abs(v.speed - 19 - calls) < 1e-3 and v.zoom == 1)
+            assert(v.box and not v.behind and math.abs(v.distance - math.sqrt(37)) < 1e-4)
+            if calls == 1 then
+                assert(v.cut and v.dt == 0 and v.accel.forward == 0)
+            else
+                assert(not v.cut and math.abs(v.dt - 0.5) < 1e-6 and math.abs(v.accel.forward - 2) < 1e-4)
+            end
+            return {widen = 1.25, back = 0.1, right = 9}
+        end)", camera_ini);
+    m.add("ignored", "function on_hud(f) end function on_camera(v) error('not a camera mod') end",
+          "[extension]\napi=2\ntype=hud\n");
+    m.load();
+    const auto in = chase_view();
+    overlay::CameraPose out;
+    out.fov = -1;
+    CHECK(!m.host.camera_active() && !m.host.camera(in, out) && out.fov == -1);
+    CHECK(std::string(m.host.find("lens")->permissions()).find("lens") != std::string::npos);
+    CHECK(std::string(overlay::menu_labels(*m.host.find("lens")).action) == "Allow camera changes");
+    m.allow("ignored");
+    CHECK(!m.host.camera_active());
+    m.allow("lens");
+    CHECK(m.host.camera_active() && m.host.camera(in, out));
+    CHECK(std::fabs(std::tan(out.fov / 2) - std::tan(in.fov / 2) * 1.25f) < 1e-5f);
+    // The eye moves 0.1 m back and at most 0.5 m right; the aim stays.
+    CHECK(std::fabs(out.eye.x - .5f) < 1e-6f && std::fabs(out.eye.y - 1) < 1e-6f && std::fabs(out.eye.z - 6.1f) < 1e-6f);
+    const auto moved = out.view.transform_point({0.5f, 1, 6.1f});
+    CHECK(std::fabs(moved.x) < 1e-5f && std::fabs(moved.y) < 1e-5f && std::fabs(moved.z) < 1e-5f);
+    auto next = chase_view();
+    next.time = 10.5, next.velocity = {0, 0, -21};
+    CHECK(m.host.camera(next, out));
+    CHECK(m.host.find("lens")->active && m.host.find("ignored")->active);
+
+    // The approval belongs to the camera permission.
+    m.add("lens", "function on_camera(v) return {widen = 1.25} end", "[extension]\napi=2\ntype=hud\n");
+    m.load();
+    CHECK(!m.host.find("lens")->approved);
+
+    auto& session = net::online();
+    m.add("lens", "function on_camera(v) return {widen = 2} end", camera_ini);
+    m.load();
+    m.allow("lens");
+    CHECK(m.host.camera_active());
+    if (session.host(0, "Host", "test", 0)) {
+        CHECK(!m.host.camera_active() && !m.host.camera(in, out));
+        session.close();
+    }
+    CHECK(m.host.camera(in, out));
+}
+
+TEST(overlay_camera_box_bounds_and_errors) {
+    Mods m;
+    m.add("frame", R"(
+        function on_camera(v)
+            if v.view == "trackside" then
+                assert(not v.box and v.behind)
+                return nil
+            end
+            local b = v.box
+            -- 2 m wide at 4 m (front face) over a 60 degree lens: tan 30 = 0.57735.
+            assert(math.abs(b.right - 1 / 4 / 0.57735) < 1e-3 and math.abs(b.left + b.right) < 1e-5)
+            -- The roof is level with the eye; the road 1 m below it at 4 m, the picture's height 3/4 of its width.
+            assert(math.abs(b.top) < 1e-5 and math.abs(b.bottom + 1 / 4 / (0.75 * 0.57735)) < 1e-3)
+            if v.view == "far_chase" then return {widen = 100} end
+            if v.view == "bumper" then return {widen = 1e-6} end
+            if v.view == "roof" then return {widen = 0.99999, up = 0} end
+            return {widen = "wide"}
+        end)", camera_ini);
+    m.load();
+    m.allow("frame");
+    overlay::CameraPose out;
+    auto in = chase_view();
+    in.view = "far_chase";
+    CHECK(m.host.camera(in, out) && std::fabs(out.fov - overlay::kMaxFov) < 1e-5f);
+    in.view = "bumper";
+    CHECK(m.host.camera(in, out) && std::fabs(std::tan(out.fov / 2) - std::tan(in.fov / 2) * overlay::kMinWiden) < 1e-5f);
+    in.view = "trackside";
+    in.eye = {0, 1, 1};
+    in.view_matrix = render::translate({0, -1, -1}); // (the eye inside the box)
+    CHECK(!m.host.camera(in, out));
+    in = chase_view();
+    in.view = "chase";
+    CHECK(!m.host.camera(in, out));
+    CHECK(!m.host.find("frame")->active && m.host.find("frame")->error.find("widen") != std::string::npos);
+    CHECK(!m.host.camera_active());
+}
+
+TEST(overlay_camera_manifest) {
+    const auto read = [](std::string_view s) { return overlay::manifest(IniDocument::parse(s)); };
+    CHECK(read(camera_ini).camera && read(camera_ini).error.empty());
+    CHECK(!read("[extension]\napi=2\ntype=hud\ncamera=yes\n").error.empty());
+    CHECK(!read("[extension]\napi=1\ntype=hud\ncamera=on\n").camera);
+    // The original view when no mod changes it.
+    const auto in = chase_view();
+    const auto p = overlay::apply(in, {});
+    CHECK(p.fov == in.fov && p.eye.x == in.eye.x && p.eye.z == in.eye.z && p.view.m == in.view_matrix.m);
+}
+
+// The two camera examples: Sense of Speed widens a fast chase view by at most a fifth and leaves replays alone; Car
+// Framing opens a trackside shot until the car fits its share at once on a cut, and holds while the car is beside the eye.
+TEST(overlay_camera_example_mods) {
+    namespace fs = std::filesystem;
+    const auto src = fs::path(GT3R_SOURCE_DIR) / "examples/mods";
+    for (const auto* game : {"gt3r", "gt4r", "ttr"}) {
+        Game app(game);
+        Mods m;
+        for (const auto* id : {"sense_of_speed", "car_framing"}) fs::copy(src / id, m.root / id, fs::copy_options::recursive);
+        m.load();
+        m.allow("sense_of_speed");
+        auto in = chase_view();
+        in.velocity = {0, 0, -60};
+        overlay::CameraPose out;
+        float widen = 1;
+        for (int i = 0; i < 120; ++i, in.time += 1.0 / 60) {
+            CHECK(m.host.camera(in, out) || i == 0);
+            widen = std::tan(out.fov / 2) / std::tan(in.fov / 2);
+        }
+        CHECK(widen > 1.19f && widen <= 1.2f);
+        in.mode = overlay::Mode::Replay;
+        CHECK(!m.host.camera(in, out));
+        m.host.find("sense_of_speed")->allow(m.config, false);
+        m.allow("car_framing");
+        in = chase_view();
+        in.view = "trackside";
+        in.mode = overlay::Mode::Replay;
+        in.fov = 20 * 3.14159265f / 180; // (the car fills more than the whole picture)
+        CHECK(m.host.camera(in, out));
+        // The car (2 m wide at 4 m) takes the default 65% of the 4:3 width.
+        const float half = std::tan(out.fov / 2);
+        CHECK(std::fabs(2 * (1.0f / 4) / (2 * half) - 0.65f) < 0.01f);
+        in.time += 1.0 / 60;
+        in.eye = {0, 1, 1}, in.view_matrix = render::translate({0, -1, -1}); // (beside the eye: held)
+        CHECK(m.host.camera(in, out) && std::fabs(std::tan(out.fov / 2) - half) < 1e-4f);
+        in.view = "in_car";
+        CHECK(!m.host.camera(in, out));
+        CHECK(m.host.find("car_framing")->active && m.host.find("car_framing")->error.empty());
+    }
+}

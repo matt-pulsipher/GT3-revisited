@@ -888,6 +888,9 @@ private:
     // The race camera's frame: the followed car's track distance and lap counter (the replay
     // director's shot picker reads them), its aim and mounts, then the camera's update.
     void update_race_camera(const PadState& pad, double dt);
+    void mod_camera(const sim::VehicleState& s, const sim::VehicleSetup& setup, int focus);
+    bool mod_camera_cut_ = true;
+    CameraRig::Shot mod_camera_shot_;
     void update_shot_filter();
     // The post-process pass (presentation §G6, §G16): the grade (the shot's levels / filter over
     // the course's Env0 values), the dissolve and the trail.
