@@ -52,8 +52,8 @@ To share a mod, zip its folder (`my_mod/` with its `mod.ini` inside).
 
 Enable an installed overlay in **Mods → Overlay → Run Lua overlay**. Installing a ZIP leaves
 the script off until you allow it. The [overlay guide](OVERLAYS.md) covers per-mod controls,
-the HUD API, its limits and four examples. Online, the host's **HUD overlays** rule defaults to **Off**.
-Choose **Player only** for instruments and lap timing or **Full** to allow radar as well.
+the HUD and race data APIs, offline camera and results permissions, and examples. Online, the host's **HUD overlays** rule defaults to **Off**.
+Choose **Player only** for instruments and lap timing or **Full** to allow radar, standings and race events as well.
 
 ## Layout
 
@@ -1690,6 +1690,8 @@ opponents = r34_gtr_v_99   ; a lineup of its own (single races only)
   far behind you speed up): `off` clears it, `on` copies the arcade Normal
   race's (`ANST0001`, on dirt `ANAD0001`, as Quick race's custom race with
   catch-up on), `league` keeps the base race's.
+- [Offline event rules](EVENT_RULES.md) add optional pit requirements, driver changes, time penalties,
+  ballast and driver settings for specific parts of a lap. The settings belong to the selected event.
 - `grid` and `place` are ours, as `points` is: GT3's records have no field for
   them. GT3 draws a race's opponents from its pool at random, lines them up by
   weight per power (the best on pole) and starts you last. `grid = listed`

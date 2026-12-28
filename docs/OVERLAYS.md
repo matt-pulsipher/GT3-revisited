@@ -8,6 +8,9 @@ Copy a folder from [examples/mods](../examples/mods) into the game's `mods` dire
 
 - [Shift Gauge](../examples/mods/shift_gauge) shows the current RPM and lights up near the redline.
 - [Proximity Radar](../examples/mods/proximity_radar) shows nearby vehicles. Start a race with opponents.
+- [TV Timing](../examples/mods/tv_timing) shows a running order and gaps. The highlighted row follows the camera.
+- [Race Director](../examples/mods/race_director) follows close battles in offline TV views.
+- [Race Report](../examples/mods/race_report) exports the last offline result.
 - [Lap Delta](../examples/mods/lap_delta) estimates a live gap from sampled lap progress. It needs a full uninterrupted lap in this run before it can compare times.
 - [Engine Curve Peaks](../examples/mods/engine_peaks) labels the highest plotted power and torque samples on GT4's Engine Curve popup. The catalog may quote a different RPM.
 
@@ -16,7 +19,7 @@ Copy a folder from [examples/mods](../examples/mods) into the game's `mods` dire
 - In GT3R, select the mod and choose **Overlay**. On a controller press Right, then Cross.
 - In GT4R or TT, open **Settings → Mods** and open the mod's page.
 
-Turn on **Run Lua overlay**. The script's own controls are on that page. Approval belongs to this disc, folder and script contents. A changed script needs approval again. Reopen the game after editing files. Switching off the whole mod stops both the overlay and any other content in the mod.
+Turn on **Run Lua overlay**. The script's own controls are on that page. Approval belongs to this disc, folder and script contents. Changing the script, moving to API 2 or changing the camera or results permissions requires fresh approval. Reopen the game after editing files. Switching off the whole mod stops both the overlay and any other content in the mod.
 
 If a script fails, the game discards its drawing for that frame, stops that script and reports the error on the mod's page and in the log. Other overlays can keep drawing. The error stays visible when the game rescans your mods. Toggle the script off and on to retry it, or restart the game. For a display issue, first try disabling the mod. Report issues with a specific script to its author. For an engine issue include the game version, disc, log and a minimal example.
 
@@ -27,10 +30,10 @@ The host sets **HUD overlays** under **Race rules** in the lobby. Everyone can s
 | Host policy | What an approved HUD script can use |
 | --- | --- |
 | **Off** (default) | No HUD script runs. Compatible hosts that predate this rule also use Off. |
-| **Player only** | The player's instruments, race position, timing and lap progress. Shift Gauge and Lap Delta work. The opponents table is empty. |
-| **Full** | Player data plus opponent positions, headings and sizes. Proximity Radar can run when vehicles are close. |
+| **Player only** | The player's instruments, race position, timing and lap progress. Shift Gauge and Lap Delta work. The opponents table is empty. API 2 returns only the local entry with ID 1, without gaps, passing events or other entry IDs. |
+| **Full** | Opponent data, running order, telemetry and events. Proximity Radar and TV Timing can use the full field. |
 
-A room grants access to data. It never distributes or enables scripts. Each player still installs and approves their own mods. The policy applies to all Lua HUD scripts, independent of car or bike rules. It stays fixed for the race and access ends if the connection is lost. The game keeps menu overlays off while connected.
+A room grants access to data. It never distributes or enables scripts. Each player still installs and approves their own mods. The policy applies to all Lua HUD scripts, independent of car or bike rules. It stays fixed for the race and access ends if the connection is lost. The game keeps menu overlays off while connected. Even Full keeps camera direction, results export and event rules disabled online.
 
 This rule governs the shared overlay API. It cannot control a separate radar built into a custom game client.
 
@@ -79,13 +82,15 @@ A mod has one entry script, a UTF-8 Lua source file in the same folder as `mod.i
 
 Up to 16 `[settings.key]` sections produce controls in file order. Labels are at most 64 bytes. A `toggle` uses `on` or `off` and yields a boolean. A `slider` uses whole numbers in the range −100000 to 100000. Supply `min`, `max`, `default` and optionally `step` (default 1). Both the default and maximum must lie on the steps. There can be at most 201 values. Saved values that no longer fit revert to the default.
 
+Use [API 2](#api-2-for-race-broadcasts) for timing towers, race events, images, offline directors or reports. Existing API 1 HUDs keep their original driving-only callback.
+
 ## API 1
 
 The global `game` is `"gt3r"`, `"gt4r"` or `"ttr"`. The `settings` table holds the mod's values. Each overlay runs in its own Lua state. Locals outside the callback persist between draws. A race start or retry clears HUD state. Changing an overlay's settings resets that overlay. A rescan preserves unchanged scripts. The game doesn't save script state in replays, suspended races or careers.
 
 ### on_hud(frame)
 
-Called while drawing the live race HUD for one local player, subject to the [online policy](#online-races). Replays, demonstrations, split screen and B-Spec do not run HUD scripts. The callback follows drawing, so use the supplied time for animation. Multiple draws can have the same time. A frame is a copy and changes to it have no effect on the game.
+Called while drawing the live race HUD for one local player, subject to the [online policy](#online-races). API 1 HUDs skip replays, demonstrations, split screen and B-Spec. The callback follows drawing, so use the supplied time for animation. Multiple draws can have the same time. A frame is a copy and changes to it have no effect on the game.
 
 | Field | Meaning |
 | --- | --- |
@@ -123,8 +128,124 @@ Coordinates increase to the right and down. Colors are `"#RRGGBB"`, `"#RRGGBBAA"
 | `draw.text(x,y,text,color,size)` | Centered text, up to 96 bytes. Size is 4–64, default 12. |
 | `draw.sprite(name,x,y,width,height,angle,color)` | A centered vehicle pointing up, rotated clockwise in radians. Use `"vehicle"` for a simple marker. `"gt4.tire_diagram_car"` uses GT4's tire display picture from the player's disc in a race, falling back to the marker elsewhere. |
 
-### Runtime limits
+## API 2 for race broadcasts
+
+Set `api = 2` and `type = hud`. Keep `on_hud(frame)` and the drawing calls above. A HUD can now run during single-view driving, watched races such as GT4 B-Spec and supported replays. The game can suspend callbacks while the HUD is off, a menu covers it or a replay seeks. Split screen has no broadcast callback. Treat a frame as a read-only snapshot. The engine steps the race even when the mod draws nothing.
+
+To get started, try [TV Timing](../examples/mods/tv_timing). Here is a smaller overlay that replaces the position display with the leader's name.
+
+```ini
+[mod]
+name = Leader
+
+[extension]
+api = 2
+type = hud
+```
+
+```lua
+function on_hud(f)
+    if not f.opponents_available or not f.started then return end
+    local leader = f.standings[1]
+    if not leader then return end
+    hud.hide("order")
+    local x, y = hud.anchor("top_left", 14, 17)
+    draw.rect(x, y, 180, 19, 0x0a1423ee)
+    local name = leader.driver or leader.name or leader.label or "Leader"
+    draw.text(x+5, y+9.5, "1  "..name, 0xffffffff, 11, 170)
+end
+```
+
+### Race and standings
+
+Time is in seconds, distance in metres and speed in metres per second. Entry numbers are one-based. Use `id` to follow a competitor and `position` to place a row. A driver change keeps the same entry. A missing field is `nil`. A replay or an older build of a game can have less detail than a live race.
+
+| Extra frame fields | Meaning |
+| --- | --- |
+| `mode`, `course` | `"drive"`, `"watch"` or `"replay"`, and the course label when available. |
+| `started`, `complete`, `elapsed` | Race start, local finish and the race clock. The clock can run backwards on a replay seek. |
+| `track_length`, `total_laps` | Circuit length and scheduled laps. Zero means unavailable or open-ended. |
+| `focus` | ID of the followed entry. This can change between cuts. |
+| `standings` | Entries in race order. Retired online players can disappear. `player.id` and `opponents[i].id` also identify entries when available. |
+| `events` | Ordered changes since the previous HUD draw. See below. |
+| `can_direct`, `cameras` | Whether this script can request a cut now, and the size of the course camera table. |
+
+| Fields in `f.standings[i]` | Meaning |
+| --- | --- |
+| `id`, `position`, `player` | Stable entry ID, current place, and whether this is the local player. |
+| `label`, `name`, `driver`, `class` | Vehicle label, short name, driver name and category when supplied. Prefer `driver or name or label`. |
+| `lap`, `laps`, `finished` | Current lap, completed laps, finish flag. The current lap stays at the last completed lap after finishing. |
+| `lap_time`, `last_lap`, `best_lap`, `finish_time` | Available lap clocks and classified time, including any event time penalty. |
+| `speed`, `distance`, `progress` | Speed, race distance across laps and fractional progress around this lap. |
+| `gap`, `interval`, `gap_m`, `interval_m` | Time behind the leader or the car ahead, and the respective distances. |
+| `in_pits`, `stops`, `required_stops` | Presence in pit lane, service count and the event's minimum for this entry. |
+| `tire_front`, `tire_rear`, `tires` | Fitted compounds and remaining wear indicated by the game, 1 fresh to 0 worn. Cars use front left, front right, rear left, rear right. TT uses front, rear. Wear depends on race settings. |
+| `fuel`, `capacity` | Fuel and tank size in litres when GT4 counts fuel. GT3 and TT omit them. |
+| `off_track`, `contact` | Off-course flag and, on impact, `"vehicle"` or `"scenery"`. |
+| `ballast_kg`, `penalty_s` | Event ballast requested and time added so far. Both default to zero. |
+| `shots` | IDs of up to 64 trackside shots covering this car now. Can be empty. |
+
+The live gap estimates when the other entry crossed the same point. It interpolates between recent samples at roughly five-metre spacing, keeping up to 4,096 samples per entry. It needs history, so use a placeholder for a missing gap after starting or seeking. When both cars finish the gap uses their classified times. A distance or time can be unavailable after an order change. Avoid assuming the order of a table from a previous draw.
+
+### Events
+
+Each element in `f.events` has `type` and `time`. Entry events add `id`. A draw delivers up to 256 changes to every running broadcast script and clears the queue. A seek, restart or change of mode resets the comparison history. Read standings for the current state even if you didn't see the original event.
+
+| `type` | When it appears |
+| --- | --- |
+| `start` | The race starts. No entry ID. |
+| `lap` | An entry completes a lap. `lap` is the completed number, `lap_time` the recorded time if available. |
+| `pass` | Two continuing entries exchange order. `id` moves ahead of `other`. This can include a pit-lane position change. |
+| `contact` | A new impact is observed. `other` identifies the second entry when known. |
+| `off_track` | An entry leaves the track. |
+| `pit_in`, `service`, `pit_out` | Pit entry, a counted stop, and exit. |
+| `driver_change`, `penalty` | A replacement takes over or the time penalty increases. Read the updated row for its value. |
+| `finish` | The entry finishes. A later arrival can change its classified place. |
+
+### Drawing over the stock HUD
+
+Use `hud.hide("order")`, `hud.hide("lap")`, `hud.hide("timing")`, `hud.hide("map")` or `hud.hide("meters")` on each draw where you supply a replacement. `order` covers the position display. `timing` includes the lap display on GT4 and TT. Menus, race controls and network messages remain available. All successful scripts' requests apply together for that frame. An error discards that script's commands and requests for the frame.
+
+`draw.text(x,y,text,color,size,width,align)` puts a text box of the given width (1–4096) at the left edge `x` with vertical center `y`. `align` ranges from 0 at the left (default) to 1 at the right. Omit width for the original centered text.
+
+Put your PNGs beside `mod.ini` and register them by name. Each name and filename stem uses the same characters as a settings key. Use up to 16 files of at most 4 MiB each, with dimensions up to 1024 × 1024 and a combined limit of 1,048,576 pixels.
+
+```ini
+[images]
+flag = flag.png
+```
+
+Call `draw.image("flag",x,y,width,height,color)` using the upper left corner and optional tint. The engine loads these files when enabling the mod. The script has no file handle or path lookup.
+
+### Offline camera direction
+
+Add `director = on` in `[extension]` to request camera access. The player sees this permission before allowing the script. In supported offline TV views and replays, `hud.cut(id)` follows an entry with the game's own shot selection. Pass one of this entry's current `shots` as the second argument to request that camera. Zero selects the automatic camera. Choose again from the current frame when the car moves.
+
+```lua
+local next_cut, previous = 0, -1
+function on_hud(f)
+    if f.elapsed < previous then next_cut = 0 end
+    previous = f.elapsed
+    if not f.started or not f.can_direct or f.elapsed < next_cut then return end
+    local leader = f.standings[1]
+    if leader and hud.cut(leader.id, leader.shots[1] or 0) then
+        next_cut = f.elapsed + 7
+    end
+end
+```
+
+The return value tells you whether the host accepted the request. The last valid request in draw order wins. The player can take over with the game's camera controls. Check `can_direct` on every draw. Driving, an online session, a manual override or an unavailable shot can prevent a cut. For a working director that follows close pairs see [Race Director](../examples/mods/race_director).
+
+### Offline results
+
+Add `results = on` in `[extension]` and call `hud.save_results()` during an offline race, as in [Race Report](../examples/mods/race_report). A true result arms the export for this race. Request it early, before the results screen covers the HUD. The host writes `race-results.json` in the game's data directory at the local finish and refreshes it as more entries finish. Each race replaces the previous file. Copy it before another finish if you want an archive.
+
+The JSON object has `version` (1), `course`, `elapsed` and `results` in running order. Each result includes the entry ID, position, player and finish flags, vehicle and driver information, class, laps, stops, required stops, ballast and penalty. It includes `finish_time` and `best_lap` when known. `lap_times` contains observed lap times with `null` for missed splits. An entry can remain unfinished when the player exits. Scripts cannot choose the file or its contents. Online races and replays refuse the request.
+
+For event settings that change the simulation, see [Offline event rules](EVENT_RULES.md).
+
+## Runtime limits
 
 The engine builds [Lua 5.5.1](https://www.lua.org/ftp/) from the pinned source archive. The available library functions are `assert`, `error`, `ipairs`, `next`, `pairs`, `select`, `tonumber`, `tostring`, `type` and `math`. Use Lua operators for concatenation and arithmetic. No file, network, OS, module, bytecode loading, coroutine, debug, input or simulation APIs are exposed.
 
-At most eight approved overlays can run at once. The highest-priority ones get the slots. Each gets 64 KiB of source, a 2 MiB Lua heap, up to 1 MiB of allocation growth per callback, and 256 drawing commands with up to 1 KiB of text per draw. Every 1,000 instructions during initialization and each draw, the interpreter checks a limit of 100,000 instructions and, where available, 20 ms of thread CPU time. These are stop limits, not a performance target. Keep per-frame work small and avoid retaining frame tables.
+At most eight approved overlays can run at once. The highest-priority ones get the slots. Each gets 64 KiB of source, a 2 MiB Lua heap, up to 1 MiB of allocation growth per callback, and 256 drawing commands with up to 1 KiB of text per draw. Every 1,000 instructions during initialization and each draw, the interpreter checks a limit of 100,000 instructions and, where available, 20 ms of thread CPU time. Keep per-frame work small and avoid retaining frame tables.
