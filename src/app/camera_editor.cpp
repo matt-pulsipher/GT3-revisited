@@ -591,7 +591,6 @@ CameraEditor::Result CameraEditor::update(const MenuInput& m, const PadState& pa
                 else if (m.pressed(PadButton::Cross)) {
                     const Hit id = buttons_[size_t(order[size_t(bar_sel_)])].id;
                     tap(id, -1, 0);
-                    if (id == kTabCamera || id == kTabMirror) bar_sel_ = std::clamp(bar_sel_, 0, k - 1);
                 }
             } else {
                 bar_sel_ = -1;

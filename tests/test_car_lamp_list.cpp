@@ -202,5 +202,5 @@ TEST(car_lamp_list_disc_round_trip) {
         }
     }
     std::printf("  %zu cars, %zu lamps (%zu with a test point that is no place)\n", cars, lamps, odd_tests);
-    CHECK(cars > 100);
+    CHECK(cars > 100 && lamps > 0);
 }

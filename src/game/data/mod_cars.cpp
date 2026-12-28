@@ -1073,10 +1073,11 @@ bool add_mod_car(CarDatabase& db, const ModCarDef& def, std::string* error, cons
             put16(*ge, 0x24, u16(f));
             put16(*ge, 0x26, u16(f));
         }
-        if (def.reverse || def.electric) {
-            s16 old = s16(get16(*ge, 0x12));
+        // The reverse ratio is stored positive, as on the disc (the driveline, 0x1E1C98, negates it). A computed gearbox
+        // (+0x28) holds -999 there: neither its sign nor, under this car's own gears, its value is kept.
+        if (def.reverse || def.electric || (!gears.empty() && s16(get16(*ge, 0x12)) <= 0)) {
             float rv = def.reverse.value_or(gears.empty() ? 1.0f : gears[0]);
-            put16(*ge, 0x12, u16(clamps16((old < 0 ? -1 : 1) * rv * 1000)));
+            put16(*ge, 0x12, u16(clamps16(std::fabs(rv) * 1000)));
         }
     }
 
@@ -1189,6 +1190,17 @@ bool add_mod_car(CarDatabase& db, const ModCarDef& def, std::string* error, cons
     return true;
 }
 
+// glb_image_warnings of a body file; none when it cannot be read.
+static std::vector<std::string> body_image_warnings(const std::string& path) {
+    try {
+        if (const std::unique_ptr<File> file = File::open(path)) return glb_image_warnings(*file);
+    } catch (const FormatError&) {
+        // (it got shorter while it was read)
+    }
+    const std::optional<Bytes> whole = read_host_file(path); // also a stream of unknown size, which File does not open
+    return whole ? glb_image_warnings(*whole) : std::vector<std::string>{};
+}
+
 void load_mod_car_files(CarDatabase& db, const std::vector<std::string>& files, const std::string& mod,
                         const text::JisTable* jis) {
     bool any = false;
@@ -1214,11 +1226,10 @@ void load_mod_car_files(CarDatabase& db, const std::vector<std::string>& files, 
         LOG_INFO("Mod car '%s' (%s) from %s", def->label.c_str(), def->name.c_str(), mod.empty() ? f.c_str() : mod.c_str());
         // Body textures the game draws white (JPEG, or a file beside the .glb): said here, not left to be found in a race.
         if (!def->model_file.empty())
-            if (std::optional<Bytes> glb = read_host_file(mod_path(f, def->model_file)))
-                for (const std::string& w : glb_image_warnings(*glb)) {
-                    LOG_WARN("Mod car %s: %s: %s", f.c_str(), def->model_file.c_str(), w.c_str());
-                    db.add_mod_car_warning(f + ": " + w);
-                }
+            for (const std::string& w : body_image_warnings(mod_path(f, def->model_file))) {
+                LOG_WARN("Mod car %s: %s: %s", f.c_str(), def->model_file.c_str(), w.c_str());
+                db.add_mod_car_warning(f + ": " + w);
+            }
         any = true;
     }
     if (any) db.rebuild();

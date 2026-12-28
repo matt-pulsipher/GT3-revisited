@@ -62,8 +62,7 @@ DIFF_TEST(db_id_hash, "string_hash 0x231190 (+strlen 0x269A68 emulated) vs db::i
 DIFF_TEST(db_id_hash_hle, "string_hash 0x231190 with HLE strlen vs db::id_hash") { run_hash(ctx, false); }
 
 DIFF_TEST(db_setting_lerp, "part setting interpolation 0x233F60 vs database.md formula") {
-    // There is no shared C++ helper yet (the spec builder is not reimplemented);
-    // compare with the formula documented in docs/formats/database.md.
+    // Compare with the formula documented in docs/formats/database.md.
     auto ours = [](int min, int max, int steps, int setting) {
         return steps < 2 ? min : min + (max - min) * (setting - 1) / (steps - 1);
     };
@@ -82,8 +81,7 @@ DIFF_TEST(db_setting_lerp, "part setting interpolation 0x233F60 vs database.md f
 }
 
 DIFF_TEST(sound_note_to_pitch, "note-to-pitch 0x2687B0 vs sound::note_to_pitch") {
-    // Exhaustive over the musical range: notes 0..127 with fine offsets,
-    // centres over the instrument range (center_note << 8 | fine).
+    // Every whole note against every third centre with one fine byte each (center_note << 8 | fine), then random pairs.
     auto one = [&](int note, int center) {
         u32 orig = u32(ctx.ee.call(kNoteToPitch, {Arg::integer(note), Arg::integer(center)}).v0.lo);
         u32 ours = sound::note_to_pitch(note, center);

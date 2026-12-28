@@ -79,7 +79,6 @@ size_t AdsStream::read(s16* out, size_t frames) {
             if (!refill()) {
                 if (!loop_ || frames_out_ == 0) break;
                 rewind();
-                continue;
             }
             continue;
         }

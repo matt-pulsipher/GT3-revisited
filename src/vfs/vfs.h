@@ -15,6 +15,7 @@
 namespace gt3r {
 
 class IniDocument;
+namespace overlay { struct Manifest; }
 namespace render {
 struct ModShaderPass;
 }
@@ -38,6 +39,7 @@ struct ModInfo {
     std::string author;
     std::string description;
     int priority = 0; // higher wins
+    std::shared_ptr<const overlay::Manifest> overlay; // [extension] in mod.ini, independent of data file activation
     bool enabled = true; // the player's choice for this disc ([mods.<disc key>], else [mods])
     // mod.ini's discs: the discs the mod is for (disc keys or serials: "eu, SCEF-50294"), and those it is not
     // for ("!eu"); empty: every disc.

@@ -545,12 +545,12 @@ void patch_dealer_layout(const menu::flow::FileReader& read, int pmb, MenuScene&
     const std::string path = menu::flow::MenuSet::pmb_path("BR", "gt_mode", pmb);
     std::optional<Bytes> bytes = read(path);
     if (!bytes) return;
-    MenuScene british = MenuScene::load(*bytes, path);
+    MenuScene british = MenuScene::load(std::move(*bytes), path);
     const int bp = british.file().find_page("cd/cd_eng");
     if (bp < 0) return;
     const Element* icon = find_item(british.file().pages[size_t(bp)], "vauxhall");
-    if (!icon || !icon->image || icon->image->image >= british.images().size()) return;
-    const u32 image = scene.add_image(british.images()[icon->image->image]);
+    if (!icon || !icon->image || icon->image->image >= british.image_count()) return;
+    const u32 image = scene.add_image(british.decode_image(icon->image->image));
     button->image->image = image;
     for (Element& a : button->alt)
         if (a.image) a.image->image = image;
@@ -605,7 +605,7 @@ void add_course_art(MenuScene& scene, Page& pg, const data::CarDatabase& db) {
         Element e = base;
         e.name = name;
         e.image->uv = {0, 0, 1, 0, 1, 1, 0, 1};
-        e.w = float(scene.images()[size_t(image)].width), e.h = float(scene.images()[size_t(image)].height);
+        e.w = float(scene.image(size_t(image)).width), e.h = float(scene.image(size_t(image)).height);
         set_picture(e, image);
         hidden->elements.push_back(std::move(e));
     };

@@ -57,7 +57,6 @@ private:
     struct Run {
         u32 segment = 0, begin = 0, end = 0; // into tris_
     };
-    bool passes(u32 seg, int hint) const;
     static unsigned maybe_inside(const TriTest& t, const float (&qx)[4], const float (&qz)[4], unsigned lanes);
 
     RoadCells cells_;

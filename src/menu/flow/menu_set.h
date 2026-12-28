@@ -82,7 +82,7 @@ public:
     // Loads (and caches) pmb number n; nullptr if it cannot be read/parsed.
     const MenuScene* scene(int n) const;
     bool has_scene(int n) const { return scenes_.count(n) != 0; }
-    // Reads and decodes a pmb without the layout patches (game code's, which run where the set
+    // Reads and parses a pmb without the layout patches (game code's, which run where the set
     // is used): this part may run on another thread. nullptr if it cannot be read/parsed.
     static std::unique_ptr<MenuScene> load_scene(const FileReader& reader, const std::string& path);
     // Takes pmb `n` loaded by load_scene (on another thread, ahead of a menu switch) unless the

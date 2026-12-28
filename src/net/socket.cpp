@@ -134,9 +134,13 @@ bool lookup_address(const std::string& text, u16 default_port, int flags, Addres
     if (!out.valid() && error) *error = "unsupported address for " + text;
     return out.valid();
 }
+std::atomic<decltype(&resolve)> g_resolver{nullptr}; // set_resolver (tests)
 } // namespace
 
+void set_resolver(bool (*resolver)(const std::string&, u16, Address&, std::string*)) { g_resolver.store(resolver); }
+
 bool resolve(const std::string& text, u16 default_port, Address& out, std::string* error) {
+    if (auto* resolver = g_resolver.load(std::memory_order_relaxed)) return resolver(text, default_port, out, error);
     return lookup_address(text, default_port, 0, out, error);
 }
 

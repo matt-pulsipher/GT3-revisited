@@ -156,12 +156,7 @@ void wrf(Bytes& b, size_t o, float f) {
     wr32(b, o, v);
 }
 
-std::string label_of(const data::CarDatabase& db, data::TableId t, u64 code) {
-    if (!code) return {};
-    for (ByteSpan r : db.table(t).records)
-        if (rd64(r, 0) == code) return db.label(code);
-    return db.label(code);
-}
+std::string label_of(const data::CarDatabase& db, u64 code) { return code ? db.label(code) : std::string(); }
 
 // Ranking records (license 0x154, time trial 0x2A4, records 0x300) keep a 32-byte block per
 // entry that the original encodes from the run after the name entry (30 characters, I: the
@@ -198,7 +193,7 @@ std::vector<RankEntry> read_ranking(ByteSpan d, size_t r, bool speed, const data
         RankEntry e;
         e.value = speed ? double(v) * 1e-5 * 3.6 : v / 1000.0;
         e.name = fixed_str(d, r + 0x30 + 16 * k, 16);
-        e.car = label_of(db, data::TableId::Car, rd64(d, r + 0xF0 + 8 * k));
+        e.car = label_of(db, rd64(d, r + 0xF0 + 8 * k));
         e.stamp = rd32(d, r + 0x150 + 4 * k);
         e.code = read_code(d, r + 0x180 + 32 * k);
         out.push_back(std::move(e));
@@ -776,7 +771,7 @@ void write_settings(Bytes& p, size_t o, sim::CarSettings st) {
 // Car setup record (0x1D0) <-> car label, parts, settings.
 void decode_car_equipments(ByteSpan r, const data::CarDatabase& db, std::string& car, std::array<u64, 27>& parts,
                sim::CarSettings& st, int& ref_final) {
-    car = label_of(db, data::TableId::Car, rd64(r, 0));
+    car = label_of(db, rd64(r, 0));
     for (int k = 0; k < 26; ++k) {
         int slot = part_slot(kEqSlotTables[k]);
         if (slot >= 0) parts[size_t(slot)] = rd64(r, 0x18 + 8 * size_t(k));
@@ -826,13 +821,13 @@ Bytes ps2save::close_payload(Bytes p, u16 major, u16 minor) {
 
 GarageCar ps2save::read_garage_car(ByteSpan r, const data::CarDatabase& db) {
     GarageCar c;
-    c.car = label_of(db, data::TableId::Car, rd64(r, 0));
+    c.car = label_of(db, rd64(r, 0));
     c.color = s32(rd32(r, 0x0C));
     for (int k = 0; k < 26; ++k) {
         int slot = part_slot(kEqSlotTables[k]);
         if (slot >= 0) c.parts[size_t(slot)] = rd64(r, 0x18 + 8 * size_t(k));
     }
-    c.wheel = rd64(r, 0xE8) ? label_of(db, data::TableId::Wheel, rd64(r, 0xE8)) : std::string();
+    c.wheel = label_of(db, rd64(r, 0xE8));
     read_settings(r, db, c.parts, c.settings);
     c.ref_final = s32(rd32(r, 0x1AC));
     for (int b = 0; b < 87; ++b)

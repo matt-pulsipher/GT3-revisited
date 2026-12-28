@@ -231,8 +231,13 @@ TEST(course_recipe_mod) {
     CHECK(db.load(read));
     CHECK(db.mod_course("wet_trial") && db.mod_course("grey_five") && !db.mod_course("bad_mix") && !db.mod_course("no_base"));
     CHECK(db.mod_car_errors().size() == 8);
+    int itself = 0;
     for (const std::string& e : db.mod_car_errors())
-        if (e.find("itself.ini") != std::string::npos) CHECK(e.find("loop") != std::string::npos);
+        if (e.find("itself.ini") != std::string::npos) {
+            ++itself;
+            CHECK(e.find("loop") != std::string::npos);
+        }
+    CHECK(itself > 0);
     CHECK(!db.mod_course("itself") && !db.mod_course("round_a") && !db.mod_course("round_b") && !db.mod_course("wet_dirt"));
     // The disc's own course is still the disc's under a recipe of its label.
     {

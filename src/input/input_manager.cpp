@@ -237,6 +237,16 @@ bool InputManager::is_race_custom(int player) const {
 
 void InputManager::refresh(Player& p) {
     p.menu = p.bindings.combined(p.kind, false);
+    if (&p == &players_[0]) {
+        // Settings and menu rescue add default keys to player 1's pad. A key already
+        // driving that pad must not also press its default button (W = Up AND Cross).
+        fallback_keys_ = make_preset("keyboard");
+        std::erase_if(fallback_keys_.bindings, [&](const Binding& key) {
+            return std::any_of(p.menu.bindings.begin(), p.menu.bindings.end(),
+                               [&](const Binding& b) { return same_physical_input(b.source, key.source); });
+        });
+        any_ramps_.clear();
+    }
     p.race_reads_menu = p.bindings.race_reads_menu(p.kind);
     p.race = p.race_reads_menu ? Profile{} : p.bindings.combined(p.kind, true);
     p.ramp_values.clear(); // other bindings: their ramps start at rest
@@ -585,30 +595,28 @@ std::string InputManager::describe(int player, const InputSource& src) const {
     // Another device's input names it first ("Wireless Controller 2: Right trigger").
     const Device* d = find_device(players_[player].device);
     std::string prefix;
-    InputSource own = src;
     if (!src.device.empty()) {
         d = find_tagged(src.device);
         prefix = device_tag_label(device_ids(), src.device);
         if (prefix.size() > 24) prefix = prefix.substr(0, 22) + "..";
         prefix += ": ";
-        own.device.clear();
     }
-    if (std::string_view paddle = own.paddle_name(); !paddle.empty()) return prefix + std::string(paddle);
-    const char* half = own.half == InputSource::Half::Positive ? " +" : own.half == InputSource::Half::Negative ? " -" : "";
-    switch (own.kind) {
-    case InputSource::Kind::Key: return std::string("Key ") + SDL_GetScancodeName(static_cast<SDL_Scancode>(own.code));
+    if (std::string_view paddle = src.paddle_name(); !paddle.empty()) return prefix + std::string(paddle);
+    const char* half = src.half == InputSource::Half::Positive ? " +" : src.half == InputSource::Half::Negative ? " -" : "";
+    switch (src.kind) {
+    case InputSource::Kind::Key: return std::string("Key ") + SDL_GetScancodeName(static_cast<SDL_Scancode>(src.code));
     case InputSource::Kind::PadAxis: {
         static const char* const kAxes[] = {"Left stick X", "Left stick Y", "Right stick X", "Right stick Y",
                                             "Left trigger", "Right trigger"};
-        if (own.code >= 0 && own.code < 6) return prefix + kAxes[own.code] + half;
+        if (src.code >= 0 && src.code < 6) return prefix + kAxes[src.code] + half;
         break;
     }
-    case InputSource::Kind::JoyAxis: return prefix + "Axis " + std::to_string(own.code) + half;
-    case InputSource::Kind::MouseAxis: return std::string(own.code == 1 ? "Mouse Y" : "Mouse X") + half;
-    case InputSource::Kind::JoyButton: return prefix + "Button " + std::to_string(own.code);
+    case InputSource::Kind::JoyAxis: return prefix + "Axis " + std::to_string(src.code) + half;
+    case InputSource::Kind::MouseAxis: return std::string(src.code == 1 ? "Mouse Y" : "Mouse X") + half;
+    case InputSource::Kind::JoyButton: return prefix + "Button " + std::to_string(src.code);
     case InputSource::Kind::PadButton:
         if (!d || !d->gamepad) break;
-        switch (SDL_GetGamepadButtonLabel(d->gamepad, static_cast<SDL_GamepadButton>(own.code))) {
+        switch (SDL_GetGamepadButtonLabel(d->gamepad, static_cast<SDL_GamepadButton>(src.code))) {
         case SDL_GAMEPAD_BUTTON_LABEL_A: return prefix + "A";
         case SDL_GAMEPAD_BUTTON_LABEL_B: return prefix + "B";
         case SDL_GAMEPAD_BUTTON_LABEL_X: return prefix + "X";
@@ -622,7 +630,7 @@ std::string InputManager::describe(int player, const InputSource& src) const {
         break;
     default: break;
     }
-    return prefix + own.to_string();
+    return prefix + src.to_string();
 }
 
 SDL_Gamepad* InputManager::gamepad(int player) const {
@@ -936,7 +944,8 @@ void InputManager::evaluate_any_device(double dt) {
     static const Player none{}; // no overlay, no tilt
     std::vector<PadState> pads = {players_[0].state};
     PadState s;
-    evaluate_profile(none, nullptr, true, pad_layout(), any_ramps_, s, dt); // the keyboard
+    const Profile& keys = keyboard_active(0) ? fallback_keys_ : pad_layout();
+    evaluate_profile(none, nullptr, true, keys, any_ramps_, s, dt);
     pads.push_back(s);
     std::vector<float> ramps; // the controller bindings have none
     for (const Device& d : devices_) {

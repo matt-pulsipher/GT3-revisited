@@ -644,7 +644,7 @@ private:
             size_t h = reinterpret_cast<uintptr_t>(k.item) * 0x9e3779b97f4a7c15ull;
             h ^= reinterpret_cast<uintptr_t>(k.mesh) * 0xbf58476d1ce4e5b9ull;
             h ^= k.prim * 0x94d049bb133111ebull;
-            return h ^ (h >> 32);
+            return h ^ (h >> (sizeof(size_t) * 4)); // half of size_t: 32 on 64-bit, 16 on 32-bit
         }
     };
     std::unordered_map<ClipKey, ClipRange, ClipKeyHash> clipped_;
