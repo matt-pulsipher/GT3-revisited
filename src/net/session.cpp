@@ -245,11 +245,11 @@ Writer Session::hello_msg(const std::string& name, const std::string& car, u8 pa
 }
 
 bool Session::join(const std::string& address, const std::string& name, const std::string& car, u8 paint,
-                   std::string* error) {
+                   std::string* error, const Address& at) {
     close();
     update_required_.reset();
-    Address a;
-    if (!resolve(address, kDefaultPort, a, error)) return false;
+    Address a = at;
+    if (!a.valid() && !resolve(address, kDefaultPort, a, error)) return false;
     if (!sock_.open_for(a, error)) return false;
     host_ = false;
     my_id_ = -1;
@@ -267,11 +267,11 @@ bool Session::join(const std::string& address, const std::string& name, const st
 }
 
 bool Session::host_via(const std::string& server, const std::string& name, const std::string& car, u8 paint,
-                       std::string* error) {
+                       std::string* error, const Address& at) {
     close();
     update_required_.reset();
-    Address srv;
-    if (!resolve(server, kDefaultRelayPort, srv, error)) return false;
+    Address srv = at;
+    if (!srv.valid() && !resolve(server, kDefaultRelayPort, srv, error)) return false;
     if (!sock_.open_for(srv, error)) return false;
     server_ = srv;
     server_text_ = server;
@@ -297,7 +297,7 @@ bool Session::host_via(const std::string& server, const std::string& name, const
 }
 
 bool Session::join_code(const std::string& server, const std::string& code, const std::string& name,
-                        const std::string& car, u8 paint, std::string* error) {
+                        const std::string& car, u8 paint, std::string* error, const Address& at) {
     close();
     update_required_.reset();
     std::string c = normalize_code(code);
@@ -305,8 +305,8 @@ bool Session::join_code(const std::string& server, const std::string& code, cons
         if (error) *error = "a session code is 8 letters and digits";
         return false;
     }
-    Address srv;
-    if (!resolve(server, kDefaultRelayPort, srv, error)) return false;
+    Address srv = at;
+    if (!srv.valid() && !resolve(server, kDefaultRelayPort, srv, error)) return false;
     if (!sock_.open_for(srv, error)) return false;
     server_ = srv;
     server_text_ = server;

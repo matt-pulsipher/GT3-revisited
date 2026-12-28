@@ -130,6 +130,13 @@ newest, and a lost datagram loses no frame (what a lockstep game would need).
   dual-stack socket on it: there a dual-stack bind is not checked against IPv4 sockets,
   so a host on a port another program holds for IPv4 would hear none of its IPv4 guests.
   Name resolution goes through `getaddrinfo`, preferring IPv4.
+- `lookup.*`: a name looked up on a thread of its own. The lobby's start page looks up the relay
+  server's or the host's name this way before it opens the session, since a lookup can take half a
+  minute on a broken network. Meanwhile the page says what it waits for and takes only Back, which
+  gives up. The system's lookup cannot be stopped: the thread of one given up ends by itself and
+  nothing waits for it. An address in numbers opens at once. A side of the lobby hears of the session
+  once it is open (`session_opened`); a failed lookup leaves the start page with the reason.
+  `Session::join`, `host_via` and `join_code` given a name alone wait for it (scripted runs, tests).
 - `protocol.*`: the datagram format and messages (`Msg`). Every datagram is
   `"GT3N"`, protocol version, cumulative ack, then reliable messages
   (sequence numbered, resent until acked, delivered once in order) and
