@@ -74,6 +74,8 @@ public:
     // The picture that replaces `key`, decoded on first use and kept while it is among the
     // recently used; null when there is none or its file does not load.
     std::shared_ptr<const Image> find(u64 key) const;
+    // Lets go of the decoded pictures it keeps; find() decodes them again.
+    void forget_pictures() const;
 
 private:
     struct File {
@@ -100,7 +102,8 @@ private:
 std::vector<std::pair<u64, std::string>> pictures_in(const std::string& dir);
 
 // The pack the decoders replace textures from. None by default: tools and tests see the disc's
-// own textures unless they set one.
+// own textures unless they set one. A pack that is replaced forgets its pictures: what was loaded
+// under it may hold it for a long time (a menu's layouts).
 void set_pack(std::shared_ptr<const Pack> pack);
 std::shared_ptr<const Pack> current_pack();
 
@@ -109,11 +112,12 @@ std::shared_ptr<const Image> replacement(u32 width, u32 height, const u32* rgba)
 // The replacement for texture `index` of Tex1 set `tex1` (data from its header on), cut to the
 // part `region` of the texture that the caller decoded (in the texture's texels), or nullopt.
 // While a pack is set this decodes the set in full once to find the keys.
-std::optional<Image> replacement(ByteSpan tex1, size_t index, const Tex1::Region& region);
+std::optional<Image> replacement(ByteSpan tex1, size_t index, const Tex1::Region& region,
+                                 std::shared_ptr<const Pack> pack = current_pack());
 // The same, cut the way Tex1::decode cuts texture `index` (Tex1::region).
-std::optional<Image> replacement(ByteSpan tex1, size_t index);
+std::optional<Image> replacement(ByteSpan tex1, size_t index, std::shared_ptr<const Pack> pack = current_pack());
 // Puts that picture in `img` (texture `index` of `tex1` from Tex1::decode); true when it did.
-bool replace_decoded(ByteSpan tex1, size_t index, Tex1::Image& img);
+bool replace_decoded(ByteSpan tex1, size_t index, Tex1::Image& img, std::shared_ptr<const Pack> pack = current_pack());
 std::optional<Image> crop_picture(const Image& picture, u32 full_width, u32 full_height, const Tex1::Region& region);
 
 // The keys of a Tex1 set's textures (gtm1::decode_texture_set with `paint`).
