@@ -462,7 +462,7 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan car_file, const std::stri
     hood_profile_ = make_hood_camera_profile(body, ws.wheelbase);
     if (build.driver_seat) driver_seat_ = find_driver_seat(body);
     body_ = std::make_unique<render::GpuModel>(ctx, body);
-    occluder_.add(body, 0, true);
+    occluder_.add(body);
     occluder_.build();
     if (!morphs_.empty()) {
         scene::Model mm; // the textures the morph parts use, then their meshes at the defaults

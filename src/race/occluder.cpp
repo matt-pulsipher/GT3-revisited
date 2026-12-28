@@ -39,7 +39,7 @@ struct Box {
 
 } // namespace
 
-void Occluder::add(const std::vector<scene::Mesh>& meshes, int lod, const std::vector<scene::Texture>* textures, bool panes) {
+void Occluder::add(const std::vector<scene::Mesh>& meshes, int lod, const std::vector<scene::Texture>* textures) {
     // A texture's alpha map, made once for each set of texels.
     auto alpha_map = [&](const scene::Texture& tex) -> const AlphaMap* {
         if (tex.width == 0 || tex.height == 0 || tex.rgba.size() < size_t(tex.width) * tex.height) return nullptr;
@@ -64,17 +64,11 @@ void Occluder::add(const std::vector<scene::Mesh>& meshes, int lod, const std::v
                         t[2] * p[0] + t[6] * p[1] + t[10] * p[2] + t[14]};
         };
         for (const scene::Primitive& pr : m.primitives) {
-            // Without an alpha test: a cut-out blended at its edges hides where its texels pass. The passes that draw no
-            // colour of their own are clear panes.
-            constexpr u32 kClear = scene::kAlphaOnly | scene::kDepthOnly | scene::kMultiplyDest;
-            const bool pane = panes && !(pr.flags & (scene::kAdditive | scene::kAlphaTest)) &&
-                              (pr.flags & (scene::kAlphaBlend | kClear));
-            if ((pr.flags & (scene::kAdditive | scene::kNoDepthWrite)) && !pane) continue; // glows, sheen passes
+            if (pr.flags & (scene::kAdditive | scene::kNoDepthWrite)) continue; // glows, sheen passes
             // A cut-out: the renderer's alpha test (View3D: the primitive's threshold, else DrawOptions'
             // blend_alpha_ref blended, alpha_ref opaque) on the texel alpha x the vertex alpha.
             const AlphaMap* map = nullptr;
-            if (((pr.flags & scene::kAlphaTest) || (pane && !(pr.flags & kClear))) && textures && pr.texture >= 0 &&
-                size_t(pr.texture) < textures->size())
+            if ((pr.flags & scene::kAlphaTest) && textures && pr.texture >= 0 && size_t(pr.texture) < textures->size())
                 map = alpha_map((*textures)[size_t(pr.texture)]);
             static const render::DrawOptions kDefaults;
             const float ref = pr.alpha_ref >= 0 ? pr.alpha_ref
@@ -86,15 +80,14 @@ void Occluder::add(const std::vector<scene::Mesh>& meshes, int lod, const std::v
                 const scene::Vertex &va = m.vertices[a], &vb = m.vertices[b], &vc = m.vertices[c];
                 Vec3 pa = xf(va), pb = xf(vb), pc = xf(vc);
                 u32 cut = kSolid;
-                if (map || pane) {
-                    auto alpha = [&](const scene::Vertex& v) { return pr.flags & kClear ? 0.0f : float(v.color >> 24) / 255.0f; };
+                if (map) {
+                    auto alpha = [](const scene::Vertex& v) { return float(v.color >> 24) / 255.0f; };
                     Cut k;
                     k.uv[0] = va.uv[0], k.uv[1] = va.uv[1];
                     k.du1[0] = vb.uv[0] - va.uv[0], k.du1[1] = vb.uv[1] - va.uv[1];
                     k.du2[0] = vc.uv[0] - va.uv[0], k.du2[1] = vc.uv[1] - va.uv[1];
                     k.va = alpha(va), k.dva1 = alpha(vb) - k.va, k.dva2 = alpha(vc) - k.va;
                     k.ref = ref, k.map = map;
-                    k.pane = pane, k.depth = !(pr.flags & scene::kNoDepthWrite), k.two_sided = (pr.flags & scene::kDoubleSided) != 0;
                     cut = u32(cuts_.size());
                     cuts_.push_back(k);
                 }
@@ -194,8 +187,8 @@ void Occluder::build() {
     tris_ = std::move(sorted);
 }
 
-template <class Hit> void Occluder::walk(const Vec3& o, const Vec3& d, float max_dist, const Hit& hit) const {
-    if (nodes_.empty()) return;
+bool Occluder::blocked(const Vec3& o, const Vec3& d, float max_dist) const {
+    if (nodes_.empty()) return false;
     // 1 / d with no infinities (a zero component would give 0 x inf = NaN on a box face).
     const float id[3] = {1.0f / (d.x != 0 ? d.x : 1e-30f), 1.0f / (d.y != 0 ? d.y : 1e-30f), 1.0f / (d.z != 0 ? d.z : 1e-30f)};
     const float org[3] = {o.x, o.y, o.z};
@@ -211,7 +204,7 @@ template <class Hit> void Occluder::walk(const Vec3& o, const Vec3& d, float max
     u32 stack[kStack];
     int top = 0;
     u32 at = 0;
-    if (!enters(nodes_[0])) return;
+    if (!enters(nodes_[0])) return false;
     for (;;) {
         const Node& n = nodes_[at];
         if (n.count == 0) {
@@ -241,46 +234,17 @@ template <class Hit> void Occluder::walk(const Vec3& o, const Vec3& d, float max
                 float v = dot(d, qv) * inv;
                 if (v < 0 || u + v > 1) continue;
                 float dist = dot(t.e2, qv) * inv;
-                if (dist > 0.05f && dist < max_dist && hit(t, u, v, det > 0)) return;
+                if (dist > 0.05f && dist < max_dist && solid_at(t, u, v)) return true; // (a gap: on to the next)
             }
         }
-        if (top == 0) return;
+        if (top == 0) return false;
         at = stack[--top];
     }
-}
-
-bool Occluder::blocked(const Vec3& o, const Vec3& d, float max_dist) const {
-    bool hidden = false;
-    walk(o, d, max_dist, [&](const Tri& t, float u, float v, bool) { return hidden = solid_at(t, u, v); }); // (a gap: on to the next)
-    return hidden;
-}
-
-float Occluder::segment_through(const Vec3& a, const Vec3& b) const {
-    const Vec3 d = b - a;
-    const float len = std::sqrt(dot(d, d));
-    if (len <= 1e-3f) return 1;
-    float light = 1;
-    walk(a, d * (1.0f / len), len, [&](const Tri& t, float u, float v, bool front) {
-        const Cut* k = t.cut == kSolid ? nullptr : &cuts_[t.cut];
-        if (!k || !k->pane) {
-            if (solid_at(t, u, v)) light = 0;
-        } else if (front || k->two_sided) {
-            light *= 1 - std::clamp(alpha_at(*k, u, v), 0.0f, 1.0f);
-        }
-        return light <= 0;
-    });
-    return light;
 }
 
 bool Occluder::solid_at(const Tri& t, float u, float v) const {
     if (t.cut == kSolid) return true;
     const Cut& k = cuts_[t.cut];
-    return k.pane ? k.depth : alpha_at(k, u, v) > k.ref;
-}
-
-float Occluder::alpha_at(const Cut& k, float u, float v) {
-    const float vertex = k.va + k.dva1 * u + k.dva2 * v;
-    if (!k.map) return vertex;
     const AlphaMap& m = *k.map;
     // The texel the GS would sample there, nearest (the map's own size: no mip level).
     auto texel = [](float s, u32 n, bool clamp) {
@@ -289,7 +253,9 @@ float Occluder::alpha_at(const Cut& k, float u, float v) {
         return u32(clamp ? std::clamp(i, 0ll, nn - 1) : ((i % nn) + nn) % nn);
     };
     const float s = k.uv[0] + k.du1[0] * u + k.du2[0] * v, r = k.uv[1] + k.du1[1] * u + k.du2[1] * v;
-    return float(m.a[size_t(texel(r, m.h, m.clamp_v)) * m.w + texel(s, m.w, m.clamp_u)]) / 255.0f * vertex;
+    const float a = float(m.a[size_t(texel(r, m.h, m.clamp_v)) * m.w + texel(s, m.w, m.clamp_u)]) / 255.0f *
+                    (k.va + k.dva1 * u + k.dva2 * v);
+    return a > k.ref;
 }
 
 float Occluder::nearest(const Vec3& o, const Vec3& d, float max_dist) const {
@@ -319,7 +285,6 @@ float Occluder::nearest(const Vec3& o, const Vec3& d, float max_dist) const {
         }
         for (u32 i = n.first; i < n.first + n.count; ++i) {
             const Tri& t = tris_[i];
-            if (t.cut != kSolid && cuts_[t.cut].pane && !cuts_[t.cut].depth) continue;
             Vec3 pv = cross(d, t.e2);
             float det = dot(t.e1, pv);
             if (std::fabs(det) < 1e-8f) continue;
@@ -401,28 +366,17 @@ void CarOccluder::grow(const Vec3& center, float radius) {
     center_ = center_ + d * ((r - radius_) / dist), radius_ = r;
 }
 
-bool CarOccluder::misses(const Vec3& a, const Vec3& b) const {
+bool CarOccluder::segment_blocked(const Vec3& a, const Vec3& b) const {
     const Vec3 d = b - a, c = center_ - a;
     const float len2 = dot(d, d), t = len2 > 0 ? std::clamp(dot(c, d) / len2, 0.0f, 1.0f) : 0.0f;
     const Vec3 off = c - d * t;
-    return radius_ < 0 || dot(off, off) > radius_ * radius_;
-}
-
-bool CarOccluder::wheels_block(const Vec3& a, const Vec3& b) const {
+    if (radius_ < 0 || dot(off, off) > radius_ * radius_) return false;
     for (size_t i = 0; i < wheel_count_; ++i) {
         const Wheel& w = wheels_[i];
-        if (crosses_cylinder(w.to_hub.transform_point(a), w.to_hub.transform_point(b), w.radius, w.half_width)) return true;
+        if (crosses_cylinder(w.to_hub.transform_point(a), w.to_hub.transform_point(b), w.radius, w.half_width))
+            return true;
     }
-    return false;
-}
-
-bool CarOccluder::segment_blocked(const Vec3& a, const Vec3& b) const {
-    return !misses(a, b) && (wheels_block(a, b) || body_->segment_blocked(to_body_.transform_point(a), to_body_.transform_point(b)));
-}
-
-float CarOccluder::segment_through(const Vec3& a, const Vec3& b) const {
-    if (misses(a, b)) return 1;
-    return wheels_block(a, b) ? 0.0f : body_->segment_through(to_body_.transform_point(a), to_body_.transform_point(b));
+    return body_->segment_blocked(to_body_.transform_point(a), to_body_.transform_point(b));
 }
 
 } // namespace gt3r::race

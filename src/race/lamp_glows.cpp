@@ -68,38 +68,28 @@ float clip_depth(const render::Mat4& proj, float z) {
 // passing fraction, capped at 1. Here a 3 x 3 grid of rays to that depth against `blocked`, one
 // in each third of the box; with `hist` shifted inside its cells each frame and the fraction
 // the light `key`'s (car `car`'s) mean over the cycle (OcclusionHistory), else at the cells'
-// centres. `through` gives the share of the light each ray lets by (0: blocked): the result has the mean share of the
-// frame's rays that pass.
-template <class Through>
+// centres.
 float box_visibility(float px, float py, float z, const SDL_FRect& rect, const render::Frustum& fr,
-                     const render::Mat4& view, const render::Vec3& eye, const Through& through,
+                     const render::Mat4& view, const render::Vec3& eye, const Blocked& blocked,
                      OcclusionHistory* hist, const void* key, int car = 0) {
     float zt = z - 0.2f;
     if (zt <= 0) return 1; // tested at the near plane: everything is behind it
     const render::Vec3 ax{view.at(0, 0), view.at(0, 1), view.at(0, 2)}, ay{view.at(1, 0), view.at(1, 1), view.at(1, 2)},
         az{view.at(2, 0), view.at(2, 1), view.at(2, 2)};
     const float step = 10.0f / 3.0f * rect.h / 448.0f;
-    float light = -1; // this frame's rays' (the first grid's), all together
     const auto grid = [&](const std::array<float, 2>& sh) {
         int open = 0;
-        float sum = 0;
         for (int gy = -1; gy <= 1; ++gy)
             for (int gx = -1; gx <= 1; ++gx) {
                 float sx = px + (float(gx) + sh[0]) * step, sy = py + (float(gy) + sh[1]) * step;
                 float rx = fr.left + (sx - rect.x) / rect.w * (fr.right - fr.left);
                 float ry = fr.up - (sy - rect.y) / rect.h * (fr.up - fr.down);
-                const float t = through(eye, eye + ax * (rx * zt) + ay * (ry * zt) - az * zt);
-                if (t > 0) ++open, sum += t;
+                open += blocked(eye, eye + ax * (rx * zt) + ay * (ry * zt) - az * zt) ? 0 : 1;
             }
-        if (light < 0) light = open > 0 ? sum / float(open) : 0.0f;
         return float(open) / 9.0f;
     };
     const float f = hist ? hist->test(key, car, grid) : grid({0, 0});
-    if (hist) {
-        float& last = hist->tint(key, car);
-        light > 0 ? last = light : light = last;
-    }
-    return std::min(1.0f, 2.0f * f) * light;
+    return std::min(1.0f, 2.0f * f);
 }
 
 // d^n for the directional factors, as the original: n = 0 gives 1, n <= 1 gives d itself.
@@ -358,8 +348,7 @@ void LampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const render:
         if (ty.blink > 0) att *= 0.5f + 0.5f * float(std::sin(2 * 3.14159265 * (time_ / ty.blink + l.phase)));
         const float zp = z - 0.5f; // pulled 0.5 m towards the camera along the view ray
         if (!skip_stars && facing && zp > 0) {
-            const auto seen = [&](const render::Vec3& from, const render::Vec3& to) { return blocked(from, to) ? 0.0f : 1.0f; };
-            float vis = box_visibility(k.px, k.py, z, rect, fr, view, eye, seen, hist, &l);
+            float vis = box_visibility(k.px, k.py, z, rect, fr, view, eye, blocked, hist, &l);
             const float c = ty.intensity * att * D;
             if (vis > 0 && !flare_.empty()) {
                 const float f = zp / z;
@@ -437,16 +426,16 @@ std::array<float, 4> CarLampGlows::bar_halo(float ex, float ey, float a, float b
 }
 
 void CarLampGlows::draw(SDL_Renderer* r, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
-                        const render::Frustum& fr, const std::vector<Car>& cars, const Through& through,
+                        const render::Frustum& fr, const std::vector<Car>& cars, const Blocked& blocked,
                         OcclusionHistory* hist) const {
     render::ScreenBatch b;
     b.rect = rect;
-    add(b, rect, view, eye, fr, cars, through, nullptr, hist);
+    add(b, rect, view, eye, fr, cars, blocked, nullptr, hist);
     render::submit_2d(r, b);
 }
 
 void CarLampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
-                       const render::Frustum& fr, const std::vector<Car>& cars, const Through& through,
+                       const render::Frustum& fr, const std::vector<Car>& cars, const Blocked& blocked,
                        const render::Mat4* proj, OcclusionHistory* hist) const {
     if (!active_) return;
     const LampType& ty = type_;
@@ -499,8 +488,7 @@ void CarLampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const rend
         float px = fr.screen_x(gv.x, z, rect.x, rect.w), py = fr.screen_y(gv.y, z, rect.y, rect.h);
         float per_m = fr.per_metre(zp, rect.h);
         if (D >= 0) {
-            const auto seen = [&](const render::Vec3& from, const render::Vec3& to) { return through(from, to, car.slot); };
-            float vis = box_visibility(tpx, tpy, tz, rect, fr, view, eye, seen, hist, &l, car.slot);
+            float vis = box_visibility(tpx, tpy, tz, rect, fr, view, eye, blocked, hist, &l, car.slot);
             float k = D * I;
             if (vis > 0 && k > 0 && !flare_.empty()) {
                 flare_.add(b, fr, rect, gv.x * f, gv.y * f, zp, ty.glow * l.a, {col[0] * k, col[1] * k, col[2] * k}, vis);
@@ -525,7 +513,7 @@ void CarLampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const rend
             hx = std::sqrt(turn[0] * turn[0] + turn[1] * turn[1]), hy = ty.halo * l.b;
         }
         if (ty.halo_gain > 0 && z > 1 && (hx * per_m > 0.5f || hy * per_m > 0.5f) &&
-            (proj || through(eye, eye + (car.model.transform_point(l.pos) - eye) * f, car.slot) >= 1)) { // (glass writes depth)
+            (proj || !blocked(eye, eye + (car.model.transform_point(l.pos) - eye) * f))) {
             const float k = ty.halo_gain * 0.5f;
             const std::array<float, 3> hc{col[0] * k, col[1] * k, col[2] * k};
             const float depth = proj ? clip_depth(*proj, zp) : 1.0f;

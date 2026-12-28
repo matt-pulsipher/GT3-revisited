@@ -183,15 +183,13 @@ public:
         bool brake_now = false;
         int slot = 0;       // which car it is (OcclusionHistory::add's `car`)
     };
-    // The share of a lamp's light that comes from `lamp` to `eye`, for a lamp of car `slot` (Car::slot): 0 when hidden,
-    // less than 1 through a window. The glow has that share of its strength.
-    using Through = std::function<float(const render::Vec3& eye, const render::Vec3& lamp, int slot)>;
+    using Blocked = LampGlows::Blocked;
     // As LampGlows::add / draw.
     void add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
-             const render::Frustum& fr, const std::vector<Car>& cars, const Through& through,
+             const render::Frustum& fr, const std::vector<Car>& cars, const Blocked& blocked,
              const render::Mat4* proj = nullptr, OcclusionHistory* hist = nullptr) const;
     void draw(SDL_Renderer* r, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
-              const render::Frustum& fr, const std::vector<Car>& cars, const Through& through,
+              const render::Frustum& fr, const std::vector<Car>& cars, const Blocked& blocked,
               OcclusionHistory* hist = nullptr) const;
     // A bar lamp's halo matrix (Flare::add_mesh's columns) for the view-space x and y (ex, ey) of
     // its x axis, its sizes a and b and the halo size.
