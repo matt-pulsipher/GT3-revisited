@@ -369,7 +369,7 @@ TEST(vif_signed_8bit) {
     CHECK(s32(w[0][0]) == -128 && w[0][1] == 127 && s32(w[0][2]) == -1 && w[1][3] == 4);
 }
 
-// The quad with vertex colours (V4-8 at 0x80: red 0x80, `green`, blue 0x40, `alpha`) and the GIF
+// The quad with vertex colors (V4-8 at 0x80: red 0x80, `green`, blue 0x40, `alpha`) and the GIF
 // tag's PRIM word `prim` (0x7C textured, 0x2C untextured).
 Bytes make_coloured_packet(u32 prim, u8 green = 0x60, u8 alpha = 0x80) {
     Bytes b = make_packet();

@@ -618,7 +618,7 @@ TEST(course_models_load_every_file_disc) {
 
 // The licence course lines (slot 27, course.md "Course line") on every US course file: which files
 // carry one, and that each decodes to the dashed 0.4 m ribbon on the road from the start
-// line, coloured blue / grey / red (and blends), with its node 0's state.
+// line, colored blue / grey / red (and blends), with its node 0's state.
 TEST(course_line_all_us) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");

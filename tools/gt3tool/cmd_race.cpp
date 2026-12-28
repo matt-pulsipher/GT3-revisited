@@ -96,7 +96,7 @@ int race_blend(Disc& disc, const Args& a) {
                     }
                 }
                 if (all && a.size() > 5 && a[5] == "red") {
-                    // Only packets whose texture x vertex colour has red over 60 and over 1.8 times green.
+                    // Only packets whose texture x vertex color has red over 60 and over 1.8 times green.
                     double acc[3] = {};
                     if (tex && tex != 0x1FF && sets.count(d.texset) && tex - 1 < sets[d.texset].size()) {
                         const scene::Texture& t = sets[d.texset][tex - 1];
