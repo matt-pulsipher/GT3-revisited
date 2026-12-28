@@ -439,34 +439,6 @@ int Ui::list_window(int count, int selected, int rows) {
     return first;
 }
 
-std::vector<std::string> wrap_text(std::string_view s, size_t max_chars) {
-    std::vector<std::string> out;
-    max_chars = std::max<size_t>(max_chars, 1);
-    std::string line;
-    size_t i = 0;
-    while (i < s.size()) {
-        while (i < s.size() && s[i] == ' ') ++i;
-        size_t j = s.find(' ', i);
-        if (j == std::string_view::npos) j = s.size();
-        std::string_view word = s.substr(i, j - i);
-        i = j;
-        if (word.empty()) break;
-        if (!line.empty() && line.size() + 1 + word.size() > max_chars) {
-            out.push_back(std::move(line));
-            line.clear();
-        }
-        while (word.size() > max_chars) { // a word longer than a line
-            if (!line.empty()) out.push_back(std::move(line)), line.clear();
-            out.emplace_back(word.substr(0, max_chars));
-            word.remove_prefix(max_chars);
-        }
-        if (!line.empty()) line += ' ';
-        line += word;
-    }
-    if (!line.empty()) out.push_back(std::move(line));
-    return out;
-}
-
 PointerEvent pointer_event(const SDL_Event& e) {
     PointerEvent p;
     switch (e.type) {

@@ -46,7 +46,7 @@ std::vector<VoiceId> RaceSfx::key_on(VoiceMixer& mixer, const Effect& e, float v
         const sound::InstRegion& reg = b.regions[size_t(r)];
         int l, rr;
         sound::pan_gains(std::clamp(int(reg.pan) + int(pan * 63.0f), 0, 127), l, rr);
-        float v = std::clamp(volume, 0.0f, 4.0f); // gains above 1 (in-car loop) up to the 14-bit cap
+        float v = std::clamp(volume, 0.0f, 4.0f); // gains above 1 up to the 14-bit cap
         VoiceParams p{b.adpcm,
                       reg.address,
                       u16(std::clamp(float(reg.pitch()) * pitch, 1.0f, 16383.0f)),
