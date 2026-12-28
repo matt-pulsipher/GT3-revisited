@@ -1619,7 +1619,6 @@ GlbPlainLayer GlbDocument::plain_layer(const std::string& layer) const {
                         at.values.resize(size_t(base) * a.comps, NAN);
                         for (size_t i = 0; i < a.count; ++i)
                             for (size_t c = 0; c < a.comps; ++c) at.values.push_back(a.get(i, c));
-                        at.values.resize(total * a.comps, NAN);
                     }
                     for (GlbPlainAttribute& at : mesh.attributes) at.values.resize(total * size_t(at.components), NAN);
                 }

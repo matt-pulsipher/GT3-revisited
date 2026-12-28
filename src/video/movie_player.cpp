@@ -57,7 +57,6 @@ void MoviePlayer::begin(std::unique_ptr<Movie> movie, float volume, double start
     field_split_ = layout_mode_ == FieldLayout::Stacked || layout_mode_ == FieldLayout::Woven;
     layout_ = FieldLayoutDetector();
     weave_hold_ = 0;
-    ready_.clear();
 
     if (info_.has_audio) {
         SDL_AudioSpec spec{SDL_AUDIO_S16, int(info_.audio_channels), int(info_.audio_rate)};

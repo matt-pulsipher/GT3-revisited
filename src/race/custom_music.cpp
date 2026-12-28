@@ -184,7 +184,6 @@ void MusicLibrary::start_scan() {
         std::lock_guard lock(mutex_);
         result_.reset();
     }
-    stop_ = false;
     scanning_ = true;
     std::vector<CustomSong> known;
     if (!open_all_) known = songs_;

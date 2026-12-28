@@ -3,6 +3,7 @@
 #include "base/log.h"
 
 #include <cstdio>
+#include <utility>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -177,11 +178,11 @@ void Log::entering(const std::string& course) {
     loading_ = true;
 }
 
-void Log::frame(std::uint64_t now_ns) {
-    if (!loading_ && now_ns - last_ns_ < 15'000'000'000ull) return;
+bool Log::frame(std::uint64_t now_ns) {
+    if (!loading_ && now_ns - last_ns_ < 15'000'000'000ull) return false;
     LOG_INFO("Memory%s: %s", loading_ ? " after race load" : "", usage().c_str());
-    loading_ = false;
     last_ns_ = now_ns;
+    return std::exchange(loading_, false);
 }
 
 void Log::device_lost() const {

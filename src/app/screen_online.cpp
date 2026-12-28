@@ -373,7 +373,6 @@ private:
         init_ = true;
         // Online races run on the exact core (GT3's own race step, with this disc's program tables): a machine without it can
         // be in a lobby but cannot race (docs/dev/ONLINE.md "Model").
-        core_problem_.clear();
         std::string err;
         program_ = app.vfs() ? race::exact_program_data(*app.vfs(), &err) : nullptr;
         if (!program_)
@@ -450,7 +449,6 @@ private:
         tire_wear_ = cfg.get("online", "tire_wear").value_or("off") == "on";
         rules_.stock_settings = cfg.get("online", "stock_settings").value_or("off") == "on";
         rules_.favorites_only = cfg.get("online", "any_car").value_or("on") == "off";
-        favorites_.clear();
         const std::string favorites = cfg.get("online", "favorite_cars").value_or("");
         for (std::string_view part : split(favorites, ','))
             if (const std::string label(trim(part)); !label.empty() && std::find(favorites_.begin(), favorites_.end(), label) == favorites_.end())

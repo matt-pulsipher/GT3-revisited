@@ -158,7 +158,6 @@ std::optional<Bytes> build_wheel_package(const Vfs& vfs, const std::string& labe
     p.label = label;
     // Each file once, at its path in the mod; "" when there is none.
     auto add = [&](const std::string& host_path, std::string& rel) -> bool {
-        rel.clear();
         if (host_path.empty()) return true;
         if (!disc_rim(host_path).empty()) { // (the disc's own rim: every player's disc has it)
             rel = host_path;

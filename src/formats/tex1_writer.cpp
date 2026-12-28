@@ -349,7 +349,6 @@ Bytes write_tex1(const Source& s) {
     // The file: header, texture records, animations, buffer table, upload data.
     Bytes out(0x30 + 0x28 * s.textures.size(), 0);
     std::memcpy(out.data(), "Tex1", 4);
-    wr16(out, 0x10, 0);
     wr16(out, 0x12, total);
     wr16(out, 0x14, u32(s.textures.size()));
     wr16(out, 0x16, u32(pieces.size()));

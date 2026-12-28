@@ -158,9 +158,7 @@ void ReflectionDiscMesh::update(render::GpuContext& ctx, const std::vector<Refle
             }
         }
         scene::Primitive prim;
-        prim.first_index = 0;
         prim.index_count = u32(mesh.indices.size());
-        prim.texture = -1;
         prim.flags = scene::kAlphaBlend | scene::kUnlit | scene::kNoDepthWrite | scene::kDoubleSided;
         mesh.primitives.push_back(prim);
         model.meshes.push_back(std::move(mesh));

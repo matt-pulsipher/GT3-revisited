@@ -89,12 +89,10 @@ Bytes write_container(std::span<const WriteChunk> chunks, int compression_level,
         wr16(out, e + 4, c.version);
         wr16(out, e + 6, c.compress ? u16(compression) : 0);
         wr32(out, e + 8, c.mandatory ? 1u : 0u);
-        wr32(out, e + 12, 0);
         wr64(out, e + 16, offset);
         wr64(out, e + 24, stored.size());
         wr64(out, e + 32, c.decoded.size());
         wr32(out, e + 40, crc32_ieee(c.decoded));
-        wr32(out, e + 44, 0);
         out.insert(out.end(), stored.begin(), stored.end());
         offset += stored.size();
     }
@@ -108,7 +106,6 @@ Bytes write_container(std::span<const WriteChunk> chunks, int compression_level,
     wr32(out, 12, u32(header_bytes));
     wr64(out, 16, total);
     wr32(out, 24, u32(chunks.size()));
-    wr32(out, 28, 0);
     const u32 dir_crc = crc32_ieee(ByteSpan(out.data() + kHeaderFixedBytes, kDirectoryEntryBytes * chunks.size()));
     wr32(out, 32, dir_crc);
     wr32(out, 36, crc32_ieee(ByteSpan(out.data(), 36)));

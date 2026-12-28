@@ -167,8 +167,6 @@ void CarPages::open(PickerSide& side, const std::vector<PickerCar>& cars, int se
     random_paint_ = current_ >= 0 && paint < 0;
     group_ = 0;
     index_ = {};
-    follow_ = true;
-    held_ = -1;
     pointer_.clear();
     query_.clear();
     search_.close();
@@ -309,7 +307,6 @@ CarPages::Result CarPages::footer_action(int which) {
         in_group_ = false;
         group_ = 0; // the other page from its first tile (or at the car)
         regroup();
-        in_group_ = false; // the other page's tiles
         break;
     default: break;
     }

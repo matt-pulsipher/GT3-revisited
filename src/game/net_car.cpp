@@ -215,7 +215,6 @@ OnlineCar online_car_from_db(const data::CarDatabase& db, const std::string& lab
     OnlineCar c;
     c.car = label;
     c.paint = paint;
-    c.kind = OnlineCar::Kind::Disc;
     if (const data::ModCar* m = db.mod_car(label)) c.kind = OnlineCar::Kind::Mod, c.donor = m->donor;
     if (const data::Car* dc = db.car(label)) c.name = ascii(dc->latin_name.empty() ? label : dc->latin_name);
     return c;

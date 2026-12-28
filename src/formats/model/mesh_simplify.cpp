@@ -592,7 +592,6 @@ Mesh simplify_mesh(const Mesh& given, size_t target_triangles, std::vector<u32>*
             // Also mark all vertices on pu's surviving incident triangles as targets (bit 1) so they cannot move
             // and invalidate our normal-flip check during this pass, while still allowing other vertices to collapse onto them.
             state[c.pu] |= 1u;
-            state[c.pv] |= 2u;
             for (u32 ai = beg; ai < end; ++ai) {
                 const Tri& t = tris[adj[ai]];
                 state[pos_id[t.v[0]]] |= 2u;
