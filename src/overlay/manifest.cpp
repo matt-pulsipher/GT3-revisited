@@ -85,11 +85,12 @@ Manifest manifest(const IniDocument& ini) {
 }
 
 const char* Extension::permissions() const {
-    if (director && results) return "Offline camera cuts and race results export";
-    if (director) return "Offline spectator and replay camera cuts";
-    if (results) return "Offline race results export";
-    if (broadcast) return "Race, spectator and replay HUD";
-    return "";
+    if (hook == Hook::EngineCurve) return "Adds details to the enlarged graph in car settings.";
+    if (director && results) return "Can switch views offline and replace your saved race report.";
+    if (director) return "Can switch views while you watch an offline race or replay.";
+    if (results) return "Saves offline results to race-results.json, replacing the last report.";
+    if (broadcast) return "Shows race information while you drive, watch or replay a race.";
+    return "Shows information on your screen during a race.";
 }
 
 void Extension::allow(IniDocument& config, bool on) const {

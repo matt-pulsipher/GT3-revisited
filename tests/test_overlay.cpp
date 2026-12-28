@@ -1,5 +1,6 @@
 #include "test_framework.h"
 
+#include "app/overlay_settings.h"
 #include "base/app_identity.h"
 #include "base/config.h"
 #include "base/file.h"
@@ -50,6 +51,41 @@ struct Game {
     ~Game() { set_app_identity(saved); }
 };
 } // namespace
+
+TEST(overlay_player_controls_match_the_requested_features) {
+    overlay::Extension e;
+    auto action = [&] { return std::string_view(overlay::menu_labels(e).action); };
+    CHECK(action() == "Show during races");
+    e.broadcast = true;
+    CHECK(action() == "Show during races");
+    e.director = true;
+    CHECK(action() == "Allow camera changes");
+    e.results = true;
+    CHECK(action() == "Allow camera changes and save results");
+    e.director = false;
+    CHECK(action() == "Save race results");
+    e = {};
+    e.hook = overlay::Hook::EngineCurve;
+    CHECK(action() == "Show on Engine Curve");
+
+    ModInfo mod;
+    CHECK(!overlay::standalone(mod));
+    mod.overlay = std::make_shared<overlay::Manifest>();
+    CHECK(overlay::standalone(mod));
+    mod.enabled = false;
+    CHECK(overlay::standalone(mod));
+    for (auto field : {&ModInfo::files, &ModInfo::cars, &ModInfo::makers, &ModInfo::courses, &ModInfo::events,
+                       &ModInfo::liveries, &ModInfo::wheels, &ModInfo::shaders}) {
+        (mod.*field).push_back("example");
+        CHECK(!overlay::standalone(mod));
+        (mod.*field).clear();
+    }
+    mod.pcsx2_registered = true;
+    CHECK(!overlay::standalone(mod));
+    mod.pcsx2_registered = false;
+    mod.textures.emplace_back(0, "paint");
+    CHECK(!overlay::standalone(mod));
+}
 
 TEST(overlay_manifest) {
     auto valid = [](std::string_view s) { return overlay::manifest(IniDocument::parse(s)).error.empty(); };

@@ -30,9 +30,9 @@ std::string ghost_text(u16 ms) { return ms ? "Above " + std::to_string(ms) + " m
 // approves a script on another player's machine.
 struct OverlayChoice { const char* key; const char* label; const char* hint; };
 constexpr OverlayChoice kOverlays[] = {
-    {"off", "Off", "No Lua HUD overlays in this race."},
-    {"player", "Player only", "Local instruments and lap data only. No opponent positions."},
-    {"full", "Full", "Includes opponent positions for overlays such as radar."},
+    {"off", "Off", "Race display mods are off for everyone."},
+    {"player", "Player only", "Mods can show your own gauges and lap times."},
+    {"full", "Full", "Mods can also show opponents on a radar or leaderboard."},
 };
 
 // Host: the players that can be removed (everyone but us), and their warnings.
@@ -1233,7 +1233,7 @@ void OnlineLobby::lobby_action(int index, int h, bool cross) {
             choice_ = Choice::Overlays;
             std::vector<std::string> options;
             for (const auto& opt : kOverlays) options.emplace_back(opt.label);
-            choices_.open("HUD overlays", std::move(options), int(hud_overlays_));
+            choices_.open("Race display mods", std::move(options), int(hud_overlays_));
             return;
         }
         if (!h) return;
@@ -1609,7 +1609,7 @@ void OnlineLobby::render_lobby(Ui& ui, const net::Session& ns) {
         case Slot::Overlays: {
             const auto& opt = kOverlays[size_t(host ? hud_overlays_ : ns.settings().hud_overlays)];
             const bool edit = can_change_overlays();
-            r = lobby_row_of(0, "HUD overlays", opt.label, edit, edit,
+            r = lobby_row_of(0, "Race display mods", opt.label, edit, edit,
                              host && !edit ? "Locked while guests are ready." : opt.hint);
             break;
         }

@@ -50,9 +50,10 @@ To share a mod, zip its folder (`my_mod/` with its `mod.ini` inside).
 
 ## Lua overlays
 
-Enable an installed overlay in **Mods → Overlay → Run Lua overlay**. Installing a ZIP leaves
-the script off until you allow it. The [overlay guide](OVERLAYS.md) covers per-mod controls,
-the HUD and race data APIs, offline camera and results permissions, and examples. Online, the host's **HUD overlays** rule defaults to **Off**.
+In **Mods**, select the mod and open **Settings**. Turn on the feature you want, such as
+**Show during races** for TV Timing. Installation alone leaves it off. Only turn on code
+from authors you trust. The [overlay guide](OVERLAYS.md) covers the settings, race data,
+offline cameras and results, and examples. Online, the host's **Race display mods** rule defaults to **Off**.
 Choose **Player only** for instruments and lap timing or **Full** to allow radar, standings and race events as well.
 
 ## Layout

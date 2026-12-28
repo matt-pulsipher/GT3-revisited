@@ -7,6 +7,7 @@
 
 #include "app/app.h"
 #include "app/landscape.h"
+#include "app/overlay_settings.h"
 #include "app/screen_registry.h"
 #include "base/config.h"
 #include "base/file.h"
@@ -170,7 +171,8 @@ std::string with_version(const std::string& name, const std::string& version) {
 // package, since a single ZIP can also contain ordinary textures, cars and courses.
 class OverlayScreen : public Screen {
 public:
-    explicit OverlayScreen(const ModInfo& m) : id_(m.id), title_(m.name) {}
+    explicit OverlayScreen(const ModInfo& m)
+        : id_(m.id), title_(m.name), standalone_(overlay::standalone(m)), enabled_(m.enabled) {}
     bool landscape_ui() const override { return true; }
     bool clickable(float x, float y) const override { return choices_.active() || back_.contains(x, y) || rows_.at(x, y) >= 0; }
     void on_event(App&, const SDL_Event& e) override { pointer_.event(e, true); }
@@ -184,8 +186,14 @@ public:
         if (choices_.active()) {
             const int choice = choices_.update(menu, actions, dt);
             if (choice < 0) return;
-            if (!rows_.selected) ext->allow(app.config(), choice == 1);
-            else ext->set(app.config(), size_t(rows_.selected - 1), choice);
+            if (!rows_.selected) {
+                const bool on = choice == 1;
+                ext->allow(app.config(), on);
+                if (standalone_ && enabled_ != on) {
+                    enabled_ = on;
+                    return app.set_mod_enabled(id_, on); // Saves and reloads both choices together.
+                }
+            } else ext->set(app.config(), size_t(rows_.selected - 1), choice);
             app.save_config();
             app.overlays.reload(app.vfs(), app.config());
             return;
@@ -196,7 +204,7 @@ public:
                 return app.pop();
         const int i = rows_.update(menu, actions, dt, int(ext->settings.size()) + 1);
         if (i < 0 || !ext->available()) return;
-        if (i == 0) return choices_.open("Run this Lua overlay on this disc?", {"Off", "Allow"}, ext->approved);
+        if (i == 0) return choices_.open(overlay::menu_labels(*ext).action, {"Off", "On"}, on(*ext));
         const auto& s = ext->settings[size_t(i - 1)];
         std::vector<std::string> names;
         for (int j = 0; j < s.count(); ++j) names.push_back(s.text(j));
@@ -206,15 +214,16 @@ public:
     void render(App& app, Ui& ui) override {
         const auto* ext = app.overlays.find(id_);
         if (!ext) return;
-        menu_header(ui, title_, "HUD overlay", &back_);
+        const auto labels = overlay::menu_labels(*ext);
+        menu_header(ui, title_, labels.section, &back_);
         auto body = menu_body(ui);
         if (!ext->error.empty()) body = menu_message(ui, body, ext->error, true);
-        else if (!ext->approved) body = menu_message(ui, body, "Only allow scripts from authors you trust. Online play follows host rules.");
-        else if (!ext->active) body = menu_message(ui, body, "Enable this mod in Mods to use its overlay.");
-        if (ext->broadcast) body = menu_message(ui, body, ext->permissions());
+        else if (!on(*ext)) body = menu_message(ui, body, overlay::trust_notice);
+        else if (!ext->active) body = menu_message(ui, body, "Enable the mod in Mods to use this feature.");
+        if (ext->available()) body = menu_message(ui, body, ext->permissions());
         rows_.draw(ui, body, 1 + int(ext->settings.size()), [&](int i, UiRect r, bool selected, bool pressed) {
             if (i == 0) {
-                menu_row(ui, r, "Run Lua overlay", ext->approved ? "Allowed" : "Off", selected, true, ext->available(), pressed);
+                menu_row(ui, r, labels.action, on(*ext) ? "On" : "Off", selected, true, ext->available(), pressed);
                 return;
             }
             const auto& s = ext->settings[size_t(i - 1)];
@@ -225,7 +234,9 @@ public:
     }
 
 private:
+    bool on(const overlay::Extension& e) const { return e.approved && (!standalone_ || enabled_); }
     std::string id_, title_;
+    bool standalone_, enabled_;
     PointerInput pointer_;
     UiRect back_{};
     MenuList rows_;
@@ -400,16 +411,20 @@ public:
                 const auto& mod = mods[size_t(i)];
                 const bool on = selected && !reading_;
                 const auto* ext = app.overlays.find(mod.id);
-                const char* status = !mod.for_disc ? "Other disc" : !mod.enabled ? "Off" : ext && !ext->active ?
-                                     (ext->error.empty() ? "Script off" : "Error") : "On";
+                const char* status = !mod.for_disc ? "Other disc" : !mod.enabled ? "Off" :
+                                     ext && !ext->error.empty() ? "Error" :
+                                     ext && overlay::standalone(mod) && !ext->active ? "Off" : "On";
                 menu_row(ui, r, mod.name, status, on, false, mod.for_disc, pressed);
                 if (selected && reading_) ui.fill(r.x, r.y, 4, r.h, ui.palette().edge);
                 if (mod.for_disc) ui.fill(toggle_x_, r.y + 6, 1, r.h - 12, Color{178,180,235,74});
             }, false, ui.touch() ? 48.0f : 35.0f);
             render_details(app, ui, mods[size_t(list_.selected)], {left.right(), body.y, body.right() - left.right(), body.h});
         }
-        if (reading_ && !mods.empty() && app.overlays.find(mods[size_t(list_.selected)].id))
-            ui.footer("{Up/Down} Scroll   {Left} Mods   {Cross} Overlay settings   {Square} Remove   {Triangle} Back");
+        const auto* selected = mods.empty() ? nullptr : &mods[size_t(list_.selected)];
+        if (reading_ && selected && app.overlays.find(selected->id))
+            ui.footer("{Up/Down} Scroll   {Left} Mods   {Cross} Settings   {Square} Remove   {Triangle} Back");
+        else if (selected && selected->for_disc && overlay::standalone(*selected))
+            ui.footer("{Cross} Settings   {Right} Details   {Square} Remove   {Start} Install   {Select} Folder   {Circle} Textures   {R1} Pack   {L1} Livery   {Triangle} Back");
         else ui.footer(reading_ ? "{Up/Down} Scroll   {Left} Mods   {Cross} On/off   {Square} Remove   {Triangle} Back" :
                   "{Cross} On/off   {Right} Details   {Square} Remove   {Start} Install   {Select} Folder   {Circle} Textures   {R1} Pack   {L1} Livery   {Triangle} Back");
         tools_.draw(ui);
@@ -439,6 +454,7 @@ private:
             say(mod.name + " is made for other discs (" + discs_text(mod) + "): it stays off on this one.", true);
             return;
         }
+        if (overlay::standalone(mod)) return app.push(std::make_unique<OverlayScreen>(mod));
         app.set_mod_enabled(mod.id, !mod.enabled);
         cars_loaded_ = false;
     }
@@ -712,18 +728,19 @@ private:
         ui.fill(view.x, view.y, view.w, view.h, p.paper);
         ui.fill(box.x, view.bottom(), box.w, bh, p.dark);
         const auto* overlay = app.overlays.find(mod.id);
-        const float bw = box.w / (overlay ? 3 : 2);
+        const bool single = overlay && overlay::standalone(mod);
+        const float bw = box.w / (overlay && !single ? 3 : 2);
         const UiRect toggle_button{box.x, view.bottom(), bw, bh};
         const UiRect remove{box.right() - bw, view.bottom(), bw, bh};
         if (overlay) {
-            const UiRect settings{toggle_button.right(), view.bottom(), bw, bh};
-            menu_button(ui, settings, "Overlay", reading_);
+            const UiRect settings{single ? box.x : toggle_button.right(), view.bottom(), bw, bh};
+            menu_button(ui, settings, "Settings", reading_);
             controls_.add(settings, Overlay);
         }
-        if (mod.for_disc) {
+        if (mod.for_disc && !single) {
             menu_button(ui, toggle_button, mod.enabled ? "Disable" : "Enable", reading_ && !overlay);
             controls_.add(toggle_button, Toggle);
-        } else ui.label(inset(toggle_button, 8), "Other disc", 15, p.muted, .5f);
+        } else if (!mod.for_disc) ui.label(inset(toggle_button, 8), "Other disc", 15, p.muted, .5f);
         menu_button(ui, remove, "Remove");
         controls_.add(remove, Remove);
         if (mod.id != current_mod_) {
@@ -755,9 +772,10 @@ private:
         count(mod.texture_count(), " texture", " textures");
         count(mod.liveries.size(), " paint or livery", " paints and liveries");
         if (overlay) {
-            count(1, " Lua overlay", "");
+            what += (what.empty() ? std::string() : ", ") + overlay::menu_labels(*overlay).section;
             if (!overlay->error.empty()) line(overlay->error, p.danger);
-            else if (!overlay->approved) line("Script off. Open Overlay to allow it.", p.faint);
+            else if (!overlay->approved || (single && !mod.enabled))
+                line(single ? "Choose Settings to turn this mod on." : "Optional features are off. Review them in Settings.", p.faint);
         }
         count(mod.shaders.size(), " shader pass", " shader passes");
         line((what.empty() ? std::string("Nothing to load") : what) + "   priority " + std::to_string(mod.priority) +

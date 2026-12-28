@@ -14,18 +14,30 @@ Copy a folder from [examples/mods](../examples/mods) into the game's `mods` dire
 - [Lap Delta](../examples/mods/lap_delta) estimates a live gap from sampled lap progress. It needs a full uninterrupted lap in this run before it can compare times.
 - [Engine Curve Peaks](../examples/mods/engine_peaks) labels the highest plotted power and torque samples on GT4's Engine Curve popup. The catalog may quote a different RPM.
 
-**Only allow scripts from authors you trust.** Installing or enabling a mod leaves its Lua script off until you allow it. Keep the mod enabled and open its settings.
+**Only turn on mods from authors you trust.** These mods run code. Installing a ZIP leaves that code off.
 
-- In GT3R, select the mod and choose **Overlay**. On a controller press Right, then Cross.
-- In GT4R or TT, open **Settings → Mods** and open the mod's page.
+- In GT3R, select the mod in **Mods** and choose **Settings**. Press Cross for a standalone display mod, or Right then Cross for a pack with other content.
+- In GT4R or TT, open **Settings → Mods** and select the mod.
 
-Turn on **Run Lua overlay**. The script's own controls are on that page. Approval belongs to this disc, folder and script contents. Changing the script, moving to API 2 or changing the camera or results permissions requires fresh approval. Reopen the game after editing files. Switching off the whole mod stops both the overlay and any other content in the mod.
+Set the first switch to **On**. Its name tells you what the mod can do.
+
+| Example | Switch |
+| --- | --- |
+| TV Timing, Proximity Radar, Lap Delta, Shift Gauge | Show during races |
+| Engine Curve Peaks (GT4R) | Show on Engine Curve |
+| Race Director | Allow camera changes |
+| Race Report | Save race results |
+| A mod that requests both permissions | Allow camera changes and save results |
+
+A mod with other content, such as cars or events, has a separate **Enable** or **Status** control. You can use that content while leaving the optional feature off. Turning off the whole pack stops both.
+
+Approval belongs to this disc, folder and script contents. Changing the script, moving to API 2 or changing the camera or results permissions requires fresh approval. Reopen the game after editing files.
 
 If a script fails, the game discards its drawing for that frame, stops that script and reports the error on the mod's page and in the log. Other overlays can keep drawing. The error stays visible when the game rescans your mods. Toggle the script off and on to retry it, or restart the game. For a display issue, first try disabling the mod. Report issues with a specific script to its author. For an engine issue include the game version, disc, log and a minimal example.
 
 ## Online races
 
-The host sets **HUD overlays** under **Race rules** in the lobby. Everyone can see the policy. Ask ready guests to unready before changing it. The game remembers your own hosting preference. Joining another room leaves it alone.
+The host sets **Race display mods** under **Race rules** in the lobby. Everyone can see the policy. Ask ready guests to unready before changing it. The game remembers your own hosting preference. Joining another room leaves it alone.
 
 | Host policy | What an approved HUD script can use |
 | --- | --- |
