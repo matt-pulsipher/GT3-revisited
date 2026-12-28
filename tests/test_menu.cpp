@@ -157,7 +157,7 @@ TEST(menu_disc_files) {
             std::printf("  %s: %s\n", e.path.c_str(), ex.what());
         }
     }
-    // 3 Italian .pmb files are headerless fragments and are not counted as pmb.
+    // 3 Italian .pmb files are headerless fragments: counted in pmb, left out of pmb_ok.
     CHECK(pmb == 963);
     CHECK(pmb_ok == 960);
     CHECK(mbl == 51 && mbl_ok == 51);

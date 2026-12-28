@@ -64,7 +64,7 @@ struct Input {
     // Steering wheel (Settings::wheel): held while both grips are squeezed.
     bool wheel_held = false;
     float wheel_zero = 0;  // hands' angle when grabbed (radians)
-    float wheel_angle = 0; // current, relative to wheel_zero
+    float wheel_angle = 0; // hands' roll from level (radians), unwrapped while held
     // Rumble from the virtual gamepad (0..1 per side), re-sent every frame while on.
     float rumble[2] = {};
     Uint64 rumble_until = 0;

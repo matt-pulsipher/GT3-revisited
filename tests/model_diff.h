@@ -36,7 +36,7 @@ inline std::string state_diff(const scene::Primitive& a, const scene::Primitive&
 }
 
 // What differs between a model and the one read back from its export (empty: nothing). The meshes compared are
-// those export_glb writes (a primitive of a triangle or more); with `all_prims`, every such primitive.
+// the source's meshes with vertices and a primitive of a triangle or more, and in each every such primitive.
 inline std::string model_diff(const scene::Model& a, const scene::Model& b) {
     char buf[256];
     if (a.textures.size() != b.textures.size()) {

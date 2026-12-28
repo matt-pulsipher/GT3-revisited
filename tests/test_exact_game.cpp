@@ -357,7 +357,7 @@ TEST(exact_game_pad_replay) {
     int differing = 0, reverse_steps = 0, dpad_steps = 0;
     for (int k = 0; k < 4000; ++k) {
         // The pad: the stick toward the line, Cross pressed part of the way or fully, Square in the braking zones, the
-        // d-pad now and then, Triangle (back) for a moment, R2 / L2 taps.
+        // d-pad now and then, Triangle (back) for a moment, R2 taps.
         const ex::PadFrame want = line_driver(a.cars()[0], a.course());
         PadState pad = neutral_pad();
         pad.axes[size_t(PadAxis::LX)] = u8(std::clamp(128 - want.steer / 40, 0, 255));

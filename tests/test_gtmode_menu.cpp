@@ -1,5 +1,5 @@
 // GT Mode through the interactive menus (menu::flow::GameFlow + the GT-mode
-// hooks of game/gt_mode_menu.cpp), on the real menus. Never writes a save.
+// hooks of game/gt_mode_menu/), on the real menus. Saves go only to temporary files.
 
 #include "test_framework.h"
 

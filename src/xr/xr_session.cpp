@@ -552,9 +552,9 @@ std::unique_ptr<Session> Session::create(SDL_GPUDevice* device, SDL_Renderer* re
         !x.make_space(XR_REFERENCE_SPACE_TYPE_VIEW, identity, x.view_space))
         return nullptr;
 
-    // Swapchain format: 8-bit sRGB in the runtime's order of preference (see make_chain). The
-    // canvases are RGBA8 whatever it is: the 3D pass resolves into the eyes' (View3D::draw_to),
-    // the present pass converts.
+    // Swapchain format: the first the runtime offers of 8-bit RGBA sRGB, BGRA sRGB, then the same
+    // two linear (see make_chain). The canvases are RGBA8 whatever it is: the 3D pass resolves into
+    // the eyes' (View3D::draw_to), the present pass converts.
     int nf = 0;
     SDL_GPUTextureFormat* formats = SDL_GetGPUXRSwapchainFormats(device, x.session, &nf);
     const SDL_GPUTextureFormat kPreferred[] = {SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB,

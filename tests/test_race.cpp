@@ -624,7 +624,7 @@ TEST(race_fixed_step) {
     // A long stall is clamped instead of spiralling.
     CHECK(f.advance(2.0, 8) == 8);
     CHECK(f.alpha() >= 0 && f.alpha() < 1);
-    // 1000 frames at 144 Hz give 60 ticks per second in total.
+    // 1440 frames (10 s) at 144 Hz give 60 ticks per second in total.
     FixedStep g(60.0);
     int ticks = 0;
     for (int i = 0; i < 1440; ++i) ticks += g.advance(1.0 / 144.0);

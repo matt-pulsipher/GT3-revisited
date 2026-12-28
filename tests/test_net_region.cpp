@@ -324,8 +324,8 @@ TEST(net_car_params_digest) {
 
 namespace {
 
-// The digests of a few INVENTED cars (a disc car, a garage car with tuned parts, settings and its engine condition, an
-// arcade car), folded into one value.
+// The digests of a few INVENTED cars (a disc car, a garage car with its stock parts, a longer final drive and its engine
+// condition, an arcade car), folded into one value.
 u64 params_digest_hash() {
     namespace cardb = test::cardb;
     auto db = cardb::empty_database();

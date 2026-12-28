@@ -71,7 +71,7 @@ TEST(car_lamp_list_parse) {
 TEST(car_lamp_list_ring) {
     ModLamps m;
     std::string e;
-    // a ring of 8 facing forward (+Z), 0.1 m across, about a headlamp at (0.6, 0.6, 2); a second lamp after it
+    // a ring of 8 facing forward (+Z), 0.1 m in radius, about a headlamp at (0.6, 0.6, 2); a second lamp after it
     CHECK(parse_lamps_key(m, "head", "0.6 0.6 2 faces 0 0 1 ring 0.1 8 scale 0.4 0.1 test 0.6 0.6 2.05 color 1 1 1 power 8, -0.6 0.6 2", &e) == 1);
     CHECK(m.lists[0]->size() == 9);
     float far = 0;

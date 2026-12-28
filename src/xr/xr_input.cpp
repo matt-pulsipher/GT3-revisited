@@ -357,7 +357,7 @@ void Session::update_input(double dt, bool pointer_allowed) {
     set(SDL_GAMEPAD_BUTTON_START, in.btn_menu);
     set(SDL_GAMEPAD_BUTTON_LEFT_STICK, in.click[0]);
     set(SDL_GAMEPAD_BUTTON_RIGHT_STICK, in.click[1]);
-    // Grips as shoulder buttons, with hysteresis; held on the wheel they belong to it.
+    // Grips as shoulder buttons past a 0.55 squeeze; in wheel mode the grips steer and are no shoulders.
     const bool wheel_mode = settings_.wheel;
     set(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, !wheel_mode && in.squeeze_v[0] > 0.55f);
     set(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, !wheel_mode && in.squeeze_v[1] > 0.55f);

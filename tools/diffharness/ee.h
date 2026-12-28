@@ -107,8 +107,8 @@ public:
         it->second = [first = std::move(it->second), fn = std::move(fn)](Ee& e) { first(e), fn(e); };
     }
     void clear_probes() { probes_.clear(); }
-    // Debugging aid: every store (the program's and the harness's own) into the word at `watch` is printed with the
-    // interpreted pc and $ra (0: off).
+    // Debugging aid: a store through Ee::store (the program's up to 64 bits, the harness's w16 / w32 / w64) that starts in
+    // the word at `watch` is printed with the interpreted pc and $ra (0: off); w8, store128 and write_bytes are not watched.
     u32 watch = 0;
     void note_watch(u32 a, u64 v);
     // Restrict calls (jal/jalr) to the listed addresses plus HLE stubs. Empty

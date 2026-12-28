@@ -2237,8 +2237,8 @@ struct Stats {
 // the original called directly on it and ours on the changed mirror.
 // The base conductor's course-out rule (virtual 40, 0x1DA020) called directly on a copy of each car's record, in the races
 // whose conductor has it: the flag, the control source and the course-out ticks in their states, the lap progress in, at
-// and around the pit stretch (and below half a lap), every pair of wheel counts; ours (ex::course_out) must leave the same
-// record.
+// and around the pit stretch (and below half a lap), wheel counts of 0 to 4 at random (four in the first six of a car's 12
+// cases, and in every third for the second count); ours (ex::course_out) must leave the same record.
 void run_course_out(Ee& ee, Rng& rng, Stats& s, u32 cond, int ncars, u32 copy, const std::string& where) {
     const u32 vt = ee.r32(cond + race_setup::kK8 + k_off(0x63A8)), e40 = vt + 8 * u32(conductor_slot(40));
     if (ee.r32(e40 + 4) != pa(0x001DA020)) return;
@@ -4575,8 +4575,9 @@ DIFF_TEST_ALL(race_tick_exact, "Vehicle tick phases of the race step 0x1F39D8 (t
         // "#ghost" (free run): a second car, the ghost (F +0x3EA, driven by the AI), put back on the best lap's start by the lap
         // handlers once the first lap is done.
         if (const size_t at = label.find("#ghost"); at != std::string::npos) ghost = true, label.erase(at, 6);
-        // "#follow": car 0's pad follows the road's centre line (follow_frame), for the length of a "#finish" race; "#pod" the
-        // same with the pod race's stops on the odd laps (a later build's pod race: Follower::pod).
+        // "#follow": car 0's pad follows the course's AI line 0, else the road's centre line (Follower), for
+        // GT3R_TICK_FOLLOW_SECONDS (240 s); "#pod" the same with the pod race's stops on the odd laps (a later build's pod
+        // race: Follower::pod).
         bool pod_stops = false;
         if (const size_t at = label.find("#pod"); at != std::string::npos) follow = pod_stops = true, label.erase(at, 4);
         // "#leaves": the same over a later build's leaf ground (road triangles with flag 0x20: Autumn Ring's verges), so the
@@ -4991,7 +4992,9 @@ DIFF_TEST_ALL(race_tick_exact, "Vehicle tick phases of the race step 0x1F39D8 (t
 // ---- the whole race as one object (race_exact_lockstep) ---------------------------------------------------------------------
 // sim::exact::ExactRace (src/sim/exact/race.h) against the original's race, side by side: the original set up from the disc
 // with its own code (race_setup.h), ours from the same setup made from our own data (RaceCourse from our parse of the course
-// file, each car's StartEntry from our database, start_cars), nothing copied from the original's memory. Both are fed the same
+// file, each car's StartEntry from our database, start_cars); from the original's memory only the race info's settings, the
+// time records, the licence's times and the entries' inputs (lockstep_setup), and at the start the ground words of wheels
+// starting off the road (ce::take_missed_ground). Both are fed the same
 // pad frames (each car's frame as the original's phase 3 had it) and the same start countdown (race info + 0x5C, which the
 // harness drives); the scenario's own changes to the original between steps (race_tick_exact's CPU race pokes, its end-of-run
 // calls, the pad races' placement and record writes, the body flags) are made to ours as the same field changes. After every
@@ -5404,8 +5407,9 @@ ex::RaceSetup lockstep_setup(Ee& ee, u32 cond, const rh::HitSetup& hs, const dat
 }
 
 // The race information's frame 0x17A5E8 (the start countdown, before every race step) against race_info_frame, called
-// directly on a race information object: every start type with seconds 0 and 3, a start request in the middle of a countdown,
-// the timer; its countdown display 0x1A96B8 stubbed. Each frame's start words (+0x50 .. +0x68) and queue posts compared.
+// directly on a race information object: start types -1 to 3 and 7, each with seconds 0 or 3, a start request in the middle
+// of a countdown, the timer; its countdown display 0x1A96B8 stubbed. Each frame's start words (+0x50 .. +0x68) and queue
+// posts compared.
 void check_countdown(DiffContext& ctx, long& frames, std::string& first) {
     Ee& ee = ctx.ee;
     ee.hle(0x001A96B8, [](Ee&) {}, "countdown display (stubbed)");
@@ -5452,9 +5456,10 @@ void check_countdown(DiffContext& ctx, long& frames, std::string& first) {
 
 // The CPU races of race_tick_exact (every conductor, pad cars, wear and the pit lane, the race-flow gate, the rubber band's
 // modes, the rolling start, finishes, its pokes) and its two-car pad races on race_hits' placements (contact, walls, the pad
-// scenarios, the pit lane run) as whole races in lockstep. Options: GT3R_LOCK_EVENTS (race_tick_exact's labels and tags;
-// default its list; "-" none), GT3R_LOCK_PAD=0 (no pad races), GT3R_TICK_AI_SECONDS / GT3R_TICK_WORN_SECONDS /
-// GT3R_TICK_FINISH_SECONDS / GT3R_TICK_HOLD / GT3R_CARHIT_TICKS / GT3R_CARHIT_SWEEP as there.
+// scenarios, the pit lane run) as whole races in lockstep. Options: GT3R_LOCK_EVENTS (race_tick_exact's labels and some of
+// its tags; default a list of its own, most of its races with two ghost runs; "-" none), GT3R_LOCK_PAD=0 (no pad races),
+// GT3R_TICK_AI_SECONDS / GT3R_TICK_WORN_SECONDS / GT3R_TICK_FINISH_SECONDS / GT3R_TICK_HOLD / GT3R_CARHIT_TICKS /
+// GT3R_CARHIT_SWEEP as there.
 DIFF_TEST(race_exact_lockstep, "Whole races as sim::exact::ExactRace (built from our own data) vs the original's races, every step, bit for bit") {
     rh::HitSetup hs;
     if (!rh::load_hit_setup(ctx, hs)) return;

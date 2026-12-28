@@ -36,8 +36,8 @@ using namespace gt3r::test::menusynth;
 
 namespace {
 
-// Two pages in pmb 1 ("top" with three buttons, "opt" with a multi item and
-// a back target), one page in pmb 2 that imports "status" from pmb 1.
+// Three pages in pmb 1 ("top" with three buttons, "opt" with a multi item and
+// a back target, "status"), one page in pmb 2 that imports "status" from pmb 1.
 SynElement el(const char* name, float x, float y, float w, float h, float z, u32 rgba = 0xFFFFFFFF) {
     SynElement e;
     e.name = name;
@@ -694,10 +694,6 @@ TEST(menu_flow_disc_race_page_hooks) {
     CHECK(end && race_page_hook(end->name, end->items) == RacePageHook::None);
 }
 
-// Every car dealer page (the countries' maker lists and the makers' car lists) is a strip
-// of tiles in its window: the focused tile is inside the window, and a pointer over a
-// tile focuses it (VR / mouse). England and Germany name their window "menu_dealer";
-// the Toyota list keeps four of its cars parked below the screen instead of to the right.
 // A horizontal selector's row and scroll bar (menus §4.6; GT3's ButtonList and ScrollBar): the
 // buttons 4 units apart, centred while the row fits the window; the scroll bar draws nothing,
 // track included, while the row is no longer than the bar, else the track and the hidden
@@ -804,6 +800,10 @@ TEST(menu_flow_column_layout) {
     CHECK(near(column_layout({}, 0, 300, y, total), 0) && y.empty() && near(total, 0));
 }
 
+// Every car dealer page (the countries' maker lists and the makers' car lists) is a strip
+// of tiles in its window: the focused tile is inside the window, and a pointer over a
+// tile focuses it (VR / mouse). England and Germany name their window "menu_dealer";
+// the Toyota list keeps four of its cars parked below the screen instead of to the right.
 TEST(menu_flow_disc_dealer_strips) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");

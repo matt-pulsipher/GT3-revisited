@@ -98,7 +98,7 @@ SELF_TEST(vu0_matrix_vector, "VMULAx/VMADDAy/VMADDAz/VMADDw 4x4 matrix * vector"
     setv(ee, 5, 1, 2, 3, 1);
     run_code(ee, {vmulax(5, 1), vmadday(5, 2), vmaddaz(5, 3), vmaddw(XYZW, 6, 4, 5)});
     expect_v(ctx, "mat*vec", 6, 11, 24, 39, 1);
-    expect_v(ctx, "acc via vf0 w", 5, 1, 2, 3, 1);
+    expect_v(ctx, "source vector kept", 5, 1, 2, 3, 1);
 }
 
 SELF_TEST(vu0_dest_mask, "only dest-enabled lanes are written") {
