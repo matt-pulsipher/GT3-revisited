@@ -74,6 +74,7 @@ constexpr double kTimeoutMs = 8000;     // no datagram for this long: the peer i
 constexpr double kKeepaliveMs = 250;    // an empty datagram (ack) at least this often
 constexpr double kPingMs = 250;         // also the clock-sync sample rate
 constexpr double kRosterRefreshMs = 2000;
+constexpr double kGoEveryMs = 15;       // copies of an unanswered start signal
 constexpr double kPunchEveryMs = 100;
 constexpr double kPunchRetryMs = 30000; // a relayed pair tries again this much later
 constexpr double kAskAgainMs = 1000;    // a joining player's open relay channel silent this long: the host may not know of us
@@ -245,11 +246,11 @@ Writer Session::hello_msg(const std::string& name, const std::string& car, u8 pa
 }
 
 bool Session::join(const std::string& address, const std::string& name, const std::string& car, u8 paint,
-                   std::string* error) {
+                   std::string* error, const Address& at) {
     close();
     update_required_.reset();
-    Address a;
-    if (!resolve(address, kDefaultPort, a, error)) return false;
+    Address a = at;
+    if (!a.valid() && !resolve(address, kDefaultPort, a, error)) return false;
     if (!sock_.open_for(a, error)) return false;
     host_ = false;
     my_id_ = -1;
@@ -267,11 +268,11 @@ bool Session::join(const std::string& address, const std::string& name, const st
 }
 
 bool Session::host_via(const std::string& server, const std::string& name, const std::string& car, u8 paint,
-                       std::string* error) {
+                       std::string* error, const Address& at) {
     close();
     update_required_.reset();
-    Address srv;
-    if (!resolve(server, kDefaultRelayPort, srv, error)) return false;
+    Address srv = at;
+    if (!srv.valid() && !resolve(server, kDefaultRelayPort, srv, error)) return false;
     if (!sock_.open_for(srv, error)) return false;
     server_ = srv;
     server_text_ = server;
@@ -297,7 +298,7 @@ bool Session::host_via(const std::string& server, const std::string& name, const
 }
 
 bool Session::join_code(const std::string& server, const std::string& code, const std::string& name,
-                        const std::string& car, u8 paint, std::string* error) {
+                        const std::string& car, u8 paint, std::string* error, const Address& at) {
     close();
     update_required_.reset();
     std::string c = normalize_code(code);
@@ -305,8 +306,8 @@ bool Session::join_code(const std::string& server, const std::string& code, cons
         if (error) *error = "a session code is 8 letters and digits";
         return false;
     }
-    Address srv;
-    if (!resolve(server, kDefaultRelayPort, srv, error)) return false;
+    Address srv = at;
+    if (!srv.valid() && !resolve(server, kDefaultRelayPort, srv, error)) return false;
     if (!sock_.open_for(srv, error)) return false;
     server_ = srv;
     server_text_ = server;
@@ -1773,6 +1774,10 @@ void Session::poll() {
     server_tick(t);
     if (!sock_.is_open()) return;
     punch(t);
+    // Host: until the countdown starts, a guest that has not answered the start signal gets another copy of it as often as
+    // a state in the race. (Out of order as well: a copy is taken as the signal itself, and what follows it is ignored.)
+    const bool again = host_ && phase_ == Phase::Racing && t < start_host_ms_ && t - go_sent_ >= kGoEveryMs;
+    if (again) go_sent_ = t;
     for (auto& c : conns_) {
         if (t - c->last_ping > kPingMs) {
             Writer w;
@@ -1788,6 +1793,9 @@ void Session::poll() {
             send_unreliable(*c, w);
         }
         pump_transfers(*c);
+        if (again)
+            for (const Conn::Out& o : c->out)
+                if (o.sent >= 0 && o.msg[0] == u8(Msg::Go)) c->unreliable.push_back(o.msg);
         flush(*c, t);
     }
     if (phase_ != Phase::Lobby) return; // package data never flows during a race
@@ -2042,6 +2050,7 @@ void Session::go(u32 delay_ms) {
     if (!host_) return;
     phase_ = Phase::Racing;
     start_host_ms_ = now() + double(delay_ms);
+    go_sent_ = 0;
     Writer w;
     w.u8_(u8(Msg::Go));
     w.f64_(start_host_ms_);

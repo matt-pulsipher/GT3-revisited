@@ -631,17 +631,48 @@ bool GpuContext::cinema_supported() const {
            (SDL_GetGPUShaderFormats(device_) & (SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL)) != 0;
 }
 
-void GpuContext::prepare_cinema() {
-    if (cinema_ || !cinema_supported()) return;
-    cinema_ = std::make_unique<CinemaPipelines>();
-    cinema_stop_ = false;
-    cinema_thread_ = std::thread([this] {
-        const u64 t0 = SDL_GetTicksNS();
-        if (cinema_->build(*this, cinema_stop_)) {
-            cinema_ready_.store(true, std::memory_order_release);
-            LOG_INFO("Optional rendering passes' pipelines built in %.0f ms", double(SDL_GetTicksNS() - t0) / 1e6);
+void GpuContext::prepare_cinema(bool ray_tracing) {
+    if (!cinema_supported()) return;
+    const bool passes = !cinema_;
+    {
+        std::lock_guard lock(cinema_mutex_);
+        if (!passes && (!ray_tracing || cinema_rt_asked_)) return;
+        cinema_rt_asked_ = ray_tracing;
+        if (cinema_building_) return; // (it takes them next)
+        cinema_building_ = true;
+    }
+    if (cinema_thread_.joinable()) cinema_thread_.join(); // (done with the passes' own)
+    if (passes) cinema_ = std::make_unique<CinemaPipelines>();
+    cinema_thread_ = std::thread([this, passes] { build_cinema(passes); });
+}
+
+void GpuContext::build_cinema(bool passes) {
+    u64 t0 = SDL_GetTicksNS();
+    if (passes && cinema_->build(*this, cinema_stop_)) {
+        cinema_ready_.store(true, std::memory_order_release);
+        LOG_INFO("Optional rendering passes' pipelines built in %.0f ms", double(SDL_GetTicksNS() - t0) / 1e6);
+    }
+    {
+        std::lock_guard lock(cinema_mutex_);
+        if (!cinema_rt_asked_ || !cinema_ready_) {
+            cinema_building_ = false;
+            return;
         }
-    });
+    }
+    t0 = SDL_GetTicksNS();
+    cinema_rt_ = std::make_unique<CinemaRtPipelines>();
+    if (cinema_rt_->build(device_, cinema_stop_, cinema_rt_make_ ? cinema_rt_make_ : CinemaRtPipelines::make)) {
+        cinema_rt_state_.store(RtState::Ready, std::memory_order_release);
+        LOG_INFO("Ray tracing pipelines built in %.0f ms", double(SDL_GetTicksNS() - t0) / 1e6);
+    } else if (!cinema_stop_) {
+        cinema_rt_state_.store(RtState::Failed, std::memory_order_release);
+        LOG_WARN("Ray tracing: the device could not make its pipelines; drawn without it");
+    }
+}
+
+const CinemaRtPipelines* GpuContext::cinema_rt_pipelines() {
+    if (cinema_rt_wait_ && cinema_rt_state_ == RtState::None && cinema_thread_.joinable()) cinema_thread_.join();
+    return cinema_rt_state_.load(std::memory_order_acquire) == RtState::Ready ? cinema_rt_.get() : nullptr;
 }
 
 void GpuContext::stop_cinema() {
@@ -650,6 +681,9 @@ void GpuContext::stop_cinema() {
     cinema_ready_ = false;
     if (cinema_) cinema_->release(device_);
     cinema_.reset();
+    if (cinema_rt_) cinema_rt_->release(device_);
+    cinema_rt_.reset();
+    cinema_rt_state_ = RtState::None;
 }
 
 std::vector<int> GpuContext::msaa_levels() const {

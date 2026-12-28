@@ -19,6 +19,7 @@
 #include "game/wheel_offer.h"
 #include "game/course_package.h"
 #include "net/discovery.h"
+#include "net/lookup.h"
 #include "net/session.h"
 
 #include <memory>
@@ -242,6 +243,7 @@ protected:
         status_bad_ = bad;
         notice_seconds_ = bad ? 6 : 3;
     }
+    const std::string& status_text() const { return status_; }
     void set_courses(std::vector<LobbyCourse> courses) { courses_ = std::move(courses); }
     int find_course(const std::string& label, int fallback) const;
     const std::string& course_label() const;
@@ -346,6 +348,16 @@ private:
     void render_form(Ui& ui, const std::string& title, const std::string& hint, const std::string& text,
                      const std::vector<PageRow>& rows, int sel, std::string note, bool warning);
     void reset_views();
+    // A session asked for on the start page, by code or by address.
+    struct Opening {
+        StartRow row = kCreate;              // what asked for it
+        std::string server, code{};          // the relay server or the host's address; the code to join
+        std::optional<net::Lookup> lookup{}; // of `server`'s name
+    };
+    void open_session(Opening o);
+    void opening_frame();
+    void open_session_at(const Opening& o, const net::Address& at, std::string err = {}); // `err`: why the lookup failed
+    std::string opening_text(const Opening& o) const;
     void open_launch_session();
     void announce_session();
     // A Join from Discord or a join link that would leave this session, or a link through a relay server that is not the
@@ -396,6 +408,7 @@ private:
     std::vector<net::FoundLobby> lan_found_; // the lobbies listed
     int sel_ = 0;
     int start_row_ = kCreate; // the row the session was started from
+    std::optional<Opening> opening_; // waiting for its lookup
     Edit edit_ = Edit::Address;
     After after_edit_ = After::Nothing;
     bool editing_ = false;

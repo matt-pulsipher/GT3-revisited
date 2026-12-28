@@ -504,6 +504,68 @@ bool GpuModel::update_textures(const std::vector<TextureUpdate>& updates) {
     return up.submit() && ok;
 }
 
+void GpuModel::index_texture(size_t index, std::vector<u8> texels) {
+    if (index >= textures_.size()) return; // (its size is checked when it is uploaded: DeferredUploads may not have made it yet)
+    if (indexed_.size() < textures_.size()) indexed_.resize(textures_.size());
+    auto t = std::make_unique<IndexedTexture>();
+    for (u8 i : texels) t->used[i] = true;
+    t->texels = std::move(texels);
+    indexed_[index] = std::move(t);
+}
+
+std::vector<u32> GpuModel::IndexedTexture::rgba() const {
+    std::vector<u32> out(texels.size());
+    for (size_t i = 0; i < texels.size(); ++i) out[i] = colors[texels[i]];
+    return out;
+}
+
+bool GpuModel::update_palettes(const std::vector<PaletteUpdate>& updates) {
+#if GT3R_XR
+    // (A headset's device has no window, and SDL's Vulkan backend may then move textures in memory at any submit: none in
+    // the middle of its frames.)
+    const bool all_now = ctx_->xr();
+#else
+    constexpr bool all_now = false;
+#endif
+    bool ok = true;
+    std::vector<std::vector<u32>> rgba;
+    std::vector<TextureUpdate> now;
+    rgba.reserve(updates.size()); // (`now` points into it)
+    for (const PaletteUpdate& u : updates) {
+        IndexedTexture* t = u.index < indexed_.size() ? indexed_[u.index].get() : nullptr;
+        if (!t) {
+            ok = false;
+            continue;
+        }
+        std::copy(std::begin(u.colors), std::end(u.colors), t->colors);
+        TextureInfo& info = textures_[u.index];
+        // (The first upload makes the texture this model's own, so a later one, in the middle of a frame, keeps it.)
+        if (t->sampled || !info.dynamic || all_now) {
+            rgba.push_back(t->rgba());
+            now.push_back({u.index, &rgba.back()});
+            t->sampled = t->stale = false;
+            continue;
+        }
+        t->stale = true;
+        // What a draw asks before it samples: the smallest alpha of the texels as they will be.
+        info.min_alpha = 255;
+        for (size_t i = 0; i < 256; ++i)
+            if (t->used[i]) info.min_alpha = std::min(info.min_alpha, u8(t->colors[i] >> 24));
+    }
+    return (now.empty() || update_textures(now)) && ok;
+}
+
+void GpuModel::sample_indexed(size_t index) const {
+    IndexedTexture& t = *indexed_[index];
+    t.sampled = true;
+    if (!t.stale) return;
+    t.stale = false;
+    const TextureInfo& info = textures_[index];
+    Uploader up(device_);
+    up.update_rgba(info.texture, info.width, info.height, t.rgba().data(), true, true, info.coverage_ref);
+    if (!up.submit()) LOG_WARN("Texture upload failed: %s", SDL_GetError());
+}
+
 GpuModel::GpuModel(GpuContext& ctx, const GpuModel& textures)
     : ctx_(&ctx), device_(ctx.device()), texture_source_(&textures) {}
 

@@ -2550,6 +2550,10 @@ TEST(race_replay_exact_record) {
     }
     CHECK(x.frames == 700 && x.pads[2].empty() && x.pads[1].size() == 700 && x.pads[0].size() == 700);
     const Bytes xb = x.serialize();
+    // An omitted trailing input stream and an explicitly empty one encode identically.
+    x.pads.pop_back();
+    CHECK(x.serialize() == xb);
+    x.pads.emplace_back();
     const ex::RaceRecord y = ex::RaceRecord::parse(xb);
     bool same = y.program == x.program && y.data == x.data && y.behaviour == x.behaviour && y.course == x.course && y.course_category == 2 && y.kind == x.kind && y.config == 3 &&
                 y.laps == 5 && y.start_type == -1 && y.countdown == 3 && y.battle_laps == 5 && y.battle_wear == 2 &&

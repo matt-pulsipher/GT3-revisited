@@ -275,7 +275,7 @@ play needs a newer version ([Updates](#online)). A release package says how to s
 | `mods/` | installed mods ([MODDING](docs/MODDING.md)) |
 | `music/` | your own race music (below), unless Settings chooses another folder |
 | `music_playlist.txt` | your songs' playlist (their order and check marks) |
-| `music_songs.txt` | your songs as the last scan found them, and how loud each is (so the next start has them at once) |
+| `music_songs.txt` | your songs as the last scan found them, and how loud each is (so the next start has them at once and opens only new and changed files) |
 | `screenshots/` | F12 screenshots |
 | `gt3r.log` | this session's log, for bug reports (Settings → Disc & saves → **Open log folder**); it starts with the version and what it was built from; after a crash it ends with why the game closed. Your home folder shows as `~` and your user name as `<user>`; it stops at a few MB |
 | `gt3r.prev.log` | the session before this one's log (the one that crashed, once you start the game again) |

@@ -667,6 +667,36 @@ TEST(net_clock_sync_before_first_pong) {
     CHECK(!has(drain(client), net::Event::Kind::Go));
 }
 
+// The start signal goes to a guest again with every frame until it answers: a lost one is made up for within a frame, and
+// the guest starts once.
+TEST(net_start_signal_copies) {
+    FakeClock clock;
+    net::Session host, client;
+    if (!host.host(0, "Host", "a", 0)) SKIP("no UDP sockets here");
+    client.join("127.0.0.1:" + std::to_string(host.port()), "One", "b", 0);
+    CHECK(pump({&host, &client}, [&] { return client.my_id() == 1; }));
+    pump({&host, &client}, [&] { return client.link(0).known && FakeClock::read() > 1e6 + 1000; });
+    host.load();
+    CHECK(pump({&host, &client}, [&] { return !client.in_lobby(); }));
+    host.loaded(), client.loaded();
+    CHECK(pump({&host, &client}, [&] { return host.all_loaded(); }));
+    drain(client);
+    host.go(600);
+    host.set_loss(1); // the signal itself is lost
+    host.poll();
+    host.set_loss(0);
+    clock.advance(20); // (the next resend of the reliable channel is 100 ms away)
+    host.poll();
+    CHECK(settle([&] { client.poll(); return client.race_start_ms() > 0; }));
+    CHECK(client.race_start_ms() == host.race_start_ms());
+    int starts = 0;
+    CHECK(pump({&host, &client}, [&] {
+        for (auto& e : drain(client)) starts += e.kind == net::Event::Kind::Go;
+        return FakeClock::read() > host.race_start_ms() + 500;
+    }));
+    CHECK(starts == 1);
+}
+
 TEST(net_clock_sync) {
     // A client whose clock is 5 s ahead: the offset is measured, and the countdown starts at the
     // same real instant on both (within a few ms over loopback).

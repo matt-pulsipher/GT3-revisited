@@ -17,7 +17,7 @@
 //   net::Session s;
 //   s.host(net::kDefaultPort, "Matt", "r34_gtr_v_99", 0);  // or s.join("1.2.3.4", ...)
 //   every frame: s.poll(); while (auto e = s.next_event()) ...;
-//   host: s.set_settings({...}); when s.all_ready(): s.load(); when s.all_loaded(): s.go(1500);
+//   host: s.set_settings({...}); when s.all_ready(): s.load(); when s.all_loaded(): s.go(delay) (net/start_delay.h);
 //   race: s.send_state(snapshot) every tick, s.remote(id) for the others, s.send_finish(t, best).
 
 #include "net/protocol.h"
@@ -177,15 +177,16 @@ public:
     Session& operator=(const Session&) = delete;
 
     bool host(u16 port, const std::string& name, const std::string& car, u8 paint, std::string* error = nullptr);
+    // join, host_via and join_code look a name up while the caller waits, unless `at` is its address already (net/lookup.h).
     bool join(const std::string& address, const std::string& name, const std::string& car, u8 paint,
-              std::string* error = nullptr);
+              std::string* error = nullptr, const Address& at = {});
     // Through a rendezvous / relay server (docs/dev/ONLINE.md "Server"): the host gets a
     // session code (code(), once registered) and needs no port forward; players join with
     // the code. Every pair punches through directly and falls back to the server's relay.
     bool host_via(const std::string& server, const std::string& name, const std::string& car, u8 paint,
-                  std::string* error = nullptr);
+                  std::string* error = nullptr, const Address& at = {});
     bool join_code(const std::string& server, const std::string& code, const std::string& name, const std::string& car,
-                   u8 paint, std::string* error = nullptr);
+                   u8 paint, std::string* error = nullptr, const Address& at = {});
     const std::string& code() const { return code_; } // empty until the server registered the host
     // The code players join this session with: the host's once the server registered it, a player's the
     // one they joined with. Empty for a direct or LAN session.
@@ -468,6 +469,7 @@ private:
     bool course_confirmed_ = false; // guest, survives roster updates
     std::vector<u8> grid_;
     double start_host_ms_ = 0;            // host clock at the countdown start
+    double go_sent_ = 0;                  // host: when the unanswered start signal last went again
     enum class Phase { Lobby, Loading, Racing } phase_ = Phase::Lobby;
     bool roster_dirty_ = false;
     double last_roster_ = 0;
