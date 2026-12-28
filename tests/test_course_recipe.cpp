@@ -19,9 +19,12 @@
 #include <cstring>
 #include <filesystem>
 #include <cstdio>
+#include <functional>
+#include <future>
 #include <map>
 #include <set>
 #include <thread>
+#include <utility>
 
 using namespace gt3r;
 using namespace gt3r::course;
@@ -272,6 +275,15 @@ TEST(course_recipe_mod) {
     data::CarDatabase edited;
     CHECK(edited.load(counted) && course_reads > 0 && course_reads < 10);
     CHECK(!edited.mod_course("grey_five") && edited.mod_course("no_base") && edited.mod_course("wet_trial"));
+    // (In place, as long as it was and its time put back.)
+    const std::filesystem::path in_place = mod / "courses/no_base.ini";
+    const auto time = std::filesystem::last_write_time(in_place);
+    for (const char* base : {"nowhere", "trialmt"}) {
+        write("courses/no_base.ini", std::string("[course]\nname = Nothing\nbase = ") + base + "\n");
+        std::filesystem::last_write_time(in_place, time);
+        data::CarDatabase now;
+        CHECK(now.load(counted) && bool(now.mod_course("no_base")) == (std::string_view(base) == "trialmt"));
+    }
     vfs->set_mod_enabled("wet", false);
     data::CarDatabase off;
     CHECK(off.load(read) && !off.mod_course("wet_trial") && off.mod_car_errors().empty());
@@ -372,8 +384,12 @@ TEST(course_recipe_files_kept) {
     put("part.bin", "other part");
     CHECK(read("crs/night") == "crs/night|crs/ring|other part" && built(2));
     CHECK(race("ring", "other part") && race("oval", "other part") && built(1));
-    put("part.bin", "OTHER PART"); // (as long as it was: its time tells)
-    std::filesystem::last_write_time(mod / "part.bin", std::filesystem::last_write_time(mod / "part.bin") + std::chrono::seconds(2));
+    const auto put_as_old = [&](const char* name, std::string_view text) { // (as long as it was, its time put back)
+        const auto time = std::filesystem::last_write_time(mod / name);
+        put(name, text);
+        std::filesystem::last_write_time(mod / name, time);
+    };
+    put_as_old("part.bin", "OTHER PART");
     CHECK(race("ring", "OTHER PART") && built(1));
     put("part.bin", "other part");
     CHECK(race("ring", "other part") && built(1));
@@ -438,6 +454,113 @@ TEST(course_recipe_files_kept) {
     for (int i = 0; i < 2; ++i) threads.emplace_back([&] { right += read("crs/slow") == "none"; });
     for (std::thread& t : threads) t.join();
     CHECK(right == 6 && built(2));
+}
+
+// A course kept is the one its files would give now, however they came to be as they are.
+TEST(course_recipe_files_kept_are_never_old) {
+    namespace fs = std::filesystem;
+    const fs::path mods = test::temp_dir("course_recipe_files_kept_are_never_old") / "mods";
+    const auto put = [&](const fs::path& file, std::string_view text) {
+        fs::create_directories((mods / file).parent_path());
+        CHECK(write_host_file((mods / file).generic_string(), bytes_of(text)));
+    };
+    for (const char* mod : {"a", "b"}) { // (one file name in both; b's course is the one served)
+        put(fs::path(mod) / "courses/ring.ini", "[course]\nbase = part.bin\n");
+        put(fs::path(mod) / "part.bin", std::string("part of ") + mod);
+    }
+    const fs::path part = mods / "b/part.bin";
+    std::atomic<int> builds = 0;
+    std::function<void()> during; // once, while a course is built, its file read
+    Vfs::CourseRecipes r;
+    r.build = [&](const IniDocument& ini, const std::string&, const std::string&, const std::string& root, const Vfs::CourseRecipes::Reader&) {
+        ++builds;
+        const std::optional<Bytes> from = read_mod_folder_file(root, ini.get("course", "base").value_or(""));
+        if (const auto once = std::exchange(during, nullptr)) once();
+        if (!from) throw FormatError("no file");
+        return *from;
+    };
+    Vfs vfs(nullptr);
+    vfs.set_course_recipes(r);
+    vfs.scan_mods(mods.generic_string(), nullptr);
+    // What two reads give, and the builds they took.
+    const auto race = [&](std::string_view text, int n) {
+        for (int i = 0; i < 2; ++i) {
+            const std::optional<Bytes> b = vfs.read("courses/US/ring");
+            if ((b ? std::string(b->begin(), b->end()) : "none") != text) return false;
+        }
+        return builds.exchange(0) == n;
+    };
+    CHECK(race("part of b", 1) && race("part of b", 0));
+
+    // Written over in place, as long as it was and its time put back; the INI too.
+    const auto rewrite = [&](const fs::path& file, std::string_view text) {
+        const auto time = fs::last_write_time(mods / file);
+        CHECK(fs::file_size(mods / file) == text.size());
+        put(file, text);
+        fs::last_write_time(mods / file, time);
+    };
+    rewrite("b/part.bin", "PART OF B");
+    CHECK(race("PART OF B", 1));
+    put("b/tarp.bin", "tarp of b");
+    rewrite("b/courses/ring.ini", "[course]\nbase = tarp.bin\n");
+    CHECK(race("tarp of b", 1));
+    rewrite("b/courses/ring.ini", "[course]\nbase = part.bin\n");
+    CHECK(race("PART OF B", 1));
+
+    // Another file moved over it, of the same size and time. Taken away and put back: the same course again.
+    put("b/new.bin", "new for b");
+    fs::last_write_time(mods / "b/new.bin", fs::last_write_time(part));
+    fs::rename(mods / "b/new.bin", part);
+    CHECK(race("new for b", 1));
+    fs::rename(part, mods / "b/away.bin");
+    CHECK(race("none", 2));
+    fs::rename(mods / "b/away.bin", part);
+    CHECK(race("new for b", 1));
+    fs::rename(part, mods / "b/away.bin"); // (gone and back between two reads: nothing to build)
+    fs::rename(mods / "b/away.bin", part);
+    CHECK(race("new for b", 0));
+
+    // A symbolic link pointed at another file of the same size and time.
+    put("b/one.bin", "one for b");
+    put("b/two.bin", "two for b");
+    fs::last_write_time(mods / "b/two.bin", fs::last_write_time(mods / "b/one.bin"));
+    fs::remove(part);
+    std::error_code no_links; // (Windows may refuse to make one)
+    fs::create_symlink("one.bin", part, no_links);
+    if (!no_links) {
+        CHECK(race("one for b", 1));
+        fs::remove(part);
+        fs::create_symlink("two.bin", part);
+        CHECK(race("two for b", 1));
+        fs::remove(part);
+    }
+    put("b/part.bin", "PART OF B");
+    CHECK(race("PART OF B", 1));
+
+    // Two mods with one file name: turning one off gives the other's.
+    vfs.set_mod_enabled("b", false);
+    CHECK(race("part of a", 1));
+    vfs.set_mod_enabled("b", true);
+    CHECK(race("PART OF B", 1));
+
+    // Changed while the course is built from it: that read gives what it read, the next one the new file's.
+    rewrite("b/part.bin", "Part of b");
+    during = [&] { rewrite("b/part.bin", "pART OF B"); };
+    CHECK(vfs.read("courses/US/ring") == bytes_of("Part of b") && builds.exchange(0) == 1);
+    CHECK(race("pART OF B", 1));
+
+    // The mod turned off and on while another thread builds its course: what comes of that build is not kept.
+    rewrite("b/part.bin", "Part of b");
+    std::promise<void> building, go_on;
+    during = [&] { building.set_value(), go_on.get_future().wait(); };
+    std::thread menu([&] { CHECK(vfs.read("courses/US/ring") == bytes_of("Part of b")); });
+    building.get_future().wait();
+    vfs.set_mod_enabled("b", false);
+    CHECK(builds.exchange(0) == 1 && race("part of a", 1));
+    vfs.set_mod_enabled("b", true);
+    go_on.set_value();
+    menu.join();
+    CHECK(race("Part of b", 1));
 }
 
 // Two recipes that name each other, read on two threads at once: each says so, neither waits for the other.

@@ -591,6 +591,7 @@ void App::apply_mod_shaders() {
 
 void App::rescan_mods() {
     if (!vfs_) return;
+    race::forget_course_ahead(); // its thread reads the mods' files, and what it built is of the mods before
     vfs_->scan_mods(mods_dir(), &config_);
     apply_mod_shaders();
     pcsx2_relister_.start(*vfs_);
@@ -605,6 +606,7 @@ void App::set_mod_enabled(const std::string& id, bool enabled) {
     if (!vfs_) return;
     config_.set(vfs_->mods_section(), id, enabled ? "on" : "off"); // this disc's choice
     save_config();
+    race::forget_course_ahead();
     vfs_->set_mod_enabled(id, enabled);
     apply_mod_shaders();
     pcsx2_relister_.start(*vfs_); // (a registered pack turned on: listed now from its mod's listing)

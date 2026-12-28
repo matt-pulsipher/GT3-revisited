@@ -392,8 +392,8 @@ std::string course_file_error(const Bytes& data, const std::string& id) {
     return {};
 }
 
-// (`file` is the recipe's INI, `ini` read from it when it was as `stamp` says.)
-RecipeCheck check_recipe(const std::string& file, const std::optional<HostFileStamp>& stamp, const IniDocument& ini, const std::string& id,
+// (`file` is the recipe's INI, `ini` read from it, `sources` that read.)
+RecipeCheck check_recipe(const std::string& file, const HostSources& sources, const IniDocument& ini, const std::string& id,
                          const std::string& root, const CarDatabase::Reader& read) {
     static std::mutex mutex;
     static std::map<std::string, RecipeCheck> checks; // by the INI's path
@@ -404,7 +404,7 @@ RecipeCheck check_recipe(const std::string& file, const std::optional<HostFileSt
         std::lock_guard lock(mutex);
         if (const auto it = checks.find(file); it != checks.end() && it->second.state == c.state && it->second.sources.unchanged()) return it->second;
     }
-    c.sources.files.emplace_back(file, stamp);
+    c.sources = sources;
     try {
         const HostSources::Scope scope(c.sources);
         c.not_raced = course_file_error(build_mod_course_recipe(ini, id, root, read), id);
@@ -428,8 +428,11 @@ bool CarDatabase::load_mod_course_file(const std::string& file, const Reader& re
         add_mod_car_error(file + ": " + why);
         return false;
     };
-    const std::optional<HostFileStamp> stamp = host_file_stamp(file);
-    const std::optional<IniDocument> ini = course::load_course_ini(file);
+    HostSources sources;
+    const std::optional<IniDocument> ini = [&] {
+        const HostSources::Scope scope(sources);
+        return load_recipe_ini(file);
+    }();
     if (!ini) return fail("cannot read");
     std::string id = file.substr(file.find_last_of('/') + 1);
     id.resize(id.size() - 4);
@@ -456,7 +459,7 @@ bool CarDatabase::load_mod_course_file(const std::string& file, const Reader& re
     if (recipe) {
         try {
             conditions = course::course_conditions(*ini);
-            const RecipeCheck c = check_recipe(file, stamp, *ini, id, root.empty() ? "." : root.substr(0, root.size() - 1), read);
+            const RecipeCheck c = check_recipe(file, sources, *ini, id, root.empty() ? "." : root.substr(0, root.size() - 1), read);
             if (!c.not_built.empty()) throw FormatError(c.not_built);
             path = "the recipe", unfit = c.not_raced;
         } catch (const std::exception& e) {

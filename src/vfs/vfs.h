@@ -1,10 +1,10 @@
 #pragma once
 
-#include "base/file.h"
 #include "disc/volume.h"
 #include "formats/texture_pack.h"
 #include "vfs/mod_wheels.h"
 
+#include <array>
 #include <condition_variable>
 #include <functional>
 #include <map>
@@ -72,14 +72,16 @@ struct ModInfo {
     std::vector<std::pair<std::string, float>> shader_params;
 };
 
-// The host files something was made from, each as it was then (nullopt: not there): it need not be made again while they
-// are unchanged.
+// The host files something was made from, each with a hash of the bytes read then (nullopt: it could not be read): it
+// need not be made again while reading them gives the same. unchanged() reads them to know, whatever their times say.
 struct HostSources {
-    std::vector<std::pair<std::string, std::optional<HostFileStamp>>> files;
+    using Hash = std::optional<std::array<u64, 2>>; // (base/texel_hash.h)
+    std::vector<std::pair<std::string, Hash>> files;
+    void add(const std::string& path, const Hash& hash);
     bool unchanged() const;
 
-    // While it lives, `into` takes every mod file this thread reads through a Vfs or read_mod_folder_file. At its end they
-    // go to the Scope around it too: what is made there is made from them as well.
+    // While it lives, `into` takes every mod file this thread reads through a Vfs, read_mod_folder_file or
+    // load_recipe_ini. At its end they go to the Scope around it too: what is made there is made from them as well.
     class Scope {
     public:
         explicit Scope(HostSources& into);
@@ -271,6 +273,8 @@ std::optional<Bytes> read_course_file(const std::function<std::optional<Bytes>(c
 // A file of a mod's folder `root` by its path from there ("parts/sky.glb"); nullopt when there is none. Throws
 // FormatError on a path that leaves the folder (absolute, a drive, "..").
 std::optional<Bytes> read_mod_folder_file(const std::string& root, std::string_view path);
+// A recipe's INI, as course::load_course_ini.
+std::optional<IniDocument> load_recipe_ini(const std::string& path);
 // The course file of a mod course recipe (formats/course/course_recipe.h): its INI, its label, its mod's folder
 // `root` (the mod's files: read from there), courses read through `read`. Throws FormatError when it cannot be built.
 Bytes build_mod_course_recipe(const IniDocument& ini, const std::string& label, const std::string& root,

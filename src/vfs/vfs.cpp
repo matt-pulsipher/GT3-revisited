@@ -2,7 +2,9 @@
 #include "formats/pcsx2_textures.h"
 
 #include "base/config.h"
+#include "base/file.h"
 #include "base/log.h"
+#include "base/texel_hash.h"
 #include "disc/disc.h"
 #include "formats/course/course_recipe.h"
 #include "platform/ios_files.h"
@@ -15,6 +17,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <new>
 #include <set>
 #include <utility>
 
@@ -29,17 +32,33 @@ thread_local HostSources* host_sources = nullptr; // this thread's innermost Hos
 
 thread_local int recipes_nested = 0; // the recipes this thread is building, each for the one before
 
-// Before a mod's file is read: a change while it is being read shows too.
-void note_host_source(const std::string& host) {
-    if (host_sources) host_sources->files.emplace_back(host, host_file_stamp(host));
+HostSources::Hash hash_of(const std::optional<Bytes>& file) {
+    return file ? HostSources::Hash(bytes_hash(*file)) : std::nullopt;
+}
+// Every mod file is read here: what is noted is the very bytes given.
+std::optional<Bytes> read_source(const std::string& host) {
+    std::optional<Bytes> file = read_host_file(host);
+    if (host_sources) host_sources->add(host, hash_of(file));
+    return file;
 }
 void add_host_sources(HostSources* to, const HostSources& from) {
-    if (to) to->files.insert(to->files.end(), from.files.begin(), from.files.end());
+    if (!to) return;
+    for (const auto& [path, hash] : from.files) to->add(path, hash);
 }
 } // namespace
 
+// (Read twice with a change between: both stay, and never pass as unchanged.)
+void HostSources::add(const std::string& path, const Hash& hash) {
+    std::pair<std::string, Hash> file(path, hash);
+    if (std::find(files.begin(), files.end(), file) == files.end()) files.push_back(std::move(file));
+}
+
 bool HostSources::unchanged() const {
-    return std::all_of(files.begin(), files.end(), [](const auto& f) { return host_file_stamp(f.first) == f.second; });
+    try {
+        return std::all_of(files.begin(), files.end(), [](const auto& f) { return hash_of(read_host_file(f.first)) == f.second; });
+    } catch (const std::bad_alloc&) { // (no memory to read one: not known to be unchanged)
+        return false;
+    }
 }
 
 HostSources::Scope::Scope(HostSources& into) : into_(into), outer_(std::exchange(host_sources, &into)) {}
@@ -298,7 +317,6 @@ void Vfs::rebuild_index() {
     overrides_.clear();
     override_source_.clear();
     recipes_.clear();
-    new_state();
     for (const ModInfo& m : mods_) { // ascending priority: later wins
         if (!m.active()) continue;
         for (const std::string& f : m.files) {
@@ -366,6 +384,7 @@ void Vfs::rebuild_index() {
         }
     }
     rebuild_textures();
+    new_state();
 }
 
 void Vfs::rebuild_textures() {
@@ -433,11 +452,10 @@ std::optional<Bytes> Vfs::read(const std::string& path) const {
     }
     if (auto it = recipes_.find(p); it != recipes_.end()) return read_recipe(p, it->second);
     if (auto it = overrides_.find(p); it != overrides_.end()) {
-        note_host_source(it->second);
-        return read_host_file(it->second);
+        return read_source(it->second);
     }
     if (auto it = rims_.find(p); it != rims_.end()) {
-        std::optional<Bytes> rim = it->second.vol.empty() ? read_host_file(it->second.host) : read(it->second.vol);
+        std::optional<Bytes> rim = it->second.vol.empty() ? read_source(it->second.host) : read(it->second.vol);
         if (rim && it->second.shape.any()) rim = wrap_shaped_rim(*rim, it->second.shape);
         return rim;
     }
@@ -508,8 +526,7 @@ std::optional<Bytes> Vfs::read_recipe(const std::string& path, ModRecipe recipe)
     const auto sources = std::make_shared<HostSources>();
     const HostSources::Scope scope(*sources);
     try {
-        note_host_source(recipe.ini);
-        const std::optional<IniDocument> ini = course::load_course_ini(recipe.ini);
+        const std::optional<IniDocument> ini = load_recipe_ini(recipe.ini);
         if (!ini) throw FormatError("cannot read it");
         const auto reader = [this](const std::string& q) { return read(q); };
         CourseRecipes::Files files;
@@ -628,8 +645,13 @@ std::optional<Bytes> read_mod_folder_file(const std::string& root, std::string_v
     if (p.empty() || p[0] == '/' || p.find(':') != std::string::npos || p == ".." || p.rfind("../", 0) == 0 ||
         p.find("/../") != std::string::npos || (p.size() >= 3 && p.compare(p.size() - 3, 3, "/..") == 0))
         throw FormatError("a path in the mod's folder, not " + std::string(path));
-    note_host_source(root + "/" + p);
-    return read_host_file(root + "/" + p);
+    return read_source(root + "/" + p);
+}
+
+std::optional<IniDocument> load_recipe_ini(const std::string& path) {
+    const std::optional<Bytes> text = read_source(path);
+    if (!text) return std::nullopt;
+    return course::parse_course_ini(std::string_view(reinterpret_cast<const char*>(text->data()), text->size()));
 }
 
 Bytes build_mod_course_recipe(const IniDocument& ini, const std::string& label, const std::string& root,

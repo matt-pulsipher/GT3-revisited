@@ -130,19 +130,6 @@ std::optional<s64> host_file_mtime(const std::string& path) {
     return s64(info.modify_time / 1000000000); // SDL_Time: nanoseconds
 }
 
-std::optional<HostFileStamp> host_file_stamp(const std::string& path) {
-#if defined(SDL_PLATFORM_ANDROID)
-    if (in_tree(path)) {
-        std::optional<platform::DocumentInfo> i = platform::document_info(path);
-        if (!i || i->dir) return std::nullopt;
-        return HostFileStamp{i->mtime * 1000000000, i->size};
-    }
-#endif
-    SDL_PathInfo info;
-    if (!SDL_GetPathInfo(path.c_str(), &info) || info.type != SDL_PATHTYPE_FILE) return std::nullopt;
-    return HostFileStamp{info.modify_time, info.size};
-}
-
 std::vector<HostDirEntry> host_dir_entries(const std::string& dir) {
 #if defined(SDL_PLATFORM_ANDROID)
     if (in_tree(dir)) return platform::document_entries(dir);
