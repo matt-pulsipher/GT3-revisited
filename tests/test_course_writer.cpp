@@ -94,5 +94,5 @@ TEST(course_write_round_trip_disc) {
     }
     std::printf("  %zu course files, %zu rebuilt, %zu differ\n", files, rebuilt, failed);
     CHECK(files > (one_set ? 50u : 300u));
-    CHECK(failed == 0);
+    CHECK(rebuilt > 0 && failed == 0);
 }

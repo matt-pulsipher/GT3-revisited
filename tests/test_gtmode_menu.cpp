@@ -1720,6 +1720,21 @@ TEST(gtmode_menu_disc_license_run_name_entry) {
     CHECK(f.start_presentations());
     settle(f);
     CHECK(f.controller() && f.controller()->page_name() == "name_entry");
+    if (!f.controller()) return;
+    // The original's controls: Triangle / Square only delete (never leave), Start jumps
+    // to the OK row, OK ends the page; OK is drawn inside the "menu" window (on screen).
+    press(f, MenuKey::Cancel);
+    press(f, MenuKey::Cancel);
+    CHECK(f.controller()->page_name() == "name_entry");
+    press(f, MenuKey::Start);
+    const auto* it = f.controller()->focused();
+    CHECK(it && it->flow && it->flow->name == "free_command");
+    bool ok_shown = false;
+    for (const menu::ElementDraw& d : f.draw_list())
+        if (d.element && d.element->text && d.element->text->text == "OK" && d.element->y + d.dy >= 30 &&
+            d.element->y + d.dy + d.element->h <= 448)
+            ok_shown = true;
+    CHECK(ok_shown);
     CHECK(f.controller()->set_focus("free_command"));
     press(f, MenuKey::Confirm); // OK
     for (int i = 0; i < 60 && !f.exited(); ++i) f.tick(0);
@@ -2826,25 +2841,6 @@ TEST(gtmode_menu_disc_license_b_progress) {
         post_game_result(res);
         f.game_finished();
         settle(f);
-        // A new record asks for a name: confirm it (OK) and come back to the page.
-        if (f.controller() && f.controller()->page_name() == "name_entry") {
-            // The original's controls: Triangle / Square only delete (never leave), Start jumps
-            // to the OK row, OK ends the page; OK is drawn inside the "menu" window (on screen).
-            press(f, MenuKey::Cancel);
-            press(f, MenuKey::Cancel);
-            CHECK(f.controller()->page_name() == "name_entry");
-            press(f, MenuKey::Start);
-            const auto* it = f.controller()->focused();
-            CHECK(it && it->flow && it->flow->name == "free_command");
-            bool ok_shown = false;
-            for (const menu::ElementDraw& d : f.draw_list())
-                if (d.element && d.element->text && d.element->text->text == "OK" && d.element->y + d.dy >= 30 &&
-                    d.element->y + d.dy + d.element->h <= 448)
-                    ok_shown = true;
-            CHECK(ok_shown);
-            press(f, MenuKey::Confirm);
-            settle(f);
-        }
     };
     run_test("L0B0001", 0, 34.9);
     std::printf("  after the result: control %s page %s\n", f.control().c_str(),

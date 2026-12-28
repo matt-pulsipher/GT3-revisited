@@ -84,8 +84,11 @@ TEST(photo_camera_range_and_ground) {
     PhotoCamera c = looking({0, 2, 10}, {0, 2, 0}); // the anchor at the origin's car
     PhotoInput in;
     in.move_y = -1, in.fast = true; // backwards, away from it
+    c.update(in, 0.1);
+    CHECK(render::length(c.eye() - render::Vec3{0, 2, 0}) > 10.0f);
     for (int i = 0; i < 1000; ++i) c.update(in, 0.1);
-    CHECK(render::length(c.eye() - render::Vec3{0, 2, 0}) <= PhotoCamera::kRange + 1e-2f);
+    const float far = render::length(c.eye() - render::Vec3{0, 2, 0});
+    CHECK(far <= PhotoCamera::kRange + 1e-2f && far > PhotoCamera::kRange - 1.0f);
     // A flat road at y = 0: the eye stops kClearance over it.
     PhotoCamera g = looking({0, 2, 10}, {0, 2, 0});
     g.set_ground([](float, float, float y_from) -> std::optional<float> { return y_from >= 0 ? std::optional<float>(0.0f) : std::nullopt; });

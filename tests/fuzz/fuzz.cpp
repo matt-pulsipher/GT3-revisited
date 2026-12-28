@@ -285,13 +285,16 @@ std::vector<Target> targets() {
          }},
         {"json",
          [](ByteSpan d) {
+             json::Value v;
              try {
-                 json::Value v = json::Value::parse(std::string_view(reinterpret_cast<const char*>(d.data()), d.size()));
-                 (void)v["a"][size_t(3)]["b"].integer();
-                 // What dump writes reads back to the same text.
-                 const std::string once = v.dump();
-                 if (json::Value::parse(once).dump() != once) std::abort();
-             } catch (const std::exception&) {}
+                 v = json::Value::parse(std::string_view(reinterpret_cast<const char*>(d.data()), d.size()));
+             } catch (const std::exception&) {
+                 return; // (not JSON)
+             }
+             (void)v["a"][size_t(3)]["b"].integer();
+             // What dump writes reads back to the same text.
+             const std::string once = v.dump();
+             if (json::Value::parse(once).dump() != once) std::abort();
          },
          [] {
              return std::vector<Bytes>{text(R"({"a":[1,2,{"b":-1e300}],"s":"é\n","t":true,"n":null})"),

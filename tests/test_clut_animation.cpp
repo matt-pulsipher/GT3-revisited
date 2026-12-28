@@ -128,7 +128,7 @@ TEST(clut_player_start_signal) {
     CHECK(colour(p, 0) == last);
     p.reset();
     p.start_signal(4.0f); // a 4 s countdown: 0.95 s into the lit frame, released past the hold
-    CHECK(colour(p, 0) == mix(on, on, 1.0f - 0.95f / 4.9f));
+    CHECK(colour(p, 0) == on);
     CHECK(colour(p, 1) == kA); // other groups untouched
     p.update(3.9f);
     CHECK(colour(p, 0) == on);
