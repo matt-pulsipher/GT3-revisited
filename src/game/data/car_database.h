@@ -8,8 +8,8 @@
 // u64 id code (db::id_hash of its label). Purchasable part records share a
 // common prefix: u64 id, u64 car (label of the car the part fits),
 // u8 stage at +0x10 (0 = stock), and a u32 price in credits in the last
-// four bytes of the record, except tires (+0x14) and gears (+0x2C, also in
-// Gran Turismo Concept's gear records, which append 8 bytes after it).
+// four bytes of the record, except tires (+0x14) and Gran Turismo Concept's
+// gear records (+0x2C, GT3's last four bytes, with 8 bytes appended after it).
 //
 // Gran Turismo Concept's databases are the same container with the last six
 // tables in another order (table_layout below) and three longer part records

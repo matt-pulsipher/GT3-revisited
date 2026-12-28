@@ -122,7 +122,7 @@ if(GT3R_GLES)
   target_include_directories(gt3r_engine SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/khronos)
 endif()
 
-# The game's version: project(... VERSION) above is the only source. gt3r_version.h
+# The game's version: project(... VERSION) above, or GT3R_VERSION_NUMBER below. gt3r_version.h
 # (generated) feeds the window / app metadata, the main menu, the online version
 # checks (docs/dev/ONLINE.md "Versions and updates") and the macOS bundle; Android's
 # build.gradle reads the same line. A local build may add a suffix

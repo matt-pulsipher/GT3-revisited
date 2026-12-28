@@ -18,7 +18,6 @@
 // Export .zip writes the event as a mod of its own (<id>/mod.ini, events/, pictures/): the Mods
 // screen's Install from .zip takes it on another player's game.
 
-
 #include "app/disc_text.h"
 #include "app/app.h"
 #include "app/menu_table.h"

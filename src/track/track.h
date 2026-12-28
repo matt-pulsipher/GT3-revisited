@@ -140,7 +140,7 @@ public:
     // (bridges, tunnels) resolves by y_max. Misses return hit = false, surface = 0, segment = -1.
     sim::SurfaceHit probe(float x, float z, float y_max) const override;
     // Like probe(), but off the road mesh it returns a ground estimate (the height of the
-    // nearest road vertex within about 24 m, else the centre line's; normal up, surface 0).
+    // nearest road vertex within about 24 m, else the centre line's; normal up, surface 0); hit stays false.
     sim::SurfaceHit probe_or_ground(float x, float z, float y_max) const;
 
     // --- start grid ----------------------------------------------------------
