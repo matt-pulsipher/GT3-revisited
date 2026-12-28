@@ -308,6 +308,10 @@ private:
     bool ensure_pipelines();
     bool ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bool need_ao, bool need_dof, bool need_mblur,
                         bool need_tier3, bool need_fluid, bool need_bloom, int rt_mode);
+    // The spray's grid and particles, made on the first frame with it on (false: the device could not make them, and
+    // this view draws without the spray).
+    bool ensure_spray();
+    void release_spray();
     void release_rt_targets();
     // The ray tracing pipelines, this view's own, made the first time it traces (false: the device cannot make them,
     // and the view draws without ray tracing from then on).
@@ -368,6 +372,7 @@ private:
     SDL_GPUTexture* spray_accum_ = nullptr;   // the mist's weighted colors (RGBA16F), at most 720 rows high
     SDL_GPUTexture* spray_reveal_ = nullptr;  // the mist's transmittance (RGBA8), the product of (1 - alpha)
     int spray_w_ = 0, spray_h_ = 0;
+    bool spray_failed_ = false;
     float spray_time_ = 0.0f;
 
     // The cars' shadow maps (D32_FLOAT), around the followed car, and the half-resolution shadow picture they give,
@@ -392,7 +397,7 @@ private:
     SDL_GPUTexture* half_hdr_ = nullptr;   // half-res: the HDR picture averaged over 2x2 (SSGI's input)
     SDL_GPUTexture* light_mask_ = nullptr; // RG32_UINT, one per 32x32 pixels: the lights that reach the tile (bits)
     SDL_GPUTexture* hdr_a_ = nullptr;      // full-res linear HDR (hdr_rgb_fmt_), ping-pong
-    SDL_GPUTexture* hdr_b_ = nullptr;      // full-res linear HDR (hdr_rgb_fmt_), ping-pong
+    SDL_GPUTexture* hdr_b_ = nullptr;      // the same, what the motion blur writes to (made with its first frame)
 
     SDL_GPUTexture* ao_raw_ = nullptr;  // half-res RGBA8
     SDL_GPUTexture* ao_tmp_ = nullptr;  // half-res RGBA8
