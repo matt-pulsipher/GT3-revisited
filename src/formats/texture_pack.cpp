@@ -11,6 +11,8 @@
 #include "formats/png_reader.h"
 #include "formats/png_writer.h"
 
+#include <SDL3/SDL.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
