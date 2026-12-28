@@ -72,10 +72,6 @@ bool build_original_car(DiffContext& ctx, const Bytes& gtar_bytes, const std::st
         ee.read_bytes(show, spec.data(), kSpecSize);
         rec.car = ee.alloc(kRecord);
         rec.cond = ee.alloc(kCondSize);
-        std::vector<u8> z(kRecord, 0);
-        ee.write_bytes(rec.car, ByteSpan(z.data(), z.size()));
-        std::vector<u8> zc(kCondSize, 0);
-        ee.write_bytes(rec.cond, ByteSpan(zc.data(), zc.size()));
         ee.w32(rec.car + 4, rec.cond);
         u32 sp = ee.alloc_bytes(ByteSpan(spec.data(), spec.size())), t1 = ee.alloc(0x100);
         ee.call(kConvScratchInit, {Arg::ptr(t1)});

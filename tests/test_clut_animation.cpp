@@ -128,7 +128,7 @@ TEST(clut_player_start_signal) {
     CHECK(colour(p, 0) == last);
     p.reset();
     p.start_signal(4.0f); // a 4 s countdown: 0.95 s into the lit frame, released past the hold
-    CHECK(colour(p, 0) == mix(on, on, 1.0f - 0.95f / 4.9f));
+    CHECK(colour(p, 0) == on);
     CHECK(colour(p, 1) == kA); // other groups untouched
     p.update(3.9f);
     CHECK(colour(p, 0) == on);
@@ -170,6 +170,21 @@ TEST(clut_textures_synthetic) {
     CHECK(ct.refresh() == std::vector<u32>{0});
     CHECK((*ct.rgba(0))[1] == clut_rgba(0x80A0B0C0u, 0));
     CHECK((*ct.rgba(0))[0] == clut_rgba(0x80000000u, 0));
+
+    // The same colours as palettes: the texels once, then only what changed.
+    ClutTextures cp(d);
+    CHECK(cp.refresh_palettes().empty());
+    const std::vector<std::vector<u8>> texels = cp.take_texels();
+    CHECK(texels.size() == 1 && texels[0].size() == 16);
+    if (texels.size() != 1 || texels[0].size() != 16) return;
+    cp.player().update(0.5f);
+    const std::vector<const ClutTextures::Record*> changed = cp.refresh_palettes();
+    CHECK(changed.size() == 1 && changed[0]->index == 0);
+    if (changed.size() != 1) return;
+    u32 palette[256];
+    cp.palette(*changed[0], palette);
+    for (size_t i = 0; i < 16; ++i) CHECK(palette[texels[0][i]] == (*ct.rgba(0))[i]);
+    CHECK(cp.refresh_palettes().empty());
 }
 
 TEST(clut_animation_bad_table_ignored) {

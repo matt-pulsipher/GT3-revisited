@@ -34,9 +34,10 @@ void move_hint(ex::Car& c, const sim::CourseCollision& course) {
     if (seg >= 0) c.road_seg = seg;
 }
 
+// (No shift: edges belong to the owner's step; the gear comes with each state.)
 ex::PadFrame pad_frame(const net::PadInput& p) {
     ex::PadFrame f;
-    f.flags = p.flags, f.kind = p.kind, f.shift = p.shift;
+    f.flags = p.flags, f.kind = p.kind;
     f.steer = p.steer, f.throttle = p.throttle, f.brake = p.brake, f.back = p.back, f.third = p.third;
     return f;
 }
@@ -201,8 +202,7 @@ void RemoteCar::sync(const net::CarSnapshot& s) {
 }
 
 void RemoteCar::step_shadow() {
-    ex::PadFrame f = pad_frame(input_);
-    f.shift = 0; // edges belong to the owner's step; the gear comes with each state
+    const ex::PadFrame f = pad_frame(input_);
     try {
         shadow_->step(std::span<const ex::PadFrame>(&f, 1));
     } catch (const std::exception& e) { // (the step itself never throws; out of memory: dead reckoning from here)

@@ -157,8 +157,13 @@ std::string SaveLibrary::file_stem(const std::string& name) {
 }
 
 std::string SaveLibrary::unique_name(const std::string& base, size_t max, const std::string& except) const {
+    return unique_name(list(), base, max, except);
+}
+
+std::string SaveLibrary::unique_name(const std::vector<SaveInfo>& saves, const std::string& base, size_t max,
+                                     const std::string& except) {
     std::vector<std::string> taken;
-    for (const SaveInfo& f : list())
+    for (const SaveInfo& f : saves)
         if (!same_save_file(f.path, except)) taken.push_back(f.name);
     auto free = [&](const std::string& n) { return std::find(taken.begin(), taken.end(), n) == taken.end(); };
     std::string b = cut(base.empty() ? std::string("GAME") : base, max);

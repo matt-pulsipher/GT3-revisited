@@ -230,6 +230,8 @@ public:
     int begin_frame();
     std::optional<Render> next() { return plan_.next(); }
     void rendered(const Render& r, bool env_ok = true) { plan_.rendered(r, env_ok); }
+    // Memory to read the frame's picture into: an earlier frame's where there is one (PNG frames).
+    std::vector<u32> frame_buffer() { return png_.frame_buffer(); }
     // The frame's picture (read back after a Render with ends_frame): written. False: it failed (the export ends).
     bool push_frame(std::vector<u32> rgba, int width, int height);
 

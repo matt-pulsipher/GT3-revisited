@@ -151,8 +151,7 @@ public:
     // stays up, and enter_gt_mode() goes on.
     std::function<bool()> hold_gt_mode;
     void enter_gt_mode();
-    // Messages for actions this reimplementation does not support yet
-    // (memory card, replays, movies...). Unknown actions are logged too.
+    // Drains the flow's diagnostics: unhandled actions, option changes and result messages.
     std::vector<std::string> take_log();
     // The game options (title Options menu): read from / written to [options] of this
     // document; `changed` runs after every change (persist and apply).

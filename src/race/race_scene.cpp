@@ -146,7 +146,6 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan data, const std::stri
     for (const scene::Mesh& m : scenery.meshes)
         for (const scene::Primitive& p : m.primitives) stats_.triangles += p.index_count / 3;
     stats_.meshes = scenery.meshes.size();
-    stats_.textures = scenery.textures.size();
     // (The course models keep their geometry: GT3 clips at the guard band, DrawItem::guard_band.)
     scenery_ = std::make_unique<render::GpuModel>(ctx, scenery, true);
     cluts_.add(scenery_.get(), std::move(scenery_cluts));
@@ -882,6 +881,33 @@ CarVisual::WheelLook CarVisual::wheel_look(int i, int lod, const render::Mat4& a
     return out;
 }
 
+// Hub in the car frame: the sim's rest hub (y = tyre radius over the ground-level origin)
+// plus the suspension travel from the static pose (+ = compressed: up into the arch;
+// airborne = max droop). The body mesh is lifted by the ride height (see body_lift).
+render::Vec3 CarVisual::wheel_place(int i, const sim::VehicleState& s, const sim::VehicleSetup& setup) const {
+    render::Vec3 c = wheel_center_[size_t(i)];
+    const sim::VehicleSetup::Wheel& sw = setup.wheels[size_t(i)];
+    c.y = sw.rest_center.y + (s.wheels[size_t(i)].suspension - sw.static_suspension);
+    return c;
+}
+
+// GT3 turns a wheel by its steering (and half a turn for a right wheel: ours are built
+// turned), then by its camber about the z axis of that frame (so the other way round in
+// ours for a right wheel), then by its spin.
+render::Mat4 CarVisual::wheel_turn(int i, const sim::WheelState& w) {
+    return render::rotate_y(-w.steer_angle) * render::rotate_z((i & 1) ? -w.camber : w.camber);
+}
+
+CarOccluder CarVisual::occluder(const sim::VehicleState& s, const sim::VehicleSetup& setup) const {
+    CarOccluder out(occluder_, body_matrix(s, setup));
+    const render::Mat4 world = car_matrix(s);
+    for (int i = 0; i < 4; ++i)
+        if (tyres_[size_t(i)] || rims_[size_t(i)]) // (the size it is built at: WheelSpec's)
+            out.add_wheel(world * render::translate(wheel_place(i, s, setup)) * wheel_turn(i, s.wheels[size_t(i)]),
+                          wheel_center_[size_t(i)].y, wheel_width_[size_t(i >> 1)]);
+    return out;
+}
+
 void CarVisual::add_body_items(std::vector<render::DrawItem>& items, const sim::VehicleState& s,
                                const sim::VehicleSetup& setup, const CarLook& look, const render::Mat4& pre,
                                int lod, bool wheel_fx) const {
@@ -917,18 +943,9 @@ void CarVisual::add_body_items(std::vector<render::DrawItem>& items, const sim::
         const size_t k = size_t(i);
         if (!tyres_[k] && !rims_[k]) continue;
         const sim::WheelState& w = s.wheels[k];
-        const sim::VehicleSetup::Wheel& sw = setup.wheels[k];
-        // Hub in the car frame: the sim's rest hub (y = tyre radius over the ground-level origin)
-        // plus the suspension travel from the static pose (+ = compressed: up into the arch;
-        // airborne = max droop). The body mesh is lifted by the ride height (see body_lift).
-        render::Vec3 c = wheel_center_[k];
-        c.y = sw.rest_center.y + (w.suspension - sw.static_suspension);
-        // GT3 turns a wheel by its steering (and half a turn for a right wheel: ours are built
-        // turned), then by its camber about the z axis of that frame (so the other way round in
-        // ours for a right wheel), then by its spin.
         const float camber = (i & 1) ? -w.camber : w.camber;
-        const render::Mat4 at = world * render::translate(c);
-        const render::Mat4 hub = at * render::rotate_y(-w.steer_angle) * render::rotate_z(camber);
+        const render::Mat4 at = world * render::translate(wheel_place(i, s, setup));
+        const render::Mat4 hub = at * wheel_turn(i, w);
         const render::Mat4 spun = hub * render::rotate_x(-w.spin_angle);
         const WheelLook wl = wheel_fx ? wheel_look(i, lod, at, hub, w, look) : WheelLook{};
         // GT3's order: the tyre, the rotor and caliper, the tyre's black faces with the rotor's
@@ -973,7 +990,7 @@ void CarVisual::add_body_items(std::vector<render::DrawItem>& items, const sim::
                 it.wheel_blur_alpha_ref = 0x20 / 128.0f;
                 it.wheel_steps = wl.rim_angles;
             } else if (rim_fx == 2) {
-                it.texture = rim->textures()[size_t(rim_spin_texture_[k >> 1])].texture;
+                it.texture = rim->sampled_texture(size_t(rim_spin_texture_[k >> 1]));
             }
             items.push_back(it);
             // The copies' filter mask (ours): the rim's disc and sidewall for the face towards the

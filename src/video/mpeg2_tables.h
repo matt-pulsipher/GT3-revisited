@@ -5,10 +5,10 @@
 //
 // Every VLC table is expanded into a direct lookup table indexed by the next
 // `bits` bits of the stream. The DCT coefficient tables (B.14/B.15) have codes
-// up to 16 bits (sign excluded); they use two 1024-entry tables: one indexed
-// by bits 0..9 for codes of <= 10 bits, and one indexed by the low 10 bits of
-// a 16-bit peek whose top 6 bits are zero (every longer code starts with six
-// zeros).
+// up to 16 bits (sign excluded); they use two 1024-entry tables, split by the
+// code's first six bits: codes that start with six zeros (every code longer
+// than 10 bits, and some of 9 and 10) are indexed by the low 10 bits of a
+// 16-bit peek, the others (10 bits at most) by bits 0..9.
 
 #include "base/bytes.h"
 
