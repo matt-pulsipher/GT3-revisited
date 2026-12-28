@@ -351,10 +351,11 @@ void race_mode_sector(std::span<Car> cars, int i, s32 laps, s32 sector, u32 spli
 // differences to the lead car, event 15); nothing in the others.
 void race_mode_display(std::span<const Car> cars, const RaceFlowInputs& in, RaceFlow& flow, std::vector<RaceEvent>& events);
 
-// The conductors' virtual 17, the race's first crossing of car i (t: the crossing's clock / 3, sub: a step's clock units
-// less those before the crossing, frac: its fraction of the step): the time trial hands a pad car back to its player
-// (0x1F1CC0), the licence with its configuration's +0 set (0x1F0E40), free run car 0 when the AI drove its run-up
-// (0x1F1540: then its ghost car and lap recording); all three and free practice (0x1F2248, event 18 for car 0) keep t (F +0x530); nothing in the others.
+// The conductors' virtual 17, the race's first crossing of car i (t: the crossing's clock / 3, sub: a step's clock
+// units less those before the crossing, frac: its fraction of the step): the time trial hands a pad car back to its
+// player (0x1F1CC0), the licence with its configuration's +0 set (0x1F0E40), free run car 0 when the AI drove its
+// run-up (0x1F1540: then its ghost car and lap recording); all three and free practice (0x1F2248, event 18 for car 0)
+// keep t (F +0x530); nothing in the others.
 void race_mode_first_crossing(std::span<Car> cars, int i, u32 t, s32 sub, F frac, const RaceFlowInputs& in, RaceFlow& flow,
                               std::vector<RaceEvent>& events, const RaceFlowHooks& hooks);
 // The conductors' virtual 18, a completed lap of car i (laps: the laps before this crossing; t: its clock / 3; lap: t less
@@ -371,10 +372,11 @@ void race_mode_lap(std::span<Car> cars, std::span<const s32> order, int i, s32 l
 bool race_mode_split(std::span<Car> cars, int i, s32 laps, u32 t, u32 lap, const RaceFlowInputs& in, RaceFlow& flow,
                      std::vector<RaceEvent>& events, const RaceFlowHooks& hooks);
 // 0x1EE978: the line crossings between the old progress and the new one (F +0x3E4) of car i: 1 when it went backwards
-// (over the start line or anywhere else), 0 otherwise. The lap handlers (the conductors' virtuals 15-19) need the race's
-// order (conductor + 0xE388) and its cars; with the data logger (race info + 0x70) a recorded car's marks are timed. The later builds' pod race (later 0x1EE7F0, first in
-// the base and split-screen lap handlers): a car that owes two stops is given the stop driver (hooks.stop_drive), its lap is
-// put back, its mood set and kStopsMissedEvent posted; the lap handler does nothing more.
+// (over the start line or anywhere else), 0 otherwise. The lap handlers (the conductors' virtuals 15-19) need the
+// race's order (conductor + 0xE388) and its cars; with the data logger (race info + 0x70) a recorded car's marks are
+// timed. The later builds' pod race (later 0x1EE7F0, first in the base and split-screen lap handlers): a car that owes
+// two stops is given the stop driver (hooks.stop_drive), its lap is put back, its mood set and kStopsMissedEvent
+// posted; the lap handler does nothing more.
 int line_crossings(std::span<Car> cars, std::span<const s32> order, int i, F old, const RaceFlowInputs& in, RaceFlow& flow,
                    std::vector<RaceEvent>& events, const RaceFlowHooks& hooks);
 // 0x1EF060: car i's race flow: the progress (virtual 28: car_progress; the machine test's nose_progress), the

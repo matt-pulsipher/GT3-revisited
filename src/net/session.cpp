@@ -106,7 +106,7 @@ const char kMagic[4] = {'G', 'T', '3', 'N'};
 const char kPunchMagic[4] = {'G', 'T', '3', 'P'};
 
 // Message types only used between sessions (not part of protocol.h's public list).
-constexpr u8 kMsgLink = 40; // C->H u8 peer, u8 up, u8 relayed: our own link to that client (direct or relayed)
+constexpr u8 kMsgLink = 40; // C->H u8 peer, u8 up: our direct link to that client
 
 } // namespace
 
