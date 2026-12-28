@@ -68,14 +68,11 @@ F band_scale(const RubberBand& k, const Car& ref, Car& car, F lap, F scale, bool
     }
     // PAL's virtual 4 caps every mode's scale at 1.3 (0x351F18); its i.LINK battle (0x1F13F0) adds no cap of its own.
     if (pal_rules(car, Rule::RubberBand) && F::raw(0x3FA66666) < s) s = F::raw(0x3FA66666);
-    car.time_scale = s * k.global;
     if (cap && !pal_rules(car, Rule::BattleCap)) {
         const F top = k.fast + kOne;
-        if (!(s <= top)) {
-            car.time_scale = top * k.global;
-            return top;
-        }
+        if (!(s <= top)) s = top;
     }
+    car.time_scale = s * k.global;
     return s;
 }
 

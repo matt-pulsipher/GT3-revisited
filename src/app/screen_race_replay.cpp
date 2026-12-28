@@ -228,7 +228,6 @@ void RaceScreen::followed_car_hud(HudData& d) {
         d.lap = li.started ? li.laps + 1 : 0;
         d.lap_time = li.current;
         d.best_lap = li.entry_best;
-        d.wrong_way = li.wrong_way;
     }
     d.total_time = li.finished ? li.entry_total : li.entry_total + std::max(0.0, d.lap_time);
     if (car < 0) return;

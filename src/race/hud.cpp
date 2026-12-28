@@ -945,7 +945,6 @@ void Hud::draw(SDL_Renderer* r, const HudData& d, const SDL_FRect* viewport) {
     draw_rank(r, d, view);
 
     // --- start countdown, title, wrong way --------------------------------------------------
-    g_dx = 0, g_dy = 0, g_s = 1;
     draw_title(r, d, viewport);
     const HudRow* title = row(HudPart::Title, 0);
     if (d.countdown >= 0) {
@@ -1266,8 +1265,6 @@ SplitLayout split_layout(bool horizontal, float& event_w) {
 }
 
 void Hud::draw_split(SDL_Renderer* r, const HudData& d, const SDL_FRect& half, bool horizontal) {
-    g_43 = false;
-    g_dx = g_dy = 0, g_s = 1;
     pole_icon_rect_ = {0, 0, 0, 0};
     float event_w = 0;
     const SplitLayout L = split_layout(horizontal, event_w);

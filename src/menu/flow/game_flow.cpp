@@ -1308,11 +1308,10 @@ void GameFlow::open_music_list(bool editable, bool tabs_focused) {
     // Ours: the list of the source chosen on the tabs (Original: the disc's, as the original).
     const race::MusicSource src = music_source();
     race::RacePlaylist list = music_playlist();
-    std::vector<MusicTrack> tracks = race_tracks();
+    std::vector<MusicTrack> tracks = src == race::MusicSource::Custom ? custom_tracks() : race_tracks();
     int split = -1;
     if (src == race::MusicSource::Custom) {
         list = music_lib_->playlist();
-        tracks = custom_tracks();
     } else if (src == race::MusicSource::Both) {
         // The disc's songs, then the player's; Order / Shuffle is the mix's (custom_music.h).
         std::vector<race::RacePlaylist::Song> songs = list.songs();

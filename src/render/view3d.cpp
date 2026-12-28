@@ -1818,10 +1818,7 @@ bool View3D::encode_offscreen_particles(SDL_GPUCommandBuffer* cmd, const Mat4& v
         });
         if (full_rect) break;
     }
-    if (!any_vis) {
-        osp_scissor_ = {0, 0, 0, 0};
-        return false;
-    }
+    if (!any_vis) return false;
     if (full_rect) {
         osp_scissor_ = {0, 0, used_w_, used_h_};
     } else {
@@ -1830,10 +1827,7 @@ bool View3D::encode_offscreen_particles(SDL_GPUCommandBuffer* cmd, const Mat4& v
         const int x1 = std::clamp(int(std::ceil((max_x * 0.5f + 0.5f) * float(used_w_))) + pad, 0, used_w_);
         const int y0 = std::clamp(int(std::floor((0.5f - max_y * 0.5f) * float(used_h_))) - pad, 0, used_h_);
         const int y1 = std::clamp(int(std::ceil((0.5f - min_y * 0.5f) * float(used_h_))) + pad, 0, used_h_);
-        if (x1 <= x0 || y1 <= y0) {
-            osp_scissor_ = {0, 0, 0, 0};
-            return false;
-        }
+        if (x1 <= x0 || y1 <= y0) return false;
         osp_scissor_ = {x0, y0, x1 - x0, y1 - y0};
     }
     const float lw = float(used_w_) / float(osp_div_), lh = float(used_h_) / float(osp_div_);
@@ -1845,10 +1839,7 @@ bool View3D::encode_offscreen_particles(SDL_GPUCommandBuffer* cmd, const Mat4& v
     const int lx1 = std::clamp((osp_scissor_.x + osp_scissor_.w + osp_div_ - 1) / osp_div_ + 4, lx0, max_lw);
     const int ly1 = std::clamp((osp_scissor_.y + osp_scissor_.h + osp_div_ - 1) / osp_div_ + 4, ly0, max_lh);
     const SDL_Rect sc{lx0, ly0, lx1 - lx0, ly1 - ly0};
-    if (sc.w <= 0 || sc.h <= 0) {
-        osp_scissor_ = {0, 0, 0, 0};
-        return false;
-    }
+    if (sc.w <= 0 || sc.h <= 0) return false;
     const DrawStats kept = stats_;
     for (int k = 1; k <= 3; ++k) {
         SDL_GPUColorTargetInfo ct{};
@@ -2445,28 +2436,17 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     float planes[6][4];
     frustum_planes(view_proj, planes);
 
-    Vec3 l = normalize(opt.light_dir);
+    // (Each draw sets its own lights, fog color and tint before it is pushed.)
     FragmentUniforms fu{};
-    fu.light_dir[0] = l.x, fu.light_dir[1] = l.y, fu.light_dir[2] = l.z, fu.light_dir[3] = opt.ambient;
+    fu.light_dir[3] = opt.ambient;
     fu.camera_pos[0] = eye.x, fu.camera_pos[1] = eye.y, fu.camera_pos[2] = eye.z;
     for (int i = 0; i < 4; ++i) fu.flat_color[i] = opt.wire_color[i];
-    for (int i = 0; i < 3; ++i) fu.fog_color[i] = opt.fog_color[i];
     fu.fog_params[0] = opt.fog_start;
     fu.fog_params[1] = 1.0f / std::max(opt.fog_end - opt.fog_start, 1e-3f);
     fu.fog_params[2] = opt.fog_max;
     fu.fog_params[3] = opt.fog_gt3 ? 1.0f : 0.0f;
-    for (int i = 0; i < 3; ++i) {
-        fu.light_ambient[i] = opt.light_ambient[i], fu.light_diffuse[i] = opt.light_diffuse[i];
+    for (int i = 0; i < 3; ++i)
         fu.env_sky[i] = opt.env_sky[i], fu.env_horizon[i] = opt.env_horizon[i], fu.env_ground[i] = opt.env_ground[i];
-    }
-    for (int i = 0; i < 3; ++i) fu.light_specular[i] = opt.light_specular[i];
-    for (int k = 0; k < 3 && k < opt.fill_count; ++k) {
-        float* d = k == 0 ? fu.light2_dir : k == 1 ? fu.light3_dir : fu.light4_dir;
-        float* df = k == 0 ? fu.light2_diffuse : k == 1 ? fu.light3_diffuse : fu.light4_diffuse;
-        float* sp = k == 0 ? fu.light2_specular : k == 1 ? fu.light3_specular : fu.light4_specular;
-        for (int i = 0; i < 3; ++i) d[i] = opt.fill_dir[k][i], df[i] = opt.fill_diffuse[k][i], sp[i] = opt.fill_specular[k][i];
-        d[3] = 1;
-    }
     fu.light_ambient[3] = opt.gt3_lighting ? 1.0f : 0.0f;
     fu.env_sky[3] = opt.reflection_fresnel;
     SDL_GPUTexture* env_tex = opt.env_cube ? opt.env_cube : placeholder_cube();
@@ -2474,7 +2454,6 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     SDL_GPUTextureSamplerBinding sphere_sb{opt.env_sphere ? opt.env_sphere : ctx_.white_texture(),
                                            ctx_.sampler(true, true)};
     fu.output[0] = opt.quantize_rgb5 ? 1.0f : 0.0f;
-    for (float& t : fu.tint) t = 1.0f;
     // The view-dependent lookups' orientation (DrawOptions::reflection_view).
     const Mat4& rview = opt.reflection_view ? *opt.reflection_view : view;
     for (int i = 0; i < 4; ++i) fu.view_row0[i] = rview.at(0, i), fu.view_row1[i] = rview.at(1, i);

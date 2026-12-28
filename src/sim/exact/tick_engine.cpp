@@ -385,10 +385,7 @@ void engine_speed(Car& c, const Hybrid& h) {
                 c.omega = ws;
             }
         }
-        if (s == 3 && c.clutch_wheel <= ee::int_to_f(e.idle) * kRpmToW) {
-            c.clutch = 0;
-            s = 0;
-        }
+        if (s == 3 && c.clutch_wheel <= ee::int_to_f(e.idle) * kRpmToW) c.clutch = 0;
         if (s == 2 && F::raw(0x3F400000) < c.brake_pedal) {
             if (w < ee::int_to_f(s32(e.idle) + 500) * kRpmToW) c.clutch = 0;
             else if (c.speed < kKmh10 && -kKmh10 < c.speed) c.clutch = 0;
