@@ -36,6 +36,7 @@ grid = listed
 place = 2
 start = standing
 tire_wear = on
+tire_wear_scale = 2x
 
 [race1.rules]
 mandatory_stops = 1
@@ -62,6 +63,7 @@ kerb_pct = 60
 ```
 
 - `cars` counts opponents. `grid = listed` takes the opponent pool in file order. All three games repeat the list if it is shorter than the grid. `place` is your starting place, with `1` on pole and `last` the default. In a championship the series can set later starting positions from the standings.
+- `tire_wear_scale` and `fuel_usage_scale` take `1x`, `2x` or `4x`. They turn tire wear or fuel use on and multiply its rate. Omit them, or use `default`, for the race's own rule. Fuel use exists only in GT4. A player's own game-wide wear or fuel choice comes first.
 - `car1` is always the player in these events, including when starting last. `car2` is the first opponent, `car3` the second, up to `car32` in a supported field. These numbers match the overlay's entry IDs. Choose a listed grid to keep the same opponent in each slot. With a drawn grid the settings follow the slot regardless of the model drawn.
 - Each `[raceN.rules]`, `[raceN.carK]` and `[raceN.cornerJ]` belongs to one existing `[raceN]`. Number races consecutively from 1. Omitted rules keep the game's behavior. Unknown keys in a rule section, duplicates and out-of-range values reject the event. Use plain integers with no unit suffix.
 - The file supplies the rules. There is no extra settings page for each possible adjustment. Keep the source file with your mod. Review slot references after changing the grid.
@@ -110,6 +112,8 @@ The same sections and entry numbers work in all three games. Start with a full c
 | Feature | GT3R | GT4R | TT |
 | --- | --- | --- | --- |
 | Listed or drawn grids, starting place, laps, tire wear and timed races | Yes | Yes | Yes |
+| Tire wear scale | Yes | Yes | Unavailable |
+| Fuel usage scale | Unavailable | In races with fuel | Unavailable |
 | Championships and custom points | Yes | Yes | Yes, in the Event creator |
 | Required service stops and relief profiles | Tire service | Pit service | Unavailable |
 | Adjustable fuel rate | Unavailable | In races with fuel | Unavailable |
