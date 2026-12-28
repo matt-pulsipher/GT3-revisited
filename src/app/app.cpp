@@ -1,4 +1,5 @@
 #include "app/app.h"
+#include "app/shot_frames.h"
 #include "net/join_link.h"
 #include "base/hitch.h"
 #include "base/profiler.h"
@@ -162,6 +163,7 @@ bool App::init(int argc, char** argv) {
 #if !GT3R_XR
     windowless_ = !platform::is_mobile() && platform::windowless_run(args, [](const char* n) { return SDL_getenv(n); });
 #endif
+    scripted_ = platform::scripted_run(args, [](const char* n) { return SDL_getenv(n); }) || std::find(args.begin(), args.end(), "--browse") != args.end();
     platform::set_windowless(windowless_);
     if (windowless_) {
         SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");       // macOS: never made the active app
@@ -366,6 +368,7 @@ bool App::init(int argc, char** argv) {
         }
         // ~65 ms each on Mali, up to ~190 ms on a desktop driver without its shader cache: not mid-race
         gpu_->warm_pipelines();
+        gpu_->wait_for_ray_tracing(frame_clock::fixed() || device_testing()); // (--shot, --benchmark, the device test)
         prepare_rendering_passes();
         // macOS switches a fullscreen window between direct-to-display and composited now and
         // then, and each switch stalls presentation for up to half a second (measured: 0 frames
@@ -431,6 +434,13 @@ bool App::init(int argc, char** argv) {
             ++i;
         else if (a == "--hub") hub = true;
         else if (!a.empty() && a[0] != '-') disc_path = a;
+    }
+    if (const char* frames = SDL_getenv("GT3R_SHOT_FRAMES"); frames && !auto_shot_path_.empty()) {
+        shot_frames_ = parse_shot_frames(frames);
+        if (shot_frames_.empty()) {
+            LOG_ERROR("GT3R_SHOT_FRAMES needs increasing positive frame numbers separated by commas");
+            return false;
+        }
     }
 #if defined(SDL_PLATFORM_ANDROID)
     // Files may have returned to a fresh process. Its answer takes priority over the remembered disc.
@@ -585,14 +595,15 @@ void App::set_language(const std::string& code) {
     game::close_gt_mode(); // its data follows the language (units, money, names)
 }
 
-void App::apply_mod_shaders() {
+void App::apply_mod_effects() {
+    overlays.reload(vfs_.get(), config_);
     if (gpu_) gpu_->set_mod_shaders(vfs_ ? vfs_->shader_passes() : std::vector<render::ModShaderPass>{});
 }
 
 void App::rescan_mods() {
     if (!vfs_) return;
     vfs_->scan_mods(mods_dir(), &config_);
-    apply_mod_shaders();
+    apply_mod_effects();
     pcsx2_relister_.start(*vfs_);
     texture_pack::set_pack(vfs_->textures()); // for what loads from now on
     race::set_custom_paints(race::load_custom_paints(*vfs_));
@@ -606,7 +617,7 @@ void App::set_mod_enabled(const std::string& id, bool enabled) {
     config_.set(vfs_->mods_section(), id, enabled ? "on" : "off"); // this disc's choice
     save_config();
     vfs_->set_mod_enabled(id, enabled);
-    apply_mod_shaders();
+    apply_mod_effects();
     pcsx2_relister_.start(*vfs_); // (a registered pack turned on: listed now from its mod's listing)
     texture_pack::set_pack(vfs_->textures());
     race::set_custom_paints(race::load_custom_paints(*vfs_));
@@ -641,7 +652,7 @@ std::string App::open_disc(const std::string& path) {
         // (the Vfs keeps its disc: readers hold the Vfs, which reads the disc's volume)
         vfs_ = std::shared_ptr<Vfs>(new Vfs(&disc_->volume()), [disc = disc_](Vfs* v) { delete v; });
         vfs_->scan_mods(mods_dir(), &config_);
-        apply_mod_shaders(); // (compiled on a thread: the Building shaders page counts them)
+        apply_mod_effects(); // (compiled on a thread: the Building shaders page counts them)
         pcsx2_relister_.start(*vfs_);
         race::prepare_program_data(*vfs_); // on a thread, while the menus open
         texture_pack::set_pack(vfs_->textures());
@@ -754,11 +765,12 @@ void App::apply_frame_limit() {
     if (windowless_ || unpaced_ || device_testing()) return; // --pace, video export, or the device's own speed
     const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window_));
     const float hz = mode ? mode->refresh_rate : 0;
-    const auto rates = render::frame_rates(frame_rate_target(), hz, frame_cap_, frame_clock::fixed(),
+    auto rates = render::frame_rates(frame_rate_target(), hz, frame_cap_, frame_clock::fixed(),
                                            thermal_ && frame_cap_ <= 0 ? thermal_limit(hz) : 0);
     // A display change can affect the graphics budget even if the limit stays the same.
     detail_.set_refresh(hz, rates.draw);
     dyn_.set_refresh(hz, rates.draw);
+    if (unseen_) rates = render::unseen_rates(rates, hz);
     if (rates == rates_) return;
     rates_ = rates;
     draw_clock_ = {};
@@ -771,6 +783,22 @@ void App::apply_frame_limit() {
 #endif
     if (rates.draw > 0) LOG_INFO("Display %.0f Hz: %.2f frames, %.2f updates a second", hz, rates.draw, rates.update);
     else LOG_INFO("Display %.0f Hz: frame rate unlimited", hz);
+}
+
+// Asked before every picture, so that nothing but the window's own state decides, and the first one back is drawn at once.
+void App::follow_window() {
+    const SDL_WindowFlags flags = SDL_GetWindowFlags(window_);
+    render::UnseenRun run;
+    run.minimized = flags & SDL_WINDOW_MINIMIZED, run.hidden = flags & SDL_WINDOW_HIDDEN;
+    run.shown_again = window_back_, run.focused = flags & SDL_WINDOW_INPUT_FOCUS;
+    run.mobile = platform::is_mobile();
+    run.windowless = windowless_, run.scripted = scripted_, run.fixed_clock = frame_clock::fixed(), run.benchmark = benchmark_ != nullptr;
+    run.unpaced = unpaced_, run.device_test = device_testing(), run.film = frame_cap_ > 0;
+#if GT3R_XR
+    run.headset = xr_ != nullptr;
+#endif
+    run.loading = shader_wait_.active() || (gpu_ && !gpu_->warm_progress().ready()) || (!screens_.empty() && screens_.back()->waits_for_picture());
+    if (const bool now = render::unseen(run); now != unseen_) unseen_ = now, apply_frame_limit();
 }
 
 double App::frame_rate_cap() const {
@@ -1047,7 +1075,7 @@ void App::close_disc() {
     race::forget_program_data();
     race::forget_course_ahead(); // its thread reads this disc and uses the GPU context
     vfs_.reset();
-    apply_mod_shaders(); // (none without a disc)
+    apply_mod_effects(); // (none without a disc)
     disc_.reset();
 }
 
@@ -1084,7 +1112,7 @@ void App::set_dialog_result(std::string path) {
 }
 
 void App::prepare_rendering_passes() {
-    if (gpu_ && rendering_passes().any()) gpu_->prepare_cinema();
+    if (const race::RenderingPasses passes = rendering_passes(); gpu_ && passes.any()) gpu_->prepare_cinema(passes.rt_mode() > 0);
 }
 
 void App::save_config() {
@@ -1237,6 +1265,7 @@ SDL_AppResult App::iterate() {
     apply_screen_changes();
     if (screens_.empty()) quit_ = true;
 
+    follow_window();
     const auto elapsed = draw_clock_.advance(now, frame_s, rates_);
     if (!elapsed) {
         global_profiler().end_frame();
@@ -1316,7 +1345,12 @@ SDL_AppResult App::iterate() {
         return f && *f == '1';
     }();
     if (gamma_frame_ && shot_gamma) gamma_pass_->end(gamma_), gamma_frame_ = false;
-    if (!auto_shot_path_.empty() && frame_ >= shot_frame && frame_ < shot_frame + shot_count) {
+    if (!shot_frames_.empty()) {
+        if (std::binary_search(shot_frames_.begin(), shot_frames_.end(), frame_)) {
+            save_screenshot(shot_frame_path(auto_shot_path_, frame_));
+            if (frame_ == shot_frames_.back()) quit_ = true;
+        }
+    } else if (!auto_shot_path_.empty() && frame_ >= shot_frame && frame_ < shot_frame + shot_count) {
         std::string path = auto_shot_path_;
         if (shot_count > 1) {
             size_t dot = path.rfind('.');
@@ -1332,15 +1366,13 @@ SDL_AppResult App::iterate() {
         // data folder; on Android it may be a picked document folder), as photo mode's are.
         const std::string dir = save_folder() + "screenshots";
         host_make_dir(dir); // (there already: fine)
-        save_screenshot(dir + "/gt3r-" + std::to_string(SDL_GetTicks()) + ".png");
+        save_screenshot(pictures_.free_path(dir + "/gt3r-" + std::to_string(SDL_GetTicks())), true);
     }
     if (gamma_frame_) gamma_pass_->end(gamma_); // (after the screenshots: they keep GT3's colours)
     const Uint64 render_end = SDL_GetTicksNS();
     render_scope.reset();
     const Uint64 present_start = SDL_GetTicksNS();
     const hitch::Phases phases{now, input_start, h_u0, h_u1, render_start, present_start};
-    // The device test's copy waits for each frame's GPU work before showing it, so the wait is the GPU's time and the
-    // display's pace stays out of it (render/device_test_run.h); the player watches the scene being measured.
     Uint64 gpu_done = present_start;
     {
         PROFILE_SCOPE("Present", "Present");
@@ -1375,6 +1407,7 @@ SDL_AppResult App::iterate() {
                                      window_);
         return SDL_APP_FAILURE;
     }
+    if (unseen_) frame_s = 0; // (its time says nothing about the scene's: not judged)
     // Automatic car detail first: a slow frame takes the added detail away before the resolution, and the detail grows
     // before the resolution does. One of them at a time judges the frames.
     detail_.frame(frame_s * 1000.0);
@@ -1517,6 +1550,10 @@ SDL_AppResult App::event(const SDL_Event& e) {
         thermal_resumed_ = true; // the same surface address can now refer to a new window
         if (thermal_allowed_ && !thermal_) thermal_vote(thermal_top_hz_);
     }
+#if defined(SDL_PLATFORM_IOS)
+    // iOS stops every thread soon after this returns, and may then end the app: pictures still being written get their time.
+    if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND || e.type == SDL_EVENT_TERMINATING) pictures_.wait(std::chrono::seconds(3));
+#endif
     menu_devices_.event(e);
     input_->handle_event(e);
     // Back in front on a computer: the controllers' motors as they should be now (a stop sent while away can be lost).
@@ -1551,6 +1588,9 @@ SDL_AppResult App::event(const SDL_Event& e) {
         }
         log_display(); // (the window's new size)
     }
+    if (e.type == SDL_EVENT_WINDOW_MINIMIZED || e.type == SDL_EVENT_WINDOW_HIDDEN) window_back_ = false;
+    if (e.type == SDL_EVENT_WINDOW_RESTORED || e.type == SDL_EVENT_WINDOW_SHOWN || e.type == SDL_EVENT_WINDOW_MAXIMIZED || e.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
+        window_back_ = true;
     if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED && thermal_allowed_) start_thermal_control();
     if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || e.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) apply_frame_limit();
     // Songs copied in while the game was away (the Files app on phones), and music access
@@ -1704,7 +1744,12 @@ void App::draw_phone_mask() {
     SDL_SetRenderLogicalPresentation(renderer_, lw, lh, mode);
 }
 
-void App::save_screenshot(const std::string& path) {
+void App::save_screenshot(const std::string& path, bool background) {
+    // Scripted shots are written here and now, straight to their path (which may be a device such as /dev/null).
+    auto save = [&](const char* what, const std::string& to, u32 w, u32 h, std::vector<u32> px) {
+        if (background) pictures_.push(what, to, w, h, std::move(px));
+        else if (write_host_file(to, encode_png(w, h, px))) LOG_INFO("%s saved: %s", what, to.c_str());
+    };
     // Normally the game area only (comparison shots); GT3R_PHONE: the whole
     // window, side bars and touch controls included.
     int lw = 0, lh = 0;
@@ -1722,9 +1767,9 @@ void App::save_screenshot(const std::string& path) {
     std::vector<u32> px(size_t(rgba->w) * rgba->h);
     for (int y = 0; y < rgba->h; ++y)
         std::memcpy(&px[size_t(y) * rgba->w], static_cast<u8*>(rgba->pixels) + size_t(y) * rgba->pitch, size_t(rgba->w) * 4);
-    Bytes png = encode_png(u32(rgba->w), u32(rgba->h), px);
+    const u32 pw = u32(rgba->w), ph = u32(rgba->h);
     SDL_DestroySurface(rgba);
-    if (write_host_file(path, png)) LOG_INFO("Screenshot saved: %s", path.c_str());
+    save("Screenshot", path, pw, ph, std::move(px));
 #if GT3R_XR
     // A stereo frame: the two eyes side by side as <path>-eyes.png (the shot above is the HUD).
     if (xr_ && xr_->stereo_submitted()) {
@@ -1746,7 +1791,7 @@ void App::save_screenshot(const std::string& path) {
         SDL_SetRenderTarget(renderer_, prev);
         size_t dot = path.rfind('.');
         std::string eyes = (dot == std::string::npos ? path : path.substr(0, dot)) + "-eyes.png";
-        if (write_host_file(eyes, encode_png(u32(w) * 2, u32(h), both))) LOG_INFO("Eyes saved: %s", eyes.c_str());
+        save("Eyes", eyes, u32(w) * 2, u32(h), std::move(both));
     }
 #endif
 }
@@ -1990,7 +2035,7 @@ void App::set_music_folder(const std::string& path) {
 void App::follow_music_folder(bool rescan) {
     const std::string folder = music_folder();
     music_access_ = platform::music_access(folder, data_dir_);
-    if (!music_.set_folder(music_access_ ? folder : std::string()) && rescan) music_.rescan();
+    if (!music_.set_folder(music_access_ ? folder : std::string()) && rescan) music_.look_again();
 }
 
 std::string App::save_folder() const { return game::save_folder(); }
@@ -2013,7 +2058,7 @@ bool App::set_save_folder(const std::string& path, game::SaveFolderCopy* copied)
 #if defined(SDL_PLATFORM_ANDROID)
     // The access to a picked folder the game leaves.
     if (const std::string old = platform::document_tree_of(from); !old.empty() && old != platform::document_tree_of(to))
-        platform::forget_document_tree(old);
+        pictures_.finish(), platform::forget_document_tree(old); // (pictures on their way there first)
 #endif
     if (own) config_.remove("saves", "folder");
     else config_.set("saves", "folder", path);
@@ -2059,6 +2104,7 @@ void App::shutdown() {
     audio_.reset();
     input_.reset();
     ui_.reset();
+    pictures_.finish(); // (before the GPU goes: a lost one may not let go)
     if (dialog_mutex_) SDL_DestroyMutex(dialog_mutex_);
 #if GT3R_XR
     xr_.reset(); // its canvases and swapchains before the renderer and the device

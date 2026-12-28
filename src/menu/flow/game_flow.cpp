@@ -728,7 +728,6 @@ void GameFlow::tick(MenuKeys held) {
             // in at the cursor, OK confirms). Triangle / Square: Back Space (never leaves the
             // page); Start: to the OK row; L1 / R1: the cursor.
             name_entry_keys([&] { return name_box_.back_space(); });
-            const bool cancel = false;
             ctl_->tick(held);
             if (const MenuKeys f = ctl_->fired(); f & (key_bit(MenuKey::L1) | key_bit(MenuKey::R1)))
                 if (name_box_.move((f & key_bit(MenuKey::L1)) ? -1 : 1)) sounds_.push_back("cursor");
@@ -745,7 +744,7 @@ void GameFlow::tick(MenuKeys held) {
                 } else if (e.kind == MenuEvent::Kind::Exit || e.kind == MenuEvent::Kind::Finish) {
                     name_mode_ = false;
                     open_control("memorycard", "file_operation", -1);
-                    save_page_.name_done(!cancel, name_box_.text);
+                    save_page_.name_done(true, name_box_.text);
                     return;
                 }
             }
@@ -1111,7 +1110,6 @@ void GameFlow::handle_gt(const MenuEvent& e) {
             logger_focus_ = 0; // REPLAY (the original's first focus)
             switch_control("logger", "top", -1);
         } else {
-            // Memory card, replays, logger, trade, ...: not reimplemented yet.
             log("not implemented: " + (a.empty() ? e.item : a) + " (page " + e.page + ")");
             if (e.page == "root" || e.page == "replay_theater") {
                 title_focus_ = e.page == "root" ? e.child : kTitleReplay;
@@ -1297,11 +1295,10 @@ void GameFlow::open_music_list(bool editable, bool tabs_focused) {
     // Ours: the list of the source chosen on the tabs (Original: the disc's, as the original).
     const race::MusicSource src = music_source();
     race::RacePlaylist list = music_playlist();
-    std::vector<MusicTrack> tracks = race_tracks();
+    std::vector<MusicTrack> tracks = src == race::MusicSource::Custom ? custom_tracks() : race_tracks();
     int split = -1;
     if (src == race::MusicSource::Custom) {
         list = music_lib_->playlist();
-        tracks = custom_tracks();
     } else if (src == race::MusicSource::Both) {
         // The disc's songs, then the player's; Order / Shuffle is the mix's (custom_music.h).
         std::vector<race::RacePlaylist::Song> songs = list.songs();

@@ -96,8 +96,8 @@ std::string concept_race_code(std::string_view entry_code, int level);
 
 // The prize pass (0x2153C0), run after a single race or a license test once its result is recorded: the keys and
 // specials the run opens that are not flagged yet, each with its kind (0 a car, 1 the pod race, 2 the credit
-// transfer, 3 MOVIE0, 4 MOVIE1), sorted by kind, six at most. Nothing is flagged: concept_set_presents does that once
-// the presentations have been shown.
+// transfer, 3 MOVIE0, 4 MOVIE1), sorted by kind, six at most. Nothing is flagged: the menu queues the presentations,
+// then flags the grants (concept_set_presents) and saves; the presentations play later.
 struct ConceptGrant {
     std::string name;
     int kind = 0;

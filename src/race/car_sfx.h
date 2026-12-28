@@ -166,6 +166,13 @@ public:
     void update(RaceSfx& sfx, VoiceMixer& mixer, const Frame& f);
     void stop(VoiceMixer& mixer);
     void reset() { turbo_.reset(), prev_load_ = 0; }
+    // What the physics steps carry on: the turbo model.
+    struct State {
+        car_sound::Turbo turbo;
+        float prev_load = 0;
+    };
+    State state() const { return {turbo_, prev_load_}; }
+    void set_state(const State& s) { turbo_ = s.turbo, prev_load_ = s.prev_load; }
     const car_sound::Turbo& turbo() const { return turbo_; }
 
     // The loops, in slot order: the whine (turbine2), the spool (turbine), the in-car loop.

@@ -275,7 +275,6 @@ SELF_TEST(vu0_moves, "QMTC2/QMFC2/CTC2/CFC2") {
 
 SELF_TEST(vu0_clamp_flags, "PS2 float clamping and MAC/status flags") {
     Ee& ee = ctx.ee;
-    setv(ee, 1, 0, 0, 0, 0);
     ee.vf[1] = {0x7F7FFFFF, 0x7F7FFFFF, 0x3F800000, 0x00000000};
     ee.vf[2] = {0x7F7FFFFF, 0xFF7FFFFF, 0xBF800000, 0x3F800000};
     run_code(ee, {vmul(XYZW, 3, 1, 2), cfc2(v0, 17), cfc2(v1, 16)});
@@ -300,7 +299,6 @@ SELF_TEST(vu0_integer, "VIADD/VISUB/VIADDI/VIAND/VIOR/VMFIR/VMTIR/ILWR/ISWR") {
     expect_u(ctx, "vior", ee.vi[7], 5 | 7);
     // VMFIR sign extends; VMTIR takes the low 16 bits of the chosen lane.
     ee.vi[1] = 0xFFFE;
-    setv(ee, 9, 0, 0, 0, 0);
     ee.vf[9] = {0x11112222, 0x33334444, 0x55556666, 0x77778888};
     run_code(ee, {sp2(XYZW, 2, 1, 0x3D), sp2f(0, 2, 8, 9, 0x3C)  /* MTIR vi8 = vf9.z */});
     expect_bits(ctx, "mfir", 2, 0xFFFFFFFE, 0xFFFFFFFE, 0xFFFFFFFE, 0xFFFFFFFE);

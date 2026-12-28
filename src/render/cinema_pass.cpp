@@ -496,7 +496,6 @@ void CinemaPipelines::release(SDL_GPUDevice* dev) {
     relc(pipe_fluid_advect_), relc(pipe_fluid_curl_), relc(pipe_fluid_vort_);
     relc(pipe_fluid_div_), relc(pipe_fluid_jacobi_), relc(pipe_fluid_project_);
     relc(pipe_part_spawn_), relc(pipe_part_step_), relc(pipe_autoexp_), relc(pipe_light_cull_);
-    relc(pipe_rt_shadow_), relc(pipe_rt_reflect_), relc(pipe_rt_gi_), relc(pipe_rt_temporal_);
 
     rels(vs_quad_), rels(vs_aux_), rels(fs_aux_), rels(fs_aux_opaque_), rels(vs_emissive_), rels(fs_emissive_), rels(vs_shadow_), rels(fs_shadow_), rels(fs_shadow_eval_);
     rels(fs_lighting_), rels(fs_lighting_nort_), rels(fs_ssgi_), rels(fs_gtao_), rels(fs_veil_), rels(vs_spray_), rels(fs_spray_), rels(fs_spray_drop_), rels(fs_spray_comp_), rels(fs_bilat_);
@@ -505,52 +504,58 @@ void CinemaPipelines::release(SDL_GPUDevice* dev) {
     rels(fs_bloom_down_), rels(fs_bloom_up_), rels(fs_composite_);
 }
 
-bool CinemaPass::ensure_rt_pipelines() {
-    if (pipe_rt_shadow_ && pipe_rt_reflect_ && pipe_rt_gi_ && pipe_rt_temporal_) return true;
-    if (rt_pipelines_failed_) return false;
-    SDL_GPUDevice* dev = ctx_.device();
-    if (!dev) return false;
-    pipe_rt_shadow_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_shadow_comp), 4, 0, 4, 2, 0, 1, 8, 8, 1);
-    pipe_rt_reflect_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_reflect_comp), 4, 0, 4, 1, 0, 1, 8, 8, 1);
-    pipe_rt_gi_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_gi_comp), 4, 0, 4, 2, 0, 1, 8, 8, 1);
-    pipe_rt_temporal_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_temporal_comp), 7, 0, 0, 2, 0, 1, 8, 8, 1);
-    if (pipe_rt_shadow_ && pipe_rt_reflect_ && pipe_rt_gi_ && pipe_rt_temporal_) return true;
-    LOG_WARN("Ray tracing: the device could not make its pipelines; drawn without it");
-    release_rt_pipelines();
-    rt_pipelines_failed_ = true;
-    return false;
+SDL_GPUComputePipeline* CinemaRtPipelines::make(SDL_GPUDevice* dev, int index) {
+    switch (index) {
+    case 0: return make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_shadow_comp), 4, 0, 4, 2, 0, 1, 8, 8, 1);
+    case 1: return make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_reflect_comp), 4, 0, 4, 1, 0, 1, 8, 8, 1);
+    case 2: return make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_gi_comp), 4, 0, 4, 2, 0, 1, 8, 8, 1);
+    case 3: return make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_temporal_comp), 7, 0, 0, 2, 0, 1, 8, 8, 1);
+    default: return nullptr;
+    }
 }
 
-void CinemaPass::release_rt_pipelines() {
-    SDL_GPUDevice* dev = ctx_.device();
-    auto relc = [dev](SDL_GPUComputePipeline*& p) {
-        if (p && dev) SDL_ReleaseGPUComputePipeline(dev, p);
-        p = nullptr;
-    };
-    relc(pipe_rt_shadow_), relc(pipe_rt_reflect_), relc(pipe_rt_gi_), relc(pipe_rt_temporal_);
+bool CinemaRtPipelines::build(SDL_GPUDevice* dev, const std::atomic<bool>& stop,
+                              SDL_GPUComputePipeline* (*make_one)(SDL_GPUDevice*, int)) {
+    SDL_GPUComputePipeline** const pipes[]{&pipe_rt_shadow_, &pipe_rt_reflect_, &pipe_rt_gi_, &pipe_rt_temporal_};
+    for (int i = 0; i < 4; ++i) {
+        if (!stop) *pipes[i] = make_one(dev, i);
+        if (*pipes[i]) continue;
+        release(dev);
+        return false;
+    }
+    return true;
+}
+
+void CinemaRtPipelines::release(SDL_GPUDevice* dev) {
+    for (SDL_GPUComputePipeline** p : {&pipe_rt_shadow_, &pipe_rt_reflect_, &pipe_rt_gi_, &pipe_rt_temporal_}) {
+        if (*p) SDL_ReleaseGPUComputePipeline(dev, *p);
+        *p = nullptr;
+    }
+}
+
+bool CinemaPass::ensure_rt_pipelines() {
+    if (pipe_rt_shadow_) return true;
+    ctx_.prepare_cinema(true); // (asked for at startup or in the settings; here when neither did)
+    if (const CinemaRtPipelines* shared = ctx_.cinema_rt_pipelines()) static_cast<CinemaRtPipelines&>(*this) = *shared;
+    return !ctx_.cinema_rt_failed();
 }
 
 void CinemaPass::release_pipelines() {
     SDL_GPUDevice* dev = ctx_.device();
-    release_rt_pipelines(); // (this view's own: the rest are the GpuContext's)
-    // The shaders and pipelines are the GpuContext's (GpuContext::cinema_pipelines): only forgotten here.
+    // The shaders and pipelines are the GpuContext's (GpuContext::cinema_pipelines, cinema_rt_pipelines): only forgotten
+    // here.
     static_cast<CinemaPipelines&>(*this) = CinemaPipelines{};
+    static_cast<CinemaRtPipelines&>(*this) = CinemaRtPipelines{};
     if (!dev) return;
     auto relt = [dev](SDL_GPUTexture*& t) {
         if (t) SDL_ReleaseGPUTexture(dev, t), t = nullptr;
     };
     relt(dummy_cube_), relt(dummy_black_), relt(dummy_u32_), relt(autoexp_tex_);
-    relt(fluid_vel_a_), relt(fluid_vel_b_), relt(fluid_curl_), relt(fluid_div_), relt(fluid_pres_a_), relt(fluid_pres_b_);
+    release_spray();
     if (nearest_clamp_) SDL_ReleaseGPUSampler(dev, nearest_clamp_), nearest_clamp_ = nullptr;
-    if (fluid_repeat_) SDL_ReleaseGPUSampler(dev, fluid_repeat_), fluid_repeat_ = nullptr;
-    if (part_buf_) SDL_ReleaseGPUBuffer(dev, part_buf_), part_buf_ = nullptr;
-    if (part_alive_buf_) SDL_ReleaseGPUBuffer(dev, part_alive_buf_), part_alive_buf_ = nullptr;
-    if (part_ind_buf_) SDL_ReleaseGPUBuffer(dev, part_ind_buf_), part_ind_buf_ = nullptr;
-    if (part_ind_tb_) SDL_ReleaseGPUTransferBuffer(dev, part_ind_tb_), part_ind_tb_ = nullptr;
     if (rt_scene_) rt_scene_->release(), rt_scene_.reset();
     dummies_valid_ = false;
     autoexp_initialized_ = false;
-    fluid_initialized_ = false;
 }
 
 bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
@@ -887,70 +892,6 @@ bool CinemaPass::ensure_pipelines() {
     constexpr SDL_GPUTextureFormat kHdr = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
     constexpr SDL_GPUTextureFormat kCol = GpuContext::kColorFormat;
 
-    // The fluid grid's 3D textures (kFluidNx x kFluidNy x kFluidNz, wrapping) and the particle buffers.
-    {
-        const SDL_GPUTextureUsageFlags u3d = SDL_GPU_TEXTUREUSAGE_SAMPLER |
-                                             SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ |
-                                             SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
-        auto make_3d = [&](SDL_GPUTextureFormat fmt) {
-            SDL_GPUTextureCreateInfo ti{};
-            ti.type = SDL_GPU_TEXTURETYPE_3D;
-            ti.format = fmt;
-            ti.usage = u3d;
-            ti.width = kFluidNx;
-            ti.height = kFluidNy;
-            ti.layer_count_or_depth = kFluidNz;
-            ti.num_levels = 1;
-            ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
-            return SDL_CreateGPUTexture(dev, &ti);
-        };
-        fluid_vel_a_ = make_3d(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
-        fluid_vel_b_ = make_3d(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
-        fluid_curl_ = make_3d(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
-        fluid_div_ = make_3d(SDL_GPU_TEXTUREFORMAT_R32_FLOAT);
-        fluid_pres_a_ = make_3d(SDL_GPU_TEXTUREFORMAT_R32_FLOAT);
-        fluid_pres_b_ = make_3d(SDL_GPU_TEXTUREFORMAT_R32_FLOAT);
-
-        SDL_GPUSamplerCreateInfo r3d{};
-        r3d.min_filter = SDL_GPU_FILTER_LINEAR;
-        r3d.mag_filter = SDL_GPU_FILTER_LINEAR;
-        r3d.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
-        r3d.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-        r3d.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-        r3d.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-        fluid_repeat_ = SDL_CreateGPUSampler(dev, &r3d);
-
-        SDL_GPUBufferCreateInfo pbi{};
-        pbi.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
-                    SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
-                    SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
-        pbi.size = kMaxGpuParticles * 64u; // 64 bytes a particle: 8 MiB
-        part_buf_ = SDL_CreateGPUBuffer(dev, &pbi);
-
-        SDL_GPUBufferCreateInfo abi{};
-        abi.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
-        abi.size = kMaxGpuParticles * 2u * sizeof(uint32_t); // the live mist and drop indices, compacted
-        part_alive_buf_ = SDL_CreateGPUBuffer(dev, &abi);
-
-        SDL_GPUBufferCreateInfo ibi{};
-        ibi.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
-                    SDL_GPU_BUFFERUSAGE_INDIRECT;
-        ibi.size = 32u; // 2 x SDL_GPUIndirectDrawCommand
-        part_ind_buf_ = SDL_CreateGPUBuffer(dev, &ibi);
-
-        SDL_GPUTransferBufferCreateInfo tbi{};
-        tbi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-        tbi.size = 32u;
-        part_ind_tb_ = SDL_CreateGPUTransferBuffer(dev, &tbi);
-        if (part_ind_tb_) {
-            if (auto* ptr = static_cast<uint32_t*>(SDL_MapGPUTransferBuffer(dev, part_ind_tb_, false))) {
-                const uint32_t init_cmds[8] = {6u, 0u, 0u, 0u, 6u, 0u, 0u, 0u};
-                std::memcpy(ptr, init_cmds, sizeof(init_cmds));
-                SDL_UnmapGPUTransferBuffer(dev, part_ind_tb_);
-            }
-        }
-    }
-
     // Placeholder textures, the 1x1 auto-exposure state kept between frames, and a nearest clamped sampler.
     const SDL_GPUTextureUsageFlags rt = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     const SDL_GPUTextureUsageFlags ae_usage = SDL_GPU_TEXTUREUSAGE_SAMPLER |
@@ -972,14 +913,98 @@ bool CinemaPass::ensure_pipelines() {
         nearest_clamp_ = SDL_CreateGPUSampler(dev, &si);
     }
 
-    if (!dummy_cube_ || !dummy_black_ || !dummy_u32_ || !autoexp_tex_ || !nearest_clamp_ || !fluid_vel_a_ ||
-        !fluid_vel_b_ || !fluid_curl_ || !fluid_div_ || !fluid_pres_a_ || !fluid_pres_b_ || !fluid_repeat_ || !part_buf_) {
-        LOG_WARN("CinemaPass: texture or buffer creation failed: %s", SDL_GetError());
+    if (!dummy_cube_ || !dummy_black_ || !dummy_u32_ || !autoexp_tex_ || !nearest_clamp_) {
+        LOG_WARN("CinemaPass: texture creation failed: %s", SDL_GetError());
         release_pipelines();
         return false;
     }
     static_cast<CinemaPipelines&>(*this) = *shared;
     return true;
+}
+
+bool CinemaPass::ensure_spray() {
+    if (part_buf_) return true;
+    if (spray_failed_) return false;
+    SDL_GPUDevice* dev = ctx_.device();
+    const SDL_GPUTextureUsageFlags u3d = SDL_GPU_TEXTUREUSAGE_SAMPLER |
+                                         SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ |
+                                         SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+    auto make_3d = [&](SDL_GPUTextureFormat fmt) {
+        SDL_GPUTextureCreateInfo ti{};
+        ti.type = SDL_GPU_TEXTURETYPE_3D;
+        ti.format = fmt;
+        ti.usage = u3d;
+        ti.width = kFluidNx;
+        ti.height = kFluidNy;
+        ti.layer_count_or_depth = kFluidNz;
+        ti.num_levels = 1;
+        ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
+        return SDL_CreateGPUTexture(dev, &ti);
+    };
+    fluid_vel_a_ = make_3d(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
+    fluid_vel_b_ = make_3d(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
+    fluid_curl_ = make_3d(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
+    fluid_div_ = make_3d(SDL_GPU_TEXTUREFORMAT_R32_FLOAT);
+    fluid_pres_a_ = make_3d(SDL_GPU_TEXTUREFORMAT_R32_FLOAT);
+    fluid_pres_b_ = make_3d(SDL_GPU_TEXTUREFORMAT_R32_FLOAT);
+
+    SDL_GPUSamplerCreateInfo r3d{};
+    r3d.min_filter = SDL_GPU_FILTER_LINEAR;
+    r3d.mag_filter = SDL_GPU_FILTER_LINEAR;
+    r3d.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    r3d.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    r3d.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    r3d.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    fluid_repeat_ = SDL_CreateGPUSampler(dev, &r3d);
+
+    SDL_GPUBufferCreateInfo pbi{};
+    pbi.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
+                SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
+                SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+    pbi.size = kMaxGpuParticles * 64u; // 64 bytes a particle: 8 MiB
+    part_buf_ = SDL_CreateGPUBuffer(dev, &pbi);
+
+    SDL_GPUBufferCreateInfo abi{};
+    abi.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+    abi.size = kMaxGpuParticles * 2u * sizeof(uint32_t); // the live mist and drop indices, compacted
+    part_alive_buf_ = SDL_CreateGPUBuffer(dev, &abi);
+
+    SDL_GPUBufferCreateInfo ibi{};
+    ibi.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
+                SDL_GPU_BUFFERUSAGE_INDIRECT;
+    ibi.size = 32u; // 2 x SDL_GPUIndirectDrawCommand
+    part_ind_buf_ = SDL_CreateGPUBuffer(dev, &ibi);
+
+    SDL_GPUTransferBufferCreateInfo tbi{};
+    tbi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tbi.size = 32u;
+    part_ind_tb_ = SDL_CreateGPUTransferBuffer(dev, &tbi);
+    if (part_ind_tb_) {
+        if (auto* ptr = static_cast<uint32_t*>(SDL_MapGPUTransferBuffer(dev, part_ind_tb_, false))) {
+            const uint32_t init_cmds[8] = {6u, 0u, 0u, 0u, 6u, 0u, 0u, 0u};
+            std::memcpy(ptr, init_cmds, sizeof(init_cmds));
+            SDL_UnmapGPUTransferBuffer(dev, part_ind_tb_);
+        }
+    }
+    if (fluid_vel_a_ && fluid_vel_b_ && fluid_curl_ && fluid_div_ && fluid_pres_a_ && fluid_pres_b_ && fluid_repeat_ &&
+        part_buf_ && part_alive_buf_ && part_ind_buf_ && part_ind_tb_)
+        return true;
+    LOG_WARN("CinemaPass: spray texture or buffer creation failed: %s; drawn without it", SDL_GetError());
+    release_spray();
+    spray_failed_ = true;
+    return false;
+}
+
+void CinemaPass::release_spray() {
+    SDL_GPUDevice* dev = ctx_.device();
+    if (!dev) return;
+    for (SDL_GPUTexture** t : {&fluid_vel_a_, &fluid_vel_b_, &fluid_curl_, &fluid_div_, &fluid_pres_a_, &fluid_pres_b_})
+        if (*t) SDL_ReleaseGPUTexture(dev, *t), *t = nullptr;
+    if (fluid_repeat_) SDL_ReleaseGPUSampler(dev, fluid_repeat_), fluid_repeat_ = nullptr;
+    for (SDL_GPUBuffer** b : {&part_buf_, &part_alive_buf_, &part_ind_buf_})
+        if (*b) SDL_ReleaseGPUBuffer(dev, *b), *b = nullptr;
+    if (part_ind_tb_) SDL_ReleaseGPUTransferBuffer(dev, part_ind_tb_), part_ind_tb_ = nullptr;
+    fluid_initialized_ = false;
 }
 
 bool CinemaPass::ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bool need_ao, bool need_dof,
@@ -999,7 +1024,6 @@ bool CinemaPass::ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bo
     constexpr SDL_GPUTextureFormat kCol = GpuContext::kColorFormat;
 
     if (!hdr_a_) hdr_a_ = make_tex(dev, kHdrRgb, rt, pw, ph);
-    if (!hdr_b_) hdr_b_ = make_tex(dev, kHdrRgb, rt, pw, ph);
 
     if (need_aux) {
         const SDL_GPUTextureUsageFlags du = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
@@ -1034,6 +1058,7 @@ bool CinemaPass::ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bo
     if (need_mblur) {
         const int tw = std::max((pw + 15) / 16, 1);
         const int th = std::max((ph + 15) / 16, 1);
+        if (!hdr_b_) hdr_b_ = make_tex(dev, kHdrRgb, rt, pw, ph);
         if (!mblur_tile_h_) mblur_tile_h_ = make_tex(dev, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, rt, tw, hh);
         if (!mblur_tile_) mblur_tile_ = make_tex(dev, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, rt, tw, th);
         if (!mblur_neigh_) mblur_neigh_ = make_tex(dev, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, rt, tw, th);
@@ -1115,7 +1140,7 @@ bool CinemaPass::ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bo
             if (!rt_gi_hist_[1]) rt_gi_hist_[1] = make_tex(dev, kHdr, cs_w, rt_gi_w_, rt_gi_h_);
         }
     }
-    return hdr_a_ && hdr_b_ && (!need_aux || (aux_dn_ && aux_vm_ && aux_alb_ && aux_depth_));
+    return hdr_a_ && (!need_aux || (aux_dn_ && aux_vm_ && aux_alb_ && aux_depth_));
 }
 
 void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Mat4& proj, const Vec3& eye,
@@ -1289,9 +1314,9 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
 
             SDL_GPUTexture* tex = white;
             SDL_GPUSampler* samp = clamp_samp;
-            if (prim.texture >= 0 && size_t(prim.texture) < textures.size() && textures[size_t(prim.texture)].texture) {
+            if (prim.texture >= 0 && size_t(prim.texture) < textures.size() && textures[size_t(prim.texture)].has_texture()) {
                 const auto& ti = textures[size_t(prim.texture)];
-                tex = ti.texture;
+                tex = item.model->sampled_texture(size_t(prim.texture));
                 samp = ctx_.sampler(ti.clamp_u || (prim.flags & scene::kClampU),
                                     ti.clamp_v || (prim.flags & scene::kClampV), ti.no_mips);
             }
@@ -1510,9 +1535,9 @@ void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_
                 SDL_GPUTexture* tex = white;
                 SDL_GPUSampler* samp = clamp_samp;
                 bool textured = false;
-                if (prim.texture >= 0 && size_t(prim.texture) < textures.size() && textures[size_t(prim.texture)].texture) {
+                if (prim.texture >= 0 && size_t(prim.texture) < textures.size() && textures[size_t(prim.texture)].has_texture()) {
                     const auto& ti = textures[size_t(prim.texture)];
-                    tex = ti.texture;
+                    tex = item.model->sampled_texture(size_t(prim.texture));
                     samp = ctx_.sampler(ti.clamp_u || (prim.flags & scene::kClampU),
                                         ti.clamp_v || (prim.flags & scene::kClampV), ti.no_mips);
                     textured = true;
@@ -1674,9 +1699,9 @@ void CinemaPass::encode_csm(SDL_GPUCommandBuffer* cmd, const Mat4& view, const V
                 SDL_GPUTexture* tex = white;
                 SDL_GPUSampler* samp = clamp_samp;
                 if (alpha_test && prim.texture >= 0 && size_t(prim.texture) < textures.size() &&
-                    textures[size_t(prim.texture)].texture) {
+                    textures[size_t(prim.texture)].has_texture()) {
                     const auto& ti = textures[size_t(prim.texture)];
-                    tex = ti.texture;
+                    tex = item.model->sampled_texture(size_t(prim.texture));
                     samp = ctx_.sampler(ti.clamp_u || (prim.flags & scene::kClampU),
                                         ti.clamp_v || (prim.flags & scene::kClampV), ti.no_mips);
                 }
@@ -1746,7 +1771,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
     const bool has_auto_dof = !opt.dof.on && ci.auto_dof_focus > 0.5f;
     const bool do_dof = ci.tier2 && ci.bokeh_dof && (opt.dof.on || has_auto_dof);
     const bool do_tier3 = ci.tier3;
-    const bool do_tier4 = ci.tier4 && ci.volumetric_spray;
+    const bool do_tier4 = ci.tier4 && ci.volumetric_spray && ensure_spray();
     const bool do_pbr = do_tier3 && ci.pbr;
     const bool do_shadows = do_tier3 && ci.shadows && !ci.night_course;
     const bool do_dyn_lights = do_tier3 && ci.dyn_lights && ci.lights && !ci.lights->empty();
@@ -1761,8 +1786,8 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         last_rt_mode_ = rt_mode;
         rt_was_active_ = false;
     }
-    // The shadow maps: without ray tracing, and with it while its scene is not ready (the trees of a race's models
-    // being built when the race starts), from the frame before's state (whether it traced).
+    // The shadow maps: without ray tracing, and with it while its scene or its pipelines are not ready (the trees of a
+    // race's models being built when the race starts), from the frame before's state (whether it traced).
     const bool need_csm = do_shadows && (rt_mode == 0 || !rt_was_active_);
 
     const Mat4 cur_vp = proj * view;
@@ -2043,7 +2068,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         SDL_EndGPUComputePass(cp);
     };
 
-    if (rt_mode > 0 && pipe_rt_shadow_ && rt_sh_raw_ && rt_sh_tmp_ && rt_sh_blur_ && rt_light_vis_) {
+    if (rt_mode > 0 && rt_sh_raw_ && rt_sh_tmp_ && rt_sh_blur_ && rt_light_vis_) {
         if (!rt_scene_) rt_scene_ = std::make_unique<RtScene>(ctx_);
         RtShadowLightCone hl_cones[kMaxLights];
         int hl_count = 0;
@@ -2057,9 +2082,12 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
                 }
             }
         }
-        if (rt_scene_->update(cmd, items, eye, 135.0f, do_shadows,
-                              std::span<const RtShadowLightCone>(hl_cones, size_t(hl_count)), rt_mode >= 2) &&
-            rt_scene_->valid()) {
+        const bool scene_ready = rt_scene_->update(cmd, items, eye, 135.0f, do_shadows,
+                                                   std::span<const RtShadowLightCone>(hl_cones, size_t(hl_count)), rt_mode >= 2) &&
+                                 rt_scene_->valid();
+        // A frame that waits for the pipelines alone moves the rays' noise on as a traced one does.
+        if (scene_ready && !pipe_rt_shadow_ && rt_mode >= 2) ++rt_frame_;
+        if (scene_ready && pipe_rt_shadow_) {
             rt_active = true;
             rt_shadow_w = rt_w_;
             rt_shadow_h = rt_h_;
@@ -2151,8 +2179,8 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
                 SDL_EndGPUComputePass(cp);
 
                 if (ci.wet_road) {
-                    // Wet asphalt uses stochastic GGX streaks: temporally accumulate wet road pixels (leaving
-                    // car paint/glass mirror rays untouched) followed by a light bilateral polish.
+                    // Wet asphalt's rays vary per frame (a small disk around the mirror ray): temporally accumulate
+                    // wet road pixels (leaving car paint/glass mirror rays untouched), then a light bilateral polish.
                     SDL_GPUTexture* refl_src = rt_refl_raw_;
                     if (pipe_rt_temporal_ && rt_refl_hist_[0] && rt_refl_hist_[1] && rt_prev_dn_) {
                         const bool hist_ok = use_prev_vp && rt_refl_hist_valid_;
@@ -2449,9 +2477,9 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
                         SDL_GPUTexture* tex = white;
                         SDL_GPUSampler* samp = clamp_s;
                         if (prim.texture >= 0 && size_t(prim.texture) < textures.size() &&
-                            textures[size_t(prim.texture)].texture) {
+                            textures[size_t(prim.texture)].has_texture()) {
                             const auto& ti = textures[size_t(prim.texture)];
-                            tex = ti.texture;
+                            tex = item.model->sampled_texture(size_t(prim.texture));
                             samp = ctx_.sampler(ti.clamp_u, ti.clamp_v, ti.no_mips);
                         }
                         SDL_GPUTextureSamplerBinding tbs[2]{{tex, samp}, {hdn_b, lin_clamp}};
@@ -2525,7 +2553,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
     const bool do_fluid_spray = do_tier4 && ci.fluid &&
                                 pipe_fluid_advect_ && pipe_fluid_curl_ && pipe_fluid_vort_ && pipe_fluid_div_ &&
                                 pipe_fluid_jacobi_ && pipe_fluid_project_ && pipe_part_spawn_ && pipe_part_step_ &&
-                                pipe_spray_ && pipe_spray_comp_ && spray_accum_ && spray_reveal_ && part_buf_;
+                                pipe_spray_ && pipe_spray_comp_ && spray_accum_ && spray_reveal_;
     if (do_fluid_spray) {
         const CinemaFluidFrame& ff = *ci.fluid;
         constexpr float kDx = 0.50f;
@@ -3033,7 +3061,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
 
     // tier2's motion blur: the largest velocity per 16x16 tile (horizontal, then vertical), the largest among each
     // tile's neighbors, then the gather. On-board cameras use a shorter shutter than replay cameras.
-    if (do_mblur && mblur_tile_h_ && mblur_tile_ && mblur_neigh_ && pipe_mblur_tile_) {
+    if (do_mblur && alt_hdr && mblur_tile_h_ && mblur_tile_ && mblur_neigh_ && pipe_mblur_tile_) {
         const int tw = std::max((pw + 15) / 16, 1);
         const int th = std::max((ph + 15) / 16, 1);
         const float shutter_scale = mblur_shutter_scale;

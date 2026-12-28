@@ -23,7 +23,6 @@ using sim::exact::Program;
 
 // The disc's program (main sets it from ProgramData's version check; none: not a known program).
 void set_program(std::optional<Program> p);
-std::optional<Program> disc_program();
 // Where ProgramData's locator found the disc's program tables (main gives them; 0: not found). On a later build pa() of
 // an address inside one of the tables is the located table's (the version table's data rows of another compiler's
 // program come from votes and are not all right).
@@ -84,8 +83,6 @@ void set_later_places(const sim::exact::ProgramData& d, ByteSpan program, u32 lo
 u32 pa(u32 a, Program p);
 // Whether pa(a) has an answer.
 bool has_pa(u32 a);
-// The NTSC-U address of program address `x` of the disc's program (a row's reverse; x itself when there is none).
-u32 ntsc_u_address(u32 x);
 
 // A race conductor's (DynamicsConductor and its race modes') virtual slot in the disc's program by its NTSC-U slot: the
 // NTSC-J classes have no virtual 4 (the rubber band's time scale 0x1ECEB8), so their later slots are one lower; throws
@@ -149,13 +146,12 @@ struct Pa {
 };
 
 // The exact core's program tables by their NTSC-U addresses (ProgramData knows them only by id): the table and offset of
-// an NTSC-U table byte (std::out_of_range for any other address), the NTSC-U start of a table.
+// an NTSC-U table byte (std::out_of_range for any other address).
 struct TableByte {
     sim::exact::ProgramData::Table table;
     u32 off;
 };
 TableByte table_byte(u32 ntsc_u_addr);
-u32 ntsc_u_table(sim::exact::ProgramData::Table t);
 // A table byte changed in a program data copy, by its NTSC-U address.
 void poke_table(sim::exact::ProgramData& d, u32 ntsc_u_addr, u8 v);
 
