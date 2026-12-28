@@ -1235,7 +1235,8 @@ bool View3D::ensure_grade_state(SDL_Renderer* renderer, SDL_GPUCommandBuffer* cm
     if (!fs || !renderer) return false;
     SDL_GPUTexture* table = g.own_table ? grade_table_texture(cmd, g) : nullptr;
     SDL_GPUTexture* bound_table = table ? table : ctx_.white_texture();
-    if (!grade_state_ || grade_state_renderer_ != renderer || grade_state_table_ != bound_table) {
+    if (!grade_state_ || grade_state_renderer_ != renderer || grade_state_table_ != bound_table ||
+        grade_state_samplers_ != ctx_.sampler_generation()) {
         release_grade_state();
         SDL_GPUTextureSamplerBinding tb{bound_table, ctx_.sampler(true, true, true)};
         SDL_GPURenderStateCreateInfo si{};
@@ -1246,6 +1247,7 @@ bool View3D::ensure_grade_state(SDL_Renderer* renderer, SDL_GPUCommandBuffer* cm
         if (!grade_state_) return false;
         grade_state_renderer_ = renderer;
         grade_state_table_ = bound_table;
+        grade_state_samplers_ = ctx_.sampler_generation();
     }
     struct PresentGradeUniforms {
         float grade[4];

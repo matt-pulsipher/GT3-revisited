@@ -967,6 +967,7 @@ private:
 #endif
     SDL_Renderer* grade_state_renderer_ = nullptr;
     SDL_GPUTexture* grade_state_table_ = nullptr;
+    u64 grade_state_samplers_ = 0; // GpuContext::sampler_generation of the sampler it holds
     bool color_ungraded_ = false;
     DrawOptions::PostGrade color_grade_{};
     struct Offscreen {

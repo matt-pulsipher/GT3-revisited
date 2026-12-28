@@ -425,6 +425,8 @@ bool GpuContext::create_samplers() {
 }
 
 void GpuContext::release_samplers() {
+    ++sampler_generation_;
+    note_gpu_change();
     for (SDL_GPUSampler*& s : samplers_) {
         if (s) SDL_ReleaseGPUSampler(device_, s);
         s = nullptr;
@@ -1214,11 +1216,23 @@ void GpuContext::release_unpresented_memory() {
     }
 }
 
+void GpuContext::set_scene_still(u64 now_ns) {
+#if GT3R_XR
+    if (xr_) return;
+#endif
+    if (gles_ || mod_shaders_ || still_asked_) return;
+    still_asked_ = true;
+    if (still_drawn_ns_ && now_ns - still_drawn_ns_ < kStillNs) scene_still_ = true;
+    else still_drawn_ns_ = now_ns;
+}
+
 void GpuContext::frame_presented(bool measure) {
     pending_gpu_work().frame_presented();
     ++frame_serial_;
     scene_still_ = false;
     shown_again_ = std::exchange(showing_again_, false);
+    holding_scene_ = shown_again_ || (holding_scene_ && (still_asked_ || still_asked_before_));
+    still_asked_before_ = std::exchange(still_asked_, false);
     if (!timing_) return;
     if (!measure) {
         frame_first_submit_ns_ = 0;

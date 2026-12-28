@@ -178,6 +178,7 @@ TEST(render_gpu_still_scene) {
     SDL_FRect rect{0, 0, 320, 180};
     std::vector<scene::Mesh> meshes = scene.meshes; // (written again each frame, as a course's moving nodes)
     bool still = true;
+    u64 now = 1; // (set_scene_still's clock)
     auto draw = [&](View3D& v) {
         moving.update_geometry(meshes);
         v.begin_batch();
@@ -189,7 +190,7 @@ TEST(render_gpu_still_scene) {
     auto frame = [&] {
         SDL_PumpEvents();
         SDL_RenderClear(renderer);
-        if (still) ctx->set_scene_still();
+        if (still) ctx->set_scene_still(now);
         draw(view);
         SDL_RenderPresent(renderer);
         ctx->frame_presented();
@@ -263,6 +264,33 @@ TEST(render_gpu_still_scene) {
     for (int k = 0; k < 5; ++k) CHECK(!frame());
     options.dissolve = 0;
     settle();
+    // A change that nothing counts (a picture written behind the context's back): right again within kStillNs.
+    {
+        while (!frame()) {}
+        SDL_GPUTexture* written = items[1].texture;
+        CHECK(written != nullptr);
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(ctx->device());
+        SDL_GPUColorTargetInfo clear{};
+        clear.texture = written, clear.clear_color = {1, 0, 1, 1};
+        clear.load_op = SDL_GPU_LOADOP_CLEAR, clear.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd, &clear, 1, nullptr));
+        CHECK(SDL_SubmitGPUCommandBuffer(cmd));
+        now += GpuContext::kStillNs - 1;
+        CHECK(frame()); // (not seen)
+        CHECK(ctx->holding_scene());
+        now += 1;
+        CHECK(!frame());
+        CHECK(ctx->holding_scene()); // (its time is still not judged)
+        right();
+        while (!frame()) {}
+        still = false;
+        frame();
+        CHECK(ctx->holding_scene()); // (the frame before's time)
+        frame();
+        CHECK(!ctx->holding_scene());
+        still = true;
+        settle();
+    }
     // The last picture kept for a dissolve is there after frames that only showed it.
     options.snapshot = true, options.dissolve = 1;
     std::vector<u32> before, after;
@@ -273,5 +301,10 @@ TEST(render_gpu_still_scene) {
     CHECK(!frame());
     CHECK(view.read_picture(after, w, h));
     CHECK(before == after);
+    // With shader mods every frame is drawn, whatever they do.
+    options.snapshot = false, options.dissolve = 0;
+    settle();
+    ctx->set_mod_shaders({ModShaderPass{}});
+    for (int k = 0; k < 5; ++k) CHECK(!frame());
     CHECK(SDL_WaitForGPUIdle(ctx->device()));
 }

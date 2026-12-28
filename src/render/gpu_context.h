@@ -351,6 +351,8 @@ public:
     ModShaders* mod_shaders() { return mod_shaders_.get(); }
     static int warm_test_delay_ms(); // GT3R_SHADER_WAIT (testing): each pipeline built ahead takes this long at least
     // no_mips: the full-size image only (GS MXL 0), linear, no anisotropy.
+    // How often the samplers were made anew (set_anisotropy): what keeps one makes itself anew with them.
+    u64 sampler_generation() const { return sampler_generation_; }
     SDL_GPUSampler* sampler(bool clamp_u, bool clamp_v, bool no_mips = false) const {
         return samplers_[(clamp_u ? 1 : 0) | (clamp_v ? 2 : 0) | (no_mips ? 4 : 0)];
     }
@@ -389,17 +391,17 @@ public:
     // The game says that its 3D scene stands still (a paused race): for the frame being drawn, so it says so again each
     // frame. Each View3D then keeps what it drew its pictures from and, while all of it stays the same, shows the last
     // picture again without drawing it (View3D::unchanged). Off unless the game asks.
-    void set_scene_still() {
-#if GT3R_XR
-        if (xr_) return; // (the head moves)
-#endif
-        scene_still_ = true;
-    }
+    // Every kStillNs one frame is drawn and uploaded as if the game had not asked, whatever is the same: a change that
+    // nothing here saw is in the picture by then. Never in a headset (the head moves), on OpenGL ES or with shader mods.
+    static constexpr u64 kStillNs = 500'000'000;
+    void set_scene_still(u64 now_ns = SDL_GetTicksNS());
     bool scene_still() const { return scene_still_; }
-    // A View3D showed its last picture again: that frame's time says nothing of what the scene costs to draw, so the
-    // game's dynamic resolution and car detail do not judge it. shown_again: the last presented frame had one.
+    // A View3D showed its last picture again. shown_again: the last presented frame had one.
     void note_shown_again() { showing_again_ = true; }
     bool shown_again() const { return shown_again_; }
+    // From the first picture shown again until the frame after the game stops asking: the frames' times say nothing of
+    // what the scene costs to draw, so the game's dynamic resolution and car detail do not judge them.
+    bool holding_scene() const { return holding_scene_; }
     // The pictures that View3Ds draw for other passes to sample (reflection cubes, offscreen buffers): each drawing has a
     // number of its own. 0: not such a picture.
     void note_target_drawn(SDL_GPUTexture* t) { target_drawings_[t] = ++target_drawing_; }
@@ -526,6 +528,9 @@ private:
     bool keep_msaa_pipelines_ = false;
     u64 frame_serial_ = 0, frame_first_submit_ns_ = 0, ray_traced_frames_ = 0;
     bool scene_still_ = false, showing_again_ = false, shown_again_ = false;
+    bool still_asked_ = false, still_asked_before_ = false, holding_scene_ = false; // (this frame, the one before)
+    u64 sampler_generation_ = 0;
+    u64 still_drawn_ns_ = 0; // set_scene_still's last frame drawn whatever is the same
     std::unordered_map<SDL_GPUTexture*, u64> target_drawings_; // note_target_drawn
     u64 target_drawing_ = 0;
     // time_frames: the fences waited on by timing_thread_, and the frames it timed.
