@@ -90,10 +90,7 @@ void predict_plane(const u8* ref, u8* dst, int stride, int plane_h, int x, int y
 #pragma warning(disable : 4324)
 #endif
 struct Mpeg2Decoder::Impl {
-    explicit Impl(Mpeg2Decoder& owner) : d(owner) {
-        std::memcpy(intra_q, kDefaultIntraMatrix, 64);
-        std::memset(nonintra_q, 16, 64);
-    }
+    explicit Impl(Mpeg2Decoder& owner) : d(owner) {}
 
     Mpeg2Decoder& d;
 
@@ -447,7 +444,6 @@ struct Mpeg2Decoder::Impl {
         }
         reset_dc();
         reset_pmv();
-        last_flags = 0;
         int mb_x = -1;
         bool first = true;
         const VlcTable& mba = vlc_mb_address_increment();

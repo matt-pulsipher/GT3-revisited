@@ -7,15 +7,7 @@
 
 namespace gt3r::sim::exact {
 
-int surface_index(const Ground& g) {
-    if (!(g.flags & 2)) return g.material;
-    switch (g.material) {
-    case 0: case 7: return 12;
-    case 1: return 13;
-    case 9: return 14;
-    default: return g.material;
-    }
-}
+int surface_index(const Ground& g) { return wet_material(g.material, g.flags); }
 
 bool soft_material(const Ground& g, const SurfaceBumps& sb) { return sb.soft[g.material & 15] != 0; }
 

@@ -157,6 +157,9 @@ struct Replay {
 
     Bytes serialize() const;
     static Replay parse(ByteSpan data); // throws FormatError (ReplayTooOld: before 11, or no race record)
+    // What a list shows: everything but the inputs (inputs, inputs2, driver_kind, reverse, reverse2 empty) and `exact`
+    // (null); their length in `ticks`. Throws for the same files as parse, with the same error.
+    static Replay parse_header(ByteSpan data, u32& ticks);
 };
 
 // Records a run tick by tick.

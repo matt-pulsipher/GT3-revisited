@@ -35,17 +35,22 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
 #include <set>
 #include <thread>
 
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 #if defined(__APPLE__)
 #include <netinet/in.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
-#include <unistd.h>
 #endif
 
 using namespace gt3r;
@@ -586,19 +591,37 @@ TEST(net_cpu_cars_session) {
         if (e.kind == net::Event::Kind::Contact) CHECK(e.target == 2 && e.player == 1);
 }
 
+static constexpr double kBlockedPunchMs = 300;
+
+static void block_peer_link(net::Session& c1, net::Session& c2) {
+    c1.set_block_direct(true);
+    c1.set_punch_give_up_ms(kBlockedPunchMs);
+    c2.set_punch_give_up_ms(kBlockedPunchMs);
+}
+
+// three() has delivered the roster to both clients and started their direct-link attempts.
+// Cross the configured deadline, then wait for each client to report its actual fallback.
+static void check_host_fallback(net::Session& host, net::Session& c1, net::Session& c2) {
+    FakeClock::advance(kBlockedPunchMs + 1);
+    bool one = false, two = false;
+    CHECK(pump({&host, &c1, &c2}, [&] {
+        for (const auto& e : drain(c1))
+            if (e.kind == net::Event::Kind::Link && e.player == 2) one = true;
+        for (const auto& e : drain(c2))
+            if (e.kind == net::Event::Kind::Link && e.player == 1) two = true;
+        return one && two;
+    }));
+    CHECK(c1.link(2).known && !c1.link(2).direct);
+    CHECK(c2.link(1).known && !c2.link(1).direct);
+}
+
 TEST(net_mesh_relay_fallback) {
     // Punching blocked (symmetric NAT): the pair gives up and the host relays their states.
     FakeClock clock;
     net::Session host, c1, c2;
-    c1.set_block_direct(true);
-    c1.set_punch_give_up_ms(300), c2.set_punch_give_up_ms(300);
+    block_peer_link(c1, c2);
     if (!three(host, c1, c2)) SKIP("no UDP sockets here");
-    std::vector<net::Event> ev;
-    CHECK(pump({&host, &c1, &c2}, [&] {
-        for (auto& e : drain(c2)) ev.push_back(e);
-        return has(ev, net::Event::Kind::Link);
-    }));
-    CHECK(!c2.link(1).direct && c2.link(1).known);
+    check_host_fallback(host, c1, c2);
     CHECK(states_reach_c2(host, c1, c2, 1));
 }
 
@@ -637,6 +660,36 @@ TEST(net_clock_sync_before_first_pong) {
     CHECK(!has(drain(client), net::Event::Kind::Go));
 }
 
+// The start signal goes to a guest again with every frame until it answers: a lost one is made up for within a frame, and
+// the guest starts once.
+TEST(net_start_signal_copies) {
+    FakeClock clock;
+    net::Session host, client;
+    if (!host.host(0, "Host", "a", 0)) SKIP("no UDP sockets here");
+    client.join("127.0.0.1:" + std::to_string(host.port()), "One", "b", 0);
+    CHECK(pump({&host, &client}, [&] { return client.my_id() == 1; }));
+    pump({&host, &client}, [&] { return client.link(0).known && FakeClock::read() > 1e6 + 1000; });
+    host.load();
+    CHECK(pump({&host, &client}, [&] { return !client.in_lobby(); }));
+    host.loaded(), client.loaded();
+    CHECK(pump({&host, &client}, [&] { return host.all_loaded(); }));
+    drain(client);
+    host.go(600);
+    host.set_loss(1); // the signal itself is lost
+    host.poll();
+    host.set_loss(0);
+    clock.advance(20); // (the next resend of the reliable channel is 100 ms away)
+    host.poll();
+    CHECK(settle([&] { client.poll(); return client.race_start_ms() > 0; }));
+    CHECK(client.race_start_ms() == host.race_start_ms());
+    int starts = 0;
+    CHECK(pump({&host, &client}, [&] {
+        for (auto& e : drain(client)) starts += e.kind == net::Event::Kind::Go;
+        return FakeClock::read() > host.race_start_ms() + 500;
+    }));
+    CHECK(starts == 1);
+}
+
 TEST(net_clock_sync) {
     // A client whose clock is 5 s ahead: the offset is measured, and the countdown starts at the
     // same real instant on both (within a few ms over loopback).
@@ -646,9 +699,9 @@ TEST(net_clock_sync) {
     if (!host.host(0, "Host", "a", 0)) SKIP("no UDP sockets here");
     c1.join("127.0.0.1:" + std::to_string(host.port()), "One", "b", 0);
     CHECK(pump({&host, &c1}, [&] { return c1.my_id() == 1; }));
-    pump({&host, &c1}, [&] { return false; }); // 3 s of polling: a dozen ping exchanges
+    // Wait for an accurate clock sample before comparing the two start times.
+    CHECK(pump({&host, &c1}, [&] { return std::fabs(c1.clock_offset_ms() + 5000) < 5; }));
     std::printf("  clock offset %.2f ms (true -5000)\n", c1.clock_offset_ms());
-    CHECK(std::fabs(c1.clock_offset_ms() + 5000) < 5);
     host.load();
     pump({&host, &c1}, [&] { return !c1.in_lobby(); });
     host.go(500);
@@ -2115,10 +2168,10 @@ TEST(net_contact_routing) {
     for (bool blocked : {false, true}) {
         FakeClock clock;
         net::Session host, c1, c2;
-        if (blocked) c1.set_block_direct(true), c1.set_punch_give_up_ms(300), c2.set_punch_give_up_ms(300);
+        if (blocked) block_peer_link(c1, c2);
         if (!three(host, c1, c2)) SKIP("no UDP sockets here");
         if (!blocked) CHECK(pump({&host, &c1, &c2}, [&] { return c1.link(2).direct && c2.link(1).direct; }));
-        else pump({&host, &c1, &c2}, [&] { return false; }); // punching gives up
+        else check_host_fallback(host, c1, c2);
         net::Event::Hit h{120, 10, -5, 2500, -800};
         c1.send_contact(2, h);
         c1.send_contact(0, h);
@@ -2334,6 +2387,55 @@ TEST(net_settings_carry_rules) {
           c1.settings().aspiration == 2);
 }
 
+TEST(net_hud_overlays_follow_the_host_for_one_round) {
+    using net::HudPolicy;
+    FakeClock clock;
+    net::Session host, guest;
+    if (!host.host(0, "Host", "a", 0)) SKIP("no UDP sockets here");
+    net::Settings st;
+    CHECK(st.hud_overlays == HudPolicy::Off);
+    st.course = "trialmt";
+    st.allow_mods = false;
+    st.hud_overlays = HudPolicy::Player;
+    host.set_settings(st);
+    CHECK(guest.join("127.0.0.1:" + std::to_string(host.port()), "Guest", "b", 0));
+    const std::vector<net::Session*> both{&host, &guest};
+    CHECK(pump(both, [&] { return guest.joined() && guest.settings().hud_overlays == HudPolicy::Player; }));
+    CHECK(!guest.settings().allow_mods);
+    st.hud_overlays = HudPolicy::Full;
+    guest.set_settings(st);
+    CHECK(guest.settings().hud_overlays == HudPolicy::Player);
+    for (auto policy : {HudPolicy::Player, HudPolicy::Full, HudPolicy::Off}) {
+        st.allow_mods = policy != HudPolicy::Full;
+        st.hud_overlays = policy;
+        host.set_settings(st);
+        CHECK(pump(both, [&] {
+            return guest.settings().hud_overlays == policy && guest.settings().allow_mods == st.allow_mods;
+        }));
+        CHECK(guest.race_hud_policy() == HudPolicy::Off);
+        host.load();
+        CHECK(pump(both, [&] { return !guest.in_lobby(); }));
+        CHECK(guest.race_hud_policy() == HudPolicy::Off);
+        host.loaded();
+        guest.loaded();
+        CHECK(pump(both, [&] { return host.all_loaded(); }));
+        host.go(1000);
+        CHECK(pump(both, [&] { return has(drain(guest), net::Event::Kind::Go); }));
+        CHECK(host.race_hud_policy() == policy && guest.race_hud_policy() == policy);
+        // Late settings must not change the policy both peers loaded.
+        st.hud_overlays = policy == HudPolicy::Full ? HudPolicy::Off : HudPolicy::Full;
+        host.set_settings(st);
+        CHECK(pump(both, [&] { return guest.settings().hud_overlays == st.hud_overlays; }));
+        CHECK(host.race_hud_policy() == policy && guest.race_hud_policy() == policy);
+        host.lobby();
+        CHECK(pump(both, [&] { return guest.in_lobby(); }));
+        CHECK(host.race_hud_policy() == HudPolicy::Off && guest.race_hud_policy() == HudPolicy::Off);
+    }
+    st.hud_overlays = HudPolicy(3);
+    host.set_settings(st);
+    CHECK(pump(both, [&] { return guest.settings().hud_overlays == HudPolicy::Off; }));
+}
+
 TEST(net_hello_caps) {
     // The host knows what each player's game supports (tire wear): a game from before it sends nothing.
     FakeClock clock;
@@ -2451,18 +2553,20 @@ TEST(net_flags_and_kick) {
     if (!three(host, c1, c2)) SKIP("no UDP sockets here");
     c1.report_flag(2, net::FlagKind::Speed, 412);
     host.report_flag(2, net::FlagKind::Teleport, 30);
-    std::vector<net::Event> eh;
-    CHECK(pump({&host, &c1, &c2}, [&] {
-        for (auto& e : drain(host)) eh.push_back(e);
-        return host.flags().size() == 2;
-    }));
+    CHECK(pump({&host, &c1, &c2}, [&] { return host.flags().size() == 2; }));
+    if (host.flags().size() != 2) return;
     CHECK(host.flags()[0].suspect == 2 || host.flags()[1].suspect == 2);
     bool by_c1 = false;
     for (const auto& f : host.flags()) by_c1 = by_c1 || (f.reporter == 1 && f.kind == net::FlagKind::Speed && f.reporter_name == "One" && f.suspect_name == "Two");
     CHECK(by_c1);
-    // The same report again adds no line.
+    // The host still receives the duplicate, but adds no second line to its log.
     c1.report_flag(2, net::FlagKind::Speed, 415);
-    pump({&host, &c1, &c2}, [&] { return false; });
+    CHECK(pump({&host, &c1, &c2}, [&] {
+        for (const auto& e : drain(host))
+            if (e.kind == net::Event::Kind::Flag && e.player == 2 && e.flag.reporter == 1 &&
+                e.flag.kind == net::FlagKind::Speed && e.flag.value == 415) return true;
+        return false;
+    }));
     CHECK(host.flags().size() == 2);
     // The host removes Two: Two is told, everyone's roster drops it.
     host.kick(2);
@@ -3554,6 +3658,115 @@ TEST(net_geoip_ranges) {
     // A failed load keeps the list it had.
     CHECK(!geo.load("/nonexistent/gt3r-geoip.csv") && geo.ranges() == 4);
 }
+
+#ifndef _WIN32
+// The relay's country list on a reload: read off the calling thread, only when the file is another
+// one, and again when a reload comes during a read. A pipe in the file's place holds a read open.
+TEST(net_geoip_file_reload) {
+    namespace fs = std::filesystem;
+    const fs::path dir = test::temp_dir("geoip-reload"), file = dir / "country.csv", next = dir / "next.csv";
+    const std::string path = file.string();
+    auto write = [](const fs::path& p, const std::string& text) { std::ofstream(p, std::ios::binary) << text; };
+    std::vector<std::string> log;
+    net::GeoIpFile geo(path, [&](const std::string& s) { log.push_back(s); });
+    net::Address ip;
+    CHECK(net::resolve("1.0.0.7", 1, ip));
+    auto at = [&] { return geo.list().country(ip); };
+    auto settle = [&] { // every read done and taken
+        for (int i = 0; geo.loading() && i < 10000; ++i) {
+            geo.poll();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        CHECK(!geo.loading());
+    };
+    // A read of the pipe, held open: the descriptor that ends it once written to and closed.
+    auto hold = [&](net::GeoIpFile& geo) {
+        CHECK(::mkfifo(next.c_str(), 0600) == 0);
+        fs::rename(next, file);
+        geo.reload();
+        int fd = -1;
+        for (int i = 0; fd < 0 && i < 10000; ++i) { // opens once the reader has it open
+            fd = ::open(path.c_str(), O_WRONLY | O_NONBLOCK);
+            if (fd < 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        CHECK(fd >= 0 && geo.loading());
+        return fd;
+    };
+    auto finish = [](int fd, const std::string& text) {
+        CHECK(::write(fd, text.data(), text.size()) == ssize_t(text.size()));
+        ::close(fd);
+    };
+    const std::string from = " ranges from " + path;
+
+    geo.load(); // no file yet
+    CHECK(at().empty() && log.back() == "geoip: " + path + " not found (countries show as \"\?\?\")");
+    write(file, "1.0.0.0,1.0.0.255,AU\n");
+    geo.reload();
+    settle();
+    CHECK(at() == "AU" && log.size() == 2 && log.back() == "geoip: 1" + from);
+
+    // The same file: nothing to read.
+    geo.reload();
+    CHECK(!geo.loading() && log.size() == 3 && log.back() == "geoip: 1" + from + " (unchanged)");
+    // Another file of the same size and date, moved into place, and one written over in place.
+    const auto date = fs::last_write_time(file);
+    write(next, "1.0.0.0,1.0.0.255,BR\n");
+    fs::last_write_time(next, date);
+    fs::rename(next, file);
+    geo.reload();
+    settle();
+    CHECK(at() == "BR" && fs::last_write_time(file) == date);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50)); // past the file system's clock step
+    write(file, "1.0.0.0,1.0.0.255,CN\n");
+    fs::last_write_time(file, date);
+    geo.reload();
+    settle();
+    CHECK(at() == "CN");
+
+    // Missing and broken lists keep the one there is, and are tried again at the next reload.
+    fs::remove(file);
+    geo.reload();
+    settle();
+    CHECK(at() == "CN" && log.back() == "geoip: " + path + " not found (kept the previous list)");
+    write(file, "garbage\n");
+    for (int i = 0; i < 2; ++i) {
+        log.clear();
+        geo.reload();
+        settle();
+        CHECK(at() == "CN" && log.size() == 1);
+        CHECK(log.back() == "geoip: " + path + ": no IP ranges (1 lines unreadable) (kept the previous list)");
+    }
+
+    // The old list answers during a read; reloads meanwhile add up to one more look at the file.
+    int fd = hold(geo);
+    geo.poll();
+    CHECK(at() == "CN" && geo.loading());
+    write(next, "1.0.0.0,1.0.0.255,FR\n");
+    fs::rename(next, file);
+    log.clear();
+    for (int i = 0; i < 5; ++i) geo.reload();
+    CHECK(at() == "CN" && log.empty());
+    finish(fd, "1.0.0.0,1.0.0.255,DE\n1.0.1.0,1.0.1.255,DK\n");
+    settle();
+    CHECK(at() == "FR" && log == (std::vector<std::string>{"geoip: 2" + from, "geoip: 1" + from}));
+
+    // Ending during a read waits for that read.
+    std::atomic<bool> ended{false}, ended_early{false};
+    std::thread writer;
+    {
+        net::GeoIpFile other(path, [](const std::string&) {});
+        fd = hold(other);
+        writer = std::thread([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            ended_early = ended.load();
+            finish(fd, "1.0.0.0,1.0.0.255,JP\n");
+        });
+    }
+    ended = true;
+    writer.join();
+    CHECK(!ended_early);
+}
+#endif
 
 TEST(net_relay_min_online_enforced) {
     // Every request that creates state carries the game's version; below min_online it gets

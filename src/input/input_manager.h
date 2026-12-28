@@ -125,8 +125,8 @@ public:
     // pedals press from the race's own threshold; the steering curve).
     const PadState& race_pad(int player) const { return players_[player].race_state; }
     // Player 1's pad merged with every connected gamepad read with the pad layout's buttons and
-    // the keyboard with its default keys, whatever player 1's controller, bindings or keyboard
-    // setting: the menus of our Settings read it (Screen::menu_input_any_device), so controls
+    // the keyboard's default keys that aren't already driving player 1's menu pad (all of them
+    // if the keyboard is off). Settings reads it (Screen::menu_input_any_device), so controls
     // that leave player 1 without a working controller can always be changed back.
     const PadState& any_device_pad() const { return any_pad_; }
     // What the menus outside races read for player 1 (ours and the game's): their pad, or
@@ -445,6 +445,7 @@ private:
     std::array<Player, kMaxPlayers> players_;
     PadState any_pad_; // any_device_pad()
     bool menu_rescue_ = false; // menu_pad()
+    Profile fallback_keys_; // default keys not bound on player 1's menu pad
     std::vector<float> any_ramps_; // its keyboard bindings' ramps
     SDL_Sensor* device_accel_ = nullptr; // phone/tablet accelerometer
     ForceFeedback ffb_;

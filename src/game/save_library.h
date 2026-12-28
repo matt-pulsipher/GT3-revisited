@@ -75,6 +75,9 @@ public:
     // A name no save in the library has: `base` (cut to `max` characters) or
     // "<base> 2", "<base> 3"... `except` (a path) does not count.
     std::string unique_name(const std::string& base, size_t max = 16, const std::string& except = {}) const;
+    // The same among `saves`, a list() already read (list() reads and parses every save).
+    static std::string unique_name(const std::vector<SaveInfo>& saves, const std::string& base, size_t max = 16,
+                                   const std::string& except = {});
     // A free file path for a save called `name` (`except`: a path that may be reused).
     std::string path_for(const std::string& name, const std::string& except = {}) const;
 

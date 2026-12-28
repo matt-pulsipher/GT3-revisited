@@ -431,15 +431,9 @@ void ForceFeedback::stop(Dev& d) {
     if (d.haptic) {
         // Zero the forces but keep the effects allocated for the next race.
         ForceFeedbackState idle;
-        ForceFeedbackConfig off = cfg_;
-        off.spring = 0;
+        idle.wheel_on = false; // (both forces zero)
         d.spring_coef = d.constant_level = 0x7fffff;
-        if (d.spring_id >= 0 || d.constant_id >= 0) {
-            ForceFeedbackConfig saved = cfg_;
-            cfg_ = off;
-            apply_wheel(d, nullptr, idle, d.effects_at);
-            cfg_ = saved;
-        }
+        if (d.spring_id >= 0 || d.constant_id >= 0) apply_wheel(d, nullptr, idle, d.effects_at);
     }
 }
 

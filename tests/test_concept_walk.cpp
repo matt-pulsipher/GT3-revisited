@@ -14,6 +14,7 @@
 #include "menu/flow/game_flow.h"
 #include "vfs/vfs.h"
 
+#include <cctype>
 #include <cstdlib>
 #include <memory>
 #include <set>
@@ -298,10 +299,15 @@ TEST(concept_disc_languages_walk) {
                 settle(f);
                 CHECK(f.control() == "language" && f.controller()->items().size() == rd.languages().size());
                 f.controller()->set_focus(int(i));
+                // The item's name is its language code.
+                const MenuController::ItemState* item = f.controller()->focused();
+                CHECK(item && item->flow);
+                std::string want = item && item->flow ? item->flow->name : "";
+                for (char& c : want) c = char(std::toupper(static_cast<unsigned char>(c)));
                 press(f, key_bit(MenuKey::Confirm));
                 for (int k = 0; k < 300 && !f.exited(); ++k) f.tick(0);
                 const std::optional<std::string> lang = f.take_language();
-                CHECK(lang.has_value());
+                CHECK(lang.has_value() && *lang == want);
                 if (lang) chosen.insert(*lang);
             }
             CHECK(chosen.size() == rd.languages().size());

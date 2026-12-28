@@ -1,4 +1,5 @@
 #include "app/vehicle_catalog.h"
+#include "app/overlay_draw.h"
 
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_stdinc.h>
@@ -409,10 +410,10 @@ void VehicleCatalog::draw_list(Ui& ui, UiRect r) {
 
 namespace {
 
-void draw_curve(Ui& ui, UiRect r, const CatalogCurve& curve) {
+void draw_curve(Ui& ui, UiRect r, const CatalogCurve& curve, overlay::Host* overlays) {
     const auto& p = ui.palette();
     const size_t n = std::min({curve.rpm.size(), curve.power.size(), curve.torque.size()});
-    if (n < 2) return;
+    if (n < 2 || r.w <= 0 || r.h <= 8) return;
     const float start = curve.rpm.front(), end = std::max(curve.rpm[n - 1], curve.limit);
     auto px = [&](float rpm) { return r.x + r.w * (rpm - start) / std::max(1.f, end - start); };
     ui.fill(r.x, r.y, r.w, r.h, p.light);
@@ -427,12 +428,19 @@ void draw_curve(Ui& ui, UiRect r, const CatalogCurve& curve) {
     const float span = r.h - 8;
     for (int i = 1; i <= 4; ++i) ui.fill(r.x, r.bottom() - span * float(i) / 4, r.w, 1, p.line);
     ui.label({r.x, r.bottom() + 16, r.w, 16}, "x 1,000 rpm", 13, p.faint, 1);
+    const bool annotate = overlays && overlays->active(overlay::Hook::EngineCurve) && end > start;
+    std::vector<overlay::Graph::Point> points[2];
     auto plot = [&](const std::vector<float>& values, const std::string& unit, Color c, bool right) {
         const float peak = *std::max_element(values.begin(), values.begin() + n);
         if (peak <= 0) return;
         std::vector<SDL_FPoint> pts;
         for (size_t i = 0; i < n; ++i)
             pts.push_back({px(curve.rpm[i]), r.bottom() - span * std::clamp(values[i] / peak, 0.0f, 1.0f)});
+        if (annotate) {
+            auto& line = points[right];
+            line.reserve(n);
+            for (const auto& pt : pts) line.push_back({(pt.x - r.x) / r.w, (r.bottom() - pt.y) / r.h});
+        }
         SDL_SetRenderDrawColor(ui.renderer(), c.r, c.g, c.b, 255);
         for (int i = 0; i < 3; ++i) {
             SDL_RenderLines(ui.renderer(), pts.data(), int(n));
@@ -449,6 +457,19 @@ void draw_curve(Ui& ui, UiRect r, const CatalogCurve& curve) {
                          ui.title() == MenuTitle::TT ? p.text : Color{177,37,54};
     plot(curve.torque, curve.torque_unit, torque, true);
     plot(curve.power, curve.power_unit, p.key, false);
+    // Draw both annotations over the finished chart. The viewport also clips a
+    // partially scrolled bike sheet, so an extension cannot cover the list or tabs.
+    if (annotate) {
+        MenuClip clip(ui, r);
+        auto draw = [&](bool right, Color c) {
+            if (points[right].empty()) return;
+            const u32 rgba = (u32(c.r) << 24) | (u32(c.g) << 16) | (u32(c.b) << 8) | c.a;
+            const overlay::Graph graph{points[right], r.w, r.h, int(start), int(end), !right, rgba};
+            overlay::render(ui, overlays->draw(graph), {r.x, r.y});
+        };
+        draw(true, torque);
+        draw(false, p.key);
+    }
 }
 
 } // namespace
@@ -495,7 +516,7 @@ void VehicleSheet::layout(float width, bool specs) const {
     }
 }
 
-void VehicleSheet::draw_facts(Ui& ui, UiRect view, MenuScroll& scroll, bool specs) const {
+void VehicleSheet::draw_facts(Ui& ui, UiRect view, MenuScroll& scroll, bool specs, overlay::Host* overlays) const {
     const auto& p = ui.palette();
     layout(view.w, specs);
     // A dedicated Power tab leads with the plot. On a combined spec sheet
@@ -510,7 +531,11 @@ void VehicleSheet::draw_facts(Ui& ui, UiRect view, MenuScroll& scroll, bool spec
     const float content = curve && specs ? graph_top + graph + 40 : start + height_ + 10;
     scroll.layout(view, content, 35);
     MenuClip clip(ui, view);
-    if (curve) draw_curve(ui, {view.x + 48, view.y + graph_top - scroll.offset(), view.w - 96, graph}, *curve);
+    const UiRect plot{view.x + 48, view.y + graph_top - scroll.offset(), view.w - 96, graph};
+    if (curve) {
+        const bool visible = plot.y < view.bottom() && plot.bottom() > view.y;
+        draw_curve(ui, plot, *curve, visible ? overlays : nullptr);
+    }
     const float y = view.y + start - scroll.offset();
     // Long single-column pages are in display order, so skip straight to the first visible row.
     size_t first = 0;
@@ -540,7 +565,7 @@ void VehicleSheet::draw_facts(Ui& ui, UiRect view, MenuScroll& scroll, bool spec
     scroll.draw(ui, true);
 }
 
-void VehicleCatalog::draw_sheet(Ui& ui, UiRect r, const VehicleSheet& sheet) {
+void VehicleCatalog::draw_sheet(Ui& ui, UiRect r, const VehicleSheet& sheet, overlay::Host* overlays) {
     const auto& p = ui.palette();
     ui.fill(r.x, r.y, ui.width() - r.x, r.h, p.paper);
     const bool compact = r.h < (bikes() ? 390 : 350);
@@ -594,11 +619,11 @@ void VehicleCatalog::draw_sheet(Ui& ui, UiRect r, const VehicleSheet& sheet) {
         button(slot, Ride, "Quick race");
     }
     const UiRect view{r.x, y, r.w, std::max(1.f, bottom-y)};
-    sheet.draw_facts(ui, view, body_, tab_ == Tab::Specs);
+    sheet.draw_facts(ui, view, body_, tab_ == Tab::Specs, overlays);
     if (focus_sheet_) ui.frame(view.x, view.y, view.w, view.h, p.key);
 }
 
-void VehicleCatalog::draw(Ui& ui, const VehicleSheet& details) {
+void VehicleCatalog::draw(Ui& ui, const VehicleSheet& details, overlay::Host* overlays) {
     const auto s = ui.safe();
     if (narrow_ != (s.w < 600)) {
         narrow_ = s.w < 600;
@@ -631,7 +656,7 @@ void VehicleCatalog::draw(Ui& ui, const VehicleSheet& details) {
     } else {
         const float w = split() ? std::round(r.w * .40f) : sheet_ ? 0 : r.w;
         if (w > 0) draw_list(ui, {r.x, r.y, w, r.h});
-        if (w < r.w) draw_sheet(ui, {r.x + w, r.y, r.w - w, r.h}, details);
+        if (w < r.w) draw_sheet(ui, {r.x + w, r.y, r.w - w, r.h}, details, overlays);
     }
     std::string hints = "{Up/Down}  Select     {L1}/{R1}  Jump 10     {Left/Right}  Tab     {Cross}  Details";
     if (!split() && !sheet_) hints = "{Arrows}  Select     {L1}/{R1}  Jump 10     {Cross}  Details";

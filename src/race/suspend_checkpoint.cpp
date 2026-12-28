@@ -8,6 +8,7 @@
 #include "sim/exact/suspend_container.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace gt3r::race::suspend {
 namespace {
@@ -134,6 +135,7 @@ void validate_recorders(const ex::SoloRecorders& r) {
 
 void validate_detached_state(const ex::ExactRaceSnapshot& state, const ex::RaceRecord& record, size_t wall_count) {
     need(state.cars.size() == record.entries.size(), "snapshot/canonical car-count disagreement");
+    need(state.stewards.size() == (record.behavior ? record.entries.size() : 0), "snapshot/canonical event disagreement");
     for (u8 posed : state.posed) need(posed == 0, "online/posed-car checkpoints are outside v1 restore scope");
     for (const auto& table : state.flow.logger) need(table.size() <= 20000, "snapshot logger table too large");
     if (state.recorders) {
@@ -183,9 +185,9 @@ Bytes write_checkpoint(const ex::ExactRace& race, const ex::RaceRecord& record, 
     const ex::ExactRaceSnapshot snapshot = ex::capture_exact_snapshot(race);
     const u32 features = ex::exact_snapshot_features(snapshot);
     need((features & xs::kFeatureLaterBuild) == 0, "later-build checkpoint state is outside GT3 v1 suspend scope");
-    const Bytes gsn = ex::encode_exact_snapshot(snapshot, record.frames, hash);
+    Bytes gsn = ex::encode_exact_snapshot(snapshot, record.frames, hash);
     need(gsn.size() <= ex::suspend::kMaxLargeChunkBytes, "exact snapshot payload too large");
-    const Bytes grc = record.serialize();
+    Bytes grc = record.serialize();
     need(grc.size() <= ex::suspend::kMaxLargeChunkBytes, "canonical input prefix too large");
 
     xs::Context ctx;
@@ -211,13 +213,14 @@ Bytes write_checkpoint(const ex::ExactRace& race, const ex::RaceRecord& record, 
 
     xs::ResumeMetadata resume = meta.resume;
     if (resume.origin == 3) resume.origin = meta.creation_reason;
-    std::vector<ex::suspend::WriteChunk> chunks = {
-        {ex::suspend::tag("GTID"),1,true,false,xs::encode_identity(meta.identity)},
-        {ex::suspend::tag("GCTX"),1,true,false,xs::encode_context(ctx)},
-        {ex::suspend::tag("GRCP"),1,true,true,grc},
-        {ex::suspend::tag("GSNP"),1,true,true,gsn},
-        {ex::suspend::tag("GRTX"),1,true,false,xs::encode_resume_metadata(resume)},
-    };
+    // A vector initializer list would copy the prefix and snapshot out of its const elements.
+    std::vector<xs::WriteChunk> chunks;
+    chunks.reserve(9);
+    chunks.push_back({xs::tag("GTID"),1,true,false,xs::encode_identity(meta.identity)});
+    chunks.push_back({xs::tag("GCTX"),1,true,false,xs::encode_context(ctx)});
+    chunks.push_back({xs::tag("GRCP"),1,true,true,std::move(grc)});
+    chunks.push_back({xs::tag("GSNP"),1,true,true,std::move(gsn)});
+    chunks.push_back({xs::tag("GRTX"),1,true,false,xs::encode_resume_metadata(resume)});
     if (meta.paint) {
         need(meta.paint->entries.size() == record.entries.size(), "checkpoint paint count does not match canonical entries");
         chunks.push_back({ex::suspend::tag("GPNT"),1,false,false,xs::encode_paint_metadata(*meta.paint)});
