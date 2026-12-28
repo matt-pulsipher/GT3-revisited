@@ -163,6 +163,7 @@ bool App::init(int argc, char** argv) {
 #if !GT3R_XR
     windowless_ = !platform::is_mobile() && platform::windowless_run(args, [](const char* n) { return SDL_getenv(n); });
 #endif
+    scripted_ = platform::scripted_run(args, [](const char* n) { return SDL_getenv(n); }) || std::find(args.begin(), args.end(), "--browse") != args.end();
     platform::set_windowless(windowless_);
     if (windowless_) {
         SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");       // macOS: never made the active app
@@ -764,11 +765,12 @@ void App::apply_frame_limit() {
     if (windowless_ || unpaced_ || device_testing()) return; // --pace, video export, or the device's own speed
     const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window_));
     const float hz = mode ? mode->refresh_rate : 0;
-    const auto rates = render::frame_rates(frame_rate_target(), hz, frame_cap_, frame_clock::fixed(),
+    auto rates = render::frame_rates(frame_rate_target(), hz, frame_cap_, frame_clock::fixed(),
                                            thermal_ && frame_cap_ <= 0 ? thermal_limit(hz) : 0);
     // A display change can affect the graphics budget even if the limit stays the same.
     detail_.set_refresh(hz, rates.draw);
     dyn_.set_refresh(hz, rates.draw);
+    if (unseen_) rates = render::unseen_rates(rates, hz);
     if (rates == rates_) return;
     rates_ = rates;
     draw_clock_ = {};
@@ -781,6 +783,22 @@ void App::apply_frame_limit() {
 #endif
     if (rates.draw > 0) LOG_INFO("Display %.0f Hz: %.2f frames, %.2f updates a second", hz, rates.draw, rates.update);
     else LOG_INFO("Display %.0f Hz: frame rate unlimited", hz);
+}
+
+// Asked before every picture, so that nothing but the window's own state decides, and the first one back is drawn at once.
+void App::follow_window() {
+    const SDL_WindowFlags flags = SDL_GetWindowFlags(window_);
+    render::UnseenRun run;
+    run.minimized = flags & SDL_WINDOW_MINIMIZED, run.hidden = flags & SDL_WINDOW_HIDDEN;
+    run.shown_again = window_back_, run.focused = flags & SDL_WINDOW_INPUT_FOCUS;
+    run.mobile = platform::is_mobile();
+    run.windowless = windowless_, run.scripted = scripted_, run.fixed_clock = frame_clock::fixed(), run.benchmark = benchmark_ != nullptr;
+    run.unpaced = unpaced_, run.device_test = device_testing(), run.film = frame_cap_ > 0;
+#if GT3R_XR
+    run.headset = xr_ != nullptr;
+#endif
+    run.loading = shader_wait_.active() || (gpu_ && !gpu_->warm_progress().ready()) || (!screens_.empty() && screens_.back()->waits_for_picture());
+    if (const bool now = render::unseen(run); now != unseen_) unseen_ = now, apply_frame_limit();
 }
 
 double App::frame_rate_cap() const {
@@ -1247,6 +1265,7 @@ SDL_AppResult App::iterate() {
     apply_screen_changes();
     if (screens_.empty()) quit_ = true;
 
+    follow_window();
     const auto elapsed = draw_clock_.advance(now, frame_s, rates_);
     if (!elapsed) {
         global_profiler().end_frame();
@@ -1390,6 +1409,7 @@ SDL_AppResult App::iterate() {
                                      window_);
         return SDL_APP_FAILURE;
     }
+    if (unseen_) frame_s = 0; // (its time says nothing about the scene's: not judged)
     // Automatic car detail first: a slow frame takes the added detail away before the resolution, and the detail grows
     // before the resolution does. One of them at a time judges the frames.
     detail_.frame(frame_s * 1000.0);
@@ -1570,6 +1590,9 @@ SDL_AppResult App::event(const SDL_Event& e) {
         }
         log_display(); // (the window's new size)
     }
+    if (e.type == SDL_EVENT_WINDOW_MINIMIZED || e.type == SDL_EVENT_WINDOW_HIDDEN) window_back_ = false;
+    if (e.type == SDL_EVENT_WINDOW_RESTORED || e.type == SDL_EVENT_WINDOW_SHOWN || e.type == SDL_EVENT_WINDOW_MAXIMIZED || e.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
+        window_back_ = true;
     if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED && thermal_allowed_) start_thermal_control();
     if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || e.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) apply_frame_limit();
     // Songs copied in while the game was away (the Files app on phones), and music access
