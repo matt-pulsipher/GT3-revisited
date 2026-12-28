@@ -35,8 +35,12 @@ std::string prize_reason(const std::string& set) {
     return "championship_win";
 }
 
-// The ride car (gt_menu::fill_car below).
-void fill_car(GameRequest& r, const GtMode& gt) { gt_menu::fill_car(r, gt, gt.state().ride_car()); }
+// The ride car and its engine condition (fill_car, fill_condition below).
+void fill_ride_car(GameRequest& r, const GtMode& gt) {
+    const GarageCar* c = gt.state().ride_car();
+    fill_car(r, gt, c);
+    fill_condition(r, gt, c);
+}
 
 } // namespace
 
@@ -93,22 +97,16 @@ void prepare_request(GameRequest& r) {
                 r.listed_grid = mr->grid == 1;
                 r.player_slot = mr->place > 0 ? std::min(mr->place - 1, int(r.opponents.size())) : -1;
             }
-        fill_car(r, gt);
-        fill_condition(r, gt, gt.state().ride_car());
+        fill_ride_car(r, gt);
     } else if (r.mode == "go_license") {
         r.event = r.race_code;
         // The test's car in the game's language (gt_mode §21, docs/dev/GT_MODE.md "Language").
         if (const data::Event* ev = gt.db().event(r.race_code))
             r.car = license_car(gt.db(), *ev, gt.data().language).entry;
-    } else if (r.mode == "go_machine_test") {
+    } else if (r.mode == "go_machine_test" || r.mode == "go_free_run") {
         r.event = r.race_code;
-        fill_car(r, gt);
-        fill_condition(r, gt, gt.state().ride_car());
-    } else if (r.mode == "go_free_run") {
-        r.event = r.race_code;
-        r.course = ms.free_run_course;
-        fill_car(r, gt);
-        fill_condition(r, gt, gt.state().ride_car());
+        if (r.mode == "go_free_run") r.course = ms.free_run_course;
+        fill_ride_car(r, gt);
     } else if (r.mode == "go_preview") {
         r.race_code = s->race_code;
         r.event = s->race_code;

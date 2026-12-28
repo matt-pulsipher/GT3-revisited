@@ -271,13 +271,16 @@ std::optional<menu::flow::GtModeHooks::Presentation> next_presentation();
 // Record name entry: Back Space, and the text box's cursor (-1 = no name entry).
 bool name_backspace();
 int name_cursor();
+// A record that made its ranking (`rank` >= 0) queues the name entry page for ranking `key`; returns `rank`.
+int queue_record_name(const std::string& key, int rank);
 constexpr size_t kRecordNameMax = 15; // a record's name: characters at most (gt_mode §17.1)
 
 // --- widget_text.cpp
 std::optional<std::string> widget_text(const std::string& page, const Element& e);
 
 // --- widget_art.cpp: image widgets filled from the page's hidden art, widget art hidden for code.
-void widget_draws(const MenuController& ctl, const Element& w, std::vector<menu::ElementDraw>& out);
+// Image widget `w` of page layer `layer_index`.
+void widget_draws(const MenuController& ctl, const Element& w, int layer_index, std::vector<menu::ElementDraw>& out);
 bool hide_art(const std::string& page, const Element& el);
 // The oil page's gauge `frames` frames into an oil change, step for step as the original's: 61
 // frames' wait, the oil drains by 0.01 of the cylinder a frame, 61 frames' wait, the new oil is
@@ -422,6 +425,9 @@ void arcade_prepare(GameRequest& r);
 std::string arcade_disabled(const std::string& page, const std::string& course, const std::string& entry);
 void arcade_entries(const std::string& page, const std::string& game, const std::string& car_class,
                     std::vector<std::string>& entries);
+// `entries` cut to those in `wanted`, in its order, each once; when none is wanted, cleared (or, with keep_if_none,
+// left as it is).
+void keep_in_order(std::vector<std::string>& entries, const std::vector<std::string>& wanted, bool keep_if_none);
 
 // --- save_backend.cpp: the save page's files and operations (menu/flow/save_page.h).
 std::vector<menu::flow::SavePage::File> save_page_files(menu::flow::SavePage::Mode m);
