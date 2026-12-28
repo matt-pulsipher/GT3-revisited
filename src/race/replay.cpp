@@ -291,28 +291,27 @@ Replay Replay::parse(ByteSpan data) {
     const bool flags2 = true; // the second flags byte (reverse)
     if (size_t(n) * 8 > data.size()) throw FormatError("replay truncated");
     rp.inputs.reserve(n);
-    for (u32 i = 0; i < n; ++i) {
+    // A tick's inputs, and their flags byte in `f`.
+    auto read_input = [&](u8& f) {
         sim::ControlInputs in;
         in.steer = float(r.get<s16>()) / 32767.0f;
         in.throttle = float(r.get<u16>()) / 65535.0f;
         in.brake = float(r.get<u16>()) / 65535.0f;
-        u8 f = r.get<u8>();
+        f = r.get<u8>();
         in.handbrake = f & 1, in.shift_up = f & 2, in.shift_down = f & 4, in.automatic = f & 8;
-            in.controller_kind = (f & 16) ? 2 : (f & 32) ? 3 : 0;
-        rp.inputs.push_back(in);
+        in.controller_kind = (f & 16) ? 2 : (f & 32) ? 3 : 0;
+        return in;
+    };
+    for (u32 i = 0; i < n; ++i) {
+        u8 f = 0;
+        rp.inputs.push_back(read_input(f));
         rp.driver_kind.push_back(u8((f & 192) == 192 ? 8 : (f & 64) ? 1 : (f & 128) ? 5 : 0));
         if (flags2) rp.reverse.push_back(u8(r.get<u8>() & 1));
     }
     if (!rp.car2.empty())
         for (u32 i = 0; i < n; ++i) {
-            sim::ControlInputs in;
-            in.steer = float(r.get<s16>()) / 32767.0f;
-            in.throttle = float(r.get<u16>()) / 65535.0f;
-            in.brake = float(r.get<u16>()) / 65535.0f;
-            u8 f = r.get<u8>();
-            in.handbrake = f & 1, in.shift_up = f & 2, in.shift_down = f & 4, in.automatic = f & 8;
-            in.controller_kind = (f & 16) ? 2 : (f & 32) ? 3 : 0;
-            rp.inputs2.push_back(in);
+            u8 f = 0;
+            rp.inputs2.push_back(read_input(f));
             if (flags2) rp.reverse2.push_back(u8(r.get<u8>() & 1));
         }
     return rp;
