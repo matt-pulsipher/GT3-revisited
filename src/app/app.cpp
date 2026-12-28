@@ -602,6 +602,7 @@ void App::apply_mod_effects() {
 
 void App::rescan_mods() {
     if (!vfs_) return;
+    race::forget_course_ahead(); // its thread reads the mods' files, and what it built is of the mods before
     vfs_->scan_mods(mods_dir(), &config_);
     apply_mod_effects();
     pcsx2_relister_.start(*vfs_);
@@ -616,6 +617,7 @@ void App::set_mod_enabled(const std::string& id, bool enabled) {
     if (!vfs_) return;
     config_.set(vfs_->mods_section(), id, enabled ? "on" : "off"); // this disc's choice
     save_config();
+    race::forget_course_ahead();
     vfs_->set_mod_enabled(id, enabled);
     apply_mod_effects();
     pcsx2_relister_.start(*vfs_); // (a registered pack turned on: listed now from its mod's listing)
@@ -1453,7 +1455,7 @@ SDL_AppResult App::iterate() {
         LOG_WARN("Frame %d: %.0f ms between frames", frame_, double(now - hitch_prev_end_) / 1e6);
     if (windowless_ && !quit_) pace_frame(); // (not counted in GT3R_HITCH's frame times)
     hitch_prev_end_ = SDL_GetTicksNS();
-    memory_log_.frame(hitch_prev_end_);
+    if (memory_log_.frame(hitch_prev_end_) && vfs_) vfs_->race_loaded();
     if (quit_ && benchmark_ && !benchmark_->valid()) return SDL_APP_FAILURE; // (the result is still written: shutdown)
     return quit_ ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
 }
