@@ -870,7 +870,7 @@ private:
     bool scrub_possible() const; // a replay that can be scrubbed (keyframes are kept)
     bool scrub_allowed() const;  // ... and its controls work now
     void capture_replay_keyframe();
-    void restore_replay_keyframe(App& app, const ReplayKeyframe& k);
+    void restore_replay_keyframe(const ReplayKeyframe& k);
     std::shared_ptr<const ScrubState> scrub_state() const;
     void set_scrub_state(const ScrubState& s);
     u32 replay_frame() const;
@@ -1392,8 +1392,10 @@ private:
     PointerInput scrub_pointer_;
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
     static constexpr size_t kReplayKeyframeBytes = size_t(64) << 20; // the keyframes' memory at most (phones)
+    static constexpr size_t kReplayNearBytes = size_t(8) << 20;      // the near states' beside it
 #else
     static constexpr size_t kReplayKeyframeBytes = size_t(192) << 20; // the keyframes' memory at most
+    static constexpr size_t kReplayNearBytes = size_t(32) << 20;      // the near states' beside it
 #endif
     bool seeking_ = false;     // tick() runs a seek's steps (no sounds)
     bool scrub_muted_ = false; // the car sounds were stopped for the scrubbing (paused, seeking, not 1x)
@@ -1607,12 +1609,21 @@ private:
         wet_.clut_animations().upload();
         billboards_.clut_animations().upload();
     }
-    // Photo mode: the course's animations as they stand at the paused moment, which each of its
-    // renders starts from (screen_race_photo.cpp: photo_animate) and leaves them as again.
+    // The course's animations as they stand: a replay keyframe's, and photo mode's at the paused moment, which each of
+    // its renders starts from (screen_race_photo.cpp: photo_animate) and leaves them as again.
     struct CourseAnimations {
         CourseScene::AnimationState course;
         std::vector<ClutPlayer> wet, billboards;
     };
+    CourseAnimations course_animations() const {
+        return {course_scene_ ? course_scene_->animation_state() : CourseScene::AnimationState{}, wet_.clut_animations().state(),
+                billboards_.clut_animations().state()};
+    }
+    void set_course_animations(const CourseAnimations& a) {
+        if (course_scene_) course_scene_->set_animation_state(a.course);
+        wet_.clut_animations().set_state(a.wet);
+        billboards_.clut_animations().set_state(a.billboards);
+    }
     std::optional<CourseAnimations> photo_anims_;
     bool photo_haze_ = false; // the replay's shot photo mode opened on had the heat haze (CameraRig::replay_haze)
     void photo_animate(float seconds); // the moment's animations, then `seconds` on, uploaded
