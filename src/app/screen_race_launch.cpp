@@ -384,8 +384,7 @@ void RaceScreen::resolve_launch() {
     // RACING / DRIFT choice: GT3 switches both to the car's stage-10 (racing, "_k") or stage-11
     // (drift, "_l") records; dirt courses force stage 12 ("_m"), the wet Route 5 stage + 13.
     if (!rq.car_parts && theater_demo_.empty()) {
-        int tire_mode = 0;
-        if constexpr (requires { rq.tire_mode; }) tire_mode = std::max(0, rq.tire_mode);
+        const int tire_mode = std::max(0, rq.tire_mode);
         std::string err;
         if (std::optional<ArcadeCar> ac = arcade_car(db_, launch_.request.car, tire_mode, preset_.course, &err)) {
             launch_tire_stage_ = ac->stage;
@@ -408,29 +407,26 @@ void RaceScreen::resolve_launch() {
     if (rq.assist >= 0) asm_on_ = rq.assist == 0, tcs_on_ = rq.assist <= 1;
     assist2_ = rq.assist2; // (player 2's own choice on Concept's 2 player car page)
     // Arcade car page: AUTOMATIC / MANUAL (-1 = not chosen: keep the setting).
-    if constexpr (requires { rq.transmission; })
-        if (rq.transmission >= 0) preset_.manual = rq.transmission == 1;
+    if (rq.transmission >= 0) preset_.manual = rq.transmission == 1;
     if (launch_.request.mode == "two_player_battle") {
         two_player_ = true;
         if (db_.event(code)) race_event_ = code; // A2P0001: laps
         // Player 2's car page: car, paint, AT/MT and RACING/DRIFT (own pad).
         car2_paint_ = -1, manual2_ = -1;
-        if constexpr (requires { rq.car2; }) {
-            if (!rq.car2.empty()) {
-                std::string c2 = base_car(rq.car2);
-                if (!c2.empty()) preset_.car2 = c2;
-                std::string err2;
-                if (rq.car2_parts) { // a garage car: its fitted parts and settings
-                    launch_source2_ = ExactCarSource{rq.car2, rq.car2_parts, rq.car2_settings};
-                    LOG_INFO("Race: player 2 garage car %s", rq.car2.c_str());
-                } else if (std::optional<ArcadeCar> ac = arcade_car(db_, rq.car2, std::max(0, rq.tire_mode2), course, &err2)) {
-                    launch_source2_ = ExactCarSource{ac->label, std::nullopt, std::nullopt, ac->stage};
-                    LOG_INFO("Race: player 2 arcade car %s, tyres stage %d", ac->label.c_str(), ac->stage);
-                }
+        if (!rq.car2.empty()) {
+            std::string c2 = base_car(rq.car2);
+            if (!c2.empty()) preset_.car2 = c2;
+            std::string err2;
+            if (rq.car2_parts) { // a garage car: its fitted parts and settings
+                launch_source2_ = ExactCarSource{rq.car2, rq.car2_parts, rq.car2_settings};
+                LOG_INFO("Race: player 2 garage car %s", rq.car2.c_str());
+            } else if (std::optional<ArcadeCar> ac = arcade_car(db_, rq.car2, std::max(0, rq.tire_mode2), course, &err2)) {
+                launch_source2_ = ExactCarSource{ac->label, std::nullopt, std::nullopt, ac->stage};
+                LOG_INFO("Race: player 2 arcade car %s, tyres stage %d", ac->label.c_str(), ac->stage);
             }
-            car2_paint_ = rq.car2_color;
-            if (rq.transmission2 >= 0) manual2_ = rq.transmission2 == 1 ? 1 : 0;
         }
+        car2_paint_ = rq.car2_color;
+        if (rq.transmission2 >= 0) manual2_ = rq.transmission2 == 1 ? 1 : 0;
     }
     LOG_INFO("Race: menu request %s (code %s, course '%s', car '%s') -> %s / %s", launch_.request.mode.c_str(),
              launch_.request.race_code.c_str(), launch_.request.course.c_str(), launch_.request.car.c_str(), course.c_str(), car.c_str());

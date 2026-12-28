@@ -76,6 +76,7 @@ constexpr double kRosterRefreshMs = 2000;
 constexpr double kPunchEveryMs = 100;
 constexpr double kPunchRetryMs = 30000; // a relayed pair tries again this much later
 constexpr size_t kWindow = 32;          // reliable messages in flight per datagram train
+static_assert(kWindow < 256);           // (a datagram's reliable count is one byte)
 constexpr u16 kMaxEarly = 512;          // out-of-order reliable messages kept
 constexpr size_t kClockSamples = 16;
 
@@ -527,10 +528,7 @@ void Session::flush(Conn& c, double now) {
             w.u16_(u16(o.msg.size()));
             w.bytes(o.msg);
             o.sent = now;
-            if (++rel == 255) {
-                ++ri;
-                break;
-            }
+            ++rel;
         }
         w.data[count_at] = rel;
         count_at = w.data.size();
@@ -1671,10 +1669,9 @@ void Session::poll() {
     for (size_t i = 0; i < conns_.size();) {
         Conn& c = *conns_[i];
         if ((c.close_at > 0 && t > c.close_at) || t - c.last_recv > kTimeoutMs) {
-            size_t before = conns_.size();
             drop(c, c.close_at > 0 ? "rejected" : "connection timed out");
             if (!sock_.is_open()) return;
-            if (conns_.size() < before) continue;
+            continue;
         }
         ++i;
     }

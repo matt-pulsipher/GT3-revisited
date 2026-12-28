@@ -288,7 +288,6 @@ Replay Replay::parse(ByteSpan data) {
     if (!nx) throw ReplayTooOld(kReplayTooOld); // (a run before every race ran on the exact core)
     if (nx > data.size()) throw FormatError("replay truncated");
     rp.exact = std::make_shared<const sim::exact::RaceRecord>(sim::exact::RaceRecord::parse(r.bytes(nx)));
-    const bool flags2 = true; // the second flags byte (reverse)
     if (size_t(n) * 8 > data.size()) throw FormatError("replay truncated");
     rp.inputs.reserve(n);
     for (u32 i = 0; i < n; ++i) {
@@ -301,7 +300,7 @@ Replay Replay::parse(ByteSpan data) {
             in.controller_kind = (f & 16) ? 2 : (f & 32) ? 3 : 0;
         rp.inputs.push_back(in);
         rp.driver_kind.push_back(u8((f & 192) == 192 ? 8 : (f & 64) ? 1 : (f & 128) ? 5 : 0));
-        if (flags2) rp.reverse.push_back(u8(r.get<u8>() & 1));
+        rp.reverse.push_back(u8(r.get<u8>() & 1)); // the second flags byte (reverse)
     }
     if (!rp.car2.empty())
         for (u32 i = 0; i < n; ++i) {
@@ -313,7 +312,7 @@ Replay Replay::parse(ByteSpan data) {
             in.handbrake = f & 1, in.shift_up = f & 2, in.shift_down = f & 4, in.automatic = f & 8;
             in.controller_kind = (f & 16) ? 2 : (f & 32) ? 3 : 0;
             rp.inputs2.push_back(in);
-            if (flags2) rp.reverse2.push_back(u8(r.get<u8>() & 1));
+            rp.reverse2.push_back(u8(r.get<u8>() & 1));
         }
     return rp;
 }

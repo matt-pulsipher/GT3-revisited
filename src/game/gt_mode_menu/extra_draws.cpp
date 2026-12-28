@@ -607,14 +607,13 @@ void draw_garage_list(const MenuController& ctl, GtModeSession& s, const PageRef
     // Date / name order show the MAKE column (as the original's new-game garage does).
     static const char* const kHeader[] = {"maker", "maker", "maker", "color", "price", "distance", "power", "drive", "aspiration"};
     const int key = std::clamp(s.sort_key, 0, 8);
-    if (*kHeader[key])
-        if (const Element* h = hidden_element(ref.layout(), kHeader[key])) {
-            menu::ElementDraw d;
-            d.scene = ref.scene;
-            d.element = h;
-            d.z = h->z;
-            out.push_back(d);
-        }
+    if (const Element* h = hidden_element(ref.layout(), kHeader[key])) {
+        menu::ElementDraw d;
+        d.scene = ref.scene;
+        d.element = h;
+        d.z = h->z;
+        out.push_back(d);
+    }
     const Element* info = hidden_element(ref.layout(), "info");
     const Element* info_a = hidden_element(ref.layout(), "info_a");
     GtMode& lg = s.list_gt(); // the guest garage during a trade

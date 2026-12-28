@@ -171,8 +171,7 @@ Source source_of(ByteSpan d) {
 }
 
 Bytes write_tex1(const Source& s) {
-    const bool placed = !s.textures.empty() &&
-                        std::all_of(s.textures.begin(), s.textures.end(), [](const Texture& t) { return t.place.has_value(); });
+    const bool placed = std::all_of(s.textures.begin(), s.textures.end(), [](const Texture& t) { return t.place.has_value(); });
     for (const Texture& t : s.textures) {
         if (t.width == 0 || t.height == 0 || t.width > 1024 || t.height > 1024 || (t.width & (t.width - 1)) ||
             (t.height & (t.height - 1)))

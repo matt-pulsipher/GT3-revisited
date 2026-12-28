@@ -239,7 +239,7 @@ SDL_GPUTexture* WetRoad::render(render::View3D& v, const render::Mat4& view, con
     bo.fog = false;
     bo.frustum_cull = false;
     bo.sort_blended = false;
-    for (int k = 0; k < p_.blur && blur_quad_[0]; ++k) {
+    for (int k = 0; k < p_.blur; ++k) {
         render::DrawItem it{blur_quad_[k & 1].get(), {}, 0};
         it.texture = t;
         it.gs_bilinear = true;
@@ -323,9 +323,8 @@ bool WetRoad::mask_visible(const render::Mat4& view, const render::Mat4& proj, c
 
 void WetRoad::add_frame_items(std::vector<render::DrawItem>& items, const render::Mat4& view, const render::Frustum& fr,
                               SDL_GPUTexture* buffer) {
-    if (!reflection_ || !buffer || !ctx_) return;
+    if (!reflection_ || !buffer) return;
     FrameQuads& q = frame_quads(fr);
-    if (!q.clear || !q.frame) return;
     render::Mat4 cam = render::inverse(view); // camera -> world
     if (mask_) { // (without slot 13 the frame alpha the scenery left is the weight)
         render::DrawItem clr{q.clear.get(), cam, 0};

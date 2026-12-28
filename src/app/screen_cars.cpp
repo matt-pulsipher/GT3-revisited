@@ -42,8 +42,6 @@ std::vector<std::string> read_car_list(Vfs& vfs) {
 class CarViewerLauncher : public Screen {
 public:
     void update(App& app, double) override {
-        if (done_) return;
-        done_ = true;
         std::vector<std::string> ids, labels;
         if (app.vfs()) ids = read_car_list(*app.vfs());
         // Label models with the name of a car that uses them (when the database loads; game text,
@@ -108,9 +106,6 @@ public:
         }, {"cars", {}, true}));
     }
     void render(App&, Ui&) override {}
-
-private:
-    bool done_ = false;
 };
 
 } // namespace

@@ -258,8 +258,7 @@ const HudRow* find_row(std::span<const HudRow> rows, HudPart part, int sub, int 
 } // namespace
 
 std::span<const HudRow> hud_layout(HudMode m) {
-    if (!disc_rows().empty())
-        if (const auto it = disc_rows().find(u8(m)); it != disc_rows().end()) return it->second;
+    if (const auto it = disc_rows().find(u8(m)); it != disc_rows().end()) return it->second;
     return builtin_layout(m);
 }
 

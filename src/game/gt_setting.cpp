@@ -23,7 +23,6 @@ int b16(const ByteSpan* r, size_t off) { return r && r->size() > off + 1 ? int(r
 
 // The game's "%.Nt": an integer printed with a decimal point before its last N digits.
 std::string fixed_point(int v, int digits) {
-    if (digits <= 0) return std::to_string(v);
     std::string s = std::to_string(v < 0 ? -v : v);
     while (int(s.size()) <= digits) s.insert(s.begin(), '0');
     s.insert(s.size() - size_t(digits), ".");

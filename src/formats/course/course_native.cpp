@@ -356,7 +356,7 @@ std::vector<gtm1::SourcePacket> packets_of(const std::vector<scene::Vertex>& key
             }
         }
     }
-    if (!pk.pos.empty()) out.push_back(std::move(pk));
+    out.push_back(std::move(pk));
     return out;
 }
 
@@ -442,7 +442,6 @@ gtm1::Source native_source(const scene::Model& model, const std::vector<Value>& 
             gtm1::SourceChunk chunk;
             chunk.flags = u16(r["chunk"].integer(0));
             chunk.packets = packets_of(mesh.vertices, nullptr, mesh.indices, p, r, mat, box);
-            if (chunk.packets.empty()) continue;
             push_draw(prog, u32(s.chunks.size()));
             s.chunks.push_back(std::move(chunk));
         }
@@ -749,8 +748,7 @@ gtm1::Source plain_source(const scene::Model& model, ByteSpan like, std::vector<
                     pk.uv.push_back({v.uv[0], v.uv[1]});
                 }
             }
-            if (!pk.pos.empty()) c.packets.push_back(std::move(pk));
-            if (c.packets.empty()) continue;
+            c.packets.push_back(std::move(pk));
             state_ops(prog, state, want);
             if (textured && tex->second[0] != state.texset) {
                 const u32 set = tex->second[0];

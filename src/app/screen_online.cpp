@@ -955,7 +955,6 @@ private:
     // Entry `index`'s tire types (game::online_tire_choices, found once per car list) that `mask` allows.
     std::vector<int> allowed_tires(int index, u16 mask) const {
         if (index < 0 || size_t(index) >= cars_.size()) return {};
-        if (tire_choices_.size() != cars_.size()) tire_choices_.assign(cars_.size(), std::nullopt);
         std::optional<std::vector<int>>& all = tire_choices_[size_t(index)];
         if (!all) all = game::online_tire_choices(db_, car_at(index, 0));
         std::vector<int> out;
@@ -1043,7 +1042,7 @@ private:
             if (cross) open_tire_rules(app);
             return;
         case kWear:
-            if (!ns.is_host() || (!h && !cross)) break;
+            if (!ns.is_host()) break;
             tire_wear_ = !tire_wear_;
             push_settings();
             break;
@@ -1061,7 +1060,7 @@ private:
                 picker_sound(app, "ok");
                 break;
             }
-            if (!ns.is_host() || !h) break;
+            if (!ns.is_host()) break;
             cpu_grid_.set_limit(cpu_limit(ns));
             if (cpu_grid_.limit() == 0) break;
             cpu_grid_.set_count(std::clamp(cpu_grid_.shown() + (h > 0 ? 1 : -1), 0, cpu_grid_.limit()));
@@ -1074,14 +1073,13 @@ private:
                 picker_sound(app, "ok");
                 break;
             }
-            if (!h) break;
             car_sel_ = (car_sel_ + h % int(cars_.size()) + int(cars_.size())) % int(cars_.size());
             paint_ = 0;
             load_tune(app);
             announce_car();
             break;
         case kTires: {
-            if (cars_.empty() || ready || (!h && !cross)) break;
+            if (cars_.empty() || ready) break;
             const std::vector<int> ok = allowed_tires(car_sel_, rules_of(ns).tires);
             if (ok.empty()) {
                 status("The host allows none of this car's tires", true);
@@ -1107,7 +1105,7 @@ private:
             picker_sound(app, "ok");
             break;
         case kColour: {
-            if ((!h && !cross) || ready || garage_selected()) break;
+            if (ready || garage_selected()) break;
             const int count = paint_count();
             if (count < 2) break;
             paint_ = (paint_ + (h > 0 ? 1 : -1) + count) % count;
@@ -1115,11 +1113,11 @@ private:
             break;
         }
         case kGearbox:
-            if (h || cross) manual_ = !manual_;
+            manual_ = !manual_;
             break;
         case kAsm:
         case kTcs: // our own car's, Ready or not
-            if (h || cross) toggle_aid(row == kAsm);
+            toggle_aid(row == kAsm);
             break;
         default: break;
         }
@@ -1337,8 +1335,8 @@ private:
             if (cross) open_tire_rules(app);
             return;
         }
-        if (!ns.is_host() || (!h && !cross)) return;
-        const int step = h ? (h > 0 ? 1 : -1) : 1; // Cross steps forward
+        if (!ns.is_host()) return;
+        const int step = h < 0 ? -1 : 1; // Cross steps forward
         auto cycle = [&](int& v, int n) { v = (v + step + n + 1) % (n + 1); };
         game::CarRules& r = rules_;
         switch (row) {
@@ -1425,14 +1423,12 @@ private:
             picker_sound(app, "cancel");
             return;
         }
-        if (!ns.is_host() || (!h && !cross)) return;
+        if (!ns.is_host()) return;
         if (row == kTAll) {
             if (!cross) return;
             rules_.tires = game::kAllTires;
-        } else if (row >= 0 && row < game::kTireTypes) {
-            rules_.tires ^= u16(1u << row);
         } else {
-            return;
+            rules_.tires ^= u16(1u << row);
         }
         picker_sound(app, "cursor");
         push_settings();

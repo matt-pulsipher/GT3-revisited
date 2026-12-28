@@ -420,7 +420,6 @@ private:
         }
         const std::string& c = flow_->control();
         if (flow_->on_title_page() || (c == "gt_mode" && flow_->controller()->page_name() == "root")) t.details = "Title menu";
-        else if (c == "concept") t.details = "In the menus";
         else if (c == "gt_mode") {
             t.details = "GT Mode";
             if (game::GtModeSession* s = game::gt_mode_session()) t.state = "Day " + std::to_string(s->gt().state().day);

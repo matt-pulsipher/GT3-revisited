@@ -119,8 +119,7 @@ public:
 
 private:
     void step(VideoExportHost& host, int row, int dir);
-    bool shown(const VideoExportHost& host, int row) const { return row != kCamera || !host.cameras().empty(); }
-    int first_row(const VideoExportHost& host) const { return shown(host, kCamera) ? kCamera : kOutput; }
+    int first_row(const VideoExportHost& host) const { return host.cameras().empty() ? kOutput : kCamera; }
     VideoExportSettings settings_;
     int row_ = kRecord;
     race::SongSkipHold song_hold_;

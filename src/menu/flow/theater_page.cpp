@@ -192,11 +192,10 @@ void TheaterPage::draw(const MenuSet::PageRef& ref, const MenuSet::PageRef& conf
         put(confirm, cel("confirm_text_delete"));
         put(confirm, cel(std::string("confirm_m_ok") + (choice_ == 0 ? "" : "_sel")));
         put(confirm, cel(std::string("confirm_m_cancel") + (choice_ == 1 ? "" : "_sel")));
-        if (const Element* face = cel("confirm_icon_face"))
-            if (chosen()) {
-                SDL_FRect fb{face->x + (face->w - 64) * 0.5f, face->y + (face->h - 64) * 0.5f, 64, 64};
-                put(ref, el("icon_replay"), 0, 0, &fb);
-            }
+        if (const Element* face = cel("confirm_icon_face")) {
+            SDL_FRect fb{face->x + (face->w - 64) * 0.5f, face->y + (face->h - 64) * 0.5f, 64, 64};
+            put(ref, el("icon_replay"), 0, 0, &fb);
+        }
     }
 }
 

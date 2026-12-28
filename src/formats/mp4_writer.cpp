@@ -698,15 +698,15 @@ struct Mp4Writer::Encoder {
         return moved;
     }
 
-    // Drains until at most `video_max` frames and `sound_max` sound buffers wait (the writer
-    // failing, or nothing taken for a long time: an error).
-    std::string drain(size_t video_max, size_t sound_max) {
+    // Drains until at most kPending frames wait; the sound buffers go as the writer takes them (the
+    // writer failing, or nothing taken for a long time: an error).
+    std::string drain() {
         auto last = std::chrono::steady_clock::now();
         for (;;) {
             std::string err;
             const bool moved = drain_once(err);
             if (!err.empty()) return err;
-            if (video_line.size() <= video_max && sound_line.size() <= sound_max) return {};
+            if (video_line.size() <= kPending) return {};
             // The video input refusing for a while with the sound's ready and its line empty: the
             // writer waits for sound not yet given (it interleaves the tracks), which comes with
             // the next ticks, before the next frame; so take that first. (A shorter refusal is the
@@ -752,7 +752,7 @@ struct Mp4Writer::Encoder {
         video_line.push_back(pb);
         most_waiting = std::max(most_waiting, video_line.size());
         video_times.push_back(CMTimeMake(std::llround(double(index) * kTimescale / fps), kTimescale));
-        return drain(kPending, SIZE_MAX);
+        return drain();
     }
 
     std::string write_audio(const std::vector<s16>& pcm, u64 first) {
@@ -770,7 +770,7 @@ struct Mp4Writer::Encoder {
         CFRelease(block);
         if (st != noErr || !sb) return "CMAudioSampleBufferCreate failed";
         sound_line.push_back(sb);
-        return drain(kPending, SIZE_MAX); // (the sound never waits: it is small, and the frames follow it)
+        return drain(); // (the sound never waits: it is small, and the frames follow it)
     }
 
     void drop_lines() {

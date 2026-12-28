@@ -592,7 +592,6 @@ bool QuickMenu::add_page_layout(const Vfs& vfs, SDL_Renderer* r, const std::stri
 }
 
 void QuickMenu::reopen_root(const std::string& focus_item) {
-    if (!ctl_) return;
     ctl_->open("root");
     if (!focus_item.empty()) ctl_->set_focus(focus_item);
 }
@@ -639,8 +638,7 @@ QuickMenu::Choice QuickMenu::update(u16 held, double dt) {
         acc_ -= 1.0 / 60.0;
         ++n;
         ++inset_age_;
-        Choice c = tick(held);
-        if (!c.empty() && out.empty()) out = c;
+        out = tick(held);
         if (!out.empty()) break; // the caller acts on it before the next frame
     }
     if (n >= 8) acc_ = 0;

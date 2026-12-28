@@ -220,7 +220,6 @@ private:
             }
             return;
         }
-        if (!scene_) return;
         int pc = page_count();
         if (pc && h) {
             page_ = (page_ + h + pc) % pc;
@@ -249,7 +248,7 @@ private:
         if (tool == Labels || m.pressed(PadButton::Circle)) render_opts_.widget_labels = !render_opts_.widget_labels;
         if (tool == Outlines || m.pressed(PadButton::Cross)) render_opts_.outlines = !render_opts_.outlines;
         if (tool == Aspect || m.pressed(PadButton::Select)) aspect43_ = !aspect43_;
-        if ((tool == Font || m.pressed(PadButton::Start)) && renderer_) {
+        if (tool == Font || m.pressed(PadButton::Start)) {
             game_font_ = !game_font_ && fonts_.loaded();
             if (game_font_) renderer_->set_text_drawer(make_game_font_drawer(fonts_));
             else renderer_->set_text_drawer(draw_text_debug_font);

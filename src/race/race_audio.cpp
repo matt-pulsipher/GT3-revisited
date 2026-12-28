@@ -417,10 +417,8 @@ void RaceMusic::step_markers(AudioEngine& audio) {
 }
 
 bool FinishCue::update(const std::vector<bool>& finished, int followed) {
-    for (size_t i = 0; i < finished.size(); ++i) {
-        const bool was = i < last_.size() && last_[i];
-        if (finished[i] && !was && int(i) == followed) heard_ = true;
-    }
+    const size_t i = size_t(followed);
+    if (followed >= 0 && i < finished.size() && finished[i] && !(i < last_.size() && last_[i])) heard_ = true;
     last_ = finished;
     return heard_;
 }

@@ -545,8 +545,7 @@ struct ReplayState {
     int mask = -1;
     GLuint vb = ~0u;
     Uint64 vb_base = ~Uint64(0);
-    const std::vector<VertexAttr>* attrs = nullptr;
-    Uint32 pitch = 0;
+    const std::vector<VertexAttr>* attrs = nullptr; // (its pipeline's: the pitch with it)
     Uint32 enabled_attribs = 0;
     GLuint ib = ~0u;
     GLuint tex[kSlots] = {~0u, ~0u, ~0u, ~0u};
@@ -606,7 +605,7 @@ void replay(SDL_GPUDevice* dev, const std::vector<DrawRec>& draws, GLsizei w, GL
         // Vertex attributes (moved by the draw's vertex offset without base vertex draws).
         const Sint64 moved = dev->draw_base_vertex ? 0 : Sint64(d.base_vertex) * Sint64(p->pitch);
         const Uint64 base = Uint64(d.vb_offset) + Uint64(moved);
-        if (s.vb != d.vb || s.vb_base != base || s.attrs != &p->attrs || s.pitch != p->pitch) {
+        if (s.vb != d.vb || s.vb_base != base || s.attrs != &p->attrs) {
             if (s.vb != d.vb) glBindBuffer(GL_ARRAY_BUFFER, d.vb);
             Uint32 want = 0;
             for (const VertexAttr& a : p->attrs) {
@@ -620,7 +619,7 @@ void replay(SDL_GPUDevice* dev, const std::vector<DrawRec>& draws, GLsizei w, GL
                 if (!(want & bit) && (s.enabled_attribs & bit)) glDisableVertexAttribArray(i);
             }
             s.enabled_attribs = want;
-            s.vb = d.vb, s.vb_base = base, s.attrs = &p->attrs, s.pitch = p->pitch;
+            s.vb = d.vb, s.vb_base = base, s.attrs = &p->attrs;
         }
         if (s.ib != d.ib) glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s.ib = d.ib);
 

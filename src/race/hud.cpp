@@ -149,16 +149,10 @@ Hud::SpeedScale Hud::speed_scale(float top_speed_kmh, bool imperial) {
     SpeedScale s;
     s.n = std::clamp(int(top_speed_kmh / 3.6f * 1.1f / 22.2222f) + 1, 2, 4);
     s.full = float(s.n * (imperial ? 50 : 80));
-    static const int kKmh[3] = {180, 240, 320}, kMph[3] = {120, 160, 200};
+    // The first face that covers the full speed (160 / 240 / 320 km/h, 100 / 150 / 200 mph): face n - 2.
     static const char* const kKmhFace[3] = {"speed_180km", "speed_240km", "speed_320km"};
     static const char* const kMphFace[3] = {"speed_120mp", "speed_160mp", "speed_200mp"};
-    int f = 2;
-    for (int i = 0; i < 3; ++i)
-        if (float(imperial ? kMph[i] : kKmh[i]) >= s.full) {
-            f = i;
-            break;
-        }
-    s.face = imperial ? kMphFace[f] : kKmhFace[f];
+    s.face = imperial ? kMphFace[s.n - 2] : kKmhFace[s.n - 2];
     s.step = imperial ? 5.0f : 10.0f;
     return s;
 }

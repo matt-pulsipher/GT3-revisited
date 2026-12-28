@@ -787,9 +787,8 @@ private:
         // [video] lighting_shading = original | hdr | full, tire_spray = original | volumetric (race/cinema_scene.h):
         // the optional passes, which need Vulkan or Metal. Their pipelines are built in the background as one is
         // switched on (App::prepare_rendering_passes); a race started before they are ready shows GT3's picture until then.
-        const bool passes_run = app.gpu() && app.gpu()->cinema_supported();
         const race::RenderingPasses passes = app.rendering_passes(); // (with the benchmark's Automatic choice)
-        const bool passes_on = scale.enabled && passes_run;
+        const bool passes_on = scale.enabled && app.gpu()->cinema_supported();
         const std::string passes_off = !scale.enabled ? msaa.desc : "Needs Vulkan or Metal (not OpenGL ES).";
         Row& lighting = automatic_choice(app, "lighting_shading", "Lighting & shading",
                                          "Original: GT3's own lighting. HDR & bloom: a wider range of brightness, with bright "

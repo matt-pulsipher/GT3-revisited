@@ -502,9 +502,7 @@ void CutClock::update_request(const MusicMarkers* m, int mode, bool hold, GameRa
     };
     request_ = 0;
     if (hold) countdown_ = 120;
-    bool found = false;
-    for (int i = 1; i <= 6; ++i)
-        if ((on ? i == 4 : (i == 2 || i == 3)) && interval(m, i) < 80.0f) found = true;
+    const bool found = on ? interval(m, 4) < 80.0f : interval(m, 2) < 80.0f || interval(m, 3) < 80.0f;
     if (!found && --countdown_ < 0) request_ = 1, countdown_ = 120;
     // The music's tracks 4..9 (on the disc only track 4 has markers).
     if (event(m, 4)) phrase_skip_ = false, beat_cuts_ = false;

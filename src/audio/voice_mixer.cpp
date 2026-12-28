@@ -787,12 +787,10 @@ void VoiceMixer::render(s16* out, size_t frames, const BlockParams& p) {
     s32* const plane = sums_.data();
     for (int k = 0; k < sounding_count_; ++k) {
         Voice& v = block_[sounding_[size_t(k)]];
-        if (v.phase == Phase::Off) continue;
         const size_t bus = v.bus;
-        // A chunk consumes at most 4 * kChunk + 4 source samples at any pitch up to 0x4000.
-        const size_t most = std::clamp<size_t>((size_t(4 * kChunk + 4) * 0x1000 - 0xFFF) / std::max<u32>(v.hw_pitch, 1), 1, kChunk);
+        // A chunk consumes at most 4 * kChunk + 4 source samples at any pitch up to hardware_pitch's 0x4000.
         for (size_t done = 0; done < frames;) {
-            const size_t n = std::min(most, frames - done);
+            const size_t n = std::min(kChunk, frames - done);
             s32* const sum[4] = {plane + bus * stride + done, plane + (2 + bus) * stride + done,
                                  plane + (4 + bus) * stride + done, plane + (6 + bus) * stride + done};
             if (!render_voice(v, n, p, sum)) break;

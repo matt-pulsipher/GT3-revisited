@@ -381,8 +381,6 @@ std::shared_ptr<const Image> replacement_for_set(const Pack& pack, const Tex1& s
     // A PCSX2 picture that does not fit the texture gives way to a native one of a lower priority.
     const auto native = [&] { return pack.find(native_key); };
     const Tex1::Region& region = n.part;
-    if (!region.width || !region.height || region.x + region.width > width || region.y + region.height > height)
-        return native();
     const auto reference = pcsx2_pixels(tex0, *gs, region);
     int alpha = 0;
     for (; alpha < 3; ++alpha) {
