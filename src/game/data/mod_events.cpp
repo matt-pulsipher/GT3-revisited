@@ -528,20 +528,19 @@ bool add_mod_event(CarDatabase& db, const ModEventDef& def, std::string* error, 
     // The tunes: variant records of their cars with their parts, as the disc's opponents are.
     std::map<std::string, std::string> tuned; // "tune:<name>" -> its variant's label
     for (const ModEventTune& t : ev.def.tunes) {
-        const Car* car = db.car(t.car);
-        if (!car) {
+        std::vector<std::string> left_out;
+        const std::optional<std::array<u64, 27>> parts = mod_event_tune_parts(db, t, &left_out);
+        if (!parts) {
             warn("tune " + t.name + ": no car '" + t.car + "' here, left out");
             continue;
         }
-        std::vector<std::string> left_out;
-        const std::array<u64, 27> parts = *mod_event_tune_parts(db, t, &left_out);
         for (const std::string& item : left_out)
             warn("tune " + t.name + ": no part '" + item + "' for " + t.car + ", left out");
         std::string label = ev.series + "_" + to_lower(t.name);
         for (char& c : label)
             if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_') c = '_';
         db.add_label(label);
-        db.put_record(TableId::CarVariant, sim::exact::variant_record(db, label, t.car, parts));
+        db.put_record(TableId::CarVariant, sim::exact::variant_record(db, label, t.car, *parts));
         tuned["tune:" + t.name] = label;
     }
     auto to_variants = [&](std::vector<ModEventCar>& pool) {
@@ -777,12 +776,11 @@ void load_mod_event_files(CarDatabase& db, const std::vector<std::string>& files
         if (!def || !add_mod_event(db, *def, &err, &warns)) {
             LOG_WARN("Mod event %s: %s", f.c_str(), err.c_str());
             db.add_mod_car_error(f + ": " + err);
-            for (const std::string& w : warns) db.add_mod_car_warning(f + ": " + w);
-            continue;
+        } else {
+            any = true;
         }
         // (the Mods screen lists them under the file, as it does a car's)
         for (const std::string& w : warns) db.add_mod_car_warning(f + ": " + w);
-        any = true;
     }
     if (any) db.rebuild();
 }
