@@ -9,8 +9,10 @@
 #include "game/data/car_database.h"
 #include "race/backend.h"
 #include "race/exact_field.h"
+#include "race/exact_setup.h"
 #include "race/hud.h"
 #include "race/results.h"
+#include "sim/course_collision.h"
 #include "sim/exact/race.h"
 #include "sim/exact/race_record.h"
 #include "vfs/vfs.h"
@@ -261,6 +263,94 @@ TEST(big_field_online) {
         CHECK(s.race != nullptr);
         if (s.race) CHECK(std::abs(s.race->cars()[0].f3e4.host() - f.race->cars()[31].f3e4.host()) < 0.5f);
     }
+}
+
+// The course's grid table is measured once for all of a start's cars: every car of a full start stands exactly where a start of
+// its own puts it, whichever car's place is made first and whatever start ran before (another course, its reverse, a wet or a
+// dirt one, a section, v0.8.0's grid, an online race).
+TEST(big_field_grid_measured_once) {
+    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    const data::CarDatabase& db = *database();
+    const data::Event* ev = db.event("Gsunday_e_0001");
+    CHECK(ev != nullptr);
+    if (!ev) return;
+    const std::optional<ex::Equipment> eq = race::exact_equipment(db, race::ExactCarSource{"r34_gtr_v_99"});
+    CHECK(eq.has_value());
+    if (!eq) return;
+    struct Case {
+        const char* course;
+        ex::MadeGrid made = ex::MadeGrid::On;
+        float section = -1; // (its start, a share of the lap)
+        ex::Conductor kind = ex::Conductor::SinglePlayer;
+    };
+    const Case cases[] = {{"midfield"}, {"r_midfield"}, {"midfield", ex::MadeGrid::V080}, {"midfield", ex::MadeGrid::On, 0.3f},
+                          {"midfield", ex::MadeGrid::On, 0.7f}, {"midfield", ex::MadeGrid::On, -1, ex::Conductor::BattleMP},
+                          {"trialmt"}, {"smtnorth"}, {"route5"}, {"midfield"}};
+    std::vector<ex::StartRace> races;
+    std::vector<std::shared_ptr<const ex::RaceCourse>> courses;
+    for (const Case& c : cases) {
+        const Volume::Entry* e = test::test_disc()->volume().find("courses/US/" + std::string(c.course));
+        if (!e) std::printf("  no course %s\n", c.course);
+        CHECK(e != nullptr);
+        if (!e) return;
+        courses.push_back(ex::RaceCourse::load(test::test_disc()->volume().read(*e), *program()));
+        const ex::RaceCourse& k = *courses.back();
+        ex::StartRace r;
+        r.db = &db, r.course = k.query.get(), r.ai = &k.ai, r.sets = &k.sets, r.data = program().get();
+        r.rules = ex::race_config(ev->bytes), r.category = race::exact_course_category(db, c.course), r.kind = c.kind;
+        r.wear = ex::wear_params(r.rules, *program(), false);
+        r.made_grid = c.made, r.walls = k.collision.get();
+        r.section = c.section >= 0, r.section_start = ex::F(c.section * k.query->lap_length().host());
+        races.push_back(r);
+    }
+    auto start = [&](const ex::StartRace& r, std::span<const int> slots) {
+        std::vector<ex::StartEntry> entries;
+        for (const int s : slots) entries.emplace_back().eq = *eq, entries.back().grid_slot = s;
+        return ex::start_cars(r, entries).records;
+    };
+    // The record's place: the car's position and axes, its road segment, its race progress.
+    auto same_place = [](const ex::Record& a, const ex::Record& b) {
+        ex::Car x{}, y{};
+        ex::load_image(x, a.data()), ex::load_image(y, b.data());
+        auto same = [](const ex::Vec3& u, const ex::Vec3& v) { return u.x.bits == v.x.bits && u.y.bits == v.y.bits && u.z.bits == v.z.bits; };
+        return same(x.pos, y.pos) && same(x.fwd, y.fwd) && x.road_seg == y.road_seg && x.f3e4.bits == y.f3e4.bits;
+    };
+    std::vector<int> up(ex::kMaxCars), down;
+    for (size_t s = 0; s < up.size(); ++s) up[s] = int(s);
+    down.assign(up.rbegin(), up.rend());
+    std::vector<std::vector<ex::Record>> alone;
+    for (const ex::StartRace& r : races) {
+        alone.emplace_back();
+        for (const int s : up) alone.back().push_back(start(r, std::span(&s, 1))[0]);
+    }
+    for (size_t c = 0; c < races.size(); ++c) {
+        const std::vector<ex::Record> a = start(races[c], up), b = start(races[c], down);
+        int off = 0;
+        for (size_t s = 0; s < up.size(); ++s)
+            off += !same_place(a[s], alone[c][s]) || !same_place(b[up.size() - 1 - s], alone[c][s]);
+        if (off) std::printf("  case %zu (%s): %d places differ from a start of their own\n", c, cases[c].course, off);
+        CHECK(off == 0);
+    }
+    // The first made place follows this course's own last one, which the start reads from the course file: a table measured for
+    // another start would put it elsewhere on the lap (as v0.8.0's grid does on some courses, this one too).
+    for (size_t c = 0; c < races.size(); ++c) {
+        if (races[c].section || races[c].made_grid == ex::MadeGrid::V080) continue;
+        const float lap = races[c].course->lap_length().host();
+        auto behind = [&](size_t slot) {
+            ex::Car x{};
+            ex::load_image(x, alone[c][slot].data());
+            return lap - x.f3e4.host();
+        };
+        const size_t table = races[c].course->grid().size();
+        float last = 0;
+        for (size_t s = 0; s < table; ++s) last = std::max(last, behind(s));
+        const float gap = behind(table) - last;
+        std::printf("  case %zu (%s): the first made place %.1f m behind the course's last\n", c, cases[c].course, double(gap));
+        CHECK(gap > 5 && gap < 10); // (6 to 8 m along the line; the checkpoints it is read from do not all stand square to it)
+    }
+    // (the cases are not all one grid)
+    for (size_t c = 1; c + 1 < races.size(); ++c)
+        if (cases[c].kind == ex::Conductor::SinglePlayer) CHECK(!same_place(alone[c].back(), alone[0].back()));
 }
 
 // The pit boxes: a stop line has boxes for six cars; a bigger field's other cars share them (but the player's), so every car
