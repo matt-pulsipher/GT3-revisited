@@ -12,6 +12,7 @@
 #include <lua.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
@@ -57,6 +58,22 @@ u64 thread_cpu_ns() {
     return 0;
 }
 
+// The registry keys of a state's callbacks, and of the tables on_camera is given each time.
+const char kMainCallback = 0, kCameraCallback = 0, kCameraTables = 0;
+enum CameraTable { kViewTable = 1, kAccelTable, kBoxTable, kWheelsTable, kWheelTable }; // (kWheelTable .. + 3)
+
+// One picture as on_camera sees it: Camera plus what the host works out from it.
+struct CameraFrame {
+    const Camera* in = nullptr;
+    bool cut = false;
+    double dt = 0;
+    float speed = 0, distance = 0;
+    render::Vec3 accel; // right, up, forward
+    std::array<float, 4> travel_speed{};
+    bool box = false, behind = false;
+    float left = 0, right = 0, bottom = 0, top = 0;
+};
+
 // Every allocation, including copying the frame into Lua, occurs inside a protected call.
 // Lua errors can longjmp. Callbacks below keep only trivial objects across Lua API calls.
 struct Vm {
@@ -65,6 +82,8 @@ struct Vm {
     std::vector<Command>& commands;
     const Hud* hud = nullptr;
     const Graph* graph = nullptr;
+    const CameraFrame* view = nullptr;
+    Lens lens;
     const RaceFeed* feed = nullptr;
     unsigned hidden = 0;
     Cut cut;
@@ -421,6 +440,70 @@ struct Vm {
         lua_setfield(l, -2, "points");
     }
 
+    // on_camera gets the same tables every picture (made in init), so a picture allocates nothing.
+    static void camera_table(lua_State* l, int which) {
+        lua_rawgetp(l, LUA_REGISTRYINDEX, &kCameraTables);
+        lua_rawgeti(l, -1, which);
+        lua_remove(l, -2);
+    }
+    static void camera_frame(lua_State* l, const CameraFrame& c) {
+        const Camera& in = *c.in;
+        camera_table(l, kViewTable);
+        lua_pushlstring(l, in.view.data(), std::min<size_t>(in.view.size(), 32));
+        lua_setfield(l, -2, "view");
+        lua_pushstring(l, in.mode == Mode::Replay ? "replay" : in.mode == Mode::Watch ? "watch" : "drive");
+        lua_setfield(l, -2, "mode");
+        flag(l, "cut", c.cut);
+        field(l, "time", in.time);
+        field(l, "dt", c.dt);
+        field(l, "fov", in.fov * 180 / 3.14159265358979);
+        field(l, "zoom", in.zoom);
+        integer(l, "focus", in.focus);
+        field(l, "speed", c.speed);
+        field(l, "distance", c.distance);
+        camera_table(l, kAccelTable);
+        field(l, "forward", c.accel.z);
+        field(l, "right", c.accel.x);
+        field(l, "up", c.accel.y);
+        lua_setfield(l, -2, "accel");
+        flag(l, "behind", c.behind);
+        if (c.box) {
+            camera_table(l, kBoxTable);
+            field(l, "left", c.left);
+            field(l, "right", c.right);
+            field(l, "bottom", c.bottom);
+            field(l, "top", c.top);
+        } else {
+            lua_pushnil(l);
+        }
+        lua_setfield(l, -2, "box");
+        if (in.has_wheels) {
+            camera_table(l, kWheelsTable);
+            for (int i = 0; i < 4; ++i) {
+                camera_table(l, kWheelTable + i);
+                field(l, "travel", in.wheels[size_t(i)].travel);
+                field(l, "speed", c.travel_speed[size_t(i)]);
+                flag(l, "ground", in.wheels[size_t(i)].ground);
+                lua_rawseti(l, -2, i + 1);
+            }
+        } else {
+            lua_pushnil(l);
+        }
+        lua_setfield(l, -2, "wheels");
+    }
+    static float lens_field(lua_State* l, const char* name, float none, float lo, float hi) {
+        lua_getfield(l, -1, name);
+        float v = none;
+        if (!lua_isnil(l, -1)) {
+            if (lua_type(l, -1) != LUA_TNUMBER) luaL_error(l, "on_camera: %s must be a number", name);
+            const double n = lua_tonumber(l, -1);
+            if (!std::isfinite(n)) luaL_error(l, "on_camera: %s must be finite", name);
+            v = float(std::clamp(n, double(lo), double(hi)));
+        }
+        lua_pop(l, 1);
+        return v;
+    }
+
     static int init(lua_State* l) {
         const auto& mod = get(l).mod;
         // Copy an allowlist into a fresh environment. No loaders, protected calls (which
@@ -467,20 +550,54 @@ struct Vm {
         if (luaL_loadbufferx(l, reinterpret_cast<const char*>(mod.source.data()), mod.source.size(), "@overlay", "t") != LUA_OK)
             return lua_error(l);
         lua_call(l, 0, 0);
+        // A camera mod needs on_camera and may also draw with on_hud.
         const char* callback = mod.hook == Hook::Hud ? "on_hud" : "on_engine_curve";
         lua_getglobal(l, callback);
-        if (!lua_isfunction(l, -1)) return luaL_error(l, "expected function %s", callback);
-        lua_rawsetp(l, LUA_REGISTRYINDEX, &get(l));
+        if (!lua_isfunction(l, -1) && !mod.camera) return luaL_error(l, "expected function %s", callback);
+        lua_rawsetp(l, LUA_REGISTRYINDEX, &kMainCallback);
+        if (mod.camera) {
+            lua_getglobal(l, "on_camera");
+            if (!lua_isfunction(l, -1)) return luaL_error(l, "expected function on_camera");
+            lua_rawsetp(l, LUA_REGISTRYINDEX, &kCameraCallback);
+            lua_createtable(l, kWheelTable + 3, 0);
+            const int sizes[] = {20, 3, 4, 4};
+            for (int i = kViewTable; i < kWheelTable + 4; ++i) {
+                lua_createtable(l, i == kWheelsTable ? 4 : 0, i < kWheelTable ? sizes[i - kViewTable] : 3);
+                lua_rawseti(l, -2, i);
+            }
+            lua_rawsetp(l, LUA_REGISTRYINDEX, &kCameraTables);
+        }
         return 0;
     }
 
     static int invoke(lua_State* l) {
         auto& vm = get(l);
-        lua_rawgetp(l, LUA_REGISTRYINDEX, &vm);
+        if (vm.view) {
+            lua_rawgetp(l, LUA_REGISTRYINDEX, &kCameraCallback);
+            camera_frame(l, *vm.view);
+            lua_call(l, 1, 1);
+            if (lua_isnil(l, -1)) return 0;
+            if (!lua_istable(l, -1)) return luaL_error(l, "on_camera must return a table or nil");
+            vm.lens.widen = lens_field(l, "widen", 1, kMinWiden, kMaxWiden);
+            vm.lens.right = lens_field(l, "right", 0, -kMaxEyeOffset, kMaxEyeOffset);
+            vm.lens.up = lens_field(l, "up", 0, -kMaxEyeOffset, kMaxEyeOffset);
+            vm.lens.back = lens_field(l, "back", 0, -kMaxEyeOffset, kMaxEyeOffset);
+            return 0;
+        }
+        lua_rawgetp(l, LUA_REGISTRYINDEX, &kMainCallback);
+        if (lua_isnil(l, -1)) return 0; // (a camera mod without on_hud)
         if (vm.hud) frame(l, *vm.hud);
         else curve(l, *vm.graph);
         lua_call(l, 1, 0);
         return 0;
+    }
+
+    std::string call(const CameraFrame& c) {
+        view = &c;
+        lens = {};
+        auto why = call(nullptr, nullptr);
+        view = nullptr;
+        return why;
     }
 
     std::string call(const Hud* h, const Graph* g) {
@@ -560,6 +677,7 @@ void Host::reload(const Vfs* vfs, const IniDocument& config, std::string_view di
         e.broadcast = m.overlay->broadcast;
         e.director = m.overlay->director;
         e.results = m.overlay->results;
+        e.camera = m.overlay->camera;
         e.error = m.overlay->error;
         if (!e.error.empty()) continue;
         const auto file = File::open(m.root + "/" + m.overlay->script);
@@ -577,7 +695,9 @@ void Host::reload(const Vfs* vfs, const IniDocument& config, std::string_view di
         // An API 1 approval can never turn into a camera or file permission through
         // an edit to mod.ini. Reskinning a PNG doesn't change the executable permissions.
         if (e.broadcast) {
-            const std::string key = std::string("hud2:") + (e.director ? "1" : "0") + (e.results ? "1:" : "0:") + e.digest;
+            // (A camera mod's key differs, so its approval never carries over from a script without it.)
+            const std::string key = std::string("hud2:") + (e.director ? "1" : "0") + (e.results ? "1:" : "0:") +
+                                    (e.camera ? "camera:" : "") + e.digest;
             e.digest = sha256_hex({reinterpret_cast<const u8*>(key.data()), key.size()});
         }
         e.section = section_for(key, m.id);
@@ -652,6 +772,129 @@ bool Host::broadcast(bool online) const {
 bool Host::director() const {
     return access(Hook::Hud, false) == net::HudPolicy::Full &&
            std::any_of(mods_.begin(), mods_.end(), [](const auto& m) { return m->director && m->active; });
+}
+
+bool Host::camera_active() const {
+    return access(Hook::Hud, false) == net::HudPolicy::Full &&
+           std::any_of(mods_.begin(), mods_.end(), [](const auto& m) { return m->camera && m->active; });
+}
+
+CameraPose apply(const Camera& in, const Lens& lens) {
+    CameraPose p{in.eye, in.view_matrix, in.fov};
+    if (lens.widen != 1 && std::isfinite(lens.widen) && lens.widen > 0) {
+        const float fov = 2 * std::atan(std::tan(in.fov * 0.5f) * lens.widen);
+        p.fov = std::clamp(fov, std::min(in.fov, kMinFov), std::max(in.fov, kMaxFov));
+    }
+    // The view's rows are its right, up and back axes in the world.
+    const render::Mat4& v = in.view_matrix;
+    for (int axis = 0; axis < 3; ++axis) {
+        const float d = axis == 0 ? lens.right : axis == 1 ? lens.up : lens.back;
+        if (d == 0) continue;
+        p.eye = p.eye + render::Vec3{v.at(axis, 0), v.at(axis, 1), v.at(axis, 2)} * d;
+        p.view.at(axis, 3) -= d;
+    }
+    return p;
+}
+
+bool Host::camera(const Camera& in, CameraPose& out) {
+    if (!camera_active()) {
+        motion_.valid = false;
+        return false;
+    }
+    // The followed car's axes (its model's front is at -z) and its motion along them.
+    const render::Mat4& b = in.body;
+    const auto axis = [&](int c) { return render::normalize({b.at(0, c), b.at(1, c), b.at(2, c)}); };
+    const render::Vec3 right = axis(0), up = axis(1), forward = axis(2) * -1.0f;
+    const render::Vec3 v{render::dot(in.velocity, right), render::dot(in.velocity, up), render::dot(in.velocity, forward)};
+    CameraFrame f;
+    f.in = &in;
+    const double dt = in.time - motion_.time;
+    // dt is the race time since the last picture, however many steps that was: 0 while paused, more
+    // while fast-forwarding. Only the game's cut (a new shot, a seek, a restart) or time going back
+    // starts the view again.
+    f.cut = in.cut || !motion_.valid || in.focus != motion_.focus || in.view != motion_.view || dt < 0;
+    f.dt = f.cut ? 0 : dt;
+    // A held car state (several pictures between two simulation steps) changes only at the step:
+    // measure each change over the time since that value last changed. A value held for longer
+    // than a step could hold it is still.
+    constexpr double kStill = 0.1;
+    std::array<float, 4> travel{};
+    for (size_t i = 0; i < 4; ++i) travel[i] = in.wheels[i].travel;
+    const render::Vec3& w = in.velocity;
+    if (f.cut) {
+        motion_.accel = {}, motion_.velocity = w, motion_.time_moved = in.time;
+        motion_.travel_speed = {}, motion_.travel = travel, motion_.time_travelled = in.time;
+    } else {
+        if (w.x != motion_.velocity.x || w.y != motion_.velocity.y || w.z != motion_.velocity.z) {
+            const double span = in.time - motion_.time_moved;
+            if (span > 0) motion_.accel = (w - motion_.velocity) * float(1 / span);
+            motion_.velocity = w, motion_.time_moved = in.time;
+        } else if (in.time - motion_.time_moved > kStill) {
+            motion_.accel = {};
+        }
+        if (travel != motion_.travel) {
+            const double span = in.time - motion_.time_travelled;
+            if (span > 0)
+                for (size_t i = 0; i < 4; ++i) motion_.travel_speed[i] = float((travel[i] - motion_.travel[i]) / span);
+            motion_.travel = travel, motion_.time_travelled = in.time;
+        } else if (in.time - motion_.time_travelled > kStill) {
+            motion_.travel_speed = {};
+        }
+    }
+    motion_.time = in.time, motion_.focus = in.focus, motion_.view = in.view, motion_.valid = true;
+    f.speed = v.z;
+    // (the world's change of velocity along the car's axes now: a turn's pull shows across)
+    f.accel = {render::dot(motion_.accel, right), render::dot(motion_.accel, up), render::dot(motion_.accel, forward)};
+    f.travel_speed = motion_.travel_speed;
+    const render::Vec3 origin{b.at(0, 3), b.at(1, 3), b.at(2, 3)};
+    f.distance = render::length(origin - in.eye);
+    // The car's box in the 4:3 picture: -1 at its left and bottom edges, 1 at its right and top.
+    const float half = std::tan(in.fov * 0.5f);
+    if (in.box_hi.x > in.box_lo.x && half > 0) {
+        f.box = true;
+        f.left = f.bottom = 1e9f, f.right = f.top = -1e9f;
+        for (int k = 0; k < 8; ++k) {
+            const render::Vec3 corner{k & 1 ? in.box_hi.x : in.box_lo.x, k & 2 ? in.box_hi.y : in.box_lo.y,
+                                      k & 4 ? in.box_hi.z : in.box_lo.z};
+            const render::Vec3 c = in.view_matrix.transform_point(b.transform_point(corner));
+            if (-c.z < 0.05f) {
+                f.box = false, f.behind = true;
+                break;
+            }
+            const float x = c.x / -c.z / half, y = c.y / -c.z / (half * 0.75f);
+            f.left = std::min(f.left, x), f.right = std::max(f.right, x);
+            f.bottom = std::min(f.bottom, y), f.top = std::max(f.top, y);
+        }
+    }
+    Lens lens;
+    for (auto& e : mods_) {
+        if (!e->camera || !e->active) continue;
+        if (!e->vm) {
+            LOG_INFO("Starting Lua overlay '%s' (%.12s)", e->id.c_str(), e->digest.c_str());
+            e->vm = std::make_unique<Vm>(*e, commands_);
+        }
+        const auto start = commands_.size();
+        e->vm->opponents_available = true;
+        e->vm->feed = nullptr;
+        e->error = e->vm->call(f);
+        commands_.resize(start); // (no drawing from on_camera)
+        if (!e->error.empty()) {
+            e->active = false;
+            e->stopped = true;
+            e->vm.reset();
+            LOG_WARN("Overlay %s stopped: %s", e->id.c_str(), e->error.c_str());
+            continue;
+        }
+        const Lens& l = e->vm->lens;
+        lens.widen *= l.widen, lens.right += l.right, lens.up += l.up, lens.back += l.back;
+    }
+    lens.widen = std::clamp(lens.widen, kMinWiden, kMaxWiden);
+    lens.right = std::clamp(lens.right, -kMaxEyeOffset, kMaxEyeOffset);
+    lens.up = std::clamp(lens.up, -kMaxEyeOffset, kMaxEyeOffset);
+    lens.back = std::clamp(lens.back, -kMaxEyeOffset, kMaxEyeOffset);
+    if (lens == Lens{}) return false;
+    out = apply(in, lens);
+    return true;
 }
 
 void Host::observe(Race sample) {
