@@ -23,6 +23,8 @@ struct Entry {
     std::array<float, 4> tires{-1, -1, -1, -1}; // remaining, 0..1, FL FR RL RR or front rear
     std::string front, rear;
     double gap = -1, interval = -1, gap_m = -1, interval_m = -1;
+    std::vector<int> shots; // one-based course camera records which cover this car
+    void offer_shot(int camera, double start, double end, double at, double track_length);
 };
 struct Race {
     Mode mode = Mode::Drive;
@@ -44,7 +46,7 @@ struct Cut {
     int id = 0, camera = 0; // zero camera selects the game's director
 };
 
-enum Layer : unsigned { Order = 1, Timing = 2, Map = 4, Meters = 8 };
+enum Layer : unsigned { Order = 1, Timing = 2, Map = 4, Meters = 8, Lap = 16 };
 
 class RaceFeed {
 public:

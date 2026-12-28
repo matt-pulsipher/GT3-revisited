@@ -252,6 +252,13 @@ struct Vm {
             string(l, "name", e.name);
             string(l, "class", e.category);
             string(l, "driver", e.driver);
+            lua_createtable(l, int(e.shots.size()), 0);
+            int j = 0;
+            for (int shot : e.shots) {
+                lua_pushinteger(l, shot);
+                lua_rawseti(l, -2, ++j);
+            }
+            lua_setfield(l, -2, "shots");
             integer(l, "laps", e.laps);
             integer(l, "lap", e.laps + !e.finished);
             flag(l, "finished", e.finished);
@@ -307,6 +314,7 @@ struct Vm {
         const char* key = luaL_checklstring(l, 1, &len);
         std::string_view layer(key, len);
         if (layer == "order") vm.hidden |= Order;
+        else if (layer == "lap") vm.hidden |= Lap;
         else if (layer == "timing") vm.hidden |= Timing;
         else if (layer == "map") vm.hidden |= Map;
         else if (layer == "meters") vm.hidden |= Meters;
@@ -321,7 +329,9 @@ struct Vm {
         if (vm.hud && !vm.hud->online && vm.mod.director && vm.feed && vm.feed->race().can_direct) {
             const auto& r = vm.feed->race();
             if (camera >= 0 && camera <= r.cameras && std::any_of(r.standings.begin(), r.standings.end(),
-                    [id](const auto& e) { return e.id == id; })) {
+                    [id, camera](const auto& e) {
+                        return e.id == id && (!camera || std::find(e.shots.begin(), e.shots.end(), camera) != e.shots.end());
+                    })) {
                 vm.cut = {int(id), int(camera)};
                 ok = true;
             }
@@ -637,6 +647,11 @@ bool Host::broadcast(bool online) const {
     for (const auto& m : mods_)
         if (m->broadcast && m->active) return access(Hook::Hud, online) != net::HudPolicy::Off;
     return false;
+}
+
+bool Host::director() const {
+    return access(Hook::Hud, false) == net::HudPolicy::Full &&
+           std::any_of(mods_.begin(), mods_.end(), [](const auto& m) { return m->director && m->active; });
 }
 
 void Host::observe(Race sample) {

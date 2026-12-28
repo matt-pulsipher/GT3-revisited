@@ -11,6 +11,13 @@ namespace {
 std::string quoted_text(const std::string& s) { return json::Value::of_string(s).dump(); }
 } // namespace
 
+void Entry::offer_shot(int camera, double start, double end, double at, double track_length) {
+    if (shots.size() >= 64 || !(track_length > 0) || end <= start) return;
+    // Courses can put several variants on successive laps. Include shots spanning the seam.
+    const double d = at + std::ceil((start - at) / track_length) * track_length;
+    if (d >= start && d < end) shots.push_back(camera);
+}
+
 // Time at the same point on the road, not distance divided by the trailing car's speed.
 // Keep a moving endpoint and a bounded history at roughly 5 m spacing. Never extrapolate.
 void RaceFeed::History::record(double d, double t) {
@@ -46,7 +53,10 @@ void RaceFeed::observe(Race next, bool full) {
         next.focus = 1;
     }
     if (next.online || next.mode == Mode::Drive) next.can_direct = false;
-    if (!next.can_direct) next.cameras = 0;
+    if (!next.can_direct) {
+        next.cameras = 0;
+        for (auto& e : next.standings) e.shots.clear();
+    }
     // Do not manufacture overtakes or lap completions across a seek, restart or policy change.
     const bool jump = seen_ && (next.elapsed < race_.elapsed ||
         (next.mode == Mode::Replay && next.elapsed > race_.elapsed + 2));

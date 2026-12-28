@@ -99,10 +99,12 @@ public:
     const Extension* find(std::string_view id) const;
     bool active(Hook hook, bool online = false) const;
     bool broadcast(bool online) const;
+    bool director() const;
     void begin_race(std::string_view data_dir = {});
     void observe(Race sample);
     unsigned hidden() const { return hidden_; }
     Cut cut() const { return cut_; }
+    Cut take_cut() { auto c = cut_; cut_ = {}; return c; }
     // Valid until the next call. A failing callback loses its entire batch.
     std::span<const Command> draw(const Hud& hud);
     std::span<const Command> draw(const Graph& graph);

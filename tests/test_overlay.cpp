@@ -404,6 +404,16 @@ overlay::Race sample_race() {
 }
 } // namespace
 
+TEST(overlay_trackside_shots) {
+    overlay::Entry car;
+    car.offer_shot(1, 980, 1020, 15, 1000);
+    car.offer_shot(2, 980, 1020, 20, 1000);
+    car.offer_shot(3, 2000, 2025, 20, 1000);
+    car.offer_shot(4, 20, 20, 20, 1000);
+    car.offer_shot(5, 10, 25, 20, 0);
+    CHECK(car.shots.size() == 2 && car.shots[0] == 1 && car.shots[1] == 3);
+}
+
 TEST(overlay_race_feed_events_and_intervals) {
     overlay::RaceFeed feed;
     auto r = sample_race();
@@ -464,6 +474,7 @@ TEST(overlay_broadcast_images_cuts_results_and_approval) {
             assert(me.class=="GT" and f.course=="example" and f.total_laps==3 and f.focus==2)
             assert(f.started and f.events[1].type=="start")
             assert(f.mode=="watch" and f.can_direct and f.cameras==3)
+            assert(#f.standings[1].shots==1 and not hud.cut(9,1))
             assert(not hud.cut(9,4) and not hud.cut(8) and hud.cut(9,2))
             hud.hide("order")
             hud.hide("map")
@@ -483,6 +494,7 @@ TEST(overlay_broadcast_images_cuts_results_and_approval) {
     r.mode = overlay::Mode::Watch;
     r.can_direct = true;
     r.cameras = 3;
+    r.standings.front().shots = {2};
     m.host.observe(r);
     overlay::Hud h;
     h.mode = r.mode;

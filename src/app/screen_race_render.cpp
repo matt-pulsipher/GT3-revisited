@@ -5,6 +5,7 @@
 
 #include "app/screen_race_impl.h"
 #include "app/overlay_draw.h"
+#include "app/disc_text.h"
 
 #include <limits>
 #include "base/frame_clock.h"
@@ -946,6 +947,8 @@ void RaceScreen::sample_overlay(App& app) {
     r.mode = replaying_ ? overlay::Mode::Replay : demo_replay() ? overlay::Mode::Watch : overlay::Mode::Drive;
     r.course = course_label_for_dirt_;
     r.laps = race_laps_;
+    r.can_direct = can_direct_overlay();
+    if (r.can_direct) r.cameras = int(gtrc_->records.size());
     r.length = track_->length();
     r.focus = replay_focus_ >= 0 && r.mode != overlay::Mode::Drive ? replay_focus_ + 2 : 1;
     r.elapsed = field_ ? field_->race_time() : race_time_;
@@ -953,17 +956,27 @@ void RaceScreen::sample_overlay(App& app) {
     r.elapsed = std::max(0., r.elapsed);
     const auto* race = exact_race_of(*f);
     const auto order = f->standings();
+    if (overlay_entries_.size() != size_t(f->opponents() + 1)) {
+        const auto jis = app.vfs() ? disc_characters(*app.vfs()) : text::JisTable{};
+        overlay_entries_.assign(size_t(f->opponents() + 1), {});
+        for (int i = -1; i < f->opponents(); ++i) {
+            auto& e = overlay_entries_[size_t(i + 1)];
+            e.player = i == -1;
+            e.id = i + 2;
+            e.label = e.player ? car_.label : f->opponent_label(i);
+            e.name = text::game_text_for_ui(car_display_name(e.label), &jis);
+            using T = data::TableId;
+            const auto parts = f->tire_parts(i);
+            if (const auto t = db_.tire(T::FrontTire, parts[0])) e.front = t->compound[0];
+            if (const auto t = db_.tire(T::RearTire, parts[1])) e.rear = t->compound[0];
+        }
+    }
     r.standings.reserve(order.size());
     for (const auto& s : order) {
         const int i = s.car;
         if (i < -1 || (online_ && i >= 0 && f->opponent_retired(i))) continue;
         const auto& v = i == -1 ? vehicle_->state() : f->opponent_state(i);
-        auto& e = r.standings.emplace_back();
-        e.player = i == -1;
-        e.id = i + 2;
-        e.label = e.player ? car_.label : f->opponent_label(i);
-        if (const auto* model = db_.car(e.label)) e.name = model->latin_name.empty() ? model->name : model->latin_name;
-        if (e.name.empty()) e.name = e.label;
+        auto& e = r.standings.emplace_back(overlay_entries_[size_t(i + 1)]);
         e.position = int(r.standings.size());
         e.speed = v.speed_kmh / 3.6;
         const auto lap = f->car_laps(i);
@@ -974,7 +987,7 @@ void RaceScreen::sample_overlay(App& app) {
         if (!lap.started && e.distance > r.length * .5) e.distance -= r.length;
         if (lap.started && !s.finished) e.lap_time = lap.current;
         e.best_lap = lap.best;
-        const size_t slot = size_t(i + 1);
+        const size_t slot = size_t(i + 1 + (i >= 0 && race && race->ghost_car() == 1));
         if (race && slot < race->flow().entries.size()) {
             const auto& laps = race->flow().entries[slot].laps.laps;
             if (!laps.empty()) e.last_lap = double(laps.back()) * .001;
@@ -987,6 +1000,12 @@ void RaceScreen::sample_overlay(App& app) {
         if ((e.player ? vehicle_->car_impulse() : f->opponent_car_impulse(i)) != 0) e.contact = 2;
         else if (t && t->wall_impulse != 0) e.contact = 1;
         e.off_track = !course_dirt_ && !e.pit && track_->is_offroad(track_->query().probe(v.position.x, v.position.z, v.position.y + 2));
+        if (r.can_direct) {
+            for (int n = 0; n < r.cameras; ++n) {
+                const auto& shot = gtrc_->records[size_t(n)];
+                if (shot.mode() != 3) e.offer_shot(n + 1, shot.start, shot.end, e.distance, gtrc_->lap_length);
+            }
+        }
         if (e.player && (e.finished || finished_)) r.complete = true;
     }
     app.overlays.observe(std::move(r));
@@ -1026,8 +1045,17 @@ std::span<const overlay::Command> RaceScreen::prepare_overlays(App& app, Ui& ui,
         }
     }
     const auto commands = app.overlays.draw(frame);
+    if (const overlay::Cut cut = app.overlays.cut(); cut.id && can_direct_overlay()) {
+        overlay_follow_ = true;
+        if (field_) follow(cut.id - 1, -1, 1);
+        director_.car_changed(0, true);
+        director_.reset();
+        if (cut.camera) director_.request_record(cut.camera - 1);
+        last_shot_ = -2;
+    }
     const unsigned hidden = app.overlays.hidden();
     if (hidden & overlay::Order) d.position = 0;
+    if (hidden & overlay::Lap) d.hide_lap = true;
     if (hidden & overlay::Timing) d.items &= ~kItemTimes;
     if (hidden & overlay::Map) d.items &= ~kItemMap;
     if (hidden & overlay::Meters) d.items &= ~(kItemMeters | kItemAccelBrake | kItemSteering);

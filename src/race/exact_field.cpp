@@ -185,6 +185,7 @@ public:
     // A car as the screen reads it, refreshed after every step.
     struct CarView {
         std::string label, model;
+        std::array<u64, 2> tire_parts{};
         sim::VehicleSetup setup;
         CarFacts facts;
         sim::VehicleState state, prev;
@@ -680,6 +681,7 @@ public:
             if (size_t(i) < rs.entries.size()) { // the sound its fitted parts give (issue 541)
                 const ex::Equipment& eq = rs.entries[size_t(i)].eq;
                 using T = data::TableId;
+                v.tire_parts = {eq.part[size_t(T::FrontTire)], eq.part[size_t(T::RearTire)]};
                 const data::CarDatabase::EngineSound es =
                     db.engine_sound(eq.part[size_t(T::Engine)], eq.part[size_t(T::Muffler)], eq.part[size_t(T::TurbineKit)]);
                 v.facts.sound_id = es.id, v.facts.sound_variant = es.variant, v.facts.sound_dir = es.dir;
@@ -925,6 +927,9 @@ public:
         return out;
     }
     const std::string& opponent_label(int i) const override { return opp(i).label; }
+    std::array<u64, 2> tire_parts(int car) const override {
+        return car >= 0 ? opp(car).tire_parts : cars_[car == -2 ? 1 : 0].tire_parts;
+    }
     const std::string& opponent_model(int i) const override { return opp(i).model; }
     const sim::VehicleState& opponent_state(int i) const override { return opp(i).state; }
     const sim::VehicleState& opponent_prev_state(int i) const override { return opp(i).prev; }

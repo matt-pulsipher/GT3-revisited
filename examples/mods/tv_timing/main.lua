@@ -16,6 +16,7 @@ function on_hud(f)
     local order = f.standings
     if not f.opponents_available or #order < 2 then return end
     hud.hide("order")
+    hud.hide("lap")
     if not settings.map then hud.hide("map") end
     local x,y = hud.anchor("top_left", 14, 17)
     local rows, focus = math.min(settings.rows, #order), 1

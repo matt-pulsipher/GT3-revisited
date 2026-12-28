@@ -320,6 +320,7 @@ bool RaceScreen::long_title(float start_speed) const {
 void RaceScreen::apply_replay_settings(App& app, const ReplaySettings& rs) {
     const bool mode_changed = rs.mode != replay_settings_.mode;
     const bool target_changed = mode_changed || rs.current_target() != replay_settings_.current_target();
+    if (target_changed) overlay_manual_ = true;
     replay_settings_ = rs;
     replay_settings_.save(app.config());
     app.save_config();
@@ -451,6 +452,8 @@ void RaceScreen::step_dissolve() { dissolve_.step(); }
 // layout's actions: a trigger bound to accelerate is still R2 here.
 void RaceScreen::replay_pad(const MenuInput& m) {
     const ReplaySettings& vs = view_settings();
+    if (m.pressed(PadButton::Cross) || m.pressed(PadButton::Up) || m.pressed(PadButton::Down))
+        overlay_manual_ = true;
     if (vs.mode == 1) {
         if (m.pressed(PadButton::Cross) || m.pressed(PadButton::Circle) || m.pressed(PadButton::L1) ||
             m.pressed(PadButton::R1))
@@ -533,7 +536,14 @@ void RaceScreen::follow(int car, int partner, int frames) {
 }
 
 // One 60 Hz frame of the followed car's logic by view mode (presentation §G3).
+bool RaceScreen::can_direct_overlay() const {
+    return !online_ && (replaying_ || demo_replay()) && !two_player_ && !overlay_manual_ && !driver_view_ &&
+           !seeking_ && !start_hold() && view_settings().mode != 1 && camera_.mode() == CameraMode::Tv &&
+           gtrc_ && !gtrc_->records.empty() && app_ && app_->overlays.director();
+}
+
 void RaceScreen::step_replay_focus() {
+    if (overlay_follow_ && !overlay_manual_ && app_ && app_->overlays.director()) return;
     const ReplaySettings& vs = view_settings();
     const int target = vs.current_target();
     const std::vector<ReplayFocus::Car> cars = focus_cars();
