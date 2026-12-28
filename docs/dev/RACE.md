@@ -1918,6 +1918,16 @@ cut-out colouring, decided by their bytes alone) is made once for all of them
 (`gtm1::SharedBuilds`, keyed by the bytes' hash); a builder asking for a piece another is
 making waits for it. Both are let go when the build ends.
 
+Within a build, the pictures a texture pack has for a texture set are read and decoded on
+several threads (`texture_pack::for_each_picture`, from `gtm1::decode_texture_set`). The
+course's build and every car's share the same helper threads: three fewer than the device has
+processors and at most four, none on a device with less than 5 GB of memory. A helper takes a
+picture only while all the pictures being decoded stay within a 64th of the device's memory, at
+most 128 MB. A picture that has no room, or that fails while helpers run, is done again by the
+build's own thread alone, and only then counts as broken. A build never waits for memory. The
+helpers keep the build's own priority: it waits for the pictures they are on, and a system whose
+every core is busy may hold a low-priority thread back for seconds.
+
 The course is built ahead of all this: when the menus start a race (`GameFlow::request_race`), their
 transition runs for 40 frames before the race screen loads, and in that time one thread reads the course
 file and builds its `CourseScene` (`race/course_ahead.*`, started from `Gt3MenuScreen::step`). Its

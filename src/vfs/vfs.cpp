@@ -63,9 +63,9 @@ namespace {
 
 void collect_files(const std::string& root, const std::string& rel, std::vector<std::string>& out, int depth) {
     if (depth > 16) return;
-    for (const std::string& name : list_host_dir(rel.empty() ? root : root + "/" + rel)) {
+    for (const auto& [name, dir] : host_dir_names(rel.empty() ? root : root + "/" + rel)) {
         std::string child = rel.empty() ? name : rel + "/" + name;
-        if (host_is_directory(root + "/" + child))
+        if (dir)
             collect_files(root, child, out, depth + 1);
         else
             out.push_back(child);

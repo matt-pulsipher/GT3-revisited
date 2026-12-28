@@ -76,6 +76,14 @@ struct HostDirEntry {
 // A folder's files and folders (not what is inside those), sorted by name; empty when it
 // cannot be read.
 std::vector<HostDirEntry> host_dir_entries(const std::string& dir);
+// The names of a folder's files and folders, sorted, and which are folders (as host_is_directory says: a link to one is
+// one). The folder's listing tells, so the system is not asked about each. Empty when it cannot be read; not for the
+// folders picked on Android.
+struct HostName {
+    std::string name;
+    bool dir = false;
+};
+std::vector<HostName> host_dir_names(const std::string& dir);
 // Creates a folder and the missing ones above it; true when it is there.
 bool host_make_dir(const std::string& dir);
 // Removes a file or an empty folder.

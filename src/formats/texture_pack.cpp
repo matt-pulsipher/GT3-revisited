@@ -4,6 +4,7 @@
 
 #include "base/file.h"
 #include "base/log.h"
+#include "base/parallel_for.h"
 #include "formats/clut_animation.h"
 #include "formats/menu/pmb.h"
 #include "formats/model/gtm1.h"
@@ -13,9 +14,13 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <exception>
+#include <thread>
+#include <utility>
 
 namespace gt3r::texture_pack {
 
@@ -55,6 +60,126 @@ std::optional<u64> key_in_file_name(std::string_view name) {
     return key;
 }
 
+// --- pictures on several threads -------------------------------------------------
+
+namespace {
+
+// What every for_each_picture shares.
+struct Hands {
+    std::mutex mutex;
+    const int memory = SDL_GetSystemRAM(); // MB; 0 when not known
+    // Threads not lent yet: none on a device sold with 4 GB or less, where a race load leaves no memory to spare. At most
+    // four, as they run beside the menus' drawing at the same priority.
+    unsigned helpers = memory < 5 * 1024 ? 0 : std::clamp(std::thread::hardware_concurrency(), 3u, 7u) - 3;
+    const u64 limit = u64(std::clamp(memory / 64, 0, 128)) << 20;
+    u64 bytes = 0, most = 0; // in hand
+};
+
+Hands& hands() {
+    static Hands& h = *new Hands; // (kept to the end: a course may still be building as the program exits)
+    return h;
+}
+
+// Thrown on a helper whose picture has no room.
+struct NoRoom {};
+
+// The memory the picture this thread is putting in place takes, from reading its file until its texels are the
+// texture's. A calling thread goes ahead whatever is in hand, as it does without helpers; nothing waits.
+struct InHand {
+    explicit InHand(bool on_helper) : helper(on_helper) { current = this; }
+    ~InHand() {
+        current = nullptr;
+        Hands& h = hands();
+        std::lock_guard lock(h.mutex);
+        h.bytes -= bytes;
+    }
+    void take(u64 more) {
+        Hands& h = hands();
+        std::lock_guard lock(h.mutex);
+        if (helper && h.bytes + more > h.limit) throw NoRoom{};
+        bytes += more, h.bytes += more, h.most = std::max(h.most, h.bytes);
+    }
+    const bool helper;
+    u64 bytes = 0;
+    static thread_local InHand* current; // (none where one thread does all)
+};
+thread_local InHand* InHand::current = nullptr;
+
+// A picture's file; beside helpers once there is room for it: the file, with its image data and the rows that inflates
+// to, then with the rows and the texels.
+Bytes read_picture(const std::string& path) {
+    const std::unique_ptr<File> file = File::open(path);
+    if (!file) { // (a file of unknown size, as some Android folders give, is read to its end)
+        if (std::optional<Bytes> data = read_host_file(path)) return std::move(*data);
+        throw FormatError("cannot read the file");
+    }
+    if (InHand::current) {
+        u8 head[24];
+        const size_t n = size_t(std::min<u64>(file->size(), sizeof head));
+        file->read_at(0, head, n);
+        u64 texels = 0;
+        if (const auto size = png_size({head, n}); size && Pack::fits_replacement(size->first, size->second))
+            texels = u64(size->first) * size->second;
+        InHand::current->take(file->size() + std::max(file->size() + 4 * texels, 8 * texels));
+    }
+    Bytes data(size_t(file->size()));
+    file->read_at(0, data.data(), data.size());
+    return data;
+}
+
+} // namespace
+
+void for_each_picture(size_t n, const std::function<void(size_t)>& work) {
+    std::vector<size_t> again; // done by this thread alone in the end
+    again.reserve(n);
+    Hands& h = hands();
+    unsigned lent;
+    {
+        std::lock_guard lock(h.mutex);
+        lent = unsigned(std::min<size_t>(h.helpers, n ? n - 1 : 0));
+        h.helpers -= lent;
+    }
+    if (!lent) {
+        for (size_t k = 0; k < n; ++k) work(k);
+        return;
+    }
+    std::mutex mutex;
+    std::atomic<size_t> next{0};
+    const std::thread::id caller = std::this_thread::get_id();
+    parallel_for(lent + 1, lent + 1, [&](size_t) { // (its work must not throw)
+        // Helpers keep the caller's priority: it waits for the pictures they are on, and a busy system may hold a
+        // low-priority thread back for seconds.
+        const bool helper = std::this_thread::get_id() != caller;
+        for (size_t k; (k = next++) < n;) {
+            bool room = true;
+            try {
+                InHand in_hand(helper);
+                work(k);
+                continue;
+            } catch (const NoRoom&) {
+                room = false;
+            } catch (...) { // (memory or open files may have run short because of the others)
+            }
+            std::lock_guard lock(mutex);
+            again.push_back(k);
+            if (!room) return;
+        }
+    });
+    {
+        std::lock_guard lock(h.mutex);
+        h.helpers += lent;
+    }
+    while (next < n) again.push_back(next++); // (every helper had given up before this thread had a turn)
+    std::sort(again.begin(), again.end());
+    for (size_t k : again) work(k);
+}
+
+PicturesInHand pictures_in_hand() {
+    Hands& h = hands();
+    std::lock_guard lock(h.mutex);
+    return {std::exchange(h.most, h.bytes), h.limit, h.helpers};
+}
+
 // --- Pack ----------------------------------------------------------------------
 
 bool Pack::add_file(u64 key, std::string path, std::string source, size_t priority) {
@@ -70,21 +195,9 @@ namespace {
 
 void collect_pngs(const std::string& dir, int depth, std::vector<std::pair<u64, std::string>>& out) {
     if (depth > 16) return;
-    struct Ctx {
-        std::vector<std::string> names;
-    } ctx;
-    SDL_EnumerateDirectory(
-        dir.c_str(),
-        [](void* user, const char*, const char* name) {
-            static_cast<Ctx*>(user)->names.push_back(name);
-            return SDL_ENUM_CONTINUE;
-        },
-        &ctx);
-    std::sort(ctx.names.begin(), ctx.names.end());
-    for (const std::string& name : ctx.names) {
-        const std::string path = dir + "/" + name;
-        if (host_is_directory(path)) collect_pngs(path, depth + 1, out);
-        else if (std::optional<u64> key = key_in_file_name(name)) out.emplace_back(*key, path);
+    for (const HostName& e : host_dir_names(dir)) {
+        if (e.dir) collect_pngs(dir + "/" + e.name, depth + 1, out);
+        else if (std::optional<u64> key = key_in_file_name(e.name)) out.emplace_back(*key, dir + "/" + e.name);
     }
 }
 
@@ -154,16 +267,13 @@ std::shared_ptr<const Image> Pack::load(const File& file) const {
     std::shared_ptr<Image> img;
     std::string error;
     const std::string& path = file.path;
-    if (std::optional<Bytes> data = read_host_file(path)) {
-        try {
-            PngImage png = decode_png(*data, kMaxReplacementSide, kMaxReplacementPixels);
-            img = std::make_shared<Image>();
-            img->width = png.width, img->height = png.height, img->rgba = std::move(png.rgba);
-        } catch (const std::exception& e) {
-            error = e.what();
-        }
-    } else {
-        error = "cannot read the file";
+    try {
+        PngImage png = decode_png(read_picture(path), kMaxReplacementSide, kMaxReplacementPixels);
+        img = std::make_shared<Image>();
+        img->width = png.width, img->height = png.height, img->rgba = std::move(png.rgba);
+    } catch (const std::exception& e) {
+        if (InHand::current) throw; // (for_each_picture tries it again without helpers)
+        error = e.what();
     }
     std::lock_guard lock(mutex_);
     if (!img) {
