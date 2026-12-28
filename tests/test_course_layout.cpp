@@ -654,11 +654,8 @@ TEST(course_layout_disc_new_course) {
     const float R = 80, H = 7;
     std::vector<GlbBlob> blobs;
     const std::array<Bytes, kSlotCount> sections = sections_of(base);
-    std::vector<std::string> names;
     for (size_t s = 0; s < kSlotCount; ++s)
-        if (!sections[s].empty()) names.push_back("slot " + std::to_string(s));
-    for (size_t s = 0, k = 0; s < kSlotCount; ++s)
-        if (!sections[s].empty()) blobs.push_back({names[k++], sections[s]});
+        if (!sections[s].empty()) blobs.push_back({"slot " + std::to_string(s), sections[s]});
     const GlbPlainLayer road = ring_road(at.x, at.y, at.z, R, H, 24);
     // (its objects stand 300 m along x from their own points, as one moved in a 3D program, and its root is one made
     // there: none of the exported properties, the name alone)

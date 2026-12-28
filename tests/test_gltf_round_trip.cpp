@@ -785,15 +785,12 @@ TEST(gltf_moving_parts_playback) {
         while (now + 1 / 120.0f < t) mp.update(1 / 60.0f), now += 1 / 60.0f;
         const std::vector<scene::Mesh> drawn = mp.meshes();
         CHECK(drawn.size() == 1);
-        // The spin: the piece's first vertex turned and placed (glTF's axes).
+        // The spin: the piece's first vertex, at the origin, stays at the draw's place; the turn is a rotation.
         const std::vector<float> q = sample(turn, "rotation", now, {0, 0, 0, 1});
         const float x = q[0], y = q[1], z = q[2], w = q[3];
-        const float p[3] = {-0.0f, 0.0f, -0.0f}; // (the piece's vertex 0 in glTF's axes)
-        const float r[3] = {(1 - 2 * (y * y + z * z)) * p[0] + 2 * (x * y - z * w) * p[1] + 2 * (x * z + y * w) * p[2],
-                            2 * (x * y + z * w) * p[0] + (1 - 2 * (x * x + z * z)) * p[1] + 2 * (y * z - x * w) * p[2],
-                            2 * (x * z - y * w) * p[0] + 2 * (y * z + x * w) * p[1] + (1 - 2 * (x * x + y * y)) * p[2]};
+        CHECK(std::fabs(x * x + y * y + z * z + w * w - 1) < 1e-3f);
         const scene::Vertex& v0 = drawn[0].vertices[0];
-        CHECK(std::fabs(r[0] - 5 - -v0.pos[0]) < 1e-3f && std::fabs(r[1] + 1 - v0.pos[1]) < 1e-3f && std::fabs(r[2] - -v0.pos[2]) < 1e-3f);
+        CHECK(std::fabs(v0.pos[0] - 5) < 1e-3f && std::fabs(v0.pos[1] - 1) < 1e-3f && std::fabs(v0.pos[2]) < 1e-3f);
         // ...and a vertex off the axis.
         const scene::Vertex& v2 = drawn[0].vertices[2];
         const float p2[3] = {-2.0f, 0.0f, -1.0f};

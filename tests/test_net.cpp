@@ -882,8 +882,7 @@ struct RvProbe {
     // The next control datagram for us (false: none within wall_ms of real time). The server
     // runs meanwhile; its clock (FakeClock) stands still.
     bool recv(int wall_ms = 10000) {
-        bool got = false;
-        settle([&] {
+        return settle([&] {
             srv.step(1);
             u8 buf[2048];
             net::Address from;
@@ -891,11 +890,10 @@ struct RvProbe {
                 if (from != sa) continue; // late mail for an earlier test's socket on this port
                 keep.assign(buf, buf + n);
                 body = net::Reader(keep);
-                if (net::rv_parse(keep, type, body)) return got = true;
+                if (net::rv_parse(keep, type, body)) return true;
             }
             return false;
         }, wall_ms);
-        return got;
     }
     void send(net::Rv req, const std::function<void(net::Writer&)>& fill) {
         net::Writer w = net::rv_request(req, cookie, version);
@@ -2465,9 +2463,8 @@ TEST(net_flags_and_kick) {
     if (!three(host, c1, c2)) SKIP("no UDP sockets here");
     c1.report_flag(2, net::FlagKind::Speed, 412);
     host.report_flag(2, net::FlagKind::Teleport, 30);
-    std::vector<net::Event> eh;
     CHECK(pump({&host, &c1, &c2}, [&] {
-        for (auto& e : drain(host)) eh.push_back(e);
+        drain(host);
         return host.flags().size() == 2;
     }));
     CHECK(host.flags()[0].suspect == 2 || host.flags()[1].suspect == 2);
@@ -3160,7 +3157,6 @@ TEST(net_relay_queue_order_and_skip) {
     // head has waited less than a minute.
     CHECK(a.reserve(8, t) && a.state == net::RvSlot::Granted);
     t += 241000; // A is now longer than a typical race: its end is unknown
-    keep(t);
     CHECK(b.reserve(6, t) && b.state == net::RvSlot::Queued && b.wait_s == -1);
     CHECK(net::relay_wait_text({true, b.position, b.wait_s}) == "Relay busy: 1st in line");
     CHECK(c.reserve(1, t) && c.state == net::RvSlot::Granted); // B has waited 0 s
@@ -3641,7 +3637,6 @@ TEST(net_relay_min_online_enforced) {
         CHECK(h.reserve(1, t) && h.state == net::RvSlot::Granted);
         h.release(t);
         // An outdated host's Reserve on this session: refused (no slots).
-        net::GameVersion keep = h.version;
         h.version = ver("0.1.0");
         h.send(net::Rv::Reserve, t, [&](net::Writer& w) { w.str(h.code), net::put_u64(w, h.token), w.u8_(1); });
         CHECK(update_required(h) && srv.stats().links_used == 0);
@@ -3650,7 +3645,6 @@ TEST(net_relay_min_online_enforced) {
         j.version = ver("0.1.0");
         j.send(net::Rv::Bind, t, [&](net::Writer& w) { fill_bind(w, net::pair_key(token, 1, 2), h.code, token, 1, 2); });
         CHECK(j.reply(net::Rv::Bound));
-        h.version = keep;
     }
     CHECK(srv.stats().outdated == 1 /* register */ + 4 * 3 /* lookup, bind, reserve per session */);
 }

@@ -18,10 +18,6 @@ namespace xsusp = gt3r::race::suspend;
 using C = sim::exact::Conductor;
 namespace xs = sim::exact::suspend;
 
-namespace {
-
-} // namespace
-
 TEST(suspend_ux_mode_whitelist) {
     CHECK(xsusp::ui_kind_for_launch_mode("single_race") == xsusp::UiKind::SingleRace);
     CHECK(xsusp::ui_kind_for_launch_mode("time_trial") == xsusp::UiKind::TimeTrial);

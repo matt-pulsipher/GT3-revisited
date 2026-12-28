@@ -239,7 +239,6 @@ TEST(custom_paint_online_car) {
     c.digest.emplace();
     c.digest->fill(0x11);
     game::OnlineCar plain = c;
-    plain.tires = -1;
     c.color = rgb(0x1E, 0x3A, 0x8A);
     Bytes b = game::encode_online_car(c);
     std::optional<game::OnlineCar> d = game::decode_online_car(b);
