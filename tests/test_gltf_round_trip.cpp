@@ -785,7 +785,7 @@ TEST(gltf_moving_parts_playback) {
         while (now + 1 / 120.0f < t) mp.update(1 / 60.0f), now += 1 / 60.0f;
         const std::vector<scene::Mesh> drawn = mp.meshes();
         CHECK(drawn.size() == 1);
-        // The spin: the piece's first vertex, at the origin, stays at the draw's place; the turn is a rotation.
+        // The spin: a unit quaternion, which leaves the piece's first vertex (at its origin) at the draw's place.
         const std::vector<float> q = sample(turn, "rotation", now, {0, 0, 0, 1});
         const float x = q[0], y = q[1], z = q[2], w = q[3];
         CHECK(std::fabs(x * x + y * y + z * z + w * w - 1) < 1e-3f);

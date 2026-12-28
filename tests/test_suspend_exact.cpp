@@ -689,7 +689,7 @@ Bytes synthetic_record_bytes(const DirectFixture& fx, u32 frames) {
         u32 noise = t + 0x9E3779B9u;
         noise ^= noise << 13, noise ^= noise >> 17, noise ^= noise << 5;
         const int jitter = int(noise % 65) - 32;
-        ex::PadFrame& p = pads[0];
+        ex::PadFrame& p = pads.at(0);
         p = neutral_frame();
         p.steer = s16(std::clamp((int(phase) - 120) * 21 + jitter, -4096, 4095));
         const int throttle = 2400 + (phase < 120 ? int(phase) * 10 : (240 - int(phase)) * 10) + jitter / 2;
