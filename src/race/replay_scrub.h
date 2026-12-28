@@ -45,10 +45,7 @@ public:
 
     void reset(u32 stride = kDefaultStride, size_t max_entries = kDefaultMaxEntries, size_t max_bytes = kDefaultMaxBytes) {
         entries_.clear();
-        bytes_ = 0;
-        stride_ = std::max<u32>(1, stride);
-        max_entries_ = std::max<size_t>(2, max_entries);
-        max_bytes_ = max_bytes;
+        configure(stride, max_entries, max_bytes);
     }
 
     // A new cadence and caps for the store as it is (its entries thinned to fit; frame 0 stays).
@@ -66,14 +63,13 @@ public:
     }
 
     bool has_frame(u32 frame) const {
-        auto it = lower(frame);
+        auto it = std::ranges::lower_bound(entries_, frame, {}, &Entry::frame);
         return it != entries_.end() && it->frame == frame;
     }
 
     // `bytes`: the snapshot's memory, for the byte cap and the store's total.
     void put(u32 frame, State state, size_t bytes = 0) {
-        auto it = std::lower_bound(entries_.begin(), entries_.end(), frame,
-                                   [](const Entry& e, u32 f) { return e.frame < f; });
+        auto it = std::ranges::lower_bound(entries_, frame, {}, &Entry::frame);
         if (it != entries_.end() && it->frame == frame) {
             bytes_ = bytes_ - it->bytes + bytes;
             it->state = std::move(state);
@@ -109,9 +105,6 @@ public:
     const std::vector<Entry>& entries() const { return entries_; }
 
 private:
-    typename std::vector<Entry>::const_iterator lower(u32 frame) const {
-        return std::lower_bound(entries_.begin(), entries_.end(), frame, [](const Entry& e, u32 f) { return e.frame < f; });
-    }
     void thin_to_stride() {
         std::erase_if(entries_, [this](const Entry& e) { return e.frame != 0 && (e.frame % stride_) != 0; });
         bytes_ = 0;

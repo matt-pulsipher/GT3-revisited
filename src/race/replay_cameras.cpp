@@ -139,7 +139,6 @@ void ReplayDirector::setup() {
     cur_ = s_ && !s_->records.empty() ? int(s_->records.size()) - 1 : -1;
     variant_ = -1, k0_ = 1;
     onboard_ = on_partner_ = turned_ = false;
-    onboard_time_ = 0;
     run_out_ = false, last_t_ = 0, last_D_ = 0, backwards_ = false;
     hold_on_ = false, hold_ = 0, manual_ = 0;
     target_set_ = attract_change_ = switched_ = false;
@@ -212,12 +211,9 @@ bool ReplayDirector::runs_out(float D, int k, float s, double seconds) const {
 }
 
 void ReplayDirector::cut_to(int record, int variant, int k) {
-    cur_ = record, variant_ = variant, k0_ = k;
-    onboard_ = on_partner_ = false;
-    hold_on_ = false;
-    aim_restart_ = true, yaw_seeded_ = false;
-    shot_time_ = armed_time_ = 0;
-    ++serial_;
+    cur_ = record, variant_ = variant;
+    if (!onboard_) ++serial_; // (rearm counts the cut from on board)
+    rearm(k);
 }
 
 void ReplayDirector::rearm(int k) {
@@ -232,7 +228,7 @@ void ReplayDirector::rearm(int k) {
 void ReplayDirector::turn_on_board(bool partner) {
     onboard_ = true, on_partner_ = partner;
     turned_ = true;
-    onboard_time_ = armed_time_ = 0;
+    armed_time_ = 0;
     ++serial_;
 }
 
@@ -274,17 +270,14 @@ bool ReplayDirector::pick(int k, float s, float D, const render::Vec3& aim_at) {
             // whatever its progress, else on board.
             rearm(k);
             run_out_ = runs_out(D, k, s, 1.0 / 60.0);
-            const GtrcRecord& a = s_->records[size_t(cur_)];
-            last_t_ = shot_t(a, (shot_distance(D, k, s) - a.start) / std::max(a.end - a.start, 1e-3f), 1.0 / 60.0);
+            last_t_ = shot_t(r, (shot_distance(D, k, s) - r.start) / std::max(r.end - r.start, 1e-3f), 1.0 / 60.0);
             if (run_out_) {
                 if (const int n = s_->record_at(D, 1.0f); n >= 0) cut_to(n, -1, k);
                 else turn_on_board(false);
                 return true;
             }
-            if (!gate_open(state(), gate_x_, gate_request_)) return true;
-        } else if (!gate_open(state(), gate_x_, gate_request_)) {
-            return false;
         }
+        if (!shot_gate()) return forced || ended;
     }
     // The search: the record at D (unless the current one, outside a manual or attract change),
     // another lap variant's, else on board.
@@ -454,7 +447,6 @@ ReplayDirector::Shot ReplayDirector::update_shot(float s, int lap, render::Vec3&
     }
     run_out_ = runs_out(D, k, s, shot_time_ + 1.0 / 60.0);
     shot_time_ += dt;
-    onboard_time_ += dt;
     armed_time_ += dt;
     hold_ = std::max(0.0, hold_ - dt);
     manual_ = std::max(0.0, manual_ - dt);

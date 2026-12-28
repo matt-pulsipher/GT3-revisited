@@ -198,11 +198,7 @@ public:
     // The eye is in the car: own car hidden, mirror, in-car HUD and sounds. Not during the
     // pre-race shot, which looks at the car from outside (GT3 draws it with the chase HUD). A
     // custom camera is when it hides the car.
-    bool onboard() const {
-        if (intro_ || free_) return false;
-        if (mode_ == CameraMode::Custom) return custom() && custom()->car == CustomCamera::OwnCar::Hidden;
-        return mode_ == CameraMode::Bumper || mode_ == CameraMode::Roof;
-    }
+    bool onboard() const { return hides_car(); }
     // The player's own car body is not drawn now: the in-car views and a custom camera whose car
     // is hidden.
     bool hides_car() const {

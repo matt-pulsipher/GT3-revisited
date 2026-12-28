@@ -3,6 +3,7 @@
 #include "base/file.h"
 #include "base/log.h"
 #include "menu/menu_text.h"
+#include "race/panel_frame.h"
 #include "race/replay.h"
 #include "vfs/vfs.h"
 
@@ -15,32 +16,12 @@ namespace gt3r::race {
 
 namespace {
 
-constexpr float kMenuW = 640, kMenuH = 448;
-
-struct Frame {
-    SDL_FRect dst;
-    float x(float mx) const { return dst.x + mx * dst.w / kMenuW; }
-    float y(float my) const { return dst.y + my * dst.h / kMenuH; }
-    float sx() const { return dst.w / kMenuW; }
-    float sy() const { return dst.h / kMenuH; }
-};
-
-// `game`: `s` is game text (a database name: escapes and JIS pairs, drawn as the game draws them).
-constexpr bool kGameText = true;
+using panel::Frame, panel::kGameText, panel::kMenuH, panel::kMenuW;
 
 void text(text::GameFonts& fonts, const Frame& f, float mx, float my, const std::string& s, const char* font,
           float scale, SDL_Color c, text::HAlign a = text::HAlign::Left, text::VAlign v = text::VAlign::Middle,
           bool game = false) {
-    text::TextStyle st;
-    text::GameFont* g = fonts.resolve(font, st);
-    if (!g) return;
-    st.scale_x *= scale * f.sx();
-    st.scale_y *= scale * f.sy();
-    st.color = c;
-    st.align = a;
-    st.valign = v;
-    if (game) g->draw_game(f.x(mx), f.y(my), s, st);
-    else g->draw(f.x(mx), f.y(my), s, st);
+    panel::draw_text(fonts, f, mx, my, s, font, scale, scale, c, a, v, game);
 }
 
 void fill(SDL_Renderer* r, const Frame& f, float x, float y, float w, float h, SDL_Color c) {

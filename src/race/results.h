@@ -430,6 +430,7 @@ public:
 private:
     void reopen_root(const std::string& focus_item);
     Choice exit_choice(const std::string& page_name) const;
+    const menu::MblItem* current_item(const std::string& item) const; // on the current page, or null
 
     std::unique_ptr<menu::flow::MenuSet> set_;
     std::unique_ptr<menu::flow::MenuController> ctl_;
@@ -437,7 +438,6 @@ private:
     std::vector<ResultRow> rows_;
     std::map<std::string, std::string> texts_;
     std::map<std::string, std::string> class_texts_;
-    std::string set_name_;
     std::optional<menu::MenuScene> inset_;
     std::unique_ptr<menu::MenuRenderer> inset_renderer_;
     u32 inset_age_ = 0;                  // frames since the inset page was added
