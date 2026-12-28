@@ -162,6 +162,7 @@ void CameraRig::snap(const sim::VehicleState& s) {
     lag_time_ = 0;
     chase_height_ = s.position.y;
     snapped_ = true;
+    ++snaps_;
     last_cut_.reset(); // (the eye jumps)
 }
 

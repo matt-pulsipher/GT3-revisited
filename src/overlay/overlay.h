@@ -6,6 +6,7 @@
 #include "overlay/race_feed.h"
 #include "render/math3d.h"
 
+#include <array>
 #include <map>
 #include <memory>
 #include <span>
@@ -74,7 +75,7 @@ struct Graph {
 struct Camera {
     std::string_view view; // see docs/OVERLAYS.md, on_camera
     Mode mode = Mode::Drive;
-    bool cut = false;      // a new view or shot starts with this picture
+    bool cut = false;      // the view starts again with this picture: a new shot, a seek, a restart
     double time = 0;       // the race clock of the picture, seconds; it stands still while paused
     render::Vec3 eye;
     render::Mat4 view_matrix; // world to view: x right, y up, looking along -z
@@ -84,6 +85,12 @@ struct Camera {
     render::Mat4 body;     // the followed car's model frame to world
     render::Vec3 box_lo, box_hi; // its box in the model frame; equal corners: no box
     render::Vec3 velocity; // world, metres per second
+    struct Wheel {
+        float travel = 0;    // metres from the wheel's rest, + compressed
+        bool ground = false; // the tire touches the ground
+    };
+    std::array<Wheel, 4> wheels{}; // front left, front right, rear left, rear right
+    bool has_wheels = false;
 };
 struct CameraPose {
     render::Vec3 eye;
@@ -165,8 +172,9 @@ private:
         double time = 0;
         int focus = 0;
         std::string view;
-        double time_moved = 0;
-        render::Vec3 velocity, accel; // the car's axes: right, up, forward
+        double time_moved = 0, time_travelled = 0;
+        render::Vec3 velocity, accel; // world
+        std::array<float, 4> travel{}, travel_speed{};
         bool valid = false;
     } motion_;
 };

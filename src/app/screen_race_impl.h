@@ -891,6 +891,7 @@ private:
     void mod_camera(const sim::VehicleState& s, const sim::VehicleSetup& setup, int focus);
     bool mod_camera_cut_ = true;
     CameraRig::Shot mod_camera_shot_;
+    int mod_camera_snaps_ = 0;
     void update_shot_filter();
     // The post-process pass (presentation §G6, §G16): the grade (the shot's levels / filter over
     // the course's Env0 values), the dissolve and the trail.

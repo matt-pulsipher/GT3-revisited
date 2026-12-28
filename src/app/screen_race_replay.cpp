@@ -700,8 +700,9 @@ void RaceScreen::mod_camera(const sim::VehicleState& s, const sim::VehicleSetup&
     overlay::Camera c;
     c.view = camera_.mod_view();
     c.mode = replaying_ ? overlay::Mode::Replay : demo_replay() || attract_ ? overlay::Mode::Watch : overlay::Mode::Drive;
-    c.cut = mod_camera_cut_ || camera_.shot() != mod_camera_shot_;
-    mod_camera_cut_ = false, mod_camera_shot_ = camera_.shot();
+    // A new shot, or the camera snapped to the car (a seek, restart or respawn), starts the mod's view again.
+    c.cut = mod_camera_cut_ || camera_.shot() != mod_camera_shot_ || camera_.snaps() != mod_camera_snaps_;
+    mod_camera_cut_ = false, mod_camera_shot_ = camera_.shot(), mod_camera_snaps_ = camera_.snaps();
     c.time = (field_ ? field_->race_time() : race_time_) - (1.0 - step_.alpha()) * step_.step();
     c.eye = camera_.eye(), c.view_matrix = camera_.view();
     c.fov = 2 * std::atan(std::tan(camera_.fovy() * 0.5f) * kWidth);
@@ -709,6 +710,9 @@ void RaceScreen::mod_camera(const sim::VehicleState& s, const sim::VehicleSetup&
     c.body = car.body;
     c.box_lo = {-car.half_width, -car.below, -car.front}, c.box_hi = {car.half_width, car.height - car.below, car.rear};
     c.velocity = car.velocity;
+    c.has_wheels = true;
+    for (size_t i = 0; i < 4; ++i)
+        c.wheels[i] = {s.wheels[i].suspension - setup.wheels[i].static_suspension, s.wheels[i].grounded};
     overlay::CameraPose out;
     if (app_->overlays.camera(c, out))
         camera_.set_mod_pose({out.eye, out.view, 2 * std::atan(std::tan(out.fov * 0.5f) / kWidth)});

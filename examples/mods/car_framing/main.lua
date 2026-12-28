@@ -27,14 +27,18 @@ function on_camera(view)
     end
     local hold = own < widest and solved >= widest
     if view.cut then
+        -- A new shot, a seek or a restart: the lens starts where the car needs it.
         x, v = hold and 0 or solved - own, 0
         want = x
     elseif hold then
         want, v = x, 0
     else
-        -- The goal moves at most 45 a second; the spring follows it.
-        local steps = math.max(1, math.ceil(view.dt * 60 - 1e-6))
-        local h = view.dt / steps
+        -- The goal moves at most 45 a second; the spring follows it in steps of 1/60 s or less
+        -- over the race time since the last picture (none while paused). A second settles it, so
+        -- a longer stretch (a skip ahead) counts as one second.
+        local dt = math.min(view.dt, 1)
+        local steps = math.ceil(dt * 60 - 1e-6)
+        local h = steps > 0 and dt / steps or 0
         for _ = 1, steps do
             want = want + math.max(-45 * h, math.min(45 * h, solved - own - want))
             v = math.max(-45, math.min(45, v + (30 * (want - x) - 11 * v) * h))

@@ -143,6 +143,8 @@ public:
 
     // Snap the smoothed chase state to the car (after reset/respawn).
     void snap(const sim::VehicleState& s);
+    // Counts snaps: a camera mod's view starts again after one (a seek, restart or respawn).
+    int snaps() const { return snaps_; }
     // Advance smoothing and orbit controls; `s` is the interpolated render state.
     void update(const sim::VehicleState& s, const sim::VehicleSetup& setup, const PadState& pad, double dt);
     // Photo mode (race/photo_camera.h): the eye, view, zoom and focus distance set from outside;
@@ -308,6 +310,7 @@ private:
     std::optional<Kept> free_;
     Pose placed_;
     bool modded_ = false;
+    int snaps_ = 0;
     render::Mat4 view_;
     float fovy_ = 0.8f;
     bool snapped_ = false;

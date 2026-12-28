@@ -275,10 +275,12 @@ end
 | --- | --- |
 | `view` | The view or shot. Driving views: `in_car`, `bumper`, `roof`, `chase`, `far_chase`, `high_chase` and `custom` (the player's own cameras). Shots: `trackside` (a course camera that follows the car), `onboard` (a shot fixed to a car) and `start` (the shots before the start). Anything else is `other`. The views depend on the game. |
 | `mode` | `"drive"`, `"watch"` or `"replay"`, as for HUDs. |
-| `cut`, `time`, `dt` | Whether a new view or shot starts with this picture, the race clock of the picture and the seconds since the previous picture. `dt` is 0 at a cut and while the picture stands still. |
+| `cut` | True when the view starts again with this picture: the first picture, a new view or shot, another followed entry, a replay seek or rewind, a restart, or the camera jumping to the car. Reset any state the script keeps. |
+| `time`, `dt` | The race clock of the picture, and the race seconds since the previous picture. `dt` is 0 at a cut and while the race or replay is paused, larger while it plays fast, and covers all the skipped time at once when several steps pass between two pictures. A script that steps a spring should split a large `dt` or limit it. |
 | `fov`, `zoom` | The lens in degrees across the 4:3 picture every screen shows, and the player's zoom on this shot (1 without one), already included in `fov`. |
 | `focus` | The ID of the followed entry. |
-| `speed`, `accel` | The followed vehicle's speed along its length in metres per second, and its acceleration in m/s² as a table with `forward`, `right` and `up`, measured from its motion between pictures. Both are 0 at a cut. |
+| `speed`, `accel` | The followed vehicle's speed along its length in metres per second, and its acceleration in m/s² as a table with `forward`, `right` and `up`: the change of its velocity between pictures along its own axes, so a turn pulls `right` or left. `accel` is 0 at a cut and while the motion has not changed for a tenth of a second. |
+| `wheels` | The followed car's four wheels in the order front left, front right, rear left, rear right. Each entry has `travel`, the suspension's travel from rest in metres, positive when compressed; `speed`, how fast that travel changes in metres per second, measured between pictures like `accel`; and `ground`, true while the tire touches the ground. `wheels` is nil for a vehicle without these, such as a motorcycle. |
 | `distance` | Metres from the eye to the vehicle. |
 | `box`, `behind` | The vehicle's bounding box in the 4:3 picture: `left`, `right`, `bottom` and `top`, with −1 at the left and bottom edges and 1 at the right and top. When part of the vehicle is beside or behind the eye, `box` is nil and `behind` is true. |
 
@@ -287,7 +289,7 @@ end
 | `widen` | Multiplies the tangent of half the lens angle. 1.25 shows a quarter more across, 0.8 narrows it. | 0.125 to 8. The final lens stays between 1 and 120 degrees across the 4:3 width. |
 | `right`, `up`, `back` | Moves the eye along the view's own axes in metres. The aim's direction stays. | −0.5 to 0.5 each |
 
-Return nil, or leave out a field, to keep the original value. Values outside the range are clamped. A field that is not a number stops the script. With several camera mods the game multiplies their `widen` values and adds their offsets in priority order, then applies the same limits. Without an approved camera mod every picture is the game's own. Scripts can keep state between pictures, so reset it when `cut` is true or `time` goes backwards. See [Sense of Speed](../examples/mods/sense_of_speed) and [Car Framing](../examples/mods/car_framing).
+Return nil, or leave out a field, to keep the original value. Values outside the range are clamped. A field that is not a number stops the script. With several camera mods the game multiplies their `widen` values and adds their offsets in priority order, then applies the same limits. Without an approved camera mod every picture is the game's own. Scripts can keep state between pictures, so reset it when `cut` is true. The game passes the same `view` table, with the same `accel`, `box` and `wheels` tables, every time and refills them, so a picture allocates nothing. Copy the values you need to keep rather than the tables. See [Sense of Speed](../examples/mods/sense_of_speed) and [Car Framing](../examples/mods/car_framing).
 
 For event settings that change the simulation, see [Offline event rules](EVENT_RULES.md).
 

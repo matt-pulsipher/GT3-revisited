@@ -844,6 +844,87 @@ TEST(overlay_camera_hook) {
     CHECK(m.host.camera(in, out));
 }
 
+// The wheels, the cut and dt: dt is the race time since the last picture (0 while paused, all of a
+// skip at once); only the game's cut or time going back starts the view again.
+TEST(overlay_camera_wheels_cut_and_time) {
+    Mods m;
+    m.add("wheels", R"(
+        local calls, first, front_left = 0, nil, nil
+        local want = {
+            {cut = true, dt = 0, speed = 0},
+            {cut = false, dt = 0.25, speed = 0.08},   -- 15 steps in one picture
+            {cut = false, dt = 0, speed = 0.08},      -- paused
+            {cut = false, dt = 0.05, speed = 0.08},   -- between two steps: the travel held
+            {cut = false, dt = 0.1, speed = 0},       -- held longer than a step: still
+            {cut = false, dt = 1.6, speed = 0.04 / 1.75}, -- a skip ahead
+            {cut = true, dt = 0, speed = 0},          -- time went back
+            {cut = true, dt = 0, speed = 0},          -- the game's cut
+        }
+        function on_camera(v)
+            calls = calls + 1
+            if calls == 1 then first, front_left = v, v.wheels[1] end
+            if calls == 9 then assert(v.wheels == nil) return nil end
+            local w = want[calls]
+            assert(v == first and v.wheels[1] == front_left, "the same tables every picture")
+            assert(v.cut == w.cut and math.abs(v.dt - w.dt) < 1e-9, "cut or dt " .. calls)
+            assert(math.abs(v.wheels[1].speed - w.speed) < 1e-4, "speed " .. calls)
+            assert(v.wheels[2].speed == 0 and v.wheels[4].speed == 0)
+            assert(math.abs(v.wheels[3].travel + 0.01) < 1e-6 and v.wheels[3].ground and not v.wheels[4].ground)
+            v.wheels[2] = "changed by the script"
+            v.box = nil
+            return nil
+        end)", camera_ini);
+    m.load();
+    m.allow("wheels");
+    overlay::CameraPose out;
+    auto in = chase_view();
+    in.has_wheels = true;
+    in.wheels = {{{0.01f, true}, {0.02f, true}, {-0.01f, true}, {0, false}}};
+    const auto run = [&](double time, float front_left, bool cut = false) {
+        in.time = time, in.wheels[0].travel = front_left, in.cut = cut;
+        CHECK(!m.host.camera(in, out));
+        CHECK(m.host.find("wheels")->error.empty());
+    };
+    run(10, 0.01f);
+    run(10.25, 0.03f);
+    run(10.25, 0.03f);
+    run(10.3, 0.03f);
+    run(10.4, 0.03f);
+    run(12, 0.07f);
+    run(11, 0.07f);
+    run(11.1, 0.07f, true);
+    in.has_wheels = false;
+    run(11.2, 0.07f);
+    CHECK(m.host.find("wheels")->active);
+}
+
+// accel is the world's change of velocity along the car's axes: a car turning at a steady speed
+// pulls across, though its speed along its own length stays the same.
+TEST(overlay_camera_turn_accel) {
+    Mods m;
+    m.add("turn", R"(
+        local calls = 0
+        function on_camera(v)
+            calls = calls + 1
+            if calls == 2 then
+                assert(math.abs(v.speed - 20) < 1e-3, "speed")
+                assert(v.accel.right > 19 and v.accel.right < 21 and math.abs(v.accel.forward) < 1.5, "accel")
+            end
+        end)", camera_ini);
+    m.load();
+    m.allow("turn");
+    overlay::CameraPose out;
+    auto in = chase_view();
+    CHECK(!m.host.camera(in, out));
+    // 0.1 s later the car and its velocity have turned 0.1 rad right: 2 m/s across at 20 m/s.
+    const float a = 0.1f, fx = std::sin(a), fz = -std::cos(a);
+    in.time += 0.1, in.velocity = render::Vec3{fx, 0, fz} * 20.0f;
+    in.body.at(0, 0) = -fz, in.body.at(2, 0) = fx; // right
+    in.body.at(0, 2) = -fx, in.body.at(2, 2) = -fz; // back (the model's front is at -z)
+    CHECK(!m.host.camera(in, out));
+    CHECK(m.host.find("turn")->active && m.host.find("turn")->error.empty());
+}
+
 TEST(overlay_camera_box_bounds_and_errors) {
     Mods m;
     m.add("frame", R"(
@@ -912,6 +993,18 @@ TEST(overlay_camera_example_mods) {
             widen = std::tan(out.fov / 2) / std::tan(in.fov / 2);
         }
         CHECK(widen > 1.19f && widen <= 1.2f);
+        // The shake grows when the wheels move: all four 2 cm up, then down, every step.
+        in.has_wheels = true;
+        float shake[2] = {};
+        for (int pass = 0; pass < 2; ++pass)
+            for (int i = 0; i < 60; ++i, in.time += 1.0 / 60) {
+                for (auto& w : in.wheels) w = {pass && i % 2 ? 0.02f : 0.0f, true};
+                in.cut = i == 0;
+                CHECK(m.host.camera(in, out) || i == 0);
+                if (i >= 30) shake[pass] = std::max(shake[pass], render::length(out.eye - in.eye - render::Vec3{0, 0, out.eye.z - in.eye.z}));
+            }
+        in.cut = false;
+        CHECK(shake[1] > 1.5f * shake[0] && shake[1] < 0.006f);
         in.mode = overlay::Mode::Replay;
         CHECK(!m.host.camera(in, out));
         m.host.find("sense_of_speed")->allow(m.config, false);

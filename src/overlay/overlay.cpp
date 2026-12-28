@@ -12,6 +12,7 @@
 #include <lua.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
@@ -57,8 +58,9 @@ u64 thread_cpu_ns() {
     return 0;
 }
 
-// The registry keys of a state's callbacks.
-const char kMainCallback = 0, kCameraCallback = 0;
+// The registry keys of a state's callbacks, and of the tables on_camera is given each time.
+const char kMainCallback = 0, kCameraCallback = 0, kCameraTables = 0;
+enum CameraTable { kViewTable = 1, kAccelTable, kBoxTable, kWheelsTable, kWheelTable }; // (kWheelTable .. + 3)
 
 // One picture as on_camera sees it: Camera plus what the host works out from it.
 struct CameraFrame {
@@ -67,6 +69,7 @@ struct CameraFrame {
     double dt = 0;
     float speed = 0, distance = 0;
     render::Vec3 accel; // right, up, forward
+    std::array<float, 4> travel_speed{};
     bool box = false, behind = false;
     float left = 0, right = 0, bottom = 0, top = 0;
 };
@@ -437,11 +440,19 @@ struct Vm {
         lua_setfield(l, -2, "points");
     }
 
+    // on_camera gets the same tables every picture (made in init), so a picture allocates nothing.
+    static void camera_table(lua_State* l, int which) {
+        lua_rawgetp(l, LUA_REGISTRYINDEX, &kCameraTables);
+        lua_rawgeti(l, -1, which);
+        lua_remove(l, -2);
+    }
     static void camera_frame(lua_State* l, const CameraFrame& c) {
         const Camera& in = *c.in;
-        lua_createtable(l, 0, 16);
-        string(l, "view", in.view);
-        string(l, "mode", in.mode == Mode::Replay ? "replay" : in.mode == Mode::Watch ? "watch" : "drive");
+        camera_table(l, kViewTable);
+        lua_pushlstring(l, in.view.data(), std::min<size_t>(in.view.size(), 32));
+        lua_setfield(l, -2, "view");
+        lua_pushstring(l, in.mode == Mode::Replay ? "replay" : in.mode == Mode::Watch ? "watch" : "drive");
+        lua_setfield(l, -2, "mode");
         flag(l, "cut", c.cut);
         field(l, "time", in.time);
         field(l, "dt", c.dt);
@@ -450,20 +461,35 @@ struct Vm {
         integer(l, "focus", in.focus);
         field(l, "speed", c.speed);
         field(l, "distance", c.distance);
-        lua_createtable(l, 0, 3);
+        camera_table(l, kAccelTable);
         field(l, "forward", c.accel.z);
         field(l, "right", c.accel.x);
         field(l, "up", c.accel.y);
         lua_setfield(l, -2, "accel");
         flag(l, "behind", c.behind);
         if (c.box) {
-            lua_createtable(l, 0, 4);
+            camera_table(l, kBoxTable);
             field(l, "left", c.left);
             field(l, "right", c.right);
             field(l, "bottom", c.bottom);
             field(l, "top", c.top);
-            lua_setfield(l, -2, "box");
+        } else {
+            lua_pushnil(l);
         }
+        lua_setfield(l, -2, "box");
+        if (in.has_wheels) {
+            camera_table(l, kWheelsTable);
+            for (int i = 0; i < 4; ++i) {
+                camera_table(l, kWheelTable + i);
+                field(l, "travel", in.wheels[size_t(i)].travel);
+                field(l, "speed", c.travel_speed[size_t(i)]);
+                flag(l, "ground", in.wheels[size_t(i)].ground);
+                lua_rawseti(l, -2, i + 1);
+            }
+        } else {
+            lua_pushnil(l);
+        }
+        lua_setfield(l, -2, "wheels");
     }
     static float lens_field(lua_State* l, const char* name, float none, float lo, float hi) {
         lua_getfield(l, -1, name);
@@ -533,6 +559,13 @@ struct Vm {
             lua_getglobal(l, "on_camera");
             if (!lua_isfunction(l, -1)) return luaL_error(l, "expected function on_camera");
             lua_rawsetp(l, LUA_REGISTRYINDEX, &kCameraCallback);
+            lua_createtable(l, kWheelTable + 3, 0);
+            const int sizes[] = {20, 3, 4, 4};
+            for (int i = kViewTable; i < kWheelTable + 4; ++i) {
+                lua_createtable(l, i == kWheelsTable ? 4 : 0, i < kWheelTable ? sizes[i - kViewTable] : 3);
+                lua_rawseti(l, -2, i);
+            }
+            lua_rawsetp(l, LUA_REGISTRYINDEX, &kCameraTables);
         }
         return 0;
     }
@@ -776,19 +809,43 @@ bool Host::camera(const Camera& in, CameraPose& out) {
     CameraFrame f;
     f.in = &in;
     const double dt = in.time - motion_.time;
-    f.cut = in.cut || !motion_.valid || in.focus != motion_.focus || in.view != motion_.view || dt < 0 || dt > 0.5;
+    // dt is the race time since the last picture, however many steps that was: 0 while paused, more
+    // while fast-forwarding. Only the game's cut (a new shot, a seek, a restart) or time going back
+    // starts the view again.
+    f.cut = in.cut || !motion_.valid || in.focus != motion_.focus || in.view != motion_.view || dt < 0;
     f.dt = f.cut ? 0 : dt;
-    // A held car state (several pictures between two simulation steps) changes the velocity
-    // only at the step: measure the change over the time since the velocity last changed.
-    if (f.cut) motion_.accel = {}, motion_.velocity = v, motion_.time_moved = in.time;
-    else if (v.x != motion_.velocity.x || v.y != motion_.velocity.y || v.z != motion_.velocity.z) {
-        const double span = in.time - motion_.time_moved;
-        if (span > 0) motion_.accel = (v - motion_.velocity) * float(1 / span);
-        motion_.velocity = v, motion_.time_moved = in.time;
+    // A held car state (several pictures between two simulation steps) changes only at the step:
+    // measure each change over the time since that value last changed. A value held for longer
+    // than a step could hold it is still.
+    constexpr double kStill = 0.1;
+    std::array<float, 4> travel{};
+    for (size_t i = 0; i < 4; ++i) travel[i] = in.wheels[i].travel;
+    const render::Vec3& w = in.velocity;
+    if (f.cut) {
+        motion_.accel = {}, motion_.velocity = w, motion_.time_moved = in.time;
+        motion_.travel_speed = {}, motion_.travel = travel, motion_.time_travelled = in.time;
+    } else {
+        if (w.x != motion_.velocity.x || w.y != motion_.velocity.y || w.z != motion_.velocity.z) {
+            const double span = in.time - motion_.time_moved;
+            if (span > 0) motion_.accel = (w - motion_.velocity) * float(1 / span);
+            motion_.velocity = w, motion_.time_moved = in.time;
+        } else if (in.time - motion_.time_moved > kStill) {
+            motion_.accel = {};
+        }
+        if (travel != motion_.travel) {
+            const double span = in.time - motion_.time_travelled;
+            if (span > 0)
+                for (size_t i = 0; i < 4; ++i) motion_.travel_speed[i] = float((travel[i] - motion_.travel[i]) / span);
+            motion_.travel = travel, motion_.time_travelled = in.time;
+        } else if (in.time - motion_.time_travelled > kStill) {
+            motion_.travel_speed = {};
+        }
     }
     motion_.time = in.time, motion_.focus = in.focus, motion_.view = in.view, motion_.valid = true;
     f.speed = v.z;
-    f.accel = motion_.accel;
+    // (the world's change of velocity along the car's axes now: a turn's pull shows across)
+    f.accel = {render::dot(motion_.accel, right), render::dot(motion_.accel, up), render::dot(motion_.accel, forward)};
+    f.travel_speed = motion_.travel_speed;
     const render::Vec3 origin{b.at(0, 3), b.at(1, 3), b.at(2, 3)};
     f.distance = render::length(origin - in.eye);
     // The car's box in the 4:3 picture: -1 at its left and bottom edges, 1 at its right and top.
