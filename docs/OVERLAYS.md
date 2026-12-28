@@ -31,11 +31,11 @@ Set the first switch to **On**. Its name tells you what the mod can do.
 | Race Director, Sense of Speed, Car Framing | Allow camera changes |
 | Race Report | Save race results |
 | Collision Sparks (GT4) | Allow particle effects |
-| A mod that requests both permissions | Allow camera changes and save results |
+| A mod that requests camera changes and reports | Allow camera changes and save results |
 
 A mod with other content, such as cars or events, has a separate **Enable** or **Status** control. You can use that content while leaving the optional feature off. Turning off the whole pack stops both.
 
-Approval belongs to this disc, folder and script contents. Changing the script, moving to API 2 or changing the director, camera or results permissions requires fresh approval. Reopen the game after editing files.
+Approval belongs to this disc, folder and script contents. Changing the script, moving to API 2 or changing the director, camera, effects or results permissions requires fresh approval. Reopen the game after editing files.
 
 If a script fails, the game discards its drawing for that frame, stops that script and reports the error on the mod's page and in the log. Other overlays can keep drawing. The error stays visible when the game rescans your mods. Toggle the script off and on to retry it, or restart the game. For a display issue, first try disabling the mod. Report issues with a specific script to its author. For an engine issue include the game version, disc, log and a minimal example.
 
@@ -49,7 +49,7 @@ The host sets **Race display mods** under **Race rules** in the lobby. Everyone 
 | **Player only** | The player's instruments, race position, timing and lap progress. Shift Gauge and Lap Delta work. The opponents table is empty. API 2 returns only the local entry with ID 1, without gaps, passing events or other entry IDs. |
 | **Full** | Opponent data, running order, telemetry and events. Proximity Radar and TV Timing can use the full field. |
 
-A room grants access to data. It never distributes or enables scripts. Each player still installs and approves their own mods. The policy applies to all Lua HUD scripts, independent of car or bike rules. It stays fixed for the race and access ends if the connection is lost. The game keeps menu overlays off while connected. Even Full keeps camera direction, camera lens changes, results export and event rules disabled online.
+A room grants access to data. It never distributes or enables scripts. Each player still installs and approves their own mods. The policy applies to all Lua HUD scripts, independent of car or bike rules. It stays fixed for the race and access ends if the connection is lost. The game keeps menu overlays off while connected. Even Full keeps camera direction, camera lens changes, contact effects, results export and event rules disabled online.
 
 This rule governs the shared overlay API. It cannot control a separate radar built into a custom game client.
 
@@ -98,7 +98,7 @@ A mod has one entry script, a UTF-8 Lua source file in the same folder as `mod.i
 
 Up to 16 `[settings.key]` sections produce controls in file order. Labels are at most 64 bytes. A `toggle` uses `on` or `off` and yields a boolean. A `slider` uses whole numbers in the range −100000 to 100000. Supply `min`, `max`, `default` and optionally `step` (default 1). Both the default and maximum must lie on the steps. There can be at most 201 values. Saved values that no longer fit revert to the default.
 
-Use [API 2](#api-2-for-race-broadcasts) for timing towers, race events, images, offline directors or reports. Existing API 1 HUDs keep their original driving-only callback.
+Use [API 2](#api-2-for-race-broadcasts) for timing towers, race events, images, offline directors, cameras, contact effects or reports. Existing API 1 HUDs keep their original driving-only callback.
 
 ## API 1
 
@@ -318,11 +318,11 @@ end
 Only `on_contact` can call `effects.emit`. The supported effect is `"sparks"`. Its options are `count` (default 1, rounded down),
 `position` and `velocity` (default to the contact's). Explicit vector components must be finite, within ±1,000,000 m and
 ±500 m/s respectively. Each step offers up to 64 contacts and accepts up to 32 particles per mod. A script error discards
-that mod's requests for the step. Extra sparks use a separate 128-particle pool and disappear when full. Stock sparks,
+that mod's requests for the step. Extra sparks share a separate 128-particle pool. When it fills up, new sparks are skipped. Stock sparks,
 leaves, physics and photo film data are unchanged.
 
 ## Runtime limits
 
 The engine builds [Lua 5.5.1](https://www.lua.org/ftp/) from the pinned source archive. The available library functions are `assert`, `error`, `ipairs`, `next`, `pairs`, `select`, `tonumber`, `tostring`, `type` and `math`. Use Lua operators for concatenation and arithmetic. No file, network, OS, module, bytecode loading, coroutine, debug, input or simulation APIs are exposed.
 
-At most eight approved overlays can run at once. The highest-priority ones get the slots. Each gets 64 KiB of source, a 2 MiB Lua heap, up to 1 MiB of allocation growth per callback, and 256 drawing commands with up to 1 KiB of text per draw. Every 1,000 instructions during initialization and each draw, the interpreter checks a limit of 100,000 instructions and, where available, 20 ms of thread CPU time. Keep per-frame work small and avoid retaining frame tables.
+At most eight approved overlays can run at once. The highest-priority ones get the slots. Each gets 64 KiB of source, a 2 MiB Lua heap, up to 1 MiB of allocation growth per callback, and 256 drawing commands with up to 1 KiB of text per draw. Every 1,000 instructions during initialization, each draw and each batch of contacts, the interpreter checks a limit of 100,000 instructions and, where available, 20 ms of thread CPU time. Keep per-frame work small and avoid retaining frame tables.

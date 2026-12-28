@@ -1104,3 +1104,22 @@ TEST(overlay_collision_sparks_example) {
     CHECK(emit().size() == 1);
     CHECK(m.host.find("collision_sparks")->active);
 }
+
+TEST(overlay_contact_callback_scope) {
+    Mods m;
+    m.add("hud", "function on_hud(f) assert(effects == nil) end");
+    m.add("init", "effects.emit('sparks', {}) function on_contact(c) end", effects_ini);
+    m.add("missing", "function on_hud(f) end", effects_ini);
+    m.add("unknown", "function on_contact(c) effects.emit('unknown', {}) end", effects_ini);
+    m.add("outside", R"(
+        function on_contact(c) effects.emit("sparks", {}) end
+        function on_hud(f) effects.emit("sparks", {}) end)", effects_ini);
+    m.load();
+    for (const auto* id : {"hud", "init", "missing", "unknown", "outside"}) m.allow(id);
+    CHECK(m.host.contacts(std::array{overlay::Contact{}}).size() == 1);
+    for (const auto* id : {"init", "missing", "unknown"}) CHECK(!m.host.find(id)->active);
+    CHECK(m.host.find("outside")->active);
+    m.host.observe({});
+    m.host.draw(overlay::Hud{});
+    CHECK(m.host.find("hud")->active && !m.host.find("outside")->active);
+}
