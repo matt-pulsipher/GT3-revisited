@@ -16,6 +16,7 @@ Inventory inventory(Job&, const std::string& data, int game, const std::vector<M
 struct Preview {
     std::vector<std::string> destinations;
     std::string conflict, staging;
+    std::map<std::string, std::string> staged_hashes;
     Mod mod;
     FileInfo file;
     Installed before;

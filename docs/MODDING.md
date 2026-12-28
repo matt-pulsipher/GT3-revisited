@@ -9,7 +9,7 @@ touching the disc image.
 
 On the **Mods** screen:
 
-- **Install from .zip** (Start) picks a .zip with the system's file picker and
+- **Install ZIP** (Start) picks a .zip with the system's file picker and
   installs every mod in it. On a computer you can also drop the .zip onto the
   window while the Mods screen is open.
 - **Open folder** (Select) shows the mods folder in the file manager. On
@@ -47,6 +47,68 @@ What a .zip may hold:
   A name marked UTF-8 that is not is refused.
 
 To share a mod, zip its folder (`my_mod/` with its `mod.ini` inside).
+
+## GameBanana mods
+
+Open **Mods → Browse Mods** (R2, or **Mod tools** on small screens) to load the
+[GT3 Revisited catalog](https://gamebanana.com/games/26834). The game makes no
+GameBanana requests at startup. The catalog excludes rated content. Use **Sort**
+for popular, new or recently updated submissions. Search by title or author,
+cycle categories, or use the page controls below the results. Select a mod to
+read its credits and notes. Press Right to scroll the description and Left to
+return to the files, or swipe either pane.
+
+Pick the ZIP for your disc and game version. **Download & review** checks the
+current scan, downloads to temporary storage and previews the destination under
+`mods/`. Review the folders before confirming. Back cancels the operation.
+Pending scans, unsupported formats and unsafe archives cannot be installed here.
+**Open on GameBanana** opens the author's submission in your usual browser.
+A clean scan cannot guarantee that a mod will work. Back up saves before testing.
+
+Return to Mods to enable, disable, reorder, configure or remove a mod. ZIP import
+and local management work offline. To look for newer files, choose **Check for
+updates**, open the submission and review the new file. Check its description
+before changing variants. The game keeps the existing folder for single-mod
+updates, preserving per-disc preferences, priority and compatible shader settings.
+If the contents changed locally or an update changes the package layout, back up
+your edits and resolve the conflict before reinstalling.
+
+### Using RecompLauncher
+
+RecompLauncher uses its folder loader and the same `{data}/mods` directory as
+the game in the selected profile. The launcher sets `RECOMPLAUNCHER_DATA`.
+With `RECOMPLAUNCHER=1` the launcher manages game updates and Browse Mods remains
+available. Standalone profiles use the regular game data folder. Developer data
+directory overrides take precedence, so clear them when testing launcher profiles.
+
+Use one installer per submission. The game records its installs separately in
+`gamebanana/26834/<submission>.json` under the profile. It checks recorded
+folders against disk before updating. A launcher install can have the submission
+title and a suffix such as `(2)` instead of the ZIP name. A matching title is a
+possible conflict, never proof of ownership. Reopen Mods after external changes.
+Update or remove external copies in the installer that created them. The game
+doesn't change launcher records. RecompLauncher can create a second copy after
+an in-game install. Disable duplicates, back up edits and remove the extra copy
+through its original installer before switching.
+
+### Publishing a compatible ZIP
+
+Publish a **Mod** under [GT3 Revisited (game 26834)](https://gamebanana.com/games/26834).
+Choose a category, credit contributors and include screenshots, tested discs,
+requirements and a version. Keep the submission and folder stable across
+releases. Add release notes, describe each alternative file and wait for
+GameBanana's file analysis and antivirus scan to finish. Test each title separately
+before offering a shader for another game.
+
+For both installers use one top-level folder, for example
+`my_effect/mod.ini` and `my_effect/shaders/effect.glsl`. Keep the readme inside
+that folder. The launcher can strip one enclosing directory. The in-game importer
+also accepts supported manifestless layouts, and may derive the folder from the
+ZIP basename. Keep that basename stable. Use a separate ZIP per variant. Avoid
+executables, native plug-ins, links, absolute paths and external folder references.
+The browser limits downloads to 512 MiB, expanded contents to 2 GiB and archives
+to 30,000 entries. Very large individual files or extreme compression can also
+prevent installation.
 
 ## Layout
 

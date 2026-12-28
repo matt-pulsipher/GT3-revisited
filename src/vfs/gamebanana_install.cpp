@@ -137,6 +137,56 @@ std::string fingerprint(Job& job, const fs::path& dir, bool incoming = false) {
     return sha256_hex(bytes(tree.dump()));
 }
 
+// Check both when presenting the preview and immediately before committing it.
+// A title or manifest ID can flag ambiguity, but only the receipt gives us ownership.
+std::string external_conflict(Job& job, const fs::path& mods, const Installed& current, const fs::path& fresh,
+                              const std::string& hash) {
+    const auto ini = manifest(fresh);
+    const auto id = ini.get("mod", "id"), title = ini.get("mod", "name");
+    fs::path sample;
+    for (auto& item : fs::recursive_directory_iterator(fresh)) {
+        if (item.is_regular_file() && item.path().filename() != "mod.ini") {
+            sample = item.path().lexically_relative(fresh);
+            break;
+        }
+    }
+    std::string possible;
+    for (auto& existing : fs::directory_iterator(mods)) {
+        job.check();
+        auto folder = existing.path();
+        const auto name = utf8(folder.filename());
+        if (current.paths.count(name) || !fs::is_directory(existing.symlink_status())) continue;
+        // An unrelated large texture pack or linked manifest must not prevent browsing.
+        try {
+            const auto old = manifest(folder);
+            bool related = (id && !id->empty() && old.get("mod", "id") == id) ||
+                           (title && !title->empty() && old.get("mod", "name") == title);
+            if (related) possible = "Possible match in mods/" + name;
+            if ((related || (!sample.empty() && present(folder / sample))) && fingerprint(job, folder) == hash)
+                return "Already installed externally in mods/" + name;
+        } catch (const std::exception&) {
+            job.check();
+        }
+    }
+    return possible;
+}
+
+// Saving settings through IniDocument rewrites the file in canonical form.
+// Protect comments and other non-setting edits that would be lost on a rewrite.
+std::string extra_text(const fs::path& dir) {
+    if (!present(dir / "mod.ini")) return {};
+    auto text = small(dir / "mod.ini");
+    std::string extra;
+    for (auto line : split(text, '\n')) {
+        line = trim(line);
+        if (line.empty()) continue;
+        if (line.front() == '[' && line.back() == ']') continue;
+        if (line.front() != ';' && line.front() != '#' && line.find('=') != line.npos) continue;
+        extra += std::string(line) + "\n";
+    }
+    return extra.empty() ? std::string() : sha256_hex(bytes(extra));
+}
+
 void preserve(const fs::path& old, const fs::path& fresh) {
     auto was = manifest(old), now = manifest(fresh);
     bool changed = false;
@@ -167,6 +217,16 @@ std::string launcher_title(std::string title) {
         space = false;
         result += char(c);
     }
+    // Match the launcher's 60-character cap, including multibyte UTF-8 names.
+    size_t count = 0;
+    for (size_t i = 0; i < result.size(); ++i) {
+        if ((u8(result[i]) & 0xc0) != 0x80 && ++count > 60) {
+            result.resize(i);
+            break;
+        }
+    }
+    while (!result.empty() && (result.back() == ' ' || result.back() == '.'))
+        result.pop_back();
     return to_lower(result);
 }
 bool candidate(const std::string& folder, const Mod& mod) {
@@ -195,7 +255,10 @@ Installed record(Job& job, const fs::path& file, const fs::path& mods, int game,
         r.paths.emplace(name, hash.string());
         if (present(mods / name)) {
             any = true;
-            if (fingerprint(job, mods / name) != hash.string()) r.conflict = "Local edits in mods/" + name;
+            const auto content = fingerprint(job, mods / name);
+            const auto extra = extra_text(mods / name);
+            if (content != hash.string() || (!extra.empty() && extra != v["extra"][name].string()))
+                r.conflict = "Local edits in mods/" + name;
         } else
             r.conflict = "Part of this mod was removed.";
     }
@@ -207,9 +270,13 @@ Installed record(Job& job, const fs::path& file, const fs::path& mods, int game,
 }
 
 void save(const fs::path& file, const Preview& p, const Installed& r) {
-    Value v = Value::empty_object(), folders = Value::empty_object();
-    for (auto& [name, hash] : r.paths)
+    Value v = Value::empty_object(), folders = Value::empty_object(), extra = Value::empty_object();
+    for (auto& [name, hash] : r.paths) {
         folders.set(name, Value::of_string(hash));
+        auto notes = extra_text(path(p.staging) / "unpacked" / name);
+        if (!notes.empty()) extra.set(name, Value::of_string(notes));
+    }
+    v.set("extra", std::move(extra));
     v.set("game", Value::of_number(p.mod.game));
     v.set("submission", Value::of_number(p.mod.id));
     v.set("source", Value::of_string("GameBanana"));
@@ -227,12 +294,16 @@ Inventory inventory(Job& job, const std::string& data, int game, const std::vect
     auto mods = path(data) / "mods", dir = records(data, game);
     directory(mods);
     Inventory result;
+    std::vector<std::string> folders;
+    for (auto& item : fs::directory_iterator(mods)) {
+        job.check();
+        if (fs::is_directory(item.symlink_status())) folders.push_back(utf8(item.path().filename()));
+    }
     for (auto& m : catalog) {
         job.check();
         if (m.game != game) continue;
         auto r = record(job, dir / (std::to_string(m.id) + ".json"), mods, game, m.id);
-        for (auto& item : fs::directory_iterator(mods)) {
-            auto folder = utf8(item.path().filename());
+        for (const auto& folder : folders) {
             if (!r.paths.count(folder) && candidate(folder, m)) r.conflict = "Possible external install in mods/" + folder;
         }
         if (r.file || !r.conflict.empty()) result[m.id] = std::move(r);
@@ -250,6 +321,20 @@ std::shared_ptr<Preview> prepare(Job& job, Client& client, const std::string& da
     auto p = std::make_shared<Preview>();
     auto cache = path(platform::cache_dir(data));
     if (cache != path(data)) directory(cache.parent_path());
+    cache /= "gamebanana-downloads-" + std::to_string(mod.game);
+    directory(cache);
+    // An interrupted transfer may leave a partial ZIP. Never sweep a transaction
+    // that could hold the player's previous version.
+    for (const auto& entry : fs::directory_iterator(cache)) {
+        job.check();
+        if (!fs::is_directory(entry.symlink_status()) || !utf8(entry.path().filename()).starts_with("gb-")) continue;
+        if (fs::file_time_type::clock::now() - entry.last_write_time() < std::chrono::hours(24)) continue;
+        bool backup = false;
+        for (auto& f : fs::directory_iterator(entry.path()))
+            if (utf8(f.path().filename()).starts_with("old-")) backup = true;
+        std::error_code ec;
+        if (!backup) fs::remove_all(entry.path(), ec);
+    }
     auto temp = cache / ("gb-" + std::to_string(mod.game) + "-" + std::to_string(std::random_device{}()));
     if (!fs::create_directory(temp)) throw FormatError("Cannot create download folder.");
     p->staging = utf8(temp);
@@ -267,7 +352,8 @@ std::shared_ptr<Preview> prepare(Job& job, Client& client, const std::string& da
     if (p->mod.game != mod.game) throw FormatError("Wrong game.");
     stream.close();
     if (!stream) throw FormatError("Cannot finish download.");
-    p->file = file;
+    for (auto& current : p->mod.files)
+        if (current.id == file.id) p->file = current;
     std::string error;
     auto zip = ZipArchive::open(utf8(archive), &error);
     if (!zip) throw FormatError(error);
@@ -291,23 +377,12 @@ std::shared_ptr<Preview> prepare(Job& job, Client& client, const std::string& da
         p->destinations.push_back(dest);
         const auto fresh = unpacked / dest;
         const auto hash = fingerprint(job, fresh, true);
-        const auto ini = manifest(fresh);
+        p->staged_hashes.emplace(dest, hash);
         if (p->before.file && !p->before.paths.count(dest)) p->conflict = "Package paths changed.";
         if (present(mods / dest) && !p->before.paths.count(dest)) p->conflict = "External folder mods/" + dest;
-        for (auto& existing : fs::directory_iterator(mods)) {
-            job.check();
-            const auto name = utf8(existing.path().filename());
-            if (p->before.paths.count(name) || !fs::is_directory(existing.symlink_status())) continue;
-            auto old = manifest(existing.path());
-            const auto id = ini.get("mod", "id"), title = ini.get("mod", "name");
-            bool related = (id && !id->empty() && old.get("mod", "id") == id) ||
-                           (title && !title->empty() && old.get("mod", "name") == title);
-            if ((related || (m.files.size() && present(existing.path() / path(m.files.front()->name.substr(m.prefix.size()))))) &&
-                fingerprint(job, existing.path()) == hash)
-                p->conflict = "Already installed externally in mods/" + name;
-            else if (related)
-                p->conflict = "Possible match in mods/" + name;
-        }
+        if (auto conflict = external_conflict(job, mods, p->before, fresh, hash); !conflict.empty()) p->conflict = conflict;
+        if (plan->mods.size() == 1 && p->file.version.empty() && p->mod.version.empty())
+            p->file.version = m.version.substr(0, 64);
     }
     return p;
 }
@@ -322,15 +397,21 @@ void commit(Job& job, const std::string& data, Preview& p) {
     auto current = inventory(job, data, p.mod.game, {p.mod})[p.mod.id];
     if (!current.conflict.empty() || current.file != p.before.file || current.paths != p.before.paths)
         throw FormatError("Mods changed. Review the download again.");
+    if (!fs::is_directory(fs::symlink_status(temp)) || !fs::is_directory(fs::symlink_status(temp / "unpacked")))
+        throw FormatError("Staging folder changed.");
     Installed next;
     for (auto& dest : p.destinations) {
         auto fresh = temp / "unpacked" / dest;
+        if (fingerprint(job, fresh, true) != p.staged_hashes.at(dest)) throw FormatError("Staged files changed. Download again.");
+        auto conflict = external_conflict(job, mods, current, fresh, p.staged_hashes.at(dest));
+        if (!conflict.empty()) throw FormatError(conflict);
         if (current.paths.count(dest))
             preserve(mods / dest, fresh);
         else if (present(mods / dest))
             throw FormatError("Destination is now occupied.");
         next.paths[dest] = fingerprint(job, fresh, true);
     }
+    if (present(temp / "record")) throw FormatError("Unexpected staging file.");
     save(temp / "record", p, next);
     job.check();
     // Commit folders and receipt together. No cancellable work after this boundary.

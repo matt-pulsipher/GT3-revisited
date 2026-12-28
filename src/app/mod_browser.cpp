@@ -13,7 +13,22 @@ namespace {
 using namespace gb;
 constexpr int per_page = 8;
 const char* sorts[] = {"Popular", "Newly added", "Recently updated"};
-enum Action { Listing, Details, Check, Download, Install, PictureFetch, Search, Order, Category, Previous, Next, Link, Slide, Local };
+enum Action {
+    Listing,
+    Details,
+    Check,
+    Download,
+    Install,
+    PictureFetch,
+    Search,
+    Order,
+    Category,
+    Previous,
+    Next,
+    Link,
+    Slide,
+    Local
+};
 struct Row {
     Action action;
     std::string label, value;
@@ -26,7 +41,7 @@ struct Session {
     std::string key, serial;
     Client client;
     std::mutex access;
-    Session(int g, std::string dir) : game(g), data(std::move(dir)), client(g) {}
+    Session(int g, std::string dir, Transport fetch) : game(g), data(std::move(dir)), client(g, std::move(fetch)) {}
 };
 struct Task : Job {
     Action action;
@@ -86,8 +101,9 @@ struct ModBrowser::State {
     std::string status(int id) const {
         auto i = installed.find(id);
         if (i == installed.end()) return {};
-        if (!i->second.conflict.empty()) return i->second.file ? "Review edits" : "External?";
-        return updates.count(id) ? "Update available" : "Installed";
+        if (!i->second.conflict.empty()) return i->second.file ? "Conflict" : "Possible external install";
+        if (updates.count(id)) return "Update available";
+        return i->second.version.empty() ? "Installed" : "Installed v" + i->second.version;
     }
     void build(int focus = 0) {
         rows.clear();
@@ -252,7 +268,7 @@ struct ModBrowser::State {
             break;
         case Install: {
             auto& f = t->preview->file;
-            installed[detail.id] = {f.id, f.added, f.version, {}, {}};
+            installed[detail.id] = {f.id, f.added, f.version.empty() ? detail.version : f.version, {}, {}};
             updates.erase(detail.id);
             dispose(std::move(t->preview));
             build();
@@ -458,7 +474,10 @@ struct ModBrowser::State {
         std::string hint = detail.id ? "Files and screenshots"
                                      : std::to_string(results.size()) + (results.size() == 1 ? " mod" : " mods") +
                                            "   /   Page " + std::to_string(page + 1);
-        menu_header(ui, "GameBanana", busy() ? "" : hint, &back, busy() ? "Cancel" : "Back");
+        if (busy() && task->action == Local)
+            menu_header(ui, "GameBanana", {});
+        else
+            menu_header(ui, "GameBanana", busy() ? "" : hint, &back, busy() ? "Cancel" : "Back");
         if (keyboard.is_open()) return keyboard.draw(ui, editing);
         auto r = menu_body(ui);
         if (busy()) {
@@ -470,6 +489,7 @@ struct ModBrowser::State {
                                                            : "Loading GameBanana";
             if (task->cancel) title = "Cancelling...";
             if (task->action == Local) title = "Reading installed mods...";
+            if (total && !task->cancel) title += "   " + std::to_string(int(fraction * 100)) + "%";
             ui.label({r.x, r.y + r.h * .38f, r.w, 38}, title, 21, p.ink, .5f, FontFace::Title);
             if (total) ui.bar(r.x + r.w * .2f, r.y + r.h * .38f + 46, r.w * .6f, 7, fraction, p.edge);
             if (task->action != Local) ui.footer("{Triangle} Cancel");
@@ -507,11 +527,14 @@ struct ModBrowser::State {
     }
 };
 
-ModBrowser::ModBrowser() = default;
+ModBrowser::ModBrowser(gb::Transport transport) : transport_(std::move(transport)) {}
+bool ModBrowser::busy() const {
+    return state_ && state_->busy();
+}
 ModBrowser::~ModBrowser() = default;
 void ModBrowser::open(int game, std::string data, SDL_Window* window, const Vfs* vfs, const IniDocument& config) {
     state_ = std::make_unique<State>();
-    state_->session = std::make_shared<Session>(game, std::move(data));
+    state_->session = std::make_shared<Session>(game, std::move(data), transport_);
     state_->session->config = config;
     if (vfs) {
         state_->session->key = vfs->disc_key();

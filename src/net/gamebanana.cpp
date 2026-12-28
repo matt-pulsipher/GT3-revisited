@@ -123,7 +123,8 @@ Page parse_page(int game, int page, std::string_view body) {
     auto v = Value::parse(body);
     auto& meta = v["_aMetadata"];
     int per = positive(meta["_nPerpage"]), total = meta["_nRecordCount"].integer(-1);
-    if (!v["_aRecords"].is_array() || !per || total < 0 || page < 1) throw FormatError("Invalid GameBanana catalog.");
+    if (!v["_aRecords"].is_array() || v["_aRecords"].size() > 50 || !per || total < 0 || page < 1)
+        throw FormatError("Invalid GameBanana catalog.");
     Page result;
     result.more = s64(page) * per < total;
     for (auto& r : v["_aRecords"].items())
@@ -145,6 +146,7 @@ Mod parse_detail(int game, int id, std::string_view body) {
             m.credits += plain(author["_sName"].string(), 100);
             if (auto role = plain(author["_sRole"].string(), 100); !role.empty()) m.credits += " (" + role + ")";
         }
+    if (v["_aFiles"].size() > 512) throw FormatError("Too many submission files.");
     for (auto& f : v["_aFiles"].items())
         m.files.push_back(parse_file(f));
     return m;
@@ -262,7 +264,8 @@ std::shared_ptr<Picture> Client::picture(Job& job, const std::string& url) {
 Mod Client::download(Job& job, int id, const FileInfo& file, const Sink& sink) {
     auto current = detail(job, id, true);
     for (auto& f : current.files) {
-        if (f.id != file.id || f.size != file.size || f.name != file.name || !f.blocked.empty()) continue;
+        if (f.id != file.id || f.size != file.size || f.name != file.name || f.added != file.added || !f.blocked.empty())
+            continue;
         job.progress.total = f.size;
         job.progress.done = 0;
         request(job, dl + std::to_string(f.id), f.size, true, [&](ByteSpan data) {

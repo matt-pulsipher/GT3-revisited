@@ -1,5 +1,6 @@
 #pragma once
 #include "app/landscape.h"
+#include "net/gamebanana.h"
 #include "vfs/vfs.h"
 #include <memory>
 
@@ -7,7 +8,8 @@ namespace gt3r {
 // Shared by all three Mods pages. Construction does no I/O.
 class ModBrowser {
 public:
-    ModBrowser();
+    explicit ModBrowser(gb::Transport transport = gb::get);
+    bool busy() const;
     ~ModBrowser();
     void open(int game, std::string data, SDL_Window* window, const Vfs* vfs, const IniDocument& config);
     bool active() const { return bool(state_); }
@@ -20,6 +22,7 @@ public:
     void draw(Ui& ui);
 
 private:
+    gb::Transport transport_;
     struct State;
     std::unique_ptr<State> state_;
 };

@@ -1,5 +1,7 @@
 // No network, user files, disc or launcher required.
 #include "test_framework.h"
+#include "app/mod_browser.h"
+#include <thread>
 #include "base/config.h"
 #include "base/file.h"
 #include "vfs/gamebanana_install.h"
@@ -231,4 +233,105 @@ TEST(gamebanana_failed_multi_mod_commit_restores_all) {
     CHECK(refused([&] { commit(s.job, s.data, *next); }));
     CHECK(read(s.mods / "a/mod.ini") == ini);
     CHECK(read(s.mods / "b/mod.ini") == ini);
+}
+
+TEST(gamebanana_menu_touch_pad_cancel_confirm_and_offline) {
+    Store s;
+    std::atomic<int> calls{0};
+    bool offline = true;
+    ModBrowser browser([&](const std::string& url, const Job&, const Sink& sink) -> Response {
+        ++calls;
+        if (offline) return {};
+        if (url.find("Index?") != url.npos)
+            sink(blob(listing(26834, url.back() - '0')));
+        else if (url.ends_with("ProfilePage"))
+            sink(blob(s.profile()));
+        else
+            sink(s.zip);
+        return {200, {}};
+    });
+    auto settle = [&] {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (browser.busy() && std::chrono::steady_clock::now() < deadline) {
+            browser.update({}, {}, .016);
+            std::this_thread::yield();
+        }
+        CHECK(!browser.busy());
+    };
+    auto press = [&](PadButton button) {
+        MenuInput m;
+        PadState p{};
+        p.buttons = u16(1u << unsigned(button));
+        p.connected = true;
+        m.update(p, .016);
+        browser.update(m, {}, .016);
+        settle();
+    };
+    CHECK(calls == 0);
+    browser.open(26834, s.data, nullptr, nullptr, IniDocument{});
+    settle();
+    CHECK(calls == 1);
+    offline = false;
+    press(PadButton::Cross); // Retry
+    CHECK(calls == 3);
+    auto surface = SDL_CreateSurface(1024, 768, SDL_PIXELFORMAT_RGBA32);
+    CHECK(surface);
+    auto renderer = SDL_CreateSoftwareRenderer(surface);
+    CHECK(renderer);
+    {
+        Ui ui(renderer, MenuTitle::TT);
+        ui.set_layout(1024, 768, {0, 0, 1024, 768}, true);
+        browser.draw(ui);
+        MenuAction tap{MenuAction::Kind::Click};
+        tap.finger = true;
+        tap.x = 120;
+        tap.y = 48 + 4 * 53 + 20;
+        CHECK(browser.clickable(tap.x, tap.y));
+        browser.update({}, {tap}, .016);
+        settle();
+    }
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
+    CHECK(calls == 4);
+    press(PadButton::Cross);
+    press(PadButton::Cross); // Default is cancel
+    CHECK(!fs::exists(s.mods / "blue-sky"));
+    press(PadButton::Cross);
+    press(PadButton::Right);
+    press(PadButton::Cross);
+    CHECK(read(s.mods / "blue-sky/shaders/sky.glsl") == "one");
+    press(PadButton::Triangle);
+    press(PadButton::Triangle);
+    CHECK(!browser.active());
+    CHECK(browser.scanned.size() == 1);
+    CHECK(browser.scanned.front().id == "blue-sky");
+}
+
+TEST(gamebanana_staging_links_limits_and_concurrent_conflicts) {
+    Store s;
+    auto original = s.zip;
+    size_t central = rd32(s.zip, s.zip.size() - 6);
+    CHECK(rd32(s.zip, central) == 0x02014b50);
+    s.zip[central + 5] = 3;
+    wr32(s.zip, central + 38, 0120777u << 16);
+    CHECK(refused([&] { s.stage(); }));
+    s.zip = original;
+    wr32(s.zip, central + 24, 0x40000000);
+    CHECK(refused([&] { s.stage(); }));
+    s.zip = original;
+    auto p = s.stage();
+    auto external = s.mods / "Arbitrary external name";
+    fs::copy(fs::path(p->staging) / "unpacked/blue-sky", external, fs::copy_options::recursive);
+    CHECK(refused([&] { commit(s.job, s.data, *p); }));
+    CHECK(!fs::exists(s.mods / "blue-sky"));
+    fs::remove_all(external);
+    std::ofstream(fs::path(p->staging) / "unpacked/blue-sky/new-file") << "unreviewed";
+    CHECK(refused([&] { commit(s.job, s.data, *p); }));
+    s.install();
+    std::ofstream(s.mods / "blue-sky/mod.ini", std::ios::app) << "# personal notes\n";
+    CHECK(!s.stage()->conflict.empty());
+#ifndef _WIN32
+    fs::create_directory_symlink(s.root, s.mods / "blue-sky/link");
+    CHECK(refused([&] { s.install(); }));
+#endif
 }
