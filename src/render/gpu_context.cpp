@@ -1118,17 +1118,8 @@ SDL_GPUTexture* GpuContext::acquire_texture(Uploader& up, u32 w, u32 h, const u3
     if (out_compressed) *out_compressed = use_comp;
     // A 128-bit content key over the texels.
     const std::array<u64, 2> hash = known ? *known : texel_hash(rgba, size_t(w) * h);
-    TextureKey key{w, h, {hash[0], hash[1]}, use_comp, use_comp ? u8(0) : coverage_ref};
-    if (auto it = textures_by_key_.find(key); it != textures_by_key_.end()) {
-        ++shared_textures_[it->second].holders;
-        return it->second;
-    }
-    SDL_GPUTexture* t = up.texture_rgba(w, h, rgba, true, use_comp, out_compressed, coverage_ref);
-    if (t) {
-        textures_by_key_[key] = t;
-        shared_textures_[t] = {key, 1};
-    }
-    return t;
+    const TextureKey key{w, h, {hash[0], hash[1]}, use_comp, use_comp ? u8(0) : coverage_ref};
+    return shared_texture(key, [&] { return up.texture_rgba(w, h, rgba, true, use_comp, out_compressed, coverage_ref); });
 }
 
 SDL_GPUTexture* GpuContext::acquire_prepared(Uploader& up, const PreparedTexture& p, const u32* rgba, bool compress, bool* out_compressed) {
@@ -1136,12 +1127,16 @@ SDL_GPUTexture* GpuContext::acquire_prepared(Uploader& up, const PreparedTexture
         return acquire_texture(up, p.width, p.height, rgba, &p.hash, compress, out_compressed, p.coverage_ref);
     if (p.width == 0 || p.height == 0) return nullptr;
     if (out_compressed) *out_compressed = p.compressed;
-    TextureKey key{p.width, p.height, {p.hash[0], p.hash[1]}, p.compressed, p.compressed ? u8(0) : p.coverage_ref};
+    const TextureKey key{p.width, p.height, {p.hash[0], p.hash[1]}, p.compressed, p.compressed ? u8(0) : p.coverage_ref};
+    return shared_texture(key, [&] { return up.texture_prepared(p, rgba, out_compressed); });
+}
+
+SDL_GPUTexture* GpuContext::shared_texture(const TextureKey& key, auto make) {
     if (auto it = textures_by_key_.find(key); it != textures_by_key_.end()) {
         ++shared_textures_[it->second].holders;
         return it->second;
     }
-    SDL_GPUTexture* t = up.texture_prepared(p, rgba, out_compressed);
+    SDL_GPUTexture* t = make();
     if (t) {
         textures_by_key_[key] = t;
         shared_textures_[t] = {key, 1};
@@ -1482,25 +1477,30 @@ std::vector<u32> half_size(const u32* rgba, u32 w, u32 h) {
     return out;
 }
 
-SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipmaps, bool compress, bool* compressed, u8 coverage_ref) {
-    if (compressed) *compressed = false;
-    if (w == 0 || h == 0) return nullptr;
-    const bool use_comp = will_compress(w, h, mipmaps, compress);
+SDL_GPUTexture* Uploader::new_texture(u32 w, u32 h, u32 levels, bool compressed) {
     SDL_GPUTextureCreateInfo ti{};
     ti.type = SDL_GPU_TEXTURETYPE_2D;
-    ti.format = use_comp ? sdl_block_format(compressed_) : GpuContext::kColorFormat;
+    ti.format = compressed ? sdl_block_format(compressed_) : GpuContext::kColorFormat;
     ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
     ti.width = w;
     ti.height = h;
     ti.layer_count_or_depth = 1;
-    ti.num_levels = mipmaps ? mip_levels(w, h) : 1;
+    ti.num_levels = levels;
     SDL_GPUTexture* tex = SDL_CreateGPUTexture(device_, &ti);
+    if (tex) note_gpu_submits(device_, 1); // Vulkan: a submit that sets the texture's layout
+    return tex;
+}
+
+SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipmaps, bool compress, bool* compressed, u8 coverage_ref) {
+    if (compressed) *compressed = false;
+    if (w == 0 || h == 0) return nullptr;
+    const bool use_comp = will_compress(w, h, mipmaps, compress);
+    SDL_GPUTexture* tex = new_texture(w, h, mipmaps ? mip_levels(w, h) : 1, use_comp);
     if (!tex && use_comp) {
         LOG_WARN("%ux%u %s texture: %s; uncompressed", w, h, block_format_name(compressed_), SDL_GetError());
         return texture_rgba(w, h, rgba, mipmaps, false, nullptr, coverage_ref);
     }
     if (!tex) return nullptr;
-    note_gpu_submits(device_, 1); // Vulkan: a submit that sets the texture's layout
     if (use_comp) {
         if (compressed) *compressed = true;
         std::vector<u8> blocks;
@@ -1531,21 +1531,12 @@ SDL_GPUTexture* Uploader::texture_prepared(const PreparedTexture& p, const u32* 
     const u32 n = mip_levels(w, h);
     if (p.made_for != compressed_ || (p.compressed ? p.blocks.size() != n : p.texels.size() + 1 != n))
         return texture_rgba(w, h, rgba, true, p.compressed, compressed, p.coverage_ref); // (not made for this one)
-    SDL_GPUTextureCreateInfo ti{};
-    ti.type = SDL_GPU_TEXTURETYPE_2D;
-    ti.format = p.compressed ? sdl_block_format(compressed_) : GpuContext::kColorFormat;
-    ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    ti.width = w;
-    ti.height = h;
-    ti.layer_count_or_depth = 1;
-    ti.num_levels = n;
-    SDL_GPUTexture* tex = SDL_CreateGPUTexture(device_, &ti);
+    SDL_GPUTexture* tex = new_texture(w, h, n, p.compressed);
     if (!tex && p.compressed) {
         LOG_WARN("%ux%u %s texture: %s; uncompressed", w, h, block_format_name(compressed_), SDL_GetError());
         return texture_rgba(w, h, rgba, true, false, nullptr, p.coverage_ref);
     }
     if (!tex) return nullptr;
-    note_gpu_submits(device_, 1); // Vulkan: a submit that sets the texture's layout
     if (compressed) *compressed = p.compressed;
     u32 mw = w, mh = h;
     for (u32 i = 0; i < n; ++i) {

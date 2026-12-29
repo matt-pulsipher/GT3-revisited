@@ -230,6 +230,10 @@ private:
                      const std::vector<MeshInfo>* before = nullptr);
     // Fills node_start_ / node_meshes_ from meshes_.
     void index_nodes();
+    // update_geometry's and update_geometry_raw's upload of the new meshes_' vertices and u32 indices. `before` is the
+    // meshes they replace, for same_update.
+    bool upload_geometry(const std::vector<scene::Vertex>& verts, const std::vector<u32>& indices,
+                         const std::vector<MeshInfo>& before);
     // A texture of index_texture.
     struct IndexedTexture {
         std::vector<u8> texels;

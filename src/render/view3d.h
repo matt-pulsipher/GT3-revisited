@@ -786,7 +786,8 @@ private:
     Streamed clip_; // the clipped corners (ClipVertex) and their triangles
     // The post-process passes (DrawOptions::post_grade, dissolve, trail).
     bool post_wanted(const DrawOptions& o) const;
-    bool ensure_post(SDL_GPUTexture** t);
+    bool ensure_post(SDL_GPUTexture** t, SDL_GPUTextureFormat format = GpuContext::kColorFormat,
+                     const char* what = "post-process");
     void encode_post(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, SDL_GPUTexture* picture, int picture_w,
                      int picture_h, float alpha, const DrawOptions::PostGrade* grade, SDL_GPUTexture* table = nullptr,
                      bool single = false);
@@ -842,6 +843,14 @@ private:
         // 1: the result decoded from the sRGB curve to linear light; 2: linear light encoded with it (the running mean's
         // pictures in and out, View3D::add_accumulated / show_accumulated); 0: as it is.
         int transfer = 0;
+        // The w x h corner of a cap_w x cap_h texture, clamped half a texel in.
+        static Resample corner(float w, float h, float cap_w, float cap_h) {
+            Resample r;
+            r.scale[0] = w / cap_w, r.scale[1] = h / cap_h;
+            r.clamp[0] = 0.5f / cap_w, r.clamp[1] = 0.5f / cap_h;
+            r.clamp[2] = (w - 0.5f) / cap_w, r.clamp[3] = (h - 0.5f) / cap_h;
+            return r;
+        }
     };
     // `accum`: into the accumulation target (PipelineKey::accum).
     // `mask` (spin_resolve): a picture-sized mask, black where the taps count (white: left out),
@@ -906,7 +915,6 @@ private:
     // adds up, so a moving bright edge keeps its brightness. Only in a float target: 8 bits of linear light band in the
     // shadows.
     bool accum_linear() const { return ctx_.accum_format() == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT; }
-    bool ensure_accum();
     bool add_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph, bool show = true); // (show: the mean into color_)
     bool show_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph);
     // The end of a draw: the shader mods' passes, the capture, the halving blit, the submit and the composite into the
@@ -976,6 +984,8 @@ private:
     };
     Offscreen offscreen_[4];
     Offscreen direct_; // draw_to's multisampled colour and depth (no colour of its own)
+    void offscreen_targets(const Offscreen& o, SDL_GPUTexture* target, const DrawOptions& opt, SDL_GPUColorTargetInfo& ct,
+                           SDL_GPUDepthStencilTargetInfo& dt) const;
     void release_offscreen();
     SDL_GPUCommandBuffer* pending_cmd_ = nullptr;
     bool batch_ = false;
