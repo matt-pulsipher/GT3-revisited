@@ -68,6 +68,15 @@ Mat4 node_matrix(const Value& n) {
     return out;
 }
 
+// A glTF node's matrix back in GT3's axes (R W R).
+std::array<float, 16> gt3_axes(const Mat4& m) {
+    std::array<float, 16> out;
+    const float t[4] = {-1, 1, -1, 1};
+    for (int c = 0; c < 4; ++c)
+        for (int r = 0; r < 4; ++r) out[size_t(c * 4 + r)] = m.m[c * 4 + r] * t[r] * t[c];
+    return out;
+}
+
 struct Glb {
     Value doc;
     ByteSpan bin;
@@ -681,9 +690,8 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         // it is opaque (scene::Primitive::under_ref: the frame alpha the surface left, its texel alpha times vertex
         // alpha): it binds the material's texture and keeps its vertex alpha. Over a cut-out, none where the texels
         // fail the alpha test.
-        const bool reflective = own && own->reflection ? *own->reflection > 0 : look.reflection > 0;
-        const bool wants_env = opt.reflections && !explicit_env && reflective && p.index_count;
         const float env_weight = own && own->reflection ? *own->reflection : look.reflection;
+        const bool wants_env = opt.reflections && !explicit_env && env_weight > 0 && p.index_count;
         scene::Primitive env_pass;
         env_pass.flags = scene::kAdditive | scene::kEnvironmentMap | scene::kUnlit | scene::kNoDepthWrite |
                          (role == Role::Glass ? scene::kGlass : 0u);
@@ -1303,11 +1311,7 @@ scene::Model GlbDocument::model(const std::string& layer, u32 max_texture_dim,
             mesh.lod = x.has("lod") ? x["lod"].integer(0) : lod;
             mesh.node = x["node"].integer(-1);
             if (std::memcmp(world.m, Mat4{}.m, sizeof world.m) != 0) // (the identity as it is: turned, its 0s would be -0s)
-                for (int c = 0; c < 4; ++c) // R W R: back into GT3's axes
-                    for (int r = 0; r < 4; ++r) {
-                        const float t[4] = {-1, 1, -1, 1};
-                        mesh.transform[size_t(c * 4 + r)] = world.m[c * 4 + r] * t[r] * t[c];
-                    }
+                mesh.transform = gt3_axes(world);
             read_mesh(g.doc["meshes"][size_t(node["mesh"].integer())], mesh, nullptr, surfaces != nullptr);
             model.meshes.push_back(std::move(mesh));
         }
@@ -1347,14 +1351,8 @@ scene::Model GlbDocument::model(const std::string& layer, u32 max_texture_dim,
                     d.has_matrix = dx["placed"].boolean();
                     // The node's matrix, or its translation, rotation and scale (as a 3D program writes it). None: the
                     // identity, as it is.
-                    if (d.has_matrix && (dv.has("matrix") || dv.has("translation") || dv.has("rotation") || dv.has("scale"))) {
-                        const Mat4 m = node_matrix(dv);
-                        for (int c = 0; c < 4; ++c)
-                            for (int r = 0; r < 4; ++r) {
-                                const float t[4] = {-1, 1, -1, 1};
-                                d.matrix[size_t(c * 4 + r)] = m.m[c * 4 + r] * t[r] * t[c];
-                            }
-                    }
+                    if (d.has_matrix && (dv.has("matrix") || dv.has("translation") || dv.has("rotation") || dv.has("scale")))
+                        d.matrix = gt3_axes(node_matrix(dv));
                     d.morph = float(dx["morph"].number(0));
                     d.base = u32(dx["base"].integer(0));
                     const int pieces = dx["pieces"].integer(0);

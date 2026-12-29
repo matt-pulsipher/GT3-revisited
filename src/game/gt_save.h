@@ -24,6 +24,9 @@ namespace gt3r::game {
 constexpr int kSaveVersion = 1;
 
 std::string save_to_text(const GameState& s);
+// A string as one token of that text: spaces, '%', line breaks, tabs and bytes from 0x80 as %XX, "-" for empty (a
+// literal "-" as %2D).
+std::string esc(const std::string& s);
 // Throws FormatError on malformed input or an unsupported version.
 GameState load_from_text(const std::string& text);
 

@@ -1,6 +1,6 @@
 #version 450
-// VR present pass (src/xr): a triangle over the whole target from the vertex index alone,
-// texture coordinates 0..1 from the top left (SDL_GPU's texture layout).
+// A triangle over the whole target from the vertex index alone, texture coordinates 0..1 from the top left (SDL_GPU's
+// texture layout): the VR present pass (src/xr) and the cinema passes (render/cinema_pass.*).
 
 layout(location = 0) out vec2 v_uv;
 

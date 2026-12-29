@@ -368,6 +368,31 @@ std::shared_ptr<const SoloRecorders> get_free_run_v2(Reader& r, const Behaviour&
 
 constexpr char kMagic[4] = {'X', 'R', 'C', 'D'};
 
+// The setup fields a record keeps as the race has them (RaceRecord::setup and RaceRecord::of copy them both ways).
+template <class To, class From>
+void copy_setup_fields(To& to, const From& from) {
+    to.course_category = from.course_category;
+    to.kind = from.kind;
+    to.config = from.config;
+    to.laps = from.laps;
+    to.start_type = from.start_type, to.countdown = from.countdown;
+    to.battle_laps = from.battle_laps, to.battle_wear = from.battle_wear, to.handicap = from.handicap;
+    to.battle_catchup = from.battle_catchup;
+    to.replay = from.replay, to.unjudged = from.unjudged, to.locked = from.locked;
+    to.logger = from.logger, to.logger_record = from.logger_record;
+    to.session = from.session;
+    to.records = from.records;
+    to.licence_times = from.licence_times;
+    to.speed_unit = from.speed_unit;
+    to.ghost_switch = from.ghost_switch;
+    to.effects = from.effects;
+    to.info = from.info, to.conductor = from.conductor, to.course_addr = from.course_addr, to.road_addr = from.road_addr;
+    to.made_grid = from.made_grid, to.field_traffic = from.field_traffic;
+    to.section = from.section, to.section_start = from.section_start, to.section_finish = from.section_finish;
+    to.recorders = from.recorders, to.ghost_car = from.ghost_car, to.external_ghost = from.external_ghost;
+    to.sparks = from.sparks;
+}
+
 } // namespace
 
 void apply_change(ExactRace& race, const RaceChange& c) {
@@ -403,28 +428,10 @@ void apply_change(ExactRace& race, const RaceChange& c) {
 RaceSetup RaceRecord::setup(const ProgramData& d, const data::CarDatabase& db, std::shared_ptr<const RaceCourse> c) const {
     RaceSetup s;
     s.data = &d, s.db = &db, s.course = std::move(c);
-    s.course_category = course_category;
-    s.kind = kind;
-    s.config = config;
-    s.laps = laps;
-    s.start_type = start_type, s.countdown = countdown;
-    s.battle_laps = battle_laps, s.battle_wear = battle_wear, s.handicap = handicap, s.battle_catchup = battle_catchup;
-    s.replay = replay, s.unjudged = unjudged, s.locked = locked;
-    s.logger = logger, s.logger_record = logger_record;
-    s.session = session;
-    s.records = records;
-    s.licence_times = licence_times;
-    s.speed_unit = speed_unit;
-    s.ghost_switch = ghost_switch;
+    copy_setup_fields(s, *this);
     s.rules = &rules;
     s.behavior = behavior;
     s.entries = entries;
-    s.effects = effects;
-    s.info = info, s.conductor = conductor, s.course_addr = course_addr, s.road_addr = road_addr;
-    s.made_grid = made_grid, s.field_traffic = field_traffic;
-    s.section = section, s.section_start = section_start, s.section_finish = section_finish;
-    s.recorders = recorders, s.ghost_car = ghost_car, s.external_ghost = external_ghost;
-    s.sparks = sparks;
     return s;
 }
 
@@ -432,29 +439,11 @@ RaceRecord RaceRecord::of(const RaceSetup& s, std::string course_label) {
     RaceRecord r;
     if (s.data) r.program = s.data->fingerprint(), r.behaviour = s.data->behaviour();
     r.course = std::move(course_label);
-    r.course_category = s.course_category;
-    r.kind = s.kind;
-    r.config = s.config;
-    r.laps = s.laps;
-    r.start_type = s.start_type, r.countdown = s.countdown;
-    r.battle_laps = s.battle_laps, r.battle_wear = s.battle_wear, r.handicap = s.handicap, r.battle_catchup = s.battle_catchup;
-    r.replay = s.replay, r.unjudged = s.unjudged, r.locked = s.locked;
-    r.logger = s.logger, r.logger_record = s.logger_record;
-    r.session = s.session;
-    r.records = s.records;
-    r.licence_times = s.licence_times;
-    r.speed_unit = s.speed_unit;
-    r.ghost_switch = s.ghost_switch;
+    copy_setup_fields(r, s);
     r.rules = s.rules ? *s.rules : race_config(s.event);
     if (s.kind == Conductor::SinglePlayer) r.behavior = s.behavior;
-    r.effects = s.effects;
-    r.info = s.info, r.conductor = s.conductor, r.course_addr = s.course_addr, r.road_addr = s.road_addr;
-    r.made_grid = s.made_grid, r.field_traffic = s.field_traffic;
-    r.section = s.section, r.section_start = s.section_start, r.section_finish = s.section_finish;
     r.entries = s.entries;
     r.pads.assign(s.entries.size(), {});
-    r.recorders = s.recorders, r.ghost_car = s.ghost_car, r.external_ghost = s.external_ghost;
-    r.sparks = s.sparks;
     return r;
 }
 

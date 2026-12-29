@@ -13,12 +13,6 @@ namespace gt3r::race {
 
 namespace {
 
-u64 part_id(const data::Car& car, data::TableId table) {
-    for (size_t i = 0; i < data::kCarPartTables.size(); ++i)
-        if (data::kCarPartTables[i] == int(table)) return car.parts[i];
-    return 0;
-}
-
 // The surface under a point: the road mesh, else the ground estimate (the screen's probes for kerbs, the off-road rumble,
 // pylons and smoke).
 class GroundQuery : public sim::TrackQuery {

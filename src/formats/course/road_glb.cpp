@@ -21,8 +21,13 @@ namespace {
 
 float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
-std::string lower(std::string s) {
+// A mesh or material name for parsing: lower case, a 3D program's copy suffix (".001") gone, underscores as spaces.
+std::string plain_name(std::string s) {
     for (char& c : s) c = char(std::tolower(u8(c)));
+    if (const size_t dot = s.rfind('.'); dot != std::string::npos && dot + 1 < s.size() &&
+                                         std::all_of(s.begin() + long(dot) + 1, s.end(), [](char c) { return std::isdigit(u8(c)); }))
+        s.resize(dot);
+    std::replace(s.begin(), s.end(), '_', ' ');
     return s;
 }
 
@@ -77,13 +82,7 @@ std::string road_surface_name(u16 material, u16 flags, const RoadSurfaceNames& n
 }
 
 std::optional<std::pair<u16, u16>> parse_road_surface_name(const std::string& name, const RoadSurfaceNames& names) {
-    std::string s = lower(name);
-    // (a 3D program's copy: "surface grass.001")
-    if (const size_t dot = s.rfind('.'); dot != std::string::npos && dot + 1 < s.size() &&
-                                         std::all_of(s.begin() + long(dot) + 1, s.end(), [](char c) { return std::isdigit(u8(c)); }))
-        s.resize(dot);
-    std::replace(s.begin(), s.end(), '_', ' ');
-    std::istringstream in(s);
+    std::istringstream in(plain_name(name));
     std::string w;
     if (!(in >> w) || w != "surface" || !(in >> w)) return std::nullopt;
     auto number = [](const std::string& t, u32 max) -> std::optional<u32> {
@@ -319,12 +318,7 @@ RoadMesh read_road_layer(const GlbDocument& glb, const RoadMesh& original, const
 
 // "segment <n>" (case aside, a 3D program's ".001" suffix ignored): n; else none.
 std::optional<u32> segment_of_mesh(const std::string& name) {
-    std::string s = lower(name);
-    if (const size_t dot = s.rfind('.'); dot != std::string::npos && dot + 1 < s.size() &&
-                                         std::all_of(s.begin() + long(dot) + 1, s.end(), [](char c) { return std::isdigit(u8(c)); }))
-        s.resize(dot);
-    std::replace(s.begin(), s.end(), '_', ' ');
-    std::istringstream in(s);
+    std::istringstream in(plain_name(name));
     std::string w;
     unsigned long n = 0;
     if (!(in >> w) || w != "segment" || !(in >> n) || n > 0xFFFE || (in >> w)) return std::nullopt;
