@@ -34,7 +34,8 @@ may go into the repository keep it that way, so please read them first.
 ## Building
 
 Requirements: CMake 3.21 or later, a C++20 compiler and SDL3 (3.4 or later;
-fetched and built by CMake if it is not installed). zlib is optional.
+fetched and built by CMake if it is not installed). Linux also needs the
+libcurl development package. zlib is optional.
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo

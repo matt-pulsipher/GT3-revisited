@@ -2601,6 +2601,10 @@ private:
                    discord_status().show_join_code(app), [a](bool v) { discord_status().set_show_join_code(*a, v); });
             info("Discord", discord_status().status_text());
         }
+        heading("RetroAchievements");
+        action("Casual Mode", "Sign in, view this disc's achievements and see your progress.",
+               a->achievements.signed_in() ? a->achievements.account() : "Sign in",
+               [a] { a->push(make_achievements_screen()); });
         heading("Online battle");
         {
             const std::string v = to_lower(app.config().get("online", "liveries").value_or("ask"));

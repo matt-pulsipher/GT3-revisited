@@ -431,6 +431,7 @@ public:
 
     // --- Licenses ---------------------------------------------------------
     static int license_index_of(const std::string& code); // 0..5 for L0B/L0A/LIB/LIA/L0S/L0R, else -1
+    static int license_test_slot(const std::string& code); // index in GameState::license_tests, -1 if unknown
     bool license_held(int lic) const;      // all 8 tests have a medal
     bool license_all_gold(int lic) const;
     int highest_license() const;           // -1 none, 0 B .. 4 S (rally not counted)

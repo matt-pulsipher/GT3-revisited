@@ -156,7 +156,7 @@ private:
 
 std::unique_ptr<Screen> make_jukebox_screen() { return std::make_unique<JukeboxScreen>(); }
 
-GT3R_REGISTER_PLAYER_SCREEN(jukebox, "jukebox", "Music jukebox", "Play the soundtrack streamed from your disc.", 6,
+GT3R_REGISTER_SCREEN(jukebox, "jukebox", "Music jukebox", "Play the soundtrack streamed from your disc.", 26,
                      [] { return make_jukebox_screen(); });
 
 } // namespace gt3r

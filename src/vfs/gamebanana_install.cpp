@@ -367,13 +367,20 @@ std::shared_ptr<Preview> prepare(Job& job, Client& client, const std::string& da
     // that could hold the player's previous version.
     for (const auto& entry : fs::directory_iterator(cache)) {
         job.check();
-        if (!fs::is_directory(entry.symlink_status()) || !utf8(entry.path().filename()).starts_with("gb-")) continue;
-        if (fs::file_time_type::clock::now() - entry.last_write_time() < std::chrono::hours(24)) continue;
-        bool backup = false;
-        for (auto& f : fs::directory_iterator(entry.path()))
-            if (utf8(f.path().filename()).starts_with("old-")) backup = true;
+        // Cancelling a preview removes its directory on a background thread.
+        // Skip vanished entries and leave any incomplete inspection alone.
         std::error_code ec;
-        if (!backup) fs::remove_all(entry.path(), ec);
+        if (!utf8(entry.path().filename()).starts_with("gb-") || !fs::is_directory(entry.symlink_status(ec))) continue;
+        const auto modified = entry.last_write_time(ec);
+        if (ec || fs::file_time_type::clock::now() - modified < std::chrono::hours(24)) continue;
+        bool backup = false;
+        for (fs::directory_iterator it(entry.path(), ec), end; !ec && it != end; it.increment(ec)) {
+            if (utf8(it->path().filename()).starts_with("old-")) {
+                backup = true;
+                break;
+            }
+        }
+        if (!ec && !backup) fs::remove_all(entry.path(), ec);
     }
     auto temp = cache / ("gb-" + std::to_string(mod.game) + "-" + std::to_string(std::random_device{}()));
     if (!fs::create_directory(temp)) throw FormatError("Cannot create download folder.");

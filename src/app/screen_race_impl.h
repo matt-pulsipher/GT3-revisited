@@ -396,6 +396,7 @@ private:
         return s > 0 ? int(std::lround(s * 60.0)) : 0;
     }
     // A live view: not a replay, demonstration, attract demo or menu backdrop.
+    void achievement_frame(App& app, bool grid = false) const;
     bool live_view() const { return !replaying_ && !demo_ && !attract_ && !backdrop_; }
     // The camera manager's live handler (0x20B788: start.cam over a standing hold, else the driver's camera): live views,
     // the licence menu's preview box and the quick menus' races, whose records off leave the camera's view without the

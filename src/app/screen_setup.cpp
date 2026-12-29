@@ -91,7 +91,7 @@ private:
 };
 
 // Keep registration as the single source of available player screens and
-// developer tools. The home menu groups a few of those destinations.
+// developer tools. The launcher groups a few of those destinations.
 class HubScreen : public Screen {
 public:
     explicit HubScreen(bool developer) {
@@ -140,7 +140,9 @@ public:
         case kResume: app.push(make_suspended_screen()); break;
         case kControls: app.push(make_settings_screen(kSettingsTabControls)); break;
         case kSaves: app.push(make_saved_games_screen()); break;
-        case kMedia: media_.open("Music & movies", {"Music jukebox", "Movie theater"}); break;
+        case kMedia:
+            media_.open("Music & movies", {entries_[size_t(music_)]->title, entries_[size_t(movies_)]->title});
+            break;
         default:
             if (action >= 0 && action < int(entries_.size())) app.push(entries_[size_t(action)]->factory());
             break;
@@ -174,8 +176,19 @@ private:
         if (home_.notice.empty() && !d.verified && !d.reported)
             home_.notice = d.modified ? "Modified release" : "Unknown release. Compatibility may vary.";
         if (home_.developer) {
-            for (size_t i = 0; i < entries_.size(); ++i)
-                home_.items.push_back({int(i), entries_[i]->title, {}, MenuIcon::Files, int(i >= (entries_.size()+1)/2)});
+            music_ = index("jukebox");
+            movies_ = index("movies");
+            const bool group_media = music_ >= 0 && movies_ >= 0;
+            for (size_t i = 0; i < entries_.size(); ++i) {
+                if (group_media && int(i) == movies_) continue;
+                if (group_media && int(i) == music_)
+                    home_.items.push_back({kMedia, "Music & movies", {}, MenuIcon::Music});
+                else
+                    home_.items.push_back({int(i), entries_[i]->title, {}, MenuIcon::Files});
+            }
+            // Balance the columns by visible rows after grouping the media screens.
+            for (size_t i = (home_.items.size() + 1) / 2; i < home_.items.size(); ++i)
+                home_.items[i].column = 1;
             return;
         }
         auto add = [&](std::string_view id, MenuIcon icon, int col = 0, std::string note = {}) {
@@ -199,11 +212,8 @@ private:
         if (const auto state = game::read_save(path)) save = game::SaveLibrary::display_name(*state, path);
         home_.items.push_back({kSaves, "Saved games", save, MenuIcon::Save, 1});
         add("saveeditor", MenuIcon::Edit, 1);
-        music_ = index("jukebox"), movies_ = index("movies");
-        if (music_ >= 0 && movies_ >= 0)
-            home_.items.push_back({kMedia, "Music & movies", {}, MenuIcon::Music, 1});
+        add("achievements", MenuIcon::Trophy, 1, "Casual Mode");
         for (size_t i = 0; i < entries_.size(); ++i) {
-            if ((int(i) == music_ || int(i) == movies_) && music_ >= 0 && movies_ >= 0) continue;
             if (std::none_of(home_.items.begin(), home_.items.end(), [i](const LaunchItem& it) { return it.key == int(i); }))
                 home_.items.push_back({int(i), entries_[i]->title, {}, MenuIcon::Files, 1});
         }

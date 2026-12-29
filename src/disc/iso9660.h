@@ -28,6 +28,7 @@ public:
     // The file system whose sector 0 is `base_sector` of the image (0; a dual-layer image's second layer: its start).
     explicit Iso9660(Reader& file, u64 base_sector = 0);
 
+    Reader& sectors() { return file_; }
     const std::string& volume_id() const { return volume_id_; }
     // The volume's size as its primary volume descriptor gives it (volume space size x logical block size).
     u64 volume_bytes() const { return volume_bytes_; }

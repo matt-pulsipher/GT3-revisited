@@ -74,6 +74,7 @@ PS2.
 
 ### Smaller stuff
 
+- [RetroAchievements in Casual Mode](#retroachievements) for Gran Turismo 3
 - Extra views: bumper with no mirror, far chase, free look on the right stick,
   and the driver's view of any car in replays
 - mph or km/h on any disc
@@ -224,8 +225,10 @@ Press **Select** on the title menu or tap **GT3R menu** to open Revisited.
 | **Time trial** includes saved replays | **Mods** shows the number of active mods |
 | **Online battle** connects over the internet or a LAN | **Saved games** lets you select or edit a GT Mode game |
 | **Event creator** builds GT Mode events | **Save editor** opens a game for editing |
-| **Car database** lists specs, curves, parts and event eligibility | **Music & movies** opens the jukebox or theater |
+| **Car database** lists specs, curves, parts and event eligibility | [**RetroAchievements**](#retroachievements) tracks progress in Casual Mode |
 | **Resume race** appears for suspended races | **Developer tools** includes the asset browser, viewers and test screens |
+
+Choose **Developer tools → Music & movies** to open the **Music jukebox** or **Movie theater**.
 
 Move up from the first row to reach the header with a controller. On a phone, swipe
 either column to reveal lower rows. Tap once to stop a moving list, then tap a row to
@@ -536,6 +539,35 @@ the main menu. The disc's Arcade shortcut opens the same lobby.
 
 How it works, and how to run your own relay: [ONLINE](docs/dev/ONLINE.md).
 
+### RetroAchievements
+
+Select **Setup & tools → RetroAchievements** on the home menu and sign in. You can also
+open **Settings → General → RetroAchievements → Casual Mode**.
+Open the same page to see each achievement's description and progress.
+Use the first row to switch between **All**, **Locked** and **Unlocked**.
+Hardcore and leaderboard submissions are disabled.
+
+Use a US, European or Japanese Gran Turismo 3 disc. Gran Turismo Concept
+is not supported.
+RetroAchievements checks your [disc hash](https://retroachievements.org/game/2830/hashes)
+and supplies the current set and your previous unlocks. Wait for the unlocked
+count before starting a challenge. Live play counts once the set has loaded.
+Replays and demonstrations do not earn achievements. Loading a save does
+not replay past wins.
+
+Signing in shares game activity and unlocks with RetroAchievements.
+**Remember me** saves your username and a login token on this device.
+Your password is never saved. Use **Sign out** before sharing a desktop
+profile or portable installation. If the connection drops, keep the game
+open until pending unlocks sync. RetroAchievements may show an
+[Unknown Emulator warning](https://docs.retroachievements.org/general/recomps-and-decomps#registering-your-user-agent)
+until it recognizes this app's name.
+
+Report problems specific to GT3 Revisited on the
+[project issue tracker](https://github.com/matt-pulsipher/GT3-revisited/issues).
+Include your disc region, game version and the name of the achievement.
+Keep login files and account details private.
+
 ### Discord
 
 Your Discord profile can show that you're playing GT3 Revisited, with what
@@ -618,8 +650,8 @@ are in [CONTRIBUTING](CONTRIBUTING.md).
 ## Building
 
 Requirements: CMake 3.21 or later, a C++20 compiler, and SDL3 (3.4 or
-later). zlib is optional. If SDL3 or zlib is not installed, CMake fetches and
-builds it.
+later). Linux also needs the libcurl development package. CMake fetches
+rcheevos and any missing SDL3 or zlib sources.
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -678,10 +710,10 @@ gt3r [disc.iso] [--hub] [--host | --join <code>] [--screen <id>] [--browse <vol 
   (`Session code: ABCD-EFGH`) when the relay server gives it. With no relay server set,
   it hosts by address and prints the port and LAN addresses instead.
 - `--join <code>` starts in Online battle joining the session with that code.
-- `--screen <id>` opens a screen: the main menu's `online`, `settings`,
-  `mods`, `jukebox`, `quickrace`, `race` (time trial), `movies`,
-  `database`, `saveeditor`, or a developer tool (`browser`, `gt3menu`, `cars`,
-  `courses`, `menu`, `text`, `sound`, `viewer`, ...).
+- `--screen <id>` opens a screen directly. Home menu screens include `online`, `settings`,
+  `mods`, `quickrace`, `race` (time trial), `database`, `saveeditor` and `achievements`.
+  Developer tools include `browser`, `gt3menu`, `cars`, `courses`, `menu`, `text`,
+  `sound`, `jukebox`, `movies` and `viewer`.
 - `--browse <path>` opens the asset browser on a file in `GT3.VOL`.
 - `--shot out.png` saves a screenshot after a few frames and exits. Scripted runs like this one
   run without a window; `--visible` shows it, `--headless` hides any run

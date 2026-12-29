@@ -32,7 +32,7 @@ public:
     enum class Result : u8 { None, Done, Cancel, Default };
     // Text: letters, digits and a few signs. Number: a keypad of the digits alone (sums, counts).
     // Setting keeps decimal and exponent entry, with a Default key in place of Space.
-    enum class Layout : u8 { Text, Number, Setting };
+    enum class Layout : u8 { Text, Number, Setting, Password };
     static constexpr size_t kMaxLength = 63;
 
     // `done` names the finishing key ("OK", "Join"); `upper` starts the letters in upper case.
@@ -48,7 +48,7 @@ public:
     bool clickable(float x, float y) const;
 
 private:
-    enum Key : u8 { kChar, kShift, kSpace, kDelete, kPaste, kCancel, kDone, kDefault };
+    enum Key : u8 { kChar, kShift, kSymbols, kSpace, kDelete, kPaste, kCancel, kDone, kDefault };
     struct Cap {
         Key key = kChar;
         char c = 0;         // kChar: its character (lower case for letters)
@@ -56,11 +56,12 @@ private:
         float x = 0, w = 1; // columns from the left, wide keys more than one
         UiRect r;           // where draw() put it
     };
+    char character(const Cap& key) const;
     Result press(int i, std::string& text);
     Result finish(Result r) { return open_ = false, r; }
     int nearest(int row, float x) const; // the key of `row` closest to column `x`
 
-    bool open_ = false, upper_ = false;
+    bool open_ = false, upper_ = false, symbols_ = false;
     Layout layout_ = Layout::Text;
     int rows_ = 0, cols_ = 0; // the layout's rows, and its width in key columns
     std::string title_, done_;
@@ -71,7 +72,7 @@ private:
 // A text field typed without the keyboard above, from what a screen's on_event gets: a real keyboard and the system's screen
 // keyboard (Enter finishes, Esc cancels), and with `pad_typing` a controller's: up/down change the last character, right adds
 // one, left deletes, A or Start finishes, B cancels.
-TextKeyboard::Result text_field_event(const SDL_Event& e, std::string& s, bool pad_typing);
+TextKeyboard::Result text_field_event(const SDL_Event& e, std::string& s, bool pad_typing, bool password = false);
 
 // Whether a text field types on TextKeyboard: in a VR headset, on a phone or tablet (App::touch_ui), or `via_pad`
 // (the field was chosen with a controller, where a screen asks for that).

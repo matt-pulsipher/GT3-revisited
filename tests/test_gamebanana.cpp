@@ -8,6 +8,7 @@
 #include "vfs/gamebanana_install.h"
 #include "vfs/vfs.h"
 #include <fstream>
+#include <future>
 
 using namespace gt3r;
 using namespace gt3r::gb;
@@ -846,6 +847,11 @@ TEST(gamebanana_menu_touch_pad_cancel_confirm_and_offline) {
     press(PadButton::Cross);
     CHECK(read(s.mods / "blue-sky/shaders/sky.glsl") == "one");
     CHECK(vfs.mods().size() == 1 && vfs.mods().front().enabled);
+    if (vfs.mods().empty()) {
+        SDL_DestroyRenderer(renderer);
+        SDL_DestroySurface(surface);
+        return;
+    }
     const int before = calls.load();
     offline = true;
     press(PadButton::Cross); // Open settings. Selection must never toggle by itself.
@@ -978,6 +984,27 @@ TEST(gamebanana_menu_touch_pad_cancel_confirm_and_offline) {
     press(PadButton::Down);
     press(PadButton::Cross);
     CHECK(toggles == 4 && !cfg.get(vfs.mods_section(), "b"));
+}
+
+TEST(gamebanana_retry_while_cancelled_preview_is_removed) {
+    Store s;
+    auto preview = s.stage();
+    auto cache = fs::path(preview->staging).parent_path();
+    const auto stale = cache / "gb-interrupted", backup = cache / "gb-recovery";
+    fs::create_directory(stale);
+    fs::create_directories(backup / "old-blue-sky");
+    const auto yesterday = fs::file_time_type::clock::now() - std::chrono::hours(25);
+    fs::last_write_time(stale, yesterday);
+    fs::last_write_time(backup, yesterday);
+    for (int i = 0; i < 8; ++i) {
+        auto cancelled = std::async(std::launch::async, [old = std::move(preview)]() mutable { old.reset(); });
+        preview = s.stage();
+        cancelled.get();
+    }
+    CHECK(!fs::exists(stale));
+    CHECK(fs::is_directory(backup / "old-blue-sky"));
+    commit(s.job, s.data, *preview);
+    CHECK(read(s.mods / "blue-sky/shaders/sky.glsl") == "one");
 }
 
 TEST(gamebanana_staging_links_limits_and_concurrent_conflicts) {

@@ -1075,6 +1075,7 @@ public:
     net::CarEntry player_entry() const { return car_entry(race_->cars()[0], opts_.player.asm_on, opts_.player.tcs_on); }
 
     const ex::ExactRace& race() const { return *race_; }
+    const ex::RaceSetup& setup() const { return rs_; }
     const ex::ProgramData* data() const { return data_.get(); }
     const std::vector<ex::PadFrame>& frames() const { return frames_; }
     const LapSource& laps() const { return laps_; }
@@ -1563,6 +1564,11 @@ std::vector<std::vector<ex::SparkPoint>> exact_spark_points(
 const sim::exact::ExactRace* exact_race_of(const RaceField& f) {
     const auto* e = dynamic_cast<const ExactField*>(&f);
     return e ? &e->race() : nullptr;
+}
+
+const sim::exact::RaceSetup* exact_setup_of(const RaceField& f) {
+    const auto* e = dynamic_cast<const ExactField*>(&f);
+    return e ? &e->setup() : nullptr;
 }
 
 ExactBestLaps exact_best_laps(const RaceField& f) {

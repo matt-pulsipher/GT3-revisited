@@ -20,8 +20,22 @@ namespace {
 // The character rows (letters lower case; Shift shows them in upper case).
 const char* const kCharRows[] = {"1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm.:_"};
 
-// As the page's own typing: printable ASCII, up to kMaxLength characters.
-void add(std::string& text, std::string_view s) {
+// The Password layout makes every printable ASCII character available
+// from a pad. A physical keyboard or clipboard may also supply UTF-8.
+const char* const kSymbolRows[] = {"!@#$%^&*()", "-_=+[]{}\\|", "~\x60\"':;,.?/", "<>12345678"};
+
+void erase_last(std::string& text) {
+    if (text.empty()) return;
+    size_t at = text.size() - 1;
+    while (at && (u8(text[at]) & 0xc0) == 0x80) --at;
+    text.resize(at);
+}
+
+void add(std::string& text, std::string_view s, bool password) {
+    if (password) {
+        if (text.size() + s.size() <= 1024 && s.find_first_of("\r\n") == std::string_view::npos) text.append(s);
+        return;
+    }
     for (char c : s)
         if (text.size() < TextKeyboard::kMaxLength && u8(c) >= 32 && u8(c) < 127) text += c;
 }
@@ -29,7 +43,7 @@ void add(std::string& text, std::string_view s) {
 } // namespace
 
 void TextKeyboard::open(std::string title, std::string done, bool upper, Layout layout) {
-    open_ = true, upper_ = upper;
+    open_ = true, upper_ = upper, symbols_ = false;
     title_ = std::move(title);
     done_ = std::move(done);
     if (layout != layout_) caps_.clear(), layout_ = layout;
@@ -54,9 +68,12 @@ void TextKeyboard::open(std::string title, std::string done, bool upper, Layout 
             for (int i = 0; kCharRows[row][i]; ++i) cap(kChar, kCharRows[row][i], row, float(i), 1);
         // Ten columns wide, as the character rows.
         cap(kShift, 0, 4, 0, 2);
-        cap(kChar, '[', 4, 2, 1);
-        cap(kChar, ']', 4, 3, 1);
-        cap(layout == Layout::Setting ? kDefault : kSpace, 0, 4, 4, 3);
+        if (layout_ == Layout::Password) cap(kSymbols, 0, 4, 2, 2);
+        else {
+            cap(kChar, '[', 4, 2, 1);
+            cap(kChar, ']', 4, 3, 1);
+        }
+        cap(layout_ == Layout::Setting ? kDefault : kSpace, 0, 4, 4, 3);
         cap(kDelete, 0, 4, 7, 3);
         cap(kPaste, 0, 5, 0, 3);
         cap(kCancel, 0, 5, 3, 3);
@@ -65,22 +82,26 @@ void TextKeyboard::open(std::string title, std::string done, bool upper, Layout 
     focus_ = int(caps_.size()) - 1; // the finishing key: a remembered text is one press away
 }
 
+char TextKeyboard::character(const Cap& key) const {
+    if (symbols_) return kSymbolRows[key.row][int(key.x)];
+    return upper_ ? char(std::toupper(u8(key.c))) : key.c;
+}
+
 TextKeyboard::Result TextKeyboard::press(int i, std::string& text) {
     const Cap& k = caps_[size_t(i)];
     switch (k.key) {
     case kChar: {
-        const char c = upper_ ? char(std::toupper(u8(k.c))) : k.c;
-        add(text, std::string_view(&c, 1));
+        const char c = character(k);
+        add(text, std::string_view(&c, 1), layout_ == Layout::Password);
         break;
     }
     case kShift: upper_ = !upper_; break;
-    case kSpace: add(text, " "); break;
-    case kDelete:
-        if (!text.empty()) text.pop_back();
-        break;
+    case kSymbols: symbols_ = !symbols_; break;
+    case kSpace: add(text, " ", layout_ == Layout::Password); break;
+    case kDelete: erase_last(text); break;
     case kPaste:
         if (char* clip = SDL_GetClipboardText()) {
-            add(text, clip);
+            add(text, clip, layout_ == Layout::Password);
             SDL_free(clip);
         }
         break;
@@ -137,7 +158,7 @@ TextKeyboard::Result TextKeyboard::update(const MenuInput& m, const std::vector<
     }
     if (m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) return finish(Result::Cancel);
     if (m.pressed(PadButton::Start)) return finish(Result::Done);
-    if (m.pressed(PadButton::Square) && !text.empty()) text.pop_back();
+    if (m.pressed(PadButton::Square)) erase_last(text);
     if (m.pressed(PadButton::Cross)) return press(focus_, text);
     return Result::None;
 }
@@ -170,7 +191,8 @@ void TextKeyboard::draw(Ui& ui, const std::string& text) {
         k.r = {x + 6 + k.x * kw, y + header + float(k.row) * kh, k.w * kw, kh};
         std::string label;
         switch (k.key) {
-        case kChar: label = std::string(1, upper_ ? char(std::toupper(u8(k.c))) : k.c); break;
+        case kChar: label = std::string(1, character(k)); break;
+        case kSymbols: label = symbols_ ? "ABC" : "!@#"; break;
         case kShift: label = "Shift"; break;
         case kSpace: label = "Space"; break;
         case kDelete: label = "Delete"; break;
@@ -186,12 +208,12 @@ void TextKeyboard::draw(Ui& ui, const std::string& text) {
     menu_footer(ui, "{Cross} Type   {Square} Delete   {Start} " + done_ + "   {Triangle} Cancel");
 }
 
-TextKeyboard::Result text_field_event(const SDL_Event& e, std::string& s, bool pad_typing) {
+TextKeyboard::Result text_field_event(const SDL_Event& e, std::string& s, bool pad_typing, bool password) {
     using R = TextKeyboard::Result;
     if (e.type == SDL_EVENT_TEXT_INPUT) {
-        add(s, e.text.text);
+        add(s, e.text.text, password);
     } else if (e.type == SDL_EVENT_KEY_DOWN) {
-        if (e.key.key == SDLK_BACKSPACE && !s.empty()) s.pop_back();
+        if (e.key.key == SDLK_BACKSPACE) erase_last(s);
         else if (e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) return R::Done;
         else if (e.key.key == SDLK_ESCAPE || e.key.key == SDLK_AC_BACK) return R::Cancel;
     } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && pad_typing) {

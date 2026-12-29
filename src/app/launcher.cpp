@@ -42,6 +42,12 @@ void menu_icon(Ui& ui, MenuIcon icon, float x, float y, float size, Color color)
     case MenuIcon::Flag:
         path({{3,19},{3,3},{8,2},{13,4},{18,3},{18,12},{13,13},{8,11},{3,12}});
         break;
+    case MenuIcon::Trophy:
+        path({{5,2},{15,2},{15,6},{14,10},{12,12},{10,13},{8,12},{6,10},{5,6},{5,2}});
+        path({{5,4},{1,4},{2,8},{4,10},{6,10}});
+        path({{15,4},{19,4},{18,8},{16,10},{14,10}});
+        line(10,13,10,18); line(5,18,15,18);
+        break;
     case MenuIcon::Timer:
         ring(10,12,7);
         line(7,1,13,1); line(10,1,10,5); line(15,7,18,4); line(10,12,13,9);

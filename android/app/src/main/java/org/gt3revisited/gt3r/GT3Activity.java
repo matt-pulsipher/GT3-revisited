@@ -38,6 +38,42 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /** Hosts the native engine. SDL is statically linked into libmain.so. */
 public class GT3Activity extends SDLActivity {
+    public String achievementDirectory() {
+        return getNoBackupFilesDir().getAbsolutePath();
+    }
+
+    // Called by the RetroAchievements worker. Leave the response in UTF-8 for rcheevos.
+    public byte[] achievementRequest(String agent, String body, int[] status) throws java.io.IOException {
+        java.net.URL api = new java.net.URL("https://retroachievements.org/dorequest.php");
+        javax.net.ssl.HttpsURLConnection http = (javax.net.ssl.HttpsURLConnection) api.openConnection();
+        try {
+            http.setConnectTimeout(5000);
+            http.setReadTimeout(10000);
+            http.setInstanceFollowRedirects(false);
+            http.setUseCaches(false);
+            http.setRequestMethod("POST");
+            http.setRequestProperty("User-Agent", agent);
+            http.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+            http.setDoOutput(true);
+            try (java.io.OutputStream out = http.getOutputStream()) {
+                out.write(body.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            }
+            status[0] = http.getResponseCode();
+            try (java.io.InputStream in = status[0] < 400 ? http.getInputStream() : http.getErrorStream()) {
+                if (in == null) return new byte[0];
+                java.io.ByteArrayOutputStream data = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[16384];
+                for (int n; (n = in.read(buf)) != -1; ) {
+                    if (data.size() + n > 32 * 1024 * 1024) return null;
+                    data.write(buf, 0, n);
+                }
+                return data.toByteArray();
+            }
+        } finally {
+            http.disconnect();
+        }
+    }
+
     @Override
     protected String[] getLibraries() {
         return new String[] { "main" };

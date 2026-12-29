@@ -34,3 +34,7 @@ dist/
 # Local agent settings and reference PDFs
 .claude/
 *.pdf
+
+# Optional local RetroAchievements session
+retroachievements.login
+retroachievements.login.tmp
