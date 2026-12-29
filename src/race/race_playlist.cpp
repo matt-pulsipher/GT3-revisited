@@ -81,7 +81,6 @@ void RacePlaylist::rebuild() {
     for (u32 i = 0; i < n; ++i) {
         // EE float arithmetic: the product rounds towards zero before the truncation.
         u32 k = u32(ps2::to_int(ps2::mul(GameRandom::rand01(state), float(n))));
-        if (k >= n) k = n - 1; // (cannot happen: unit < 1)
         for (u32 probe = 0; probe < n && songs_[k].order >= 0; ++probe) k = k + 1 < n ? k + 1 : 0;
         songs_[k].order = s16(i);
     }

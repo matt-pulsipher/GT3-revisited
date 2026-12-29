@@ -43,8 +43,7 @@ void SceneryFade::update(const std::vector<u16>* list, const render::Vec3& eye, 
     for (u16 n : *list) {
         float& w = weight_[n];
         w = std::min(1.0f, w + step);
-        if (w >= 1.0f) solid_.push_back(n);
-        else group(n, false);
+        group(n, false);
         listed_[n] = 0;
     }
     for (u16 n : leaving_) {

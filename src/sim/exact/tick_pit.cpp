@@ -106,7 +106,6 @@ void end_of_run(Car& c, int mode, const PitInputs& in, AiPlan& plan) {
 void end_of_run_drive(Car& c, int mode, const PitInputs& in, AiPlan& plan) {
     if (c.control == 0) event_overrides(c, *in.rules, in.config, c.p.drive_class); // 0x1F6548 (empty), then 0x1F6380
     if (mode == 1) stop_on_line(c, plan);
-    else if (mode < 2) drive_on(c, plan);
     else if (mode == 2) stop_straight(c);
     else {
         if (mode == 3) slow_down(c.ai, c.behaviour.rule(Rule::SlowDown));

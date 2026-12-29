@@ -101,6 +101,27 @@ void refine_endpoints_lsq(const int px[16][4], const float w[16], float e0[4], f
     }
 }
 
+// Projects the texels' first C channels onto the line from a to b: idx[i] the nearest of the N + 1 even steps along it
+// (0 when a and b meet), wf[i] its weight, weights[idx[i]] * scale.
+template <int C, int N, class W>
+void project_indices(const int px[16][4], const float a[], const float b[], const W (&weights)[N + 1], float scale,
+                     u8 idx[16], float wf[16]) {
+    float dir[C], len2 = 0.0f;
+    for (int c = 0; c < C; ++c) dir[c] = b[c] - a[c], len2 += dir[c] * dir[c];
+    if (len2 < 1e-6f) {
+        for (int i = 0; i < 16; ++i) idx[i] = 0, wf[i] = 0.0f;
+        return;
+    }
+    const float inv = float(N) / len2;
+    for (int i = 0; i < 16; ++i) {
+        float dot = 0.0f;
+        for (int c = 0; c < C; ++c) dot += (float(px[i][c]) - a[c]) * dir[c];
+        const int q = std::clamp(int(std::lround(dot * inv)), 0, N);
+        idx[i] = u8(q);
+        wf[i] = float(weights[q]) * scale;
+    }
+}
+
 inline void store_le64(u8* dst, u64 v) { std::memcpy(dst, &v, 8); }
 
 // Extract a 4x4 pixel tile from (bx*4, by*4), clamping at image edges for < 4x4 mip tails.
@@ -162,29 +183,9 @@ void encode_bc7_mode6_block(const u32 block[16], u8 out[16]) {
     float e0[4], e1[4];
     fit_endpoints<4>(px, e0, e1);
 
-    auto project = [&](const float a[4], const float b[4], u8 idx[16], float wf[16]) {
-        float dir[4], len2 = 0.0f;
-        for (int c = 0; c < 4; ++c) {
-            dir[c] = b[c] - a[c];
-            len2 += dir[c] * dir[c];
-        }
-        if (len2 < 1e-6f) {
-            for (int i = 0; i < 16; ++i) idx[i] = 0, wf[i] = 0.0f;
-            return;
-        }
-        const float inv = 15.0f / len2;
-        for (int i = 0; i < 16; ++i) {
-            float dot = 0.0f;
-            for (int c = 0; c < 4; ++c) dot += (float(px[i][c]) - a[c]) * dir[c];
-            const int q = std::clamp(int(std::lround(dot * inv)), 0, 15);
-            idx[i] = u8(q);
-            wf[i] = float(kW4[q]) * (1.0f / 64.0f);
-        }
-    };
-
     u8 idx[16];
     float wf[16];
-    project(e0, e1, idx, wf);
+    project_indices<4, 15>(px, e0, e1, kW4, 1.0f / 64.0f, idx, wf);
     refine_endpoints_lsq<4>(px, wf, e0, e1);
 
     // The endpoints' lowest bit is one for all four channels: an opaque block keeps alpha 255 with it set, a clear one 0
@@ -220,7 +221,7 @@ void encode_bc7_mode6_block(const u32 block[16], u8 out[16]) {
         rf0[c] = float((q0[c] << 1) | p0);
         rf1[c] = float((q1[c] << 1) | p1);
     }
-    project(rf0, rf1, idx, wf);
+    project_indices<4, 15>(px, rf0, rf1, kW4, 1.0f / 64.0f, idx, wf);
 
     // Anchor index 0 must have MSB == 0 (idx[0] < 8); swap endpoints & invert indices if needed.
     if (idx[0] >= 8) {
@@ -307,25 +308,9 @@ void encode_astc_4x4_block(const u32 block[16], u8 out[16]) {
         static constexpr int kW3[8] = {0, 9, 18, 27, 37, 46, 55, 64};
         float e0[4], e1[4];
         fit_endpoints<3>(px, e0, e1);
-        auto project3 = [&](const float a[4], const float b[4], u8 idx[16], float wf[16]) {
-            float dir[3], len2 = 0.0f;
-            for (int c = 0; c < 3; ++c) dir[c] = b[c] - a[c], len2 += dir[c] * dir[c];
-            if (len2 < 1e-6f) {
-                for (int i = 0; i < 16; ++i) idx[i] = 0, wf[i] = 0.0f;
-                return;
-            }
-            const float inv = 7.0f / len2;
-            for (int i = 0; i < 16; ++i) {
-                float dot = 0.0f;
-                for (int c = 0; c < 3; ++c) dot += (float(px[i][c]) - a[c]) * dir[c];
-                const int q = std::clamp(int(std::lround(dot * inv)), 0, 7);
-                idx[i] = u8(q);
-                wf[i] = float(kW3[q]) * (1.0f / 64.0f);
-            }
-        };
         u8 idx[16];
         float wf[16];
-        project3(e0, e1, idx, wf);
+        project_indices<3, 7>(px, e0, e1, kW3, 1.0f / 64.0f, idx, wf);
         refine_endpoints_lsq<3>(px, wf, e0, e1);
         u32 ep0[3], ep1[3];
         float rf0[4], rf1[4];
@@ -335,7 +320,7 @@ void encode_astc_4x4_block(const u32 block[16], u8 out[16]) {
             rf0[c] = float(ep0[c]);
             rf1[c] = float(ep1[c]);
         }
-        project3(rf0, rf1, idx, wf);
+        project_indices<3, 7>(px, rf0, rf1, kW3, 1.0f / 64.0f, idx, wf);
 
         // CEM 8 blue-contraction rule: ensure sum(RGB0) <= sum(RGB1) for direct RGB decoding.
         if (ep0[0] + ep0[1] + ep0[2] > ep1[0] + ep1[1] + ep1[2]) {
@@ -361,25 +346,9 @@ void encode_astc_4x4_block(const u32 block[16], u8 out[16]) {
         static constexpr int kW2[4] = {0, 21, 43, 64};
         float e0[4], e1[4];
         fit_endpoints<4>(px, e0, e1);
-        auto project2 = [&](const float a[4], const float b[4], u8 idx[16], float wf[16]) {
-            float dir[4], len2 = 0.0f;
-            for (int c = 0; c < 4; ++c) dir[c] = b[c] - a[c], len2 += dir[c] * dir[c];
-            if (len2 < 1e-6f) {
-                for (int i = 0; i < 16; ++i) idx[i] = 0, wf[i] = 0.0f;
-                return;
-            }
-            const float inv = 3.0f / len2;
-            for (int i = 0; i < 16; ++i) {
-                float dot = 0.0f;
-                for (int c = 0; c < 4; ++c) dot += (float(px[i][c]) - a[c]) * dir[c];
-                const int q = std::clamp(int(std::lround(dot * inv)), 0, 3);
-                idx[i] = u8(q);
-                wf[i] = float(kW2[q]) * (1.0f / 64.0f);
-            }
-        };
         u8 idx[16];
         float wf[16];
-        project2(e0, e1, idx, wf);
+        project_indices<4, 3>(px, e0, e1, kW2, 1.0f / 64.0f, idx, wf);
         refine_endpoints_lsq<4>(px, wf, e0, e1);
         u32 ep0[4], ep1[4];
         float rf0[4], rf1[4];
@@ -389,7 +358,7 @@ void encode_astc_4x4_block(const u32 block[16], u8 out[16]) {
             rf0[c] = float(ep0[c]);
             rf1[c] = float(ep1[c]);
         }
-        project2(rf0, rf1, idx, wf);
+        project_indices<4, 3>(px, rf0, rf1, kW2, 1.0f / 64.0f, idx, wf);
 
         // CEM 12 blue-contraction rule: ensure sum(RGB0) <= sum(RGB1) for direct RGBA decoding.
         if (ep0[0] + ep0[1] + ep0[2] > ep1[0] + ep1[1] + ep1[2]) {
@@ -454,26 +423,10 @@ void encode_bc3_block(const u32 block[16], u8 out[16]) {
 
     float e0[4], e1[4];
     fit_endpoints<3>(px, e0, e1);
-    auto project_bc1 = [&](const float a[3], const float b[3], u8 idx[16], float wf[16]) {
-        static constexpr float kW[4] = {0.0f, 1.0f / 3.0f, 2.0f / 3.0f, 1.0f};
-        float dir[3], len2 = 0.0f;
-        for (int c = 0; c < 3; ++c) dir[c] = b[c] - a[c], len2 += dir[c] * dir[c];
-        if (len2 < 1e-6f) {
-            for (int i = 0; i < 16; ++i) idx[i] = 0, wf[i] = 0.0f;
-            return;
-        }
-        const float inv = 3.0f / len2;
-        for (int i = 0; i < 16; ++i) {
-            float dot = 0.0f;
-            for (int c = 0; c < 3; ++c) dot += (float(px[i][c]) - a[c]) * dir[c];
-            const int q = std::clamp(int(std::lround(dot * inv)), 0, 3);
-            idx[i] = u8(q);
-            wf[i] = kW[q];
-        }
-    };
+    static constexpr float kW[4] = {0.0f, 1.0f / 3.0f, 2.0f / 3.0f, 1.0f};
     u8 idx[16];
     float wf[16];
-    project_bc1(e0, e1, idx, wf);
+    project_indices<3, 3>(px, e0, e1, kW, 1.0f, idx, wf);
     refine_endpoints_lsq<3>(px, wf, e0, e1);
 
     u16 c0 = pack565(clamp255(int(std::lround(e0[0]))), clamp255(int(std::lround(e0[1]))), clamp255(int(std::lround(e0[2]))));
@@ -484,7 +437,7 @@ void encode_bc3_block(const u32 block[16], u8 out[16]) {
         float r0[3], r1[3];
         unpack565(c0, r0);
         unpack565(c1, r1);
-        project_bc1(r0, r1, idx, wf);
+        project_indices<3, 3>(px, r0, r1, kW, 1.0f, idx, wf);
         static constexpr u32 kBc1[4] = {0, 2, 3, 1};
         for (int i = 0; i < 16; ++i) cbits |= kBc1[idx[i]] << (2 * i);
     }

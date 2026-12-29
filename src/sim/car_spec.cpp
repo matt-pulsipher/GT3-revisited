@@ -87,8 +87,6 @@ float turbo_boost_raw(const TurboSpec& t, float n0, float n1) {
 // B = the uncapped boost at that rpm with both stages at the axis rpm. Writes rpm / N*m pairs; returns the point count.
 int build_torque_curve(const u16* torque, const u8* rpm_x100, int n, u16 out_factor, u16 hi_permille, u8 lo_percent,
                        float* out_rpm, float* out_nm, const TurboSpec* turbo) {
-    n = std::clamp(n, 0, 16);
-    if (n == 0) return 0;
     float f_out = out_factor ? out_factor * 1e-5f : 0.01f;
     float s_lo = lo_percent ? lo_percent * 0.01f : 1.0f;
     float s_hi = hi_permille ? hi_permille * 0.001f : 1.0f;
@@ -438,7 +436,6 @@ std::optional<CarSpec> build_car_spec(const data::CarDatabase& db, const std::st
         s.engine.curve_rpm.push_back(rpm[i]);
         s.engine.curve_torque.push_back(nm[i]);
     }
-    if (s.engine.curve_rpm.empty()) return fail("empty torque curve");
     // [physics §2.1] rev limit = +0x45 x100 (last axis point if 0), at least +0x46 x100 + 200; idle = +0x44 x10.
     float lim = limit > 0 ? limit * 100.0f : s.engine.curve_rpm.back();
     s.engine.rev_limit_rpm = std::max(lim, limit2 * 100.0f + 200.0f);
@@ -461,8 +458,6 @@ std::optional<CarSpec> build_car_spec(const data::CarDatabase& db, const std::st
         // and by the settings pages' slider (apply_gear_slider), never here.
     }
     if (s.gearbox.ratios.empty()) s.gearbox.ratios = {3.2f, 2.0f, 1.4f, 1.05f, 0.82f};
-    if (s.gearbox.final_drive <= 0) s.gearbox.final_drive = 4.0f;
-    if (s.gearbox.reverse <= 0) s.gearbox.reverse = 3.3f;
 
     // --- drivetrain ---
     if (auto dt = db.drivetrain(parts[kDrivetrain])) s.drive = dt->drive_type <= 4 ? Drive(dt->drive_type) : Drive::FR;

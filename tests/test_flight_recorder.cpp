@@ -89,21 +89,29 @@ TEST(flight_recorder_clear_and_reuse) {
 
 TEST(flight_recorder_concurrent_writers_and_lockfree_reader) {
     FlightRecorder fr;
-    std::atomic<bool> stop{false};
+    std::atomic<bool> stop{false}, written{false}, dumped{false};
 
+    // Writer 0 holds after its first entry until the reader has dumped once: at least one dump runs beside the writers
+    // with an entry to read.
     std::vector<std::thread> writers;
     for (int w = 0; w < 4; ++w) {
         writers.emplace_back([&, w] {
-            for (int i = 0; i < 400; ++i) fr.record("thr", "w%d #%d", w, i);
+            for (int i = 0; i < 400; ++i) {
+                fr.record("thr", "w%d #%d", w, i);
+                if (w == 0 && i == 0) {
+                    written.store(true);
+                    while (!dumped.load()) std::this_thread::yield();
+                }
+            }
         });
     }
 
-    size_t dumps = 0;
-    // At least one dump, even when the writers finish before the reader starts.
+    size_t read = 0;
     std::thread reader([&] {
+        while (!written.load()) std::this_thread::yield();
         do {
-            fr.dump_crash([](const char* line, void*) { CHECK(line != nullptr && line[0] != '\0'); });
-            ++dumps;
+            read += fr.dump_crash([](const char* line, void*) { CHECK(line != nullptr && line[0] != '\0'); });
+            dumped.store(true);
         } while (!stop.load(std::memory_order_relaxed));
     });
 
@@ -111,7 +119,7 @@ TEST(flight_recorder_concurrent_writers_and_lockfree_reader) {
     stop.store(true, std::memory_order_relaxed);
     reader.join();
 
-    CHECK(dumps > 0);
+    CHECK(read > 0);
     std::vector<std::string> final_lines;
     const size_t n = fr.dump_crash(
         [](const char* line, void* ctx) { static_cast<std::vector<std::string>*>(ctx)->emplace_back(line); },

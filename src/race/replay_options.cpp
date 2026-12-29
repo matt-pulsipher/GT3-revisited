@@ -4,6 +4,7 @@
 #include "base/log.h"
 #include "menu/flow/menu_controller.h"
 #include "menu/menu_text.h"
+#include "race/race_window.h"
 #include "text/game_font.h"
 #include "vfs/vfs.h"
 
@@ -23,17 +24,6 @@ using menu::flow::MenuKey;
 constexpr int kTargetMask[4] = {1, 4, 7, 1};
 constexpr int kDefaultTarget[4] = {0, 2, 2, 0};
 
-const menu::Element* find_element(const menu::MenuScene& s, const std::string& name) {
-    if (s.file().pages.empty()) return nullptr;
-    for (const menu::Layer& l : s.file().pages[0].layers) {
-        for (const menu::Element& e : l.elements)
-            if (e.name == name) return &e;
-        for (const menu::Element& e : l.widgets)
-            if (e.name == name) return &e;
-    }
-    return nullptr;
-}
-
 const char* const kModeNames[4] = {"mode_traditional", "mode_avantgarde", "mode_broadcast", "mode_crs"};
 const char* const kTargetNames[3] = {"target_manual", "target_top", "target_auto"};
 const char* const kItem1Names[3] = {"item_easymeter", "item_carname", "item_time"};
@@ -42,6 +32,23 @@ const char* const kSoundNames[2] = {"sound_bgm", "sound_se"};
 
 u8 item_bit(int row, int col) {
     return u8(1u << unsigned(row == ReplayOptions::RowItem1 ? col : col + 3));
+}
+
+// The window's cells in order, visit(part name, row, column), until a visit returns true (then true).
+template <class Visit>
+bool visit_cells(bool two_player, bool vertical_split, const Visit& visit) {
+    for (int c = 0; c < 4; ++c)
+        if (visit(kModeNames[c], ReplayOptions::RowMode, c)) return true;
+    for (int c = 0; c < 3; ++c)
+        if (visit(kTargetNames[c], ReplayOptions::RowTarget, c)) return true;
+    for (int c = 0; c < 3; ++c)
+        if (visit(kItem1Names[c], ReplayOptions::RowItem1, c)) return true;
+    for (int c = 0; c < 4; ++c)
+        if (visit(kItem2Names[c], ReplayOptions::RowItem2, c)) return true;
+    for (int c = 0; c < 2; ++c)
+        if (visit(kSoundNames[c], ReplayOptions::RowSound, c)) return true;
+    return two_player && (visit("screen_single", ReplayOptions::RowScreen, 0) ||
+                          visit(vertical_split ? "screen_v_split" : "screen_h_split", ReplayOptions::RowScreen, 1));
 }
 
 } // namespace
@@ -135,17 +142,7 @@ int ReplayOptions::cell(int row, int col) const {
 
 bool ReplayOptions::tick(u16 held) {
     ++frames_;
-    ignore_ &= held;
-    held &= u16(~ignore_);
-    const u16 pressed = held & u16(~held_);
-    // Directions repeat (the press, 30 frames later, then every 3 frames).
-    const u16 dirs = key_bit(MenuKey::Up) | key_bit(MenuKey::Down) | key_bit(MenuKey::Left) | key_bit(MenuKey::Right);
-    u16 fired = pressed;
-    if (held & dirs) {
-        if (pressed & dirs) repeat_ = 0;
-        else if (++repeat_ >= 30 && (repeat_ - 30) % 3 == 0) fired |= held & dirs;
-    }
-    held_ = held;
+    const u16 fired = window_keys(held, ignore_, held_, repeat_);
     auto key = [&](MenuKey k) { return (fired & key_bit(k)) != 0; };
     if (key(MenuKey::Cancel)) {
         sounds_.push_back("cancel");
@@ -212,18 +209,7 @@ bool ReplayOptions::cell_at(float x, float y, bool vertical_split, int& row, int
         row = r, col = c;
         return true;
     };
-    for (int c = 0; c < 4; ++c)
-        if (hit(kModeNames[c], RowMode, c)) return true;
-    for (int c = 0; c < 3; ++c)
-        if (hit(kTargetNames[c], RowTarget, c)) return true;
-    for (int c = 0; c < 3; ++c)
-        if (hit(kItem1Names[c], RowItem1, c)) return true;
-    for (int c = 0; c < 4; ++c)
-        if (hit(kItem2Names[c], RowItem2, c)) return true;
-    for (int c = 0; c < 2; ++c)
-        if (hit(kSoundNames[c], RowSound, c)) return true;
-    return two_player_ && (hit("screen_single", RowScreen, 0) ||
-                           hit(vertical_split ? "screen_v_split" : "screen_h_split", RowScreen, 1));
+    return visit_cells(two_player_, vertical_split, hit);
 }
 
 void ReplayOptions::hover(float x, float y, bool vertical_split) {
@@ -294,15 +280,10 @@ void ReplayOptions::draw(const SDL_FRect& dst, bool vertical_split) {
         d.tint = t;
         list.push_back(d);
     };
-    for (int c = 0; c < 4; ++c) put(kModeNames[c], RowMode, c);
-    for (int c = 0; c < 3; ++c) put(kTargetNames[c], RowTarget, c);
-    for (int c = 0; c < 3; ++c) put(kItem1Names[c], RowItem1, c);
-    for (int c = 0; c < 4; ++c) put(kItem2Names[c], RowItem2, c);
-    for (int c = 0; c < 2; ++c) put(kSoundNames[c], RowSound, c);
-    if (two_player_) {
-        put("screen_single", RowScreen, 0);
-        put(vertical_split ? "screen_v_split" : "screen_h_split", RowScreen, 1);
-    }
+    visit_cells(two_player_, vertical_split, [&](const char* name, int row, int col) {
+        put(name, row, col);
+        return false;
+    });
     menu::RenderOptions ro{false, false, true, true};
     renderer_->draw_elements(list, ro, dst);
 }

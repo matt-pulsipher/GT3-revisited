@@ -65,12 +65,10 @@ public:
                size_t near_bytes = 0) {
         entries_.clear();
         near_.clear();
-        bytes_ = near_bytes_ = state_bytes_ = 0;
+        near_bytes_ = state_bytes_ = 0;
         near_grid_ = near_run_ = 0;
         max_near_bytes_ = near_bytes;
-        stride_ = std::max<u32>(1, stride);
-        max_entries_ = std::max<size_t>(2, max_entries);
-        max_bytes_ = max_bytes;
+        configure(stride, max_entries, max_bytes);
     }
 
     // A new cadence and caps for the store as it is (its entries thinned to fit; frame 0 stays).
@@ -151,7 +149,6 @@ public:
     size_t size() const { return entries_.size(); }
     bool empty() const { return entries_.empty(); }
     u32 stride() const { return stride_; }
-    size_t max_entries() const { return max_entries_; }
     size_t max_bytes() const { return max_bytes_; }
     size_t bytes() const { return bytes_; } // the snapshots' memory, as put() was given it
     const std::vector<Entry>& entries() const { return entries_; }
@@ -259,8 +256,6 @@ public:
         if (!active_ || !planned_ || target_ <= from_) return active_ ? 0.0f : 1.0f;
         return std::clamp(float(frame - std::min(frame, from_)) / float(target_ - from_), 0.0f, 1.0f);
     }
-    // Steps of the seek in flight still to run (0 before it is planned).
-    u32 remaining(u32 frame) const { return active_ && planned_ && target_ > frame ? target_ - frame : 0; }
     // How long seeks have run one after another (a newer target replacing one in flight keeps the clock).
     double seconds(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) const {
         return active_ ? std::chrono::duration<double>(now - began_).count() : 0.0;
@@ -347,7 +342,6 @@ public:
     bool dragging() const { return dragging_; }
     double speed() const { return kSpeeds[speed_index_]; }
     bool normal_speed() const { return speed_index_ == kNormalSpeedIndex; }
-    size_t speed_index() const { return speed_index_; }
     std::string speed_label() const; // "1/4x", "1/2x", "1x", "2x", "4x"
 
     void reveal(double seconds = kRevealSeconds);
@@ -355,7 +349,6 @@ public:
     void set_paused(bool paused);
     // 1x -> 2x -> 4x -> 1/4x -> 1/2x -> 1x.
     void cycle_speed();
-    void step_speed(int delta);
 
     // Dragging the timeline holds the replay; letting go plays on as before the drag.
     void begin_drag();

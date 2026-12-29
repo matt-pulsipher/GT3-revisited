@@ -49,7 +49,7 @@ public:
         std::vector<Vertex> verts;
         std::vector<int> tris; // three vertex indices each
     };
-    // Empty (with a warning) when the file is missing or malformed.
+    // Empty when the file is empty (missing), or with a warning when it is malformed.
     static std::vector<Mesh> parse(ByteSpan flare);
     void load(ByteSpan flare) { meshes_ = parse(flare); }
     bool empty() const { return meshes_.empty(); }

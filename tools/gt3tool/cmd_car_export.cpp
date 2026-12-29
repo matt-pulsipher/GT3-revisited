@@ -1,7 +1,7 @@
 // gt3tool car-export: a disc car, whole, as a mod car another disc loads (game/data/car_export.h,
 // docs/MODDING.md "Exporting cars").
 //
-//   gt3tool <iso> car-export <label | all> <mods dir> [--shop=auto|fill|keep]
+//   gt3tool car-export <iso> <label | all> <mods dir> [--shop=auto|fill|keep]
 //
 // Writes into <mods dir>/cars_<disc>/ (one mod per source disc). --shop: tuning parts for a car its
 // disc sells none for (data::ExportOptions; auto = on Gran Turismo Concept discs).

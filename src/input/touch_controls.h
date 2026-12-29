@@ -26,12 +26,12 @@ class IniDocument;
 //   pedals     = position  ; position: higher on the pedal = more pressure; area: touch
 //                          ; pressure/size from the screen; full: always 100 %
 //   pedal_min  = 0.35      ; pressure at the bottom of a pedal (position mode)
-//   steer_range = 0.14     ; drag distance for full lock, as a fraction of screen width
+//   steer_range = 0.14     ; drag distance for full lock, as a fraction of the 640-unit UI width
 //   look       = drag      ; drag: a finger put down on the open screen, clear of the controls,
 //                          ; looks around (the race pad's right stick; let go: ahead); off
 //   tilt_range = 45        ; tilt steering: degrees of roll for full lock
 //   tilt_deadzone = 0.04   ; tilt steering deadzone (fraction of full lock)
-//   opacity    = 0.5       ; 0..1
+//   opacity    = 0.5       ; 0.05..1
 //   size       = 1.0       ; control size multiplier (0.6 .. 1.6)
 //   left_handed = off      ; mirror the layout (pedals on the left)
 //   drive.gas  = right 40 bottom 66 size 1.2 ; a control moved / resized / hidden in the

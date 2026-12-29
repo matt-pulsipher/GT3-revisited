@@ -134,13 +134,17 @@ def test_stats_falls_back_to_default_journal():
 
 def test_ship_players_drops_ips_and_remembers_cursor():
     sample = SAMPLE.read_text(encoding="utf-8")
+    lines = sample.splitlines()
+    cursors = [json.loads(l)["__CURSOR"] for l in lines]
     calls = []
 
+    # The entries after the cursor given (all of them without one).
     def fake(cmd):
         calls.append(cmd)
-        if len(calls) == 1:
+        if "--after-cursor" not in cmd:
             return 0, sample, ""
-        return 0, "", ""
+        after = cursors.index(cmd[cmd.index("--after-cursor") + 1]) + 1
+        return 0, "".join(l + "\n" for l in lines[after:]), ""
 
     rh.journal_text = fake
     with tempfile.TemporaryDirectory() as tmp:
@@ -157,7 +161,7 @@ def test_ship_players_drops_ips_and_remembers_cursor():
     assert calls[0][calls[0].index("--namespace") + 1] == "gt3r-relay"
     assert "--since" in calls[0] and "-12h" in calls[0]
     assert "--after-cursor" in calls[1]
-    assert calls[1][calls[1].index("--after-cursor") + 1].startswith("s=ns1;")
+    assert calls[1][calls[1].index("--after-cursor") + 1] == cursors[-1]  # the last entry read, not the last player's
 
 
 def test_message_byte_array_and_rotation():
@@ -165,14 +169,16 @@ def test_message_byte_array_and_rotation():
     text = rh.message_text({"MESSAGE": list(raw)})
     rec = rh.player_record(text)
     assert rec["playerTag"] == "a1b2c3d4" and rec["country"] == "BR"
+    later = dict(rec, playerTag="deadbeef")
     with tempfile.TemporaryDirectory() as tmp:
         path = str(Path(tmp) / "sub" / "players.log")
         rh.append_player_records(path, [rec], limit=80)
-        rh.append_player_records(path, [rec], limit=80)
+        rh.append_player_records(path, [later], limit=80)
         assert Path(path).is_file()
         # The rotated file holds the first write; the live file holds the second.
-        assert Path(path + ".1").is_file()
-        assert "a1b2c3d4" in Path(path).read_text(encoding="utf-8")
+        lines = lambda p: [json.loads(l) for l in Path(p).read_text(encoding="utf-8").splitlines()]
+        assert lines(path + ".1") == [rec]
+        assert lines(path) == [later]
 
 
 def test_forwarder_config_and_unit():

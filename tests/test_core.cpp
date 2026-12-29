@@ -119,6 +119,9 @@ TEST(bindings) {
         if (b.size() != 1) continue;
         auto again = Binding::parse_line("L1", b[0].source_with_options());
         CHECK(again.size() == 1 && again[0].source == b[0].source);
+        if (again.size() != 1) continue;
+        const BindingOptions &o = b[0].options, &p = again[0].options;
+        CHECK(p.deadzone == o.deadzone && p.curve == o.curve && p.ramp == o.ramp);
     }
     CHECK(Binding::parse_line("Cross", "pad.nonsense").empty());
     CHECK(Binding::parse_line("NotAButton", "pad.south").empty());

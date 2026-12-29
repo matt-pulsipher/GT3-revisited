@@ -123,7 +123,7 @@ TEST(stock_wheel_export_disc) {
     auto vfs = std::make_shared<Vfs>(&vol);
     vfs->scan_mods(mods.generic_string(), nullptr);
     size_t cars = 0, sellable = 0;
-    std::string rim, maker;
+    std::string rim;
     for (const data::Car& c : db.cars()) {
         const std::string m = db.model_of(c);
         if (m.empty() || c.label.rfind("sample", 0) == 0) continue;
@@ -131,7 +131,7 @@ TEST(stock_wheel_export_disc) {
         CHECK(!db.record(data::TableId::Wheel, m)); // (the shop does not sell it)
         if (!data::can_export_stock_wheel(*vfs, m)) continue;
         ++sellable;
-        if (rim.empty()) rim = m, maker = c.maker;
+        if (rim.empty()) rim = m;
     }
     std::printf("    %zu of %zu cars have stock wheels to sell\n", sellable, cars);
     CHECK(cars > 100 && sellable + 2 >= cars); // (every model but the test car pd0006)
@@ -181,6 +181,5 @@ TEST(stock_wheel_export_disc) {
         // (the rim's texture: not one flat colour)
         CHECK(std::any_of(shop_tile->rgba.begin(), shop_tile->rgba.end(), [&](u32 v) { return v != shop_tile->rgba[0]; }));
     }
-    (void)maker;
 }
 

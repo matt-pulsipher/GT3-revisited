@@ -261,12 +261,6 @@ class Analysis:
         return b - 4 >= self.text_start and self.word(b - 4) in (JR_RA,) or \
             (b - 4 >= self.text_start and (self.word(b - 4) >> 26) == 0x02)  # tail jump `j`
 
-    def _is_prologue(self, a):
-        i = self.insns.get(a)
-        if i is None:
-            return False
-        return i.op in (0x09, 0x19) and i.rs == 29 and i.rt == 29 and i.simm < 0
-
     def _find_functions(self):
         starts = {self.p.entry}
         jal_targets = set()
@@ -291,7 +285,7 @@ class Analysis:
         for t in taken | j_targets:
             if t in starts:
                 continue
-            if self._is_boundary(t) or (self._is_prologue(t) and self._is_boundary(t)):
+            if self._is_boundary(t):
                 starts.add(t)
         # prologues after epilogues
         for a, i in self.insns.items():

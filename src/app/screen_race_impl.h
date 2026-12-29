@@ -182,7 +182,7 @@ struct DebugPreset {
     int hud_mode = -1;       // screenshots: draw the HUD in this layout (race::HudMode number)
     int ritems = -1;         // replays (screenshots): these REPLAY OPTIONS ITEM bits (not stored)
     int rcam = -1;           // replays (screenshots): this camera mode instead of the replay cameras (2: in-car)
-    float lcursor = -1;      // the Analyzer (screenshots): its cursor at this distance (m); lpanel=1: EXPRESSION open
+    float lcursor = -1;      // the Analyzer (screenshots): its cursor at this distance (m)
     float oyaw = 0.6f, opitch = 0.25f, odist = 7.0f;
     // The device test's scene (section=1, app/device_test.cpp): after warp= the race runs on, its section measured and
     // played again and again (RaceScreen::note_section_step).
@@ -332,10 +332,13 @@ private:
     void resolve_online();
     void resolve_launch();
     void resolve_suspended_launch();
+    void list_course(const std::string& label); // on the course list (if not there yet) by its label
     void restore_suspended_shell(const race::suspend::RestoredCheckpoint& box);
 
     // Run setup (screen_race_setup.cpp)
     void start(App& app, const Replay* replay = nullptr);
+    // The road's height under a point (none off the road, on a wall or without a course), for the cameras.
+    race::GroundHeight road_height();
     void warp(App& app, double seconds);
     void build_tv_cameras();
     bool load_saved_ghost(); // false: none found (the ghost is unchanged)
@@ -554,9 +557,9 @@ private:
     // (the video export's setup, where it picks the recording's song).
     void draw_song(Ui& ui, bool controls, float min_top = 0, bool always = false);
     void update_course_ambience(App& app);
-    // Every car's tyre loops and the followed cars' collision one-shots, each physics step (sound §7.6).
     // One race step of every car's look that runs with the race (CarVisual::step_look: the pod's face animations).
     void step_car_looks(float seconds);
+    // Every car's tire loops and the followed cars' collision one-shots, each physics step (sound §7.6).
     void update_tyre_sounds(App& app, const sim::VehicleState& s);
     // The race sounds' listener on camera_ (sound §6-§8): its eye and axes, the eye's velocity (the
     // listener's motion for the Doppler), the camera's sound kind and its target, the car it
@@ -697,7 +700,7 @@ private:
     void render_export_setup(Ui& ui);
     struct ExportRun {
         VideoExport run;
-        VideoExport::Render render;  // the render being drawn (begin_export_render .. end_export_render)
+        VideoExport::Render render;  // the render being drawn (begin_export_render .. end_tick_render)
         CameraRig::Pose prev, pose;  // the camera at the tick before the last one stepped and at that one
         sim::VehicleState state;     // the player's car as drawn (put back after each render)
         bool cube_ok = false;        // the reflection map built for this group of renders
@@ -773,9 +776,9 @@ private:
     bool ss_more(double render_ms); // after a render of `render_ms` (CPU): another this frame
     PhotoRender ss_render();
     void begin_ss_render(const race::PhotoSample& sample);
-    void end_ss_render();
     bool ss_env_cube();
-    void end_export_render();
+    // After a render of the video export or Super Sampled PS2: the tick's own camera `pose` and car `state` again.
+    void end_tick_render(const CameraRig::Pose& pose, const sim::VehicleState& state);
     void render_export(App& app, Ui& ui);
     // A photo render's time (PhotoHistory's ticks): the cars there and the camera by the mode;
     // end_photo_render puts the paused moment back.
@@ -803,7 +806,6 @@ private:
     void render_pause(Ui& ui);
 
     // Results (screen_race_results.cpp)
-    static std::string ascii(const std::string& s);
     std::string car_display_name(const std::string& label, bool full = false) const;
     std::vector<ResultRow> result_rows(bool full_names = false) const;
     std::vector<ResultRow> result_menu_rows() const;
@@ -875,7 +877,6 @@ private:
     std::shared_ptr<const ScrubState> scrub_state() const;
     void set_scrub_state(const ScrubState& s);
     u32 replay_frame() const;
-    void request_seek(u32 target_tick);
     void land_seek(App& app);
     void scrub_quiet(App& app);
     // Returns true when the frame belongs to the scrubbing (paused, or a seek running): the race does not advance.
@@ -936,6 +937,10 @@ private:
     void load_analyzer(App& app);
     void open_session_analyzer(App& app);
     void setup_logger(App& app);
+    // Replay `r`'s race on the exact core with the data logger recording; `analysis`: the Analyzer's race of it, with
+    // `b`'s recording as its ghost car (exact_analysis_pass).
+    std::unique_ptr<RaceField> exact_logger_field(App& app, const Replay& r, bool analysis,
+                                                  std::shared_ptr<const sim::exact::RaceRecord> b, std::string* err);
     AnalyzerTrack exact_logger_track(App& app, const Replay& r);
     // GT3's Analyzer race over two replays on the exact core (tracks A and B in one race, B as its ghost car): the pass's
     // tracks, and its tables for the REPLAY view's jumps (false: not such a pair of replays, or the race cannot be built).
@@ -978,7 +983,6 @@ private:
     void start_preview();
     void stop_preview(App& app);
     void end_demo(App& app);
-    static std::string license_title(const std::string& code);
     void begin_license();
     // The licence run is over, as the race flow judged it (finished with `time` and `medal`, -1 none, or failed).
     void license_end(LicenseRun::State r, double time, int medal, const std::string& failure);

@@ -429,18 +429,14 @@ private:
         Row& r = add(Row::Kind::Slider, std::move(label), std::move(desc));
         r.frac = frac;
         r.value = std::move(text);
-        r.change = [this, set, frac](int d) {
-            float to = std::clamp(std::round(frac * 20 + d) / 20, 0.0f, 1.0f);
+        auto apply = [this, set, frac](float steps) { // in twentieths
+            float to = std::clamp(std::round(steps) / 20, 0.0f, 1.0f);
             if (to == frac) return;
             set(to);
             changed();
         };
-        r.set_frac = [this, set, frac](float f) {
-            float to = std::clamp(std::round(f * 20) / 20, 0.0f, 1.0f);
-            if (to == frac) return;
-            set(to);
-            changed();
-        };
+        r.change = [apply, frac](int d) { apply(frac * 20 + d); };
+        r.set_frac = [apply](float f) { apply(f * 20); };
         return r;
     }
     Row& action(std::string label, std::string desc, std::string value, std::function<void()> fn) {

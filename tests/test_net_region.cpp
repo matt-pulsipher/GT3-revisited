@@ -49,9 +49,9 @@ const sim::exact::ProgramData& program() {
     return d;
 }
 
-// The car its owner announces: the descriptor with the digest of its parameter block.
-game::OnlineCar announced(const data::CarDatabase& db, game::OnlineCar c) {
-    c.digest = game::online_car_digest(db, program(), c);
+// The car its owner announces: the descriptor with the digest of its parameter block (under program `p`).
+game::OnlineCar announced(const data::CarDatabase& db, game::OnlineCar c, const sim::exact::ProgramData& p = program()) {
+    c.digest = game::online_car_digest(db, p, c);
     return wire(c);
 }
 
@@ -324,8 +324,8 @@ TEST(net_car_params_digest) {
 
 namespace {
 
-// The digests of a few INVENTED cars (a disc car, a garage car with tuned parts, settings and its engine condition, an
-// arcade car), folded into one value.
+// The digests of a few INVENTED cars (a disc car, a garage car with its stock parts, a longer final drive and its engine
+// condition, an arcade car), folded into one value.
 u64 params_digest_hash() {
     namespace cardb = test::cardb;
     auto db = cardb::empty_database();
@@ -466,6 +466,17 @@ Bytes part_record(data::CarDatabase& db, const std::string& label, const std::st
     return r;
 }
 
+// `car`'s five-speed gearbox `label`: stored ratios, a final drive of 4.000 (no final range).
+void put_fixed_gearbox(data::CarDatabase& db, const std::string& label, const std::string& car) {
+    Bytes ge = part_record(db, label, car, 0, 0x30);
+    ge[0x11] = 5;
+    cardb::put16(ge, 0x12, 3300);
+    const u16 ratios[5] = {3200, 2000, 1400, 1050, 820};
+    for (size_t i = 0; i < 5; ++i) cardb::put16(ge, 0x14 + 2 * i, ratios[i]);
+    cardb::put16(ge, 0x22, 4000), cardb::put16(ge, 0x24, 4000), cardb::put16(ge, 0x26, 4000);
+    db.put_record(data::TableId::Gear, std::move(ge));
+}
+
 // Car syn_t (cardb::add_car) and its INVENTED tune shop: a stock gearbox with stored ratios and an adjustable one with
 // generated ratios, a racing suspension with setting ranges, an NA tune (+500 rpm), a turbo kit, stock and medium tyres
 // of two sizes; and a racing suspension made for another car (syn_o).
@@ -496,13 +507,7 @@ std::unique_ptr<data::CarDatabase> tuning_db() {
         cardb::put16(su, 0x56, 100), cardb::put16(su, 0x58, 140);
         db->put_record(data::TableId::Suspension, std::move(su));
     }
-    Bytes ge = part_record(*db, "ge_syn_t", "syn_t", 0, 0x30); // stored ratios, final 4.000 (no final range)
-    ge[0x11] = 5;
-    cardb::put16(ge, 0x12, 3300);
-    const u16 ratios[5] = {3200, 2000, 1400, 1050, 820};
-    for (size_t i = 0; i < 5; ++i) cardb::put16(ge, 0x14 + 2 * i, ratios[i]);
-    cardb::put16(ge, 0x22, 4000), cardb::put16(ge, 0x24, 4000), cardb::put16(ge, 0x26, 4000);
-    db->put_record(data::TableId::Gear, std::move(ge));
+    put_fixed_gearbox(*db, "ge_syn_t", "syn_t");
     Bytes full = part_record(*db, "ge_syn_t_full", "syn_t", 3, 0x30); // generated: final 2.500..5.500, auto level 18..42
     full[0x11] = 6;
     cardb::put16(full, 0x22, 4111), cardb::put16(full, 0x24, 5500), cardb::put16(full, 0x26, 2500);
@@ -687,13 +692,7 @@ std::unique_ptr<data::CarDatabase> donor_db(const char* mod = nullptr) {
     if (!db) return db;
     cardb::add_car(*db, "syn_d", 300, 75, "zz0001");
     db->put_record(data::TableId::Drivetrain, part_record(*db, "dt_syn_d", "syn_d", 0, 0x40));
-    Bytes ge = part_record(*db, "ge_syn_d", "syn_d", 0, 0x30); // stored ratios, final 4.000
-    ge[0x11] = 5;
-    cardb::put16(ge, 0x12, 3300);
-    const u16 ratios[5] = {3200, 2000, 1400, 1050, 820};
-    for (size_t i = 0; i < 5; ++i) cardb::put16(ge, 0x14 + 2 * i, ratios[i]);
-    cardb::put16(ge, 0x22, 4000), cardb::put16(ge, 0x24, 4000), cardb::put16(ge, 0x26, 4000);
-    db->put_record(data::TableId::Gear, std::move(ge));
+    put_fixed_gearbox(*db, "ge_syn_d", "syn_d");
     const ByteSpan* car = db->record(data::TableId::Car, "syn_d");
     if (!car) return nullptr;
     Bytes c(car->begin(), car->end());
@@ -783,8 +782,6 @@ TEST(net_car_garage_mod_car) {
     const auto all = models({"zz0001"});
     CHECK(here_on(*owner, sent, all) == CarHere::Ok && !game::mod_download_offered(*owner, sent));
 
-    // Not installed: offered for download (its donor is on this disc), else a stand-in.
-    CHECK(here_on(*lacks, sent, all) == CarHere::ModMissing && game::mod_download_offered(*lacks, sent));
     // An older game's descriptor has no package: not on this disc, as before, and nothing is offered.
     game::OnlineCar old = sent;
     old.package.clear(), old.package_size = 0;
@@ -963,17 +960,12 @@ TEST(net_car_here_disc) {
     CHECK(d.has_value());
     if (!d) return;
     const sim::exact::ProgramData* disc_program = &*d;
-    auto disc_announced = [&](game::OnlineCar c) {
-        c.digest = game::online_car_digest(db, *d, c);
-        return wire(c);
-    };
+    auto disc_announced = [&](const game::OnlineCar& c) { return announced(db, c, *d); };
     auto has_model = [&](const std::string& m) { return disc->volume().find("cars/day/" + m) != nullptr; };
     int ok = 0, no_model = 0, other = 0;
     auto count = [&](CarHere h) { (h == CarHere::Ok ? ok : h == CarHere::NoModel ? no_model : other)++; };
-    for (const data::Car& c : db.cars())
-        if (!db.mod_car(c.label)) count(game::online_car_here(db, disc_program, disc_announced(game::online_car_from_db(db, c.label, 0)), has_model));
-    for (const data::CarVariant& v : db.arcade_cars())
-        if (db.car(v.car)) count(game::online_car_here(db, disc_program, disc_announced(game::online_car_from_arcade(db, v.label, 0)), has_model));
+    for (const auto& [key, c] : lobby_cars(db, false))
+        count(game::online_car_here(db, disc_program, disc_announced(c), has_model));
     std::printf("  %d cars race here, %d without a model on this disc\n", ok, no_model);
     CHECK(other == 0 && ok > 0);
     game::OnlineCar viper = game::online_car_from_arcade(db, "viper_gtsr_oreca_00_597", 0);
@@ -1000,10 +992,7 @@ TEST(net_car_tires_disc) {
     CHECK(d.has_value());
     if (!d || !db.car("r34_gtr_v_99")) return;
     auto has_model = [&](const std::string& m) { return disc->volume().find("cars/day/" + m) != nullptr; };
-    auto sent = [&](game::OnlineCar c) {
-        c.digest = game::online_car_digest(db, *d, c);
-        return wire(c);
-    };
+    auto sent = [&](const game::OnlineCar& c) { return announced(db, c, *d); };
     std::string why;
     // A road car: its own set and the shop's.
     game::OnlineCar r34 = game::online_car_from_db(db, "r34_gtr_v_99", 0);

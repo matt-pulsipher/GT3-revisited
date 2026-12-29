@@ -33,11 +33,8 @@ void RaceScreen::load_analyzer(App& app) {
     analyzer_.set_course(app.renderer(), std::move(map), std::move(sectors), len);
 }
 
-// GT3's Analyzer pass over a replay (0x135788): its race played with the data logger recording (race info
-// + 0x70 / + 0x74), car 0 binned after every step (LoggerBinner), the logger table's sector times; its states from the
-// lap's start for the ghost.
-AnalyzerTrack RaceScreen::exact_logger_track(App& app, const Replay& r) {
-    if (!r.exact || !track_ || !load_program_data(app)) return {};
+std::unique_ptr<RaceField> RaceScreen::exact_logger_field(App& app, const Replay& r, bool analysis,
+                                                      std::shared_ptr<const sim::exact::RaceRecord> b, std::string* err) {
     FieldConfig cfg;
     cfg.event = r.event;
     cfg.opponents = r.opponents;
@@ -46,9 +43,18 @@ AnalyzerTrack RaceScreen::exact_logger_track(App& app, const Replay& r) {
     o.ghost = nullptr, o.free_run = nullptr;
     o.kind = r.exact->kind;
     o.logger = o.logger_record = true;
+    if (analysis) o.analysis = true, o.analysis_b = std::move(b), o.logger_tables = nullptr;
     cfg.exact = std::move(o);
+    return RaceField::create(*track_, db_, cfg, err);
+}
+
+// GT3's Analyzer pass over a replay (0x135788): its race played with the data logger recording (race info
+// + 0x70 / + 0x74), car 0 binned after every step (LoggerBinner), the logger table's sector times; its states from the
+// lap's start for the ghost.
+AnalyzerTrack RaceScreen::exact_logger_track(App& app, const Replay& r) {
+    if (!r.exact || !track_ || !load_program_data(app)) return {};
     std::string err;
-    std::unique_ptr<RaceField> f = RaceField::create(*track_, db_, cfg, &err);
+    std::unique_ptr<RaceField> f = exact_logger_field(app, r, false, nullptr, &err);
     const sim::exact::ExactRace* race = f ? exact_race_of(*f) : nullptr;
     if (!race) {
         LOG_WARN("Analyzer: the replay's race cannot be built (%s)", err.c_str());
@@ -81,18 +87,8 @@ bool RaceScreen::exact_analysis_pass(App& app, const Replay& a, std::shared_ptr<
     if (!a.exact || !track_ || !load_program_data(app)) return false;
     const K kind = a.exact->kind;
     if (kind != K::TimeTrial && kind != K::License && kind != K::MachineTest) return false; // (the free run: separate passes)
-    FieldConfig cfg;
-    cfg.event = a.event;
-    cfg.opponents = a.opponents;
-    ExactFieldOptions o = exact_options(app);
-    o.playback = a.exact;
-    o.ghost = nullptr, o.free_run = nullptr;
-    o.kind = kind;
-    o.logger = o.logger_record = true;
-    o.analysis = true, o.analysis_b = b, o.logger_tables = nullptr;
-    cfg.exact = std::move(o);
     std::string err;
-    std::unique_ptr<RaceField> f = RaceField::create(*track_, db_, cfg, &err);
+    std::unique_ptr<RaceField> f = exact_logger_field(app, a, true, b, &err);
     const sim::exact::ExactRace* race = f ? exact_race_of(*f) : nullptr;
     if (!race || !race->recorders()) {
         LOG_WARN("Analyzer: the logger's race cannot be built (%s)", err.c_str());

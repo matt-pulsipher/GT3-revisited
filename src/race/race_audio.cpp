@@ -350,7 +350,6 @@ bool RaceMusic::skip(AudioEngine& audio, Vfs& vfs, int dir) {
     if (!now_playing(audio) || dir == 0) return false;
     const float v = level_.request(last_.music_on, last_.replay ? bgm::kReplaySongVolume : bgm::kRaceSongVolume);
     const bool resume = !last_.paused;
-    marked_request_ = race_piece_ = true;
     if (dir > 0) {
         play_race_song(audio, vfs, v, resume);
     } else {
@@ -417,10 +416,8 @@ void RaceMusic::step_markers(AudioEngine& audio) {
 }
 
 bool FinishCue::update(const std::vector<bool>& finished, int followed) {
-    for (size_t i = 0; i < finished.size(); ++i) {
-        const bool was = i < last_.size() && last_[i];
-        if (finished[i] && !was && int(i) == followed) heard_ = true;
-    }
+    const size_t i = size_t(followed);
+    if (followed >= 0 && i < finished.size() && finished[i] && !(i < last_.size() && last_[i])) heard_ = true;
     last_ = finished;
     return heard_;
 }

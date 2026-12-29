@@ -699,7 +699,6 @@ void GtMode::new_game() {
     state_ = GameState{};
     state_.rng = rng;
     state_.credits = data_->starting_credits();
-    state_.day = 1;
 }
 
 void GtMode::stir_random() {
@@ -803,7 +802,6 @@ std::optional<GarageCar> GtMode::make_car(const std::string& car) const {
     g.settings = sim::stock_settings(db(), car, g.parts);
     g.ref_final = g.settings.final_drive;
     g.owned = stock_ownership(car);
-    g.cond = CarCondition{};
     return g;
 }
 
@@ -874,15 +872,9 @@ int GtMode::place_in_garage(GarageCar c) {
 
 int GtMode::buy_car(const std::string& car, int color) {
     if (can_buy_car(car) != Check::Ok) return -1;
-    std::optional<GarageCar> g = make_car(car);
-    if (!g) return -1;
-    apply_new_car_aids(*g);
-    int n = data_->color_count(car);
-    g->color = n > 0 ? std::clamp(color, 0, n - 1) : std::max(color, 0);
-    int idx = place_in_garage(std::move(*g));
+    int idx = add_car(car, color);
     if (idx < 0) return -1;
     state_.credits -= car_price(car);
-    if (state_.ride < 0) state_.ride = idx; // the first car is the ride car
     return idx;
 }
 
@@ -1560,7 +1552,6 @@ bool GtMode::start_championship(const std::string& first_round) {
     Championship c;
     c.series = s->id;
     c.races = s->races;
-    c.next = 0;
     for (size_t i = 0; i < c.races.size(); ++i)
         if (c.races[i] == first_round) c.next = int(i);
     state_.championship = c;
@@ -2045,26 +2036,15 @@ void GtMode::arcade_unlock_pass(ArcadeOutcome& out) {
     ArcadeProgress& a = state_.arcade;
     auto it = data_->arcade_courses.find("SINGLE_RACE");
     if (it == data_->arcade_courses.end()) return;
-    int max_level = 0;
-    for (const GtData::ArcadeCourse& c : it->second) max_level = std::max(max_level, c.level);
     // Course groups: the next group opens when every course of the current
     // one has been won at Easy, Normal or Hard (several may open at once).
-    const int courses = arcade_course_count();
-    auto group_won_any = [&](int g) {
-        bool any = false;
-        for (int i = 0; i < courses; ++i) {
-            if (it->second[size_t(i)].level != g) continue;
-            any = true;
-            if (!arcade_won_at_least(i, 0)) return false;
-        }
-        return any;
-    };
-    while (a.course_level < max_level + 1 && group_won_any(a.course_level)) {
+    while (arcade_group_won(a.course_level, 0)) {
         ++a.course_level;
         ++out.courses_opened;
     }
     // Car flags: group g all won at exactly Normal -> flag g+1; all at exactly
     // Hard -> flags g+1 and g+7. Flags are never cleared.
+    const int courses = arcade_course_count();
     auto group_all_at = [&](int g, int d) {
         bool any = false;
         for (int i = 0; i < courses; ++i) {
@@ -2109,11 +2089,7 @@ GtMode::ArcadeOutcome GtMode::arcade_single_race(const std::string& code, const 
 
 int GtMode::time_trial_index(const std::string& s) {
     auto digit = [](char c) { return c >= '0' && c <= '9'; };
-    if (s.size() == 8 && s[0] == 'A' && s[1] == 'T' && digit(s[2]) && digit(s[3])) {
-        int n = (s[2] - '0') * 10 + (s[3] - '0') - 1;
-        return n >= 0 && n < kTimeTrials ? n : -1;
-    }
-    if (s.size() == 4 && s[0] == 't' && s[1] == 't' && digit(s[2]) && digit(s[3])) {
+    if (((s.size() == 8 && s[0] == 'A' && s[1] == 'T') || (s.size() == 4 && s[0] == 't' && s[1] == 't')) && digit(s[2]) && digit(s[3])) {
         int n = (s[2] - '0') * 10 + (s[3] - '0') - 1;
         return n >= 0 && n < kTimeTrials ? n : -1;
     }
@@ -2166,17 +2142,12 @@ int GtMode::arcade_time_trial(const std::string& code, double seconds, const std
     std::string key = "at:" + code;
     std::vector<RankEntry>& v = state_.rankings[key];
     if (v.empty()) v = time_trial_seed_ranking(db(), code);
-    // Rank = the number of times strictly faster (the new time goes before equal ones).
-    size_t pos = 0;
-    while (pos < v.size() && v[pos].value < seconds) ++pos;
-    if (pos >= 12) return -1;
-    v.insert(v.begin() + std::ptrdiff_t(pos),
-             RankEntry{seconds, car, state_.day, state_.player_name, record_stamp_now(), ""});
-    if (v.size() > 12) v.resize(12);
+    const int pos = add_record(key, seconds, car, true, 12);
+    if (pos < 0) return -1;
     int& best = state_.arcade.at_best_rank[size_t(i)];
-    best = std::min(best, int(pos));
+    best = std::min(best, pos);
     award_prizes("arcade_compulsory_complete");
-    return int(pos);
+    return pos;
 }
 
 std::vector<RankEntry> GtMode::ranking_top(const std::string& key, size_t n) const {

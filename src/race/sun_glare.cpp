@@ -15,12 +15,7 @@
 namespace gt3r::race {
 
 namespace {
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 } // namespace
 
 std::array<float, 3> SunParams::light_scale(float a, float b) const {
@@ -148,7 +143,6 @@ SunParams SunParams::from_env0(ByteSpan b) {
     }
     for (size_t n = 0; n < 4; ++n) {
         size_t o = 0xD0 + 0x80 * n;
-        if (o + 0x80 > b.size()) break;
         SunParams::LampType& t = p.lamps[n];
         t.ambient = {f(o + 0x10), f(o + 0x14), f(o + 0x18)};
         t.diffuse = {f(o + 0x20), f(o + 0x24), f(o + 0x28)};

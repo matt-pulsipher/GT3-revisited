@@ -360,7 +360,7 @@ constexpr std::array<DriverSet, 3> kDriverSets{{
         .tcs_scale = 0, .start_back = 0, .start_speed = 0, .unread_1b = {0, 0, 0, 0, 0}},
 }};
 
-// The car spec's default curves (6 points each, two bytes after each).
+// The car spec's default curves (6 points each, two bytes between one and the next).
 struct SpecCurves {
     std::array<u8, 6> lock_x;                    // +0x00 the steering-wheel lock curve's default: x
     std::array<u8, 2> pad_06;                    // +0x06

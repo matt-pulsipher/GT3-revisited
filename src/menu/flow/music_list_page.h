@@ -50,9 +50,9 @@
 
 namespace gt3r::menu::flow {
 
-// A race song on the disc (bgm/ads.inf, the race-song group in track order).
+// A race song: the disc's (bgm/ads.inf, the race-song group in track order) or one of the player's.
 struct MusicTrack {
-    u64 id = 0; // db::id_hash of its file name
+    u64 id = 0; // the disc's: db::id_hash of its file name; the player's: race::custom_song_id
     std::string title, artist;
     std::string file = {}; // ours: one of the player's songs (a host path); empty for the disc's
 };

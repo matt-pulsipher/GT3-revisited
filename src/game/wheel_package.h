@@ -9,7 +9,7 @@
 // the disc's own ("disc:<wheel>") travels as that name only: the receiver's disc must have it.
 //
 // Packages come from other players, so everything is checked before it is written or loaded
-// (validate_wheel_package):
+// (parse_wheel_package the structure, then validate_wheel_package the rest):
 // - structure: magic, at most 6 files, kMaxPackageBytes in all, per-type caps, plain relative paths
 //   (safe_package_path); only wheels/<label>.ini (exactly one), .glb and .png;
 // - the definition parses (its shape within range), names the advertised label, a label that is
@@ -54,7 +54,7 @@ std::optional<Bytes> build_wheel_package(const Vfs& vfs, const std::string& labe
 Bytes serialize_wheel_package(ModPackage p);
 // Structure only (magic, counts, sizes, paths, file types). ModPackage::label is the wheel's.
 std::optional<ModPackage> parse_wheel_package(ByteSpan blob, std::string* error = nullptr);
-// Everything (see above), against this machine's disc (`vfs`).
+// The checks after the structure (see above) on a parsed package, against this machine's disc (`vfs`).
 bool validate_wheel_package(const ModPackage& p, const Vfs& vfs, const std::string& expected_label,
                             std::string* error = nullptr);
 

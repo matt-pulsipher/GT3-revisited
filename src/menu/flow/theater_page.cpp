@@ -1,5 +1,7 @@
 #include "menu/flow/theater_page.h"
 
+#include "menu/flow/page_lookup.h"
+
 #include <algorithm>
 #include <limits>
 
@@ -11,16 +13,6 @@ namespace {
 // 70 px pitch, 7 px in from the top-left, the fourth row cut by the view's bottom
 // (measured on the original's DEMONSTRATION page).
 constexpr float kPitch = 70, kInset = 7;
-
-const Element* find_any(const Page& p, const std::string& name) {
-    for (const Layer& l : p.layers) {
-        for (const Element& e : l.elements)
-            if (e.name == name) return &e;
-        for (const Element& e : l.widgets)
-            if (e.name == name) return &e;
-    }
-    return nullptr;
-}
 
 TheaterBackend& backend_ref() {
     static TheaterBackend b;
@@ -42,15 +34,7 @@ void TheaterPage::open(Mode m, std::vector<TheaterEntry> entries, int cursor) {
 }
 
 int TheaterPage::tick(MenuKeys held, std::vector<std::string>& sounds) {
-    const MenuKeys pressed = held & MenuKeys(~prev_);
-    // Directions repeat like the menus (the press, 31 frames later, then every 4 frames).
-    const MenuKeys dirs = key_bit(MenuKey::Up) | key_bit(MenuKey::Down) | key_bit(MenuKey::Left) | key_bit(MenuKey::Right);
-    MenuKeys fired = pressed;
-    if (held & dirs) {
-        if (pressed & dirs) repeat_ = 0;
-        else if (++repeat_ >= 31 && (repeat_ - 31) % 4 == 0) fired |= held & dirs;
-    }
-    prev_ = held;
+    const MenuKeys fired = grid_keys(held, prev_, repeat_);
     ++frames_;
     auto key = [&](MenuKey k) { return (fired & key_bit(k)) != 0; };
     if (confirm_) {
@@ -84,9 +68,7 @@ int TheaterPage::tick(MenuKeys held, std::vector<std::string>& sounds) {
         if (c != cursor_) {
             cursor_ = c;
             sounds.push_back("cursor");
-            int r = cursor_ / kCols;
-            if (r < top_) top_ = r;
-            if (r >= top_ + kRows) top_ = r - kRows + 1;
+            top_ = grid_top(cursor_, kCols, kRows, top_);
         }
     } else if (key(MenuKey::Confirm)) {
         if (n == 0 || !entries_[size_t(cursor_)].playable) {
@@ -192,11 +174,10 @@ void TheaterPage::draw(const MenuSet::PageRef& ref, const MenuSet::PageRef& conf
         put(confirm, cel("confirm_text_delete"));
         put(confirm, cel(std::string("confirm_m_ok") + (choice_ == 0 ? "" : "_sel")));
         put(confirm, cel(std::string("confirm_m_cancel") + (choice_ == 1 ? "" : "_sel")));
-        if (const Element* face = cel("confirm_icon_face"))
-            if (chosen()) {
-                SDL_FRect fb{face->x + (face->w - 64) * 0.5f, face->y + (face->h - 64) * 0.5f, 64, 64};
-                put(ref, el("icon_replay"), 0, 0, &fb);
-            }
+        if (const Element* face = cel("confirm_icon_face")) {
+            SDL_FRect fb{face->x + (face->w - 64) * 0.5f, face->y + (face->h - 64) * 0.5f, 64, 64};
+            put(ref, el("icon_replay"), 0, 0, &fb);
+        }
     }
 }
 

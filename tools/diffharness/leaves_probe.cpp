@@ -5,7 +5,6 @@
 #include "sim/exact/tick.h"
 
 #include <algorithm>
-#include <cstdio>
 
 namespace gt3r::diff::leaves_probe {
 
@@ -13,13 +12,6 @@ namespace {
 
 namespace ex = sim::exact;
 using ee::F;
-
-// (the arguments passed as they are: integers to %d / %X, doubles to %f)
-template <class... A> std::string fmt(const char* f, A... a) {
-    char s[256];
-    std::snprintf(s, sizeof s, f, a...);
-    return s;
-}
 
 // The routines a function calls (jal), in order, up to its return.
 std::vector<u32> calls_of(Ee& e, u32 fn) {

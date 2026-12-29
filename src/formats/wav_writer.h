@@ -12,6 +12,9 @@ struct SDL_IOStream;
 
 namespace gt3r {
 
+// The 44-byte header of a 16-bit PCM WAV file with `bytes` of samples (its sizes held to their 32 bits).
+void wav_header(u8* h, u32 rate, u32 channels, u64 bytes);
+
 class WavWriter {
 public:
     bool open(const std::string& path, u32 rate, u32 channels);

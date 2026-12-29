@@ -11,6 +11,12 @@ from unittest.mock import patch
 import release_gate as gate
 import tag_release as release
 
+# A release's packages (docs/dev/RELEASE.md), written out here rather than taken from tag_release.
+MAC = "gt3r-macos-arm64.zip"
+DESKTOP = {"gt3r-windows-x64.zip", "gt3r-windows-x64-vr.zip", "gt3r-linux-x86_64.tar.gz", "gt3r-x86_64.AppImage",
+           "gt3r-linux-arm64-vr.AppImage"}
+APKS = {"gt3r-android.apk", "gt3r-quest.apk"}
+
 
 def unassigned(name):
     return dict(id=1, name=name, conclusion="cancelled", runner_id=0, runner_name="",
@@ -39,7 +45,7 @@ class GateTests(unittest.TestCase):
         self.assertEqual(gate.check_jobs("repo", jobs + [dict(name="ios", conclusion=None)]), "mac-capacity")
         jobs[-1]["conclusion"] = "success"
         self.assertEqual(gate.check_jobs("repo", jobs), "passed")
-        jobs[0] = unassigned("android")
+        jobs = [unassigned("android") if j["name"] == "android" else j for j in jobs]
         self.assertEqual(gate.check_jobs("repo", jobs), "blocked")
 
     @patch.object(gate, "api")
@@ -110,7 +116,7 @@ class ReleaseTests(unittest.TestCase):
     def packages(self, name, mac, omit=None, apks=True):
         directory = self.root / name
         directory.mkdir()
-        files = release.DESKTOP | (release.APKS if apks else set()) | ({release.MAC} if mac else set())
+        files = DESKTOP | (APKS if apks else set()) | ({MAC} if mac else set())
         for file in files - {omit}:
             (directory / file.replace("gt3r-", "gt3r-v1-")).write_text(file)
         release.prepare(directory, "v1", mac, apks)
@@ -126,7 +132,7 @@ class ReleaseTests(unittest.TestCase):
         create = self.run.call_args.args[0]
         self.assertEqual(create[:4], ["gh", "release", "create", "v1"])
         self.assertIn("--draft", create)
-        self.assertNotIn(release.MAC, (partial / release.SUMS).read_text())
+        self.assertNotIn(MAC, (partial / release.SUMS).read_text())
         existing = {p.name: "sha256:" + release.digest(p) for p in partial.iterdir()}
         self.existing.return_value = existing
         self.run.reset_mock()
@@ -136,16 +142,18 @@ class ReleaseTests(unittest.TestCase):
         complete = self.packages("retry", True)
         self.finish(complete)
         uploads = [call.args[0] for call in self.run.call_args_list]
-        self.assertEqual([cmd[4].name for cmd in uploads], [release.MAC, release.SUMS])
+        self.assertEqual([cmd[4].name for cmd in uploads], [MAC, release.SUMS])
         self.assertNotIn("--clobber", uploads[0])
         self.assertIn("--clobber", uploads[1])
-        for line in (complete / release.SUMS).read_text().splitlines():
-            checksum, name = line.split()
-            self.assertEqual(checksum, hashlib.sha256(name.encode()).hexdigest())
+        # Each manifest lists every package of its release once (a package's text is its name).
+        for directory, mac in ((partial, False), (complete, True)):
+            names = sorted(DESKTOP | APKS | ({MAC} if mac else set()))
+            sums = [f"{hashlib.sha256(name.encode()).hexdigest()}  {name}" for name in names]
+            self.assertEqual((directory / release.SUMS).read_text().splitlines(), sums)
 
         # The Mac upload finished but the manifest update was interrupted.
         self.run.reset_mock()
-        existing[release.MAC] = "sha256:" + release.digest(complete / release.MAC)
+        existing[MAC] = "sha256:" + release.digest(complete / MAC)
         self.finish(complete)
         self.run.assert_called_once()
         self.assertEqual(self.run.call_args.args[0][4], complete / release.SUMS)
@@ -156,14 +164,14 @@ class ReleaseTests(unittest.TestCase):
 
     def test_without_signing_key(self):
         directory = self.packages("unsigned", True, apks=False)
-        self.assertEqual({p.name for p in directory.iterdir()}, release.DESKTOP | {release.SUMS, release.MAC})
+        self.assertEqual({p.name for p in directory.iterdir()}, DESKTOP | {release.SUMS, MAC})
 
     def test_missing_artifacts_changed_binaries_and_moved_tag(self):
-        for file in (release.MAC, "gt3r-windows-x64.zip", "gt3r-quest.apk"):
+        for file in (MAC, "gt3r-windows-x64.zip", "gt3r-x86_64.AppImage", "gt3r-quest.apk"):
             with self.assertRaises(SystemExit):
                 self.packages(file, True, omit=file)
         directory = self.packages("complete", True)
-        self.existing.return_value = {n: "sha256:wrong" for n in release.DESKTOP | release.APKS}
+        self.existing.return_value = {n: "sha256:wrong" for n in DESKTOP | APKS}
         with self.assertRaises(SystemExit):
             self.finish(directory)
         self.existing.return_value = None

@@ -203,10 +203,9 @@ void RaceScreen::apply_replay_lens(const race::PhotoSample& sample) {
     photo_shear_ = lens.shear;
 }
 
-void RaceScreen::end_export_render() {
-    ExportRun& e = *export_;
-    camera_.set_pose(e.pose);
-    render_state_ = e.state;
+void RaceScreen::end_tick_render(const CameraRig::Pose& pose, const sim::VehicleState& state) {
+    camera_.set_pose(pose);
+    render_state_ = state;
     photo_time_.reset(), alpha_at_.reset();
     photo_shear_ = {};
 }

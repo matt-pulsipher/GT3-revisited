@@ -110,8 +110,8 @@ class SettingsScreen : public Screen {
 public:
     SettingsScreen(int tab, bool to_game, int focus = 0)
         : tab_(std::clamp(tab, 0, kTabCount - 1)), to_game_(to_game), focus_(focus) {
-        // Screenshots / testing: GT3R_SETTINGS_TAB=<0..7> opens that page; GT3R_CAMERA_EDITOR=new (or a
-        // camera's id) opens the camera editor on the Cameras page.
+        // Screenshots / testing: GT3R_SETTINGS_TAB=<0..7> (8: VR, with VR built in) opens that page;
+        // GT3R_CAMERA_EDITOR=new (or a camera's id) opens the camera editor on the Cameras page.
         if (const char* t = SDL_getenv("GT3R_SETTINGS_TAB"); t && *t) tab_ = std::clamp(std::atoi(t), 0, kTabCount - 1);
         if (const char* c = SDL_getenv("GT3R_CAMERA_EDITOR"); c && *c) tab_ = kCameras, script_editor_ = c;
     }
@@ -786,9 +786,8 @@ private:
         // [video] lighting_shading = original | hdr | full, tire_spray = original | volumetric (race/cinema_scene.h):
         // the optional passes, which need Vulkan or Metal. Their pipelines are built in the background as one is
         // switched on (App::prepare_rendering_passes); a race started before they are ready shows GT3's picture until then.
-        const bool passes_run = app.gpu() && app.gpu()->cinema_supported();
         const race::RenderingPasses passes = app.rendering_passes(); // (with the benchmark's Automatic choice)
-        const bool passes_on = scale.enabled && passes_run;
+        const bool passes_on = scale.enabled && app.gpu()->cinema_supported();
         const std::string passes_off = !scale.enabled ? msaa.desc : "Needs Vulkan or Metal (not OpenGL ES).";
         Row& lighting = automatic_choice(app, "lighting_shading", "Lighting & shading",
                                          "Original: GT3's own lighting. HDR & bloom: a wider range of brightness, with bright "
@@ -1436,7 +1435,7 @@ private:
                 });
             }
 
-            if (!in.keyboard_only(p))
+            if (!in.keyboard_only(p)) {
                 toggle("Keyboard",
                        in.keyboard_fallback(p)
                            ? "Off, but no controller drives player 1, so the keyboard still does."
@@ -1446,7 +1445,6 @@ private:
                            a->input().set_keyboard(p, v);
                            a->save_config();
                        });
-            if (!in.keyboard_only(p)) {
                 const float dz = in.steering_deadzone(p);
                 slider(in.wheel_steering(p) ? "Wheel steering dead zone" : "Steering dead zone",
                        "Races. How far the steering moves off the centre before the car steers. A wheel and other "
@@ -1854,7 +1852,6 @@ private:
 
     float key_column_x() const { return area_.x + (area_.w - (pitch_ >= 44 ? 50 : 38)) * .71f; }
 
-    // Each player's rumble, then the trigger and wheel effects (all players).
     // Cameras: change view's built-in views, then the player's own cameras (race/custom_cameras.h)
     // in rotation order; a camera's row opens its page (camera_page_) to rename, switch, edit,
     // reorder, copy or delete it. The camera editor is a race (make_camera_editor_screen): it needs
@@ -2241,6 +2238,7 @@ private:
                                    "{Up/Down} Letter   {Right} Add   {Left} Delete   {Cross} OK   {Circle} Cancel");
     }
 
+    // Each player's rumble, then the trigger and wheel effects (all players).
     void build_ffb(App& app) {
         App* a = &app;
         InputManager& in = app.input();

@@ -268,14 +268,13 @@ void licence_end(std::span<Car> cars, int i, u32 t, const RaceFlowInputs& in, Ra
         return shown();
     }
     s32 result = 0;
-    bool passed = false;
-    for (u32 k = 0; k < 5; ++k) {
-        const u32 limit = k >= 1 && k <= 3 ? in.licence_times[k - 1] : 0;
+    for (u32 k = 0; k < 4; ++k) { // (the last 0 cannot pass where the first did not)
+        const u32 limit = k >= 1 ? in.licence_times[k - 1] : 0;
         if (limit < t) continue;
-        result = s32(k + 1), passed = true;
+        result = s32(k + 1);
         break;
     }
-    if (passed) {
+    if (result != 0) {
         if (in.flow != 0) {
             events.push_back(race_event(5, c.index, 2));
             return shown();
@@ -646,7 +645,7 @@ void race_mode_sector_order(std::span<Car> cars, int i, s32 lap, s32 sector, u32
         return;
     }
     const s32 n = o.count[s], shown = o.shown[s];
-    if (n < 0 || n >= 8) return; // (cannot happen: each car reaches a sector once a lap, and a race has at most 8)
+    if (n < 0 || n >= 8) return; // (a sector's order holds 8 places: a ninth car on the same lap is not posted)
     s32 p = n; // the place by its time, not before the cars already posted
     if (n != shown && shown < n && t < o.time[s][size_t(n - 1)]) {
         p = n - 1;

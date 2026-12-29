@@ -123,15 +123,10 @@ Bytes packet_bytes(const SourcePacket& p) {
     };
     check(p.pos1.size()), check(p.normals.size()), check(p.normals1.size()), check(p.colors.size());
     check(p.colors1.size()), check(p.uv.size()), check(p.uv1.size()), check(p.env_normals.size());
-    auto v3 = [&](u32 addr, const std::vector<std::array<float, 3>>& v, bool masked) {
+    // V2-32 or V3-32 (by the attribute's width).
+    auto floats = [&](u32 addr, const auto& v, bool masked) {
         if (v.empty()) return;
-        add32(b, unpack_code(2, 0, u32(n), addr, masked));
-        for (const auto& x : v)
-            for (float f : x) addf(b, f);
-    };
-    auto v2 = [&](u32 addr, const std::vector<std::array<float, 2>>& v) {
-        if (v.empty()) return;
-        add32(b, unpack_code(1, 0, u32(n), addr, true));
+        add32(b, unpack_code(u32(v[0].size()) - 1, 0, u32(n), addr, masked));
         for (const auto& x : v)
             for (float f : x) addf(b, f);
     };
@@ -143,8 +138,8 @@ Bytes packet_bytes(const SourcePacket& p) {
     add32(b, unpack_code(2, 0, 1, 0xC0, false));
     add32(b, (p.gif[0] & ~0x7FFFu) | u32(n));
     add32(b, p.gif[1]), add32(b, p.gif[2]);
-    v3(0x00, p.pos, false);
-    v3(0x20, p.pos1, false);
+    floats(0x00, p.pos, false);
+    floats(0x20, p.pos1, false);
     // The strip table: the count, then (vertices - 2) x 3 per strip.
     size_t total = 0;
     for (u32 s : p.strips) {
@@ -156,13 +151,13 @@ Bytes packet_bytes(const SourcePacket& p) {
     b.push_back(u8(p.strips.size()));
     for (u32 s : p.strips) b.push_back(u8((s - 2) * 3));
     align(b, 4);
-    v3(0x80, p.normals, false);
+    floats(0x80, p.normals, false);
     c8(0x80, p.colors);
-    v3(0xA0, p.normals1, false);
+    floats(0xA0, p.normals1, false);
     c8(0xA0, p.colors1);
-    v2(0x40, p.uv);
-    v3(0x40, p.env_normals, true);
-    v2(0x60, p.uv1);
+    floats(0x40, p.uv, true);
+    floats(0x40, p.env_normals, true);
+    floats(0x60, p.uv1, true);
     align(b, 16); // NOP padding (code 0)
     return b;
 }

@@ -77,9 +77,13 @@ if(TARGET gt3tool)
   set(_tools gt3tool)
 endif()
 
-# The shader mods' compilers (cmake/Dependencies.cmake, GT3R_SHADER_MODS): their own license files, from the fetched
-# sources, beside the notices.
-function(gt3r_install_shader_compiler_licenses dest)
+# The README, the license, the notices and the fonts' licenses in `dest`, and with the shader mods (cmake/Dependencies.cmake,
+# GT3R_SHADER_MODS) their compilers' own license files, from the fetched sources.
+function(gt3r_install_notices dest)
+  install(FILES ${CMAKE_SOURCE_DIR}/README.md ${CMAKE_SOURCE_DIR}/LICENSE
+          ${CMAKE_SOURCE_DIR}/THIRD-PARTY-NOTICES.md DESTINATION ${dest})
+  install(FILES ${CMAKE_SOURCE_DIR}/third_party/fonts/barlow/OFL.txt DESTINATION ${dest} RENAME Barlow-OFL.txt)
+  install(FILES ${CMAKE_SOURCE_DIR}/third_party/fonts/promptfont/OFL.txt DESTINATION ${dest} RENAME PromptFont-OFL.txt)
   if(TARGET gt3r_shader_mods)
     install(FILES ${glslang_SOURCE_DIR}/LICENSE.txt DESTINATION ${dest} RENAME LICENSE-glslang.txt)
     install(FILES ${spirv_cross_SOURCE_DIR}/LICENSE DESTINATION ${dest} RENAME LICENSE-SPIRV-Cross.txt)
@@ -91,11 +95,7 @@ if(APPLE)
   if(_tools)
     install(TARGETS ${_tools} RUNTIME DESTINATION .)
   endif()
-  install(FILES ${CMAKE_SOURCE_DIR}/README.md ${CMAKE_SOURCE_DIR}/LICENSE
-          ${CMAKE_SOURCE_DIR}/THIRD-PARTY-NOTICES.md DESTINATION .)
-  install(FILES ${CMAKE_SOURCE_DIR}/third_party/fonts/barlow/OFL.txt DESTINATION . RENAME Barlow-OFL.txt)
-  install(FILES ${CMAKE_SOURCE_DIR}/third_party/fonts/promptfont/OFL.txt DESTINATION . RENAME PromptFont-OFL.txt)
-  gt3r_install_shader_compiler_licenses(.)
+  gt3r_install_notices(.)
   # Seal the finished bundle with an ad-hoc signature (no Apple account needed). The
   # linker signs only the executable; without sealing the bundle's resources the
   # signature is invalid and macOS calls a downloaded copy "damaged" instead of
@@ -115,11 +115,7 @@ elseif(WIN32)
     install(FILES ${GT3R_OPENXR_LOADER} DESTINATION .)
     install(FILES ${CMAKE_SOURCE_DIR}/third_party/openxr/LICENSE DESTINATION . RENAME LICENSE-OpenXR.txt)
   endif()
-  install(FILES ${CMAKE_SOURCE_DIR}/README.md ${CMAKE_SOURCE_DIR}/LICENSE
-          ${CMAKE_SOURCE_DIR}/THIRD-PARTY-NOTICES.md DESTINATION .)
-  install(FILES ${CMAKE_SOURCE_DIR}/third_party/fonts/barlow/OFL.txt DESTINATION . RENAME Barlow-OFL.txt)
-  install(FILES ${CMAKE_SOURCE_DIR}/third_party/fonts/promptfont/OFL.txt DESTINATION . RENAME PromptFont-OFL.txt)
-  gt3r_install_shader_compiler_licenses(.)
+  gt3r_install_notices(.)
 else()
   include(GNUInstallDirs)
   install(TARGETS gt3r ${_tools} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -130,11 +126,5 @@ else()
   install(FILES ${GT3R_PACKAGING_DIR}/gt3r.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
   install(FILES ${GT3R_PACKAGING_DIR}/icon.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/1024x1024/apps
           RENAME gt3r.png)
-  install(FILES ${CMAKE_SOURCE_DIR}/README.md ${CMAKE_SOURCE_DIR}/LICENSE
-          ${CMAKE_SOURCE_DIR}/THIRD-PARTY-NOTICES.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/gt3r)
-  install(FILES ${CMAKE_SOURCE_DIR}/third_party/fonts/barlow/OFL.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/gt3r
-          RENAME Barlow-OFL.txt)
-  install(FILES ${CMAKE_SOURCE_DIR}/third_party/fonts/promptfont/OFL.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/gt3r
-          RENAME PromptFont-OFL.txt)
-  gt3r_install_shader_compiler_licenses(${CMAKE_INSTALL_DATADIR}/doc/gt3r)
+  gt3r_install_notices(${CMAKE_INSTALL_DATADIR}/doc/gt3r)
 endif()

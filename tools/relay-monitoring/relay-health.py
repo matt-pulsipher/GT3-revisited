@@ -231,11 +231,7 @@ def player_record(message):
     if not matched:
         return None
     tag = matched.group("playerTag")
-    if not re.fullmatch(_TAG, tag):
-        return None
     country = matched.group("country") or "??"
-    if not re.fullmatch(_CC, country):
-        return None
     return {
         "message": message,
         "event": event,
@@ -364,16 +360,13 @@ def dry_run(path):
     out, _ = sample_from_stats_entries(entries, now, {})
     missing = [name for name in (*GAUGES, *COUNTERS) if name not in out]
     print(json.dumps(out))
-    forwarded = 0
-    for entry in entries:
-        rec = player_record(message_text(entry))
-        if rec:
-            forwarded += 1
-            print(json.dumps(rec), file=sys.stderr)
+    records, _ = players_from_entries(entries)
+    for rec in records:
+        print(json.dumps(rec), file=sys.stderr)
     if missing:
         print("missing fields: " + ", ".join(missing), file=sys.stderr)
         return 1
-    print(f"players forwarded: {forwarded}", file=sys.stderr)
+    print(f"players forwarded: {len(records)}", file=sys.stderr)
     return 0
 
 

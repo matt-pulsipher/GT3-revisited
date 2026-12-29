@@ -67,6 +67,18 @@ public:
     const std::string& code() const { return code_; }
 };
 
+// A software renderer drawing into its own w x h surface (the lobby drawn in memory); both destroyed with it.
+struct SoftwareCanvas {
+    SDL_Surface* surface;
+    SDL_Renderer* renderer;
+    SoftwareCanvas(int w, int h)
+        : surface(SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32)), renderer(surface ? SDL_CreateSoftwareRenderer(surface) : nullptr) {}
+    ~SoftwareCanvas() {
+        if (renderer) SDL_DestroyRenderer(renderer);
+        if (surface) SDL_DestroySurface(surface);
+    }
+};
+
 } // namespace
 
 TEST(online_lobby_start_page) {
@@ -74,8 +86,8 @@ TEST(online_lobby_start_page) {
     CHECK(side.page() == OnlineLobby::kPageStart);
     CHECK(side.course_label() == "two"); // the default course when none is kept
     // Drawn in memory (a software renderer on a surface).
-    SDL_Surface* surface = SDL_CreateSurface(Ui::kWidth, Ui::kHeight, SDL_PIXELFORMAT_RGBA32);
-    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    const SoftwareCanvas canvas(Ui::kWidth, Ui::kHeight);
+    SDL_Renderer* renderer = canvas.renderer;
     CHECK(renderer != nullptr);
     if (!renderer) return;
     {
@@ -90,8 +102,6 @@ TEST(online_lobby_start_page) {
     CHECK(side.lobby_clickable(460, 90 + 2 * 46));
     CHECK(side.lobby_clickable(460, 90 + 3 * 46));
     CHECK(!side.lobby_clickable(460, 90 + 4 * 46));
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroySurface(surface);
 }
 
 TEST(online_lobby_remembers) {
@@ -201,8 +211,8 @@ TEST(online_lobby_required_course) {
     select("bravo");
     CHECK(until([&] { return guest.course() == "bravo"; }));
     CHECK(!guest.download(first));
-    SDL_Surface* surface = SDL_CreateSurface(Ui::kWidth, Ui::kHeight, SDL_PIXELFORMAT_RGBA32);
-    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    const SoftwareCanvas canvas(Ui::kWidth, Ui::kHeight);
+    SDL_Renderer* renderer = canvas.renderer;
     CHECK(renderer);
     if (renderer) {
         Ui ui(renderer);
@@ -210,8 +220,6 @@ TEST(online_lobby_required_course) {
         CHECK(side.lobby_clickable(230, 240) && side.lobby_clickable(410, 240));
         CHECK(!side.lobby_clickable(100, 56));
     }
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroySurface(surface);
     lobby_frame(side, m, PadButton::Circle);
     CHECK(!guest.active() && side.page() == OnlineLobby::kPageStart);
     CHECK(until([&] { return host.players().size() == 1; }));
@@ -239,8 +247,8 @@ TEST(online_lobby_edit_device_switch) {
         void leave_screen() override { ++left; }
     } side;
     MenuInput m;
-    SDL_Surface* surface = SDL_CreateSurface(832, 468, SDL_PIXELFORMAT_RGBA32);
-    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    const SoftwareCanvas canvas(832, 468);
+    SDL_Renderer* renderer = canvas.renderer;
     CHECK(renderer != nullptr);
     if (renderer) {
         Ui ui(renderer);
@@ -281,8 +289,6 @@ TEST(online_lobby_edit_device_switch) {
         lobby_frame(side, m, PadButton::Start);
         CHECK(!side.keyboard_open());
     }
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroySurface(surface);
 }
 
 TEST(online_lobby_interrupted_picker) {
@@ -439,8 +445,8 @@ TEST(online_lobby_previews_and_touch_sections) {
     request_launch_session({LaunchSession::Kind::Host, {}, {}});
     lobby_frame(room, m);
     if (!ns.is_host()) SKIP("no UDP sockets here");
-    SDL_Surface* surface = SDL_CreateSurface(832, 468, SDL_PIXELFORMAT_RGBA32);
-    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    const SoftwareCanvas canvas(832, 468);
+    SDL_Renderer* renderer = canvas.renderer;
     CHECK(renderer != nullptr);
     if (renderer) {
         Ui ui(renderer);
@@ -536,8 +542,6 @@ TEST(online_lobby_previews_and_touch_sections) {
         }
     }
     ns.close();
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroySurface(surface);
 }
 
 TEST(online_lobby_two_line_grid) {
@@ -563,8 +567,8 @@ TEST(online_lobby_two_line_grid) {
     request_launch_session({LaunchSession::Kind::Host, {}, {}});
     lobby_frame(room, m);
     if (!ns.is_host()) SKIP("no UDP sockets here");
-    SDL_Surface* surface = SDL_CreateSurface(928, 522, SDL_PIXELFORMAT_RGBA32);
-    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    const SoftwareCanvas canvas(928, 522);
+    SDL_Renderer* renderer = canvas.renderer;
     CHECK(renderer != nullptr);
     if (renderer) {
         Ui ui(renderer);
@@ -590,8 +594,6 @@ TEST(online_lobby_two_line_grid) {
         CHECK(room.first == 0 && room.end == 1); // shrink while scrolled to the end
     }
     ns.close();
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroySurface(surface);
 }
 
 TEST(online_lobby_guest_focus) {
@@ -615,8 +617,8 @@ TEST(online_lobby_guest_focus) {
     lobby_frame(guest, m);
     if (!ns.active()) SKIP("no UDP sockets here");
     CHECK(!ns.is_host() && guest.page() == OnlineLobby::kPageLobby);
-    SDL_Surface* surface = SDL_CreateSurface(800, 360, SDL_PIXELFORMAT_RGBA32);
-    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    const SoftwareCanvas canvas(800, 360);
+    SDL_Renderer* renderer = canvas.renderer;
     CHECK(renderer != nullptr);
     if (renderer) {
         Ui ui(renderer);
@@ -627,8 +629,6 @@ TEST(online_lobby_guest_focus) {
         CHECK(guest.lobby_clickable(guest.vehicle.x + 5, guest.vehicle.y + 5));
         CHECK(guest.lobby_clickable(470, 70)); // guests can still inspect the rules
     }
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroySurface(surface);
     const auto open = [&](int id) {
         guest.action = 0;
         lobby_frame(guest, m, PadButton::Cross);
@@ -650,30 +650,27 @@ TEST(online_lobby_guest_focus) {
 TEST(online_lobby_joins_from_discord) {
     // A Join from Discord: the session through the friend's relay server, the player's own server kept.
     net::online().close();
-    TestSide side;
+    TestSide side("mine.example.org");
     MenuInput m;
-    side.cfg.set("online", "server", "mine.example.org");
     side.discord_join = "ABCD2345|127.0.0.1:7650";
     lobby_frame(side, m);
     net::Session& ns = net::online();
     if (!ns.active()) SKIP("no UDP sockets here");
     CHECK(ns.session_code() == "ABCD2345" && ns.server_text() == "127.0.0.1:7650");
     CHECK(side.page() == OnlineLobby::kPageLobby);
-    CHECK(side.cfg.get("online", "server").value_or("") != "127.0.0.1:7650");
+    CHECK(side.cfg.get("online", "server").value_or("") == "mine.example.org");
 
     // Another session's Join while in one: asked first; Circle stays.
     side.discord_join = "EFGH2345|127.0.0.1:7650";
     lobby_frame(side, m);
-    SDL_Surface* surface = SDL_CreateSurface(Ui::kWidth, Ui::kHeight, SDL_PIXELFORMAT_RGBA32);
-    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    const SoftwareCanvas canvas(Ui::kWidth, Ui::kHeight);
+    SDL_Renderer* renderer = canvas.renderer;
     if (renderer) {
         Ui ui(renderer);
         side.lobby_render(ui);
         CHECK(side.lobby_clickable(Ui::kWidth / 2 - 90, 116 + 86)); // the prompt's buttons, nothing behind it
         CHECK(!side.lobby_clickable(30, 60));
-        SDL_DestroyRenderer(renderer);
     }
-    if (surface) SDL_DestroySurface(surface);
     lobby_frame(side, m, PadButton::Circle);
     CHECK(ns.session_code() == "ABCD2345");
     // Cross joins it.
@@ -691,10 +688,11 @@ TEST(online_lobby_joins_from_discord) {
     // A Join from Discord taken in the menus: the next lobby's start page joins through the friend's relay server.
     {
         TestSide fresh;
+        const std::string before = fresh.cfg.get("online", "server").value_or(""); // (none: the default, "")
         request_launch_session({LaunchSession::Kind::Join, "abcd-2345", "127.0.0.1:7651"});
         lobby_frame(fresh, m);
         CHECK(fresh.page() == OnlineLobby::kPageLobby && ns.session_code() == "ABCD2345" && ns.server_text() == "127.0.0.1:7651");
-        CHECK(fresh.cfg.get("online", "server").value_or("") != "127.0.0.1:7651");
+        CHECK(fresh.cfg.get("online", "server").value_or("") == before);
         net::online().close();
     }
 }
@@ -709,16 +707,14 @@ TEST(online_lobby_link_through_another_server) {
     side.discord_join = link;
     lobby_frame(side, m);
     CHECK(!ns.active() && side.page() == OnlineLobby::kPageStart);
-    SDL_Surface* surface = SDL_CreateSurface(Ui::kWidth, Ui::kHeight, SDL_PIXELFORMAT_RGBA32);
-    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    const SoftwareCanvas canvas(Ui::kWidth, Ui::kHeight);
+    SDL_Renderer* renderer = canvas.renderer;
     if (renderer) {
         Ui ui(renderer);
         side.lobby_render(ui);
         CHECK(side.lobby_clickable(Ui::kWidth / 2 - 90, 116 + 102)); // the prompt's buttons, nothing behind it
         CHECK(!side.lobby_clickable(100, 46));
-        SDL_DestroyRenderer(renderer);
     }
-    if (surface) SDL_DestroySurface(surface);
     lobby_frame(side, m, PadButton::Circle); // not joined, and not asked again
     lobby_frame(side, m);
     CHECK(!ns.active() && side.page() == OnlineLobby::kPageStart);
@@ -967,8 +963,8 @@ TEST(online_lobby_lan) {
     } side;
     side.network = TestSide::Lan{wire, "disc-a", 12, true};
     MenuInput m;
-    SDL_Surface* surface = SDL_CreateSurface(Ui::kWidth, Ui::kHeight, SDL_PIXELFORMAT_RGBA32);
-    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    const SoftwareCanvas canvas(Ui::kWidth, Ui::kHeight);
+    SDL_Renderer* renderer = canvas.renderer;
     CHECK(renderer != nullptr);
     if (!renderer) return;
     const auto session_rows = [&](int count) {
@@ -1042,8 +1038,6 @@ TEST(online_lobby_lan) {
     CHECK(side.start_actions == before + 1); // (the lobby's row, not the side's)
     CHECK(ns.active() && !ns.is_host() && !ns.via_server() && side.page() == OnlineLobby::kPageLobby);
     net::online().close();
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroySurface(surface);
 }
 
 namespace {
@@ -1096,8 +1090,8 @@ PickerCar picker_car(const char* label, const char* maker, int garage = -1) {
 
 TEST(lobby_maker_entry_and_paint) {
     TestPictures side;
-    SDL_Surface* surface = SDL_CreateSurface(800, 360, SDL_PIXELFORMAT_RGBA32);
-    side.r = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    const SoftwareCanvas canvas(800, 360);
+    side.r = canvas.renderer;
     CHECK(side.r != nullptr);
     if (!side.r) return;
     {
@@ -1163,14 +1157,12 @@ TEST(lobby_maker_entry_and_paint) {
         CHECK(frame(PadButton::Cross) == Result::None);
         CHECK(frame(PadButton::Triangle) == Result::Cancelled);
     }
-    SDL_DestroyRenderer(side.r);
-    SDL_DestroySurface(surface);
 }
 
 TEST(makers_first_catalog_and_empty_slots) {
     TestPictures side;
-    SDL_Surface* surface = SDL_CreateSurface(800, 360, SDL_PIXELFORMAT_RGBA32);
-    side.r = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    const SoftwareCanvas canvas(800, 360);
+    side.r = canvas.renderer;
     CHECK(side.r != nullptr);
     if (!side.r) return;
     {
@@ -1231,8 +1223,6 @@ TEST(makers_first_catalog_and_empty_slots) {
             }
         }
     }
-    SDL_DestroyRenderer(side.r);
-    SDL_DestroySurface(surface);
 }
 
 // A maker's key: one for the ways the database spells it, one each for names in other letters.
@@ -1244,9 +1234,9 @@ TEST(lobby_maker_keys) {
 }
 
 TEST(lobby_car_and_course_pages) {
-    SDL_Surface* surface = SDL_CreateSurface(Ui::kWidth, Ui::kHeight, SDL_PIXELFORMAT_RGBA32);
     TestPictures side;
-    side.r = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    const SoftwareCanvas canvas(Ui::kWidth, Ui::kHeight);
+    side.r = canvas.renderer;
     CHECK(side.r != nullptr);
     if (!side.r) return;
     const std::vector<PickerCar> cars = {picker_car("mine", "ONE", 0), picker_car("a1", "ONE"), picker_car("a2", "ONE"), picker_car("b1", "TWO")};
@@ -1403,8 +1393,6 @@ TEST(lobby_car_and_course_pages) {
     CHECK(step(PadButton::R2) == R::None && course.course() == 1);
     CHECK(step(PadButton::Up) == R::None && course.course() == 0);
     CHECK(step(PadButton::Circle) == R::Cancelled);
-    SDL_DestroyRenderer(side.r);
-    SDL_DestroySurface(surface);
 }
 
 TEST(opponent_grid_skill_names) {
@@ -1531,8 +1519,8 @@ TEST(quick_race_tire_choices) {
 }
 
 TEST(quick_race_tire_fields) {
-    SDL_Surface* surface = SDL_CreateSurface(800, 360, SDL_PIXELFORMAT_RGBA32);
-    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    const SoftwareCanvas canvas(800, 360);
+    SDL_Renderer* renderer = canvas.renderer;
     CHECK(renderer != nullptr);
     if (renderer) {
         Ui ui(renderer);
@@ -1552,8 +1540,6 @@ TEST(quick_race_tire_fields) {
             }
         }
     }
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroySurface(surface);
 }
 
 // The race's list of players keeps ours in sight however many cars race, and a name is placed over its car.

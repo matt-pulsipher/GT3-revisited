@@ -5,10 +5,10 @@
 //   gt3r-relay [--port 47631] [--quiet] [--log-ips] [--geoip PATH] [--bench] [limits] [versions]
 //
 // Link slots (docs/dev/ONLINE.md "Link slots and the queue"):
-//   --relay-links 300        racing links (relayed player pairs) at once; more lobbies queue
+//   --relay-links 1200       racing links (relayed player pairs) at once; more lobbies queue
 //   --max-queue 100          lobbies waiting for slots
 // Limits (defaults suit a 1 vCPU / 0.5 GB VPS; docs/dev/ONLINE.md "Abuse protection"):
-//   --channel-mbit 0.5       per racing relay channel and direction, Mbit/s (a flood guard)
+//   --channel-mbit 3         per racing relay channel and direction, Mbit/s (a flood guard)
 //   --idle-channel-kbit 256  per lobby (not racing) relay channel and direction, kbit/s
 //   --idle-mbit 20           all lobby relay channels together, Mbit/s
 //   --max-sessions 4000      --sessions-per-ip 8      --max-channels 20000
@@ -177,8 +177,8 @@ int main(int argc, char** argv) {
         if (!known) {
             std::fprintf(stderr,
                          "usage: gt3r-relay [--port N] [--quiet] [--log-ips] [--geoip PATH] [--bench]\n"
-                         "  link slots: [--relay-links 300] [--max-queue 100]\n"
-                         "  guards:     [--channel-mbit 0.5] [--idle-channel-kbit 256] [--idle-mbit 20]\n"
+                         "  link slots: [--relay-links 1200] [--max-queue 100]\n"
+                         "  guards:     [--channel-mbit 3] [--idle-channel-kbit 256] [--idle-mbit 20]\n"
                          "  limits:     [--max-sessions 4000] [--sessions-per-ip 8] [--max-channels 20000] [--max-pending 8192]\n"
                          "              [--ip-rate 10] [--ip-burst 40] [--misses-per-min 10] [--misses-per-s 200]\n"
                          "  socket:     [--buffers-kb 4096]\n"

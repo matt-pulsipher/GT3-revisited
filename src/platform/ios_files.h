@@ -28,7 +28,7 @@ bool show_document_picker(SDL_Window* window, const SDL_DialogFileFilter* filter
 // iOS: the same for one folder (the music folder, read where it is).
 bool show_folder_picker(SDL_Window* window, std::function<void(std::string path)> done);
 
-// iOS: makes the remembered disc images ([game] disc and recent1..5) readable before they are
+// iOS: makes the remembered disc images ([game] disc and the recent discs) readable before they are
 // opened or listed: picked files get their access back from their bookmarks (also those in
 // other apps' folders), files that moved since are followed, and files of this app's own folder
 // from an earlier install are moved to this one's (rebase_app_container_path). True when a path

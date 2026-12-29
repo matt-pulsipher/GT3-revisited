@@ -45,7 +45,8 @@ struct Texture;
 
 namespace gt3r::data {
 
-// Table indices inside paramdb (= GTDT header index). Names follow the
+// Table indices inside paramdb (= GTDT header index for the 30 part tables and for GT3's
+// layout; the last six can sit elsewhere, see table_layout). Names follow the
 // part prefixes in the record labels and the game's PTEXT_* strings.
 enum class TableId : int {
     Brake = 0,           // br_
@@ -260,6 +261,8 @@ struct Car {
 
 // The table each u64 slot at Car + 8 + 8*i refers to. -1 = unknown slot.
 extern const std::array<int, 27> kCarPartTables;
+// The car's default part id in table `table` (0: no slot for it).
+u64 part_id(const Car& car, TableId table);
 
 struct CarVariant { // tables 31 and 35
     std::string label; // e.g. "ar_s14_ks_aero_96", "corvette_z06_00_385"

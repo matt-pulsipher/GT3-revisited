@@ -21,12 +21,7 @@ namespace gt3r::gtm1 {
 
 namespace {
 
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
 constexpr Matrix kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
@@ -592,9 +587,9 @@ DecodedPacket Gtm1::decode_packet(const Packet& pk, bool prelit) const {
 
 namespace {
 
-// 4/8-bit indexed texture with a 32-bit CSM1 CLUT, honouring TEX0.CSA (the
-// CLUT entry offset in units of 16). GsMemory::decode_rgba ignores CSA, and
-// car paint variants depend on it.
+// 4/8-bit indexed texture with a 32-bit CSM1 CLUT, honoring all of TEX0.CSA
+// (the CLUT entry offset in units of 16). GsMemory::decode_rgba uses only its
+// low four bits, and car paint variants depend on it.
 std::vector<u32> decode_indexed_csa(const GsMemory& gs, const Tex0& t, u32 width, u32 height) {
     bool is4 = t.psm == u32(Psm::T4) || t.psm == u32(Psm::T4HL) || t.psm == u32(Psm::T4HH);
     u32 n = is4 ? 16 : 256;
@@ -777,6 +772,7 @@ void overlay_livery(scene::Texture& t, const texture_pack::Image& pic, TemplateT
         return u32(std::clamp(std::lround(top * (1 - ay) + bot * ay), 0L, 255L));
     };
     std::vector<u32> out(size_t(w) * h);
+    std::vector<u8> cov(size_t(w) * h);
     for (u32 y = 0; y < h; ++y)
         for (u32 x = 0; x < w; ++x) {
             const u32 base = sample(t.rgba, t.width, t.height, x, y, !t.nearest);
@@ -789,12 +785,9 @@ void overlay_livery(scene::Texture& t, const texture_pack::Image& pic, TemplateT
                 v |= ((b * (255 - a) + c * a + 127) / 255) << (8 * k);
             }
             out[size_t(y) * w + x] = v;
+            cov[size_t(y) * w + x] = u8(a);
         }
     if (w != t.width || h != t.height) t.nearest = false;
-    std::vector<u8> cov(size_t(w) * h);
-    for (u32 y = 0; y < h; ++y)
-        for (u32 x = 0; x < w; ++x)
-            cov[size_t(y) * w + x] = u8(pic.width == w && pic.height == h ? cover[size_t(y) * w + x] : cover_at(x, y));
     t.width = w, t.height = h, t.rgba = std::move(out);
     t.livery_cover = std::make_shared<const std::vector<u8>>(std::move(cov));
 }
@@ -998,7 +991,6 @@ void colour_cut_texels(scene::Texture& t, bool wrap_u, bool wrap_v) {
             for (int k = 0; k < 3; ++k) rgb |= ((sum[k] + n / 2) / n) << (8 * k);
             ring.emplace_back(i, rgb);
         }
-        if (ring.empty()) break; // cut texels no kept one reaches (a clamped corner): left as they are
         for (const auto& [i, rgb] : ring) t.rgba[i] = (t.rgba[i] & 0xFF000000u) | rgb, done[i] = 1;
         todo = std::move(rest);
     }
@@ -1626,6 +1618,17 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
             for (int j = 0; j < 3; ++j) q[j] = p[0] * m[j] + p[1] * m[4 + j] + p[2] * m[8 + j] + m[12 + j];
             for (int j = 0; j < 3; ++j) p[j] = q[j];
         };
+        // What a vertex of this pass writes to the frame alpha: its alpha times the texel's at its UV.
+        auto written = [&](const scene::Vertex& v, int t) {
+            Written w;
+            w.pass = pass;
+            w.vertex_alpha = v.color >> 24;
+            w.weight = w.vertex_alpha;
+            w.texture = t;
+            w.uv[0] = v.uv[0], w.uv[1] = v.uv[1];
+            if (t >= 0) w.weight = w.weight * texel_alpha(model.textures[size_t(t)], v.uv[0], v.uv[1]) / 255;
+            return w;
+        };
         auto emit_draws = [&](size_t from, size_t to) {
         for (size_t di = from; di < to; ++di) {
             const Draw& d = (*list)[di];
@@ -1649,13 +1652,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                     std::vector<Written> ws;
                     for (scene::Vertex v : dp.vertices) {
                         if (d.has_matrix) place_vertex(d.matrix, v);
-                        Written w;
-                        w.pass = pass;
-                        w.vertex_alpha = v.color >> 24;
-                        w.weight = w.vertex_alpha;
-                        w.texture = t;
-                        w.uv[0] = v.uv[0], w.uv[1] = v.uv[1];
-                        if (t >= 0) w.weight = w.weight * texel_alpha(model.textures[size_t(t)], v.uv[0], v.uv[1]) / 255;
+                        const Written w = written(v, t);
                         written_alpha[{v.pos[0], v.pos[1], v.pos[2]}] = w;
                         masked_alpha.erase({v.pos[0], v.pos[1], v.pos[2]});
                         placed.push_back(v);
@@ -1869,14 +1866,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                         opt.program_alpha_test && d.alpha_test && prim.texture >= 0 && !dp.prim.abe ? &d : nullptr;
                     for (u32 vi = base; vi < mesh.vertices.size(); ++vi) {
                         const scene::Vertex& v = mesh.vertices[vi];
-                        Written w;
-                        w.pass = pass;
-                        w.vertex_alpha = v.color >> 24;
-                        w.weight = w.vertex_alpha;
-                        w.texture = prim.texture;
-                        w.uv[0] = v.uv[0], w.uv[1] = v.uv[1];
-                        if (prim.texture >= 0)
-                            w.weight = w.weight * texel_alpha(model.textures[size_t(prim.texture)], v.uv[0], v.uv[1]) / 255;
+                        const Written w = written(v, prim.texture);
                         std::array<float, 3> key{v.pos[0], v.pos[1], v.pos[2]};
                         // (of two write-masked passes, the more reflective estimate stands, as in write_tri)
                         if (!masked) written_alpha[key] = w, masked_alpha.erase(key);
@@ -1905,12 +1895,10 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                 // Car decals are drawn with depth writes off (op 0x25), colour only: the body's depth
                 // stays under them, so the reflection passes after them add over the decal as over
                 // the paint around it (weighted by the body's alpha, which the decal keeps).
-                if (opt.weighted_reflection && !d.depth_write) prim.flags |= scene::kNoDepthWrite;
+                if ((opt.weighted_reflection || opt.gs_state) && !d.depth_write) prim.flags |= scene::kNoDepthWrite;
                 bool gs_tested = false;
-                if (opt.program_cull && !d.cull) prim.flags |= scene::kDoubleSided;
+                if ((opt.program_cull || opt.gs_state) && !d.cull) prim.flags |= scene::kDoubleSided;
                 if (opt.gs_state) {
-                    if (!d.depth_write) prim.flags |= scene::kNoDepthWrite;
-                    if (!d.cull) prim.flags |= scene::kDoubleSided;
                     // GS alpha test of the fragment alpha (texel x vertex alpha, 0x80 = 1.0):
                     // GREATER AREF / GEQUAL AREF as a "discard alpha <= ref" threshold. An opaque pre-lit
                     // packet without a texture is tested by its vertex alpha alone (one with alpha 0
@@ -2000,7 +1988,6 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                         const bool cut = (prim.flags & scene::kAlphaTest) && tt.name.size() > 5 &&
                                          tt.name.compare(tt.name.size() - 5, 5, "_cutk") == 0;
                         if (cut) {
-                            tlo = 255;
                             for (u32 c : tt.rgba.vec())
                                 if (c >> 24) tlo = std::min(tlo, c >> 24);
                             prim.alpha_ref = float(tlo) * 0.5f / 255.0f;

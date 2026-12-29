@@ -42,18 +42,13 @@ public:
     explicit Reader(ByteSpan d) : d_(d) {}
     template <class T>
     T get() {
-        if (pos_ + sizeof(T) > d_.size()) throw FormatError("replay truncated");
         T v;
-        std::memcpy(&v, d_.data() + pos_, sizeof(T));
-        pos_ += sizeof(T);
+        std::memcpy(&v, bytes(sizeof(T)).data(), sizeof(T));
         return v;
     }
     std::string str() {
-        u16 n = get<u16>();
-        if (pos_ + n > d_.size()) throw FormatError("replay truncated");
-        std::string s(reinterpret_cast<const char*>(d_.data() + pos_), n);
-        pos_ += n;
-        return s;
+        const ByteSpan s = bytes(get<u16>());
+        return std::string(reinterpret_cast<const char*>(s.data()), s.size());
     }
     TrackPose pose() {
         TrackPose p;
@@ -297,32 +292,30 @@ Replay read_replay(ByteSpan data, bool header, u32& ticks) {
         return rp;
     }
     rp.exact = std::make_shared<const sim::exact::RaceRecord>(std::move(record));
-    const bool flags2 = true; // the second flags byte (reverse)
     if (size_t(n) * 8 > data.size()) throw FormatError("replay truncated");
     rp.inputs.reserve(n);
-    for (u32 i = 0; i < n; ++i) {
+    // A tick's inputs, and their flags byte in `f`.
+    auto read_input = [&](u8& f) {
         sim::ControlInputs in;
         in.steer = float(r.get<s16>()) / 32767.0f;
         in.throttle = float(r.get<u16>()) / 65535.0f;
         in.brake = float(r.get<u16>()) / 65535.0f;
-        u8 f = r.get<u8>();
+        f = r.get<u8>();
         in.handbrake = f & 1, in.shift_up = f & 2, in.shift_down = f & 4, in.automatic = f & 8;
-            in.controller_kind = (f & 16) ? 2 : (f & 32) ? 3 : 0;
-        rp.inputs.push_back(in);
+        in.controller_kind = (f & 16) ? 2 : (f & 32) ? 3 : 0;
+        return in;
+    };
+    for (u32 i = 0; i < n; ++i) {
+        u8 f = 0;
+        rp.inputs.push_back(read_input(f));
         rp.driver_kind.push_back(u8((f & 192) == 192 ? 8 : (f & 64) ? 1 : (f & 128) ? 5 : 0));
-        if (flags2) rp.reverse.push_back(u8(r.get<u8>() & 1));
+        rp.reverse.push_back(u8(r.get<u8>() & 1)); // the second flags byte (reverse)
     }
     if (!rp.car2.empty())
         for (u32 i = 0; i < n; ++i) {
-            sim::ControlInputs in;
-            in.steer = float(r.get<s16>()) / 32767.0f;
-            in.throttle = float(r.get<u16>()) / 65535.0f;
-            in.brake = float(r.get<u16>()) / 65535.0f;
-            u8 f = r.get<u8>();
-            in.handbrake = f & 1, in.shift_up = f & 2, in.shift_down = f & 4, in.automatic = f & 8;
-            in.controller_kind = (f & 16) ? 2 : (f & 32) ? 3 : 0;
-            rp.inputs2.push_back(in);
-            if (flags2) rp.reverse2.push_back(u8(r.get<u8>() & 1));
+            u8 f = 0;
+            rp.inputs2.push_back(read_input(f));
+            rp.reverse2.push_back(u8(r.get<u8>() & 1));
         }
     return rp;
 }

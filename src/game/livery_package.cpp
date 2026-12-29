@@ -1,6 +1,5 @@
 #include "game/livery_package.h"
 
-#include "base/config.h"
 #include "base/file.h"
 #include "formats/model/gtm1.h"
 #include "formats/png_reader.h"
@@ -175,7 +174,7 @@ bool validate(const LiveryPackage& p, const LiveryTexturesOf& textures_of, const
             continue;
         }
         const std::optional<u64> key = texture_pack::key_in_file_name(f.name);
-        if (!key || f.name.size() < 4 || to_lower(f.name.substr(f.name.size() - 4)) != ".png")
+        if (!key)
             return fail(error, f.name + ": only livery.ini and pictures named by a key");
         pictures.emplace_back(*key, &f);
     }

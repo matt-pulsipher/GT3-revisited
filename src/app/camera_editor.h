@@ -32,6 +32,9 @@
 
 namespace gt3r {
 
+// A stick axis for moving a camera: -1..1 past a dead zone of 0.15, 0 inside it.
+float camera_stick(const PadState& p, PadAxis a);
+
 class CameraEditor {
 public:
     enum class Result : u8 { None, Save, Cancel };

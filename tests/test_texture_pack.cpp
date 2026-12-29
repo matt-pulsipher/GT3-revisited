@@ -23,6 +23,7 @@
 #define XXH_INLINE_ALL
 #include "../third_party/xxhash/xxhash.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cinttypes>
@@ -136,6 +137,13 @@ struct PackScope {
     explicit PackScope(std::shared_ptr<const texture_pack::Pack> p) { texture_pack::set_pack(std::move(p)); }
     ~PackScope() { texture_pack::set_pack(nullptr); }
 };
+
+// The scanned mod with this id, or null.
+const ModInfo* mod(const Vfs& v, const std::string& which) {
+    for (const ModInfo& m : v.mods())
+        if (m.id == which) return &m;
+    return nullptr;
+}
 
 } // namespace
 
@@ -1049,8 +1057,8 @@ TEST(texture_pack_pcsx2_registration_and_priority) {
     // A pack keeps its picture count while it is off.
     vfs.scan_mods(mods.string(), nullptr);
     vfs.set_mod_enabled(id, false);
-    for (const ModInfo& m : vfs.mods())
-        if (m.id == id) CHECK(m.texture_count() == 1);
+    const auto off = std::find_if(vfs.mods().begin(), vfs.mods().end(), [&](const ModInfo& m) { return m.id == id; });
+    CHECK(off != vfs.mods().end() && off->texture_count() == 1);
 }
 
 TEST(texture_pack_pcsx2_saved_listing) {
@@ -1065,12 +1073,6 @@ TEST(texture_pack_pcsx2_saved_listing) {
     CHECK(!id.empty());
     if (id.empty()) return;
     const std::string mod_root = (mods / id).string(), folder = (root / "external").string() + "/textures/SCUS-97328/replacements";
-    auto mod = [&](const Vfs& v, const std::string& which) -> const ModInfo* {
-        for (const ModInfo& m : v.mods())
-            if (m.id == which) return &m;
-        return nullptr;
-    };
-
     // The first scan lists the pack and keeps the list; a mod's own replacements folder keeps none.
     Vfs vfs(nullptr);
     vfs.scan_mods(mods.string(), nullptr);
@@ -1127,11 +1129,6 @@ TEST(texture_pack_mod_off_listed_when_turned_on) {
     const std::string id = texture_pack::register_pcsx2_pack(mods.string(), (root / "external").string(), "SCUS-97328", error);
     CHECK(!id.empty());
     if (id.empty()) return;
-    auto mod = [&](const Vfs& v, const std::string& which) -> const ModInfo* {
-        for (const ModInfo& m : v.mods())
-            if (m.id == which) return &m;
-        return nullptr;
-    };
     IniDocument config;
     config.set("mods", "own", "off");
     config.set("mods", id, "off");

@@ -291,6 +291,10 @@ int main(int argc, char** argv) {
         for (const std::string& ex : ctx.stats.examples) std::printf("     %s\n", ex.c_str());
         if (!ctx.stats.worst.empty() && (verbose || !ok)) std::printf("     worst: %s\n", ctx.stats.worst.c_str());
     }
+    if (!filter.empty() && passed + failed + skipped == 0) {
+        std::printf("no %s test's name contains \"%s\" (--list lists them)\n", selftest ? "self" : "differential", filter.c_str());
+        return 2;
+    }
     if (skipped) std::printf("%d passed, %d failed, %d skipped (NTSC-U only)\n", passed, failed, skipped);
     else std::printf("%d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;

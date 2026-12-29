@@ -104,7 +104,8 @@ struct ExactFieldOptions {
     // playing the run's recording (RaceRecord::run_recording: every frame but the last, then empty ones). The screen draws it
     // from the race (exact_ghost).
     std::shared_ptr<const sim::exact::RaceRecord> ghost;
-    // The solo modes (kind TimeTrial, License, MachineTest, FreeRun, FreePractice: the player alone, no opponents) and the race
+    // The solo modes (kind TimeTrial, License, MachineTest, FreeRun, FreePractice: the player alone, no opponents; free
+    // practice may keep the race's field) and the race
     // information's words they read: the session's best sector times and lap (race info + 0x8AC .. + 0x8BC, ms; 0x157529FF
     // none: the visit's, the screen carries them from run to run), the licence test's judging times (gold, silver, bronze;
     // ms), a licence test that is not judged (+0x80), the speed display's unit ([0x2F59D8]: 0 km/h, 1 mph).
@@ -249,7 +250,7 @@ public:
     virtual ~RaceField() = default;
 
     virtual RaceVehicle& player() = 0;
-    // The player's start pose (behind the opponents).
+    // The player's start pose (its place on the grid).
     virtual TrackPose player_grid() const = 0;
 
     // Opponents (index 0..n-1).
@@ -318,8 +319,8 @@ public:
     virtual LapInfo car_laps(int car) const { (void)car; return {}; }
     virtual int second_position() const = 0;
 
-    // The race order: every car (player = -1, second player = -2, opponents 0..n-1), ranked
-    // by ranks_ahead after every tick (ties keep the previous order).
+    // The race order: every car (player = -1, second player = -2, opponents 0..n-1), as the
+    // race ranks them; online, sorted again by ranks_ahead (ties keep the race's order).
     struct Standing {
         int car = -1;
         bool finished = false;

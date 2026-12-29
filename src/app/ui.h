@@ -108,10 +108,11 @@ public:
     // letterboxed space; the game's screens (Screen::follows_aspect) the game
     // area, 360 tall and as wide as Settings -> Display -> Aspect ratio makes
     // it (640 at 16:9, 480 at 4:3, the window's shape with fill). Screens with
-    // Screen::adaptive_ui() (setup, hub, settings) get the whole window at an
-    // integer pixel scale chosen for a readable text size, and lay themselves
-    // out with width()/height() and safe() (the part clear of display cutouts
-    // and rounded corners).
+    // Screen::landscape_ui() (setup, settings, the tool screens) get the whole
+    // window sized for the menu device (landscape_layout); Screen::adaptive_ui()
+    // the whole window at an integer pixel scale chosen for a readable text size.
+    // Both lay themselves out with width()/height() and safe() (the part clear of
+    // display cutouts and rounded corners).
     void set_layout(float w, float h, UiRect safe, bool touch) { w_ = w, h_ = h, safe_ = safe, touch_ = touch, menu_device_ = MenuDevice::Auto; }
     float width() const { return w_; }
     float height() const { return h_; }
@@ -206,10 +207,6 @@ private:
     float pointer_x_ = 0, pointer_y_ = 0;
     std::vector<UiRect> touch_first_;
 };
-
-// `s` split into lines of at most `max_chars` characters at spaces (words
-// longer than a line are cut). Ui::wrap() measures the drawn width instead.
-std::vector<std::string> wrap_text(std::string_view s, size_t max_chars);
 
 // One pointer (mouse with the left button, or a finger) as press / move /
 // release, for tap-and-drag handling. Mouse events SDL synthesizes from

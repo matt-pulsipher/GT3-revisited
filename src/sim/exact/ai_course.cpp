@@ -48,12 +48,11 @@ int AiCourse::span(int line, int hint, F s, int& to, int& from, bool* beyond) co
             k += n;
         }
         if (k == 0) continue;
-        int j = k - 1;
-        if (!(-1 < j)) j += n;
-        if (k < 0 || k >= n || j < 0 || j >= n) {
+        if (k < 0 || k >= n) {
             if (beyond) *beyond = true;
             continue;
         }
+        const int j = k - 1; // (the program wraps j below 0 by n: k >= 1 here)
         if (p[size_t(j)].dist <= s && s < p[size_t(k)].dist) return from = j, to = k, 3;
     }
     return 0;

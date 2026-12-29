@@ -107,8 +107,8 @@ public:
         it->second = [first = std::move(it->second), fn = std::move(fn)](Ee& e) { first(e), fn(e); };
     }
     void clear_probes() { probes_.clear(); }
-    // Debugging aid: every store (the program's and the harness's own) into the word at `watch` is printed with the
-    // interpreted pc and $ra (0: off).
+    // Debugging aid: a store through Ee::store (the program's up to 64 bits, the harness's w16 / w32 / w64) that starts in
+    // the word at `watch` is printed with the interpreted pc and $ra (0: off); w8, store128 and write_bytes are not watched.
     u32 watch = 0;
     void note_watch(u32 a, u64 v);
     // Restrict calls (jal/jalr) to the listed addresses plus HLE stubs. Empty
@@ -191,6 +191,9 @@ private:
     void exec_regimm(u32 op);
     void branch(bool taken, s32 off, bool likely);
     void check_call(u32 target);
+    // R5900 DIV / DIVU semantics for one 32-bit pair; writes sign-extended lo/hi (ee_mmi.cpp).
+    static void div_s(s32 n, s32 d, u64& lo, u64& hi);
+    static void div_u(u32 n, u32 d, u64& lo, u64& hi);
 
     Bytes ram_, pristine_;
     std::array<u8, kScratchSize> scratch_{};

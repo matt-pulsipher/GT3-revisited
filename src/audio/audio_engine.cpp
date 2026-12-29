@@ -414,7 +414,7 @@ void AudioEngine::start_stream(std::unique_ptr<MusicStream> stream, float volume
     replaced_sequence_ = -1;
     const u32 rate = stream->sample_rate(), channels = stream->channels();
     SDL_AudioSpec in{SDL_AUDIO_S16, int(channels), int(rate)};
-    const double length = rate ? double(stream->total_frames()) / rate : 0.0;
+    const double length = double(stream->total_frames()) / rate;
     // Lock order matches the audio thread's: SDL device -> SDL stream -> mutex_ (feed() runs
     // with the stream lock held). So the stream is locked before mutex_, and the device call
     // below is made with neither held; otherwise the two threads can deadlock.
@@ -449,7 +449,7 @@ void AudioEngine::start_stream(std::unique_ptr<MusicStream> stream, float volume
 
 void AudioEngine::stop_stream() {
     replaced_sequence_ = -1;
-    // Same lock order as play_stream(): stream, then mutex_, and the device call unlocked.
+    // Same lock order as start_stream(): stream, then mutex_, and the device call unlocked.
     if (music_stream_) SDL_LockAudioStream(music_stream_);
     {
         std::lock_guard lock(mutex_);
@@ -499,7 +499,7 @@ double AudioEngine::music_audible_position() const {
         double pos = music_->position_seconds();
         const double rate = music_->sample_rate();
         const u32 ch = music_->channels();
-        if (capture_conv_ && !capture_reset_ && rate > 0 && ch > 0) {
+        if (capture_conv_ && !capture_reset_) {
             const int queued = SDL_GetAudioStreamQueued(capture_conv_);
             if (queued > 0) pos -= double(queued) / (2.0 * ch * rate);
             const int ready = SDL_GetAudioStreamAvailable(capture_conv_);
@@ -516,7 +516,6 @@ double AudioEngine::music_audible_position() const {
         rate = music_->sample_rate();
         ch = music_->channels();
     }
-    if (rate <= 0 || ch == 0) return pos;
     // Queued input (S16 at the stream's rate), then the device's own buffer.
     const int queued = SDL_GetAudioStreamQueued(music_stream_);
     if (queued > 0) pos -= double(queued) / (2.0 * ch * rate);
@@ -615,7 +614,7 @@ void AudioEngine::capture(s16* out, size_t frames, bool music) {
             else if (capture_reset_) SDL_ClearAudioStream(capture_conv_), SDL_SetAudioStreamFormat(capture_conv_, &in, nullptr);
             capture_reset_ = false;
             const int want = int(frames * 4);
-            std::vector<s16> buf(1024 * size_t(std::max(ch, 1u)));
+            std::vector<s16> buf(1024 * size_t(ch));
             try {
                 while (capture_conv_ && SDL_GetAudioStreamAvailable(capture_conv_) < want) {
                     const size_t got = music_->read(buf.data(), 1024);

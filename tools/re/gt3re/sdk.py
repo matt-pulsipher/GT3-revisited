@@ -120,11 +120,8 @@ class Sdk:
                 m = NAME_RE.match(s)
                 if m:
                     names.add(m.group(1))
-            if len(names) == 1 and f.lib and f.lib != "game":
-                n = names.pop()
-                if not f.name:
-                    f.name = n
-                    self.evidence.setdefault(f.start, []).append("named from message string")
+            if len(names) == 1 and f.lib and f.lib != "game" and not f.name:
+                self.note(f, None, "named from message string", names.pop())
 
     def _fill_gaps(self):
         A = self.A
@@ -137,9 +134,8 @@ class Sdk:
             if any("eh" in g.tags for g in gap):
                 continue
             for g in gap:
-                if g.lib in (None, "runtime"):
-                    g.lib = None
-                    self.note(g, l1, "between two %s functions (link order)" % l1)
+                g.lib = None
+                self.note(g, l1, "between two %s functions (link order)" % l1)
 
     def summary_lines(self):
         return ["runtime       library region (no .eh_frame) from 0x%08X" % self.runtime_start]

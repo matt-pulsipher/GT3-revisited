@@ -247,7 +247,6 @@ int cmd_course_shot(Disc& disc, const Args& a) {
     auto project = [&](const scene::Vertex& v, SV& o) -> bool {
         o.u = v.uv[0], o.v = v.uv[1];
         o.r = (v.color & 0xFF) / 128.f, o.g = ((v.color >> 8) & 0xFF) / 128.f, o.b = ((v.color >> 16) & 0xFF) / 128.f;
-        o.r = std::min(o.r, 2.f), o.g = std::min(o.g, 2.f), o.b = std::min(o.b, 2.f);
         if (!persp) {
             o.x = (v.pos[0] - bx0) / (bx1 - bx0) * float(W);
             o.y = (bz1 - v.pos[2]) / (bz1 - bz0) * float(H);
