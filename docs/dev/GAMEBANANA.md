@@ -11,11 +11,19 @@ finally both TT links. If TT uses an older GT4 base, port the GT4 integration
 to the pinned base before applying TT's existing patches.
 
 After an install, apply the worker's discovery result to the game before
-showing the enable controls. Resolve controls by receipt folder and disc
+showing Mod settings. Resolve controls by receipt folder and disc
 compatibility. Before switching, recheck the receipt and payload on a worker.
 Only the menu thread calls the game's usual `set_mod_enabled`. Mirror its
 per-disc setting in the session config so later installs and the exit scan
-keep the choice. Toggling does not require a GameBanana request.
+keep the choice. Toggling and editing settings require no GameBanana request.
+
+Card and detail actions open the same editor. It stages the current disc's
+status, folder priority and numeric shader parameters. A worker verifies the
+receipt and reads the current manifest. Saving verifies the receipt again and
+checks for byte changes, including other edits to parameters. It replaces only
+the changed numeric tokens and stages the new file outside the mod folder.
+After a successful save, the browser applies the updated discovery result
+through the game’s usual rescan path. Cancel discards the draft.
 
 ## Requests and lifetime
 

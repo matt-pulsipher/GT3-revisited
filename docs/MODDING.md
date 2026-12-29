@@ -75,20 +75,32 @@ Pending scans, unsupported formats and unsafe archives cannot be installed here.
 **Open on GameBanana** opens the author's submission in your usual browser.
 A clean scan cannot guarantee that a mod will work. Back up saves before testing.
 
-After installation, select **Disable** or **Enable** at the top of the details
-page. The choice applies to this disc and also appears in **Mods**. For a single
-mod, use the button on its card or press **R2** (default keyboard **C**) with the
-card selected. For a bundle, open its details to switch individual folders.
-The browser checks the installed files locally before changing the setting.
-Manage external or edited folders in **Mods**.
+After installation, select **Mod settings** on the submission. For a single
+mod, you can also use **Settings** on the card or press **L2** (keyboard **Z**).
+For a bundle, open the submission and choose a folder. Opening settings keeps
+the current status. **R2** (keyboard **C**) on the card or settings row switches
+the mod on or off immediately.
 
-Return to **Mods** to reorder, configure or remove a mod. ZIP import
+In **Mod settings**, status applies to the current disc. Priority and shader
+values apply to all discs using the same profile. Higher priority wins when two
+mods replace the same file. Use left/right or the minus and plus buttons, or
+select a number to enter an exact value. **Save changes** (Start) applies the
+edits and returns to the previous page. **Cancel** discards them. The browser
+checks the installed files locally before saving. Manage external or edited
+folders in **Mods**.
+
+Return to **Mods** to reorder or remove a mod. ZIP import
 and local management work offline. To look for newer files, choose **Check for
 updates**, open the submission and review the new file. Check its description
 before changing variants. The game keeps the existing folder for single-mod
 updates, preserving per-disc preferences, priority and compatible shader settings.
 If the contents changed locally or an update changes the package layout, back up
 your edits and resolve the conflict before reinstalling.
+
+Authors can expose numeric shader controls with `[shader.parameters]` in
+`mod.ini`. An inline comment after a semicolon explains the selected value.
+For example, `strength = 0.5  ; 0 for no effect, 1 for full strength`.
+The game reads up to 16 parameters. The browser does not run setup scripts.
 
 ### Using RecompLauncher
 

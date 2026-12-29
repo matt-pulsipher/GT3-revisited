@@ -205,6 +205,14 @@ TEST(gamebanana_untrusted_archive_and_manifestless) {
     s.zip = write_zip({{"files/patch", blob("patch")}});
     s.install();
     CHECK(read(s.mods / "blue-sky/files/patch") == "patch");
+    auto mod = s.mod();
+    auto record = inventory(s.job, s.data, 26834, {mod}).at(1);
+    auto edit = read_settings(s.job, s.data, 26834, mod, record, "blue-sky");
+    CHECK(edit.fields.size() == 1 && !edit.source);
+    edit.fields.front().value = "12";
+    save_settings(s.job, s.data, 26834, mod, record, "blue-sky", edit);
+    CHECK(inventory(s.job, s.data, 26834, {mod}).at(1).conflict.empty());
+    CHECK(read(s.mods / "blue-sky/mod.ini") == "[mod]\npriority = 12\n");
 }
 TEST(gamebanana_update_preserves_identity_settings_and_local_changes) {
     Store s;
@@ -277,6 +285,52 @@ TEST(gamebanana_failed_multi_mod_commit_restores_all) {
     CHECK(refused([&] { commit(s.job, s.data, *next); }));
     CHECK(read(s.mods / "a/mod.ini") == ini);
     CHECK(read(s.mods / "b/mod.ini") == ini);
+}
+
+TEST(gamebanana_settings_preserve_comments_and_refuse_external_changes) {
+    Store s;
+    const std::string source =
+        "; author's notes\r\n[shader.parameters]\r\nfogEnd = 240  ; metres\r\nstrength = 0.75\r\n[mod]\r\nname = Sky\r\n";
+    s.zip = write_zip({{"mod.ini", blob(source)}, {"shaders/sky.glsl", blob("a")}});
+    s.install();
+    auto mod = s.mod();
+    auto record = inventory(s.job, s.data, 26834, {mod}).at(1);
+    const auto file = s.mods / "blue-sky/mod.ini";
+    auto open = [&] { return read_settings(s.job, s.data, 26834, mod, record, "blue-sky"); };
+    auto edit = open();
+    CHECK(edit.fields.size() == 3);
+    CHECK(edit.fields[1].note == "metres");
+    auto save = [&] { save_settings(s.job, s.data, 26834, mod, record, "blue-sky", edit); };
+    CHECK(refused([&] { read_settings(s.job, s.data, 26838, mod, record, "blue-sky"); }));
+    CHECK(refused([&] { read_settings(s.job, s.data, 26834, mod, record, "unknown"); }));
+    CHECK(!edit.fields[0].valid("1.5") && !edit.fields[0].valid("2147483648"));
+    for (auto bad : {"nan", "inf", "1e90", "1\n[mod]", "3x", ""}) {
+        edit.fields[2].value = bad;
+        CHECK(refused(save));
+    }
+    CHECK(edit.fields[2].valid("-0.003"));
+    edit.fields[0].value = "9";
+    edit.fields[1].value = "1000";
+    edit.fields[2].value = "1";
+    s.job.cancel = true;
+    CHECK(refused(save));
+    s.job.cancel = false;
+    CHECK(read(file) == source);
+    save();
+    const std::string expected = "; author's notes\r\n[shader.parameters]\r\nfogEnd = 1000  ; metres\r\nstrength = "
+                                 "1\r\n[mod]\r\npriority = 9\r\nname = Sky\r\n";
+    CHECK(read(file) == expected);
+    CHECK(refused(save));
+    edit = open();
+    edit.fields[1].value = "25";
+    std::ofstream(file, std::ios::binary) << source;
+    CHECK(refused(save));
+    CHECK(read(file) == source);
+    edit = open();
+    edit.fields[1].value = "8";
+    std::ofstream(s.mods / "blue-sky/shaders/sky.glsl") << "local edit";
+    CHECK(refused(save));
+    CHECK(read(file) == source);
 }
 
 TEST(gamebanana_menu_touch_pad_cancel_confirm_and_offline) {
@@ -367,11 +421,29 @@ TEST(gamebanana_menu_touch_pad_cancel_confirm_and_offline) {
     CHECK(vfs.mods().size() == 1 && vfs.mods().front().enabled);
     const int before = calls.load();
     offline = true;
-    press(PadButton::Cross); // First action after install, without leaving details
+    press(PadButton::Cross); // Open settings. Selection must never toggle by itself.
+    CHECK(toggles == 0);
+    press(PadButton::Cross);
+    press(PadButton::Down);
+    press(PadButton::Right);
+    press(PadButton::Triangle); // Cancel all changes
+    CHECK(toggles == 0 && read(s.mods / "blue-sky/mod.ini") == ini);
+    press(PadButton::Cross);
+    press(PadButton::Cross);
+    press(PadButton::Down);
+    press(PadButton::Right);
+    press(PadButton::Down);
+    press(PadButton::Right);
+    press(PadButton::Start);
+    CHECK(vfs.mods().front().priority == 6);
+    CHECK(vfs.mods().front().shader_params.front().second == 1.05f);
     CHECK(toggles == 1 && !vfs.mods().front().enabled);
     CHECK(cfg.get(vfs.mods_section(), "blue-sky") == "off");
     CHECK(!cfg.get("mods", "blue-sky"));
     press(PadButton::Triangle);
+    press(PadButton::L2); // Shortcut opens the editor, Back stays on the selected card.
+    press(PadButton::Triangle);
+    CHECK(browser.active() && toggles == 1);
     press(PadButton::R2); // Shortcut on the selected card
     CHECK(toggles == 2 && vfs.mods().front().enabled);
     {
@@ -384,6 +456,12 @@ TEST(gamebanana_menu_touch_pad_cancel_confirm_and_offline) {
         tap.y = 345;
         browser.update({}, {tap}, .016);
         settle();
+        CHECK(toggles == 2 && vfs.mods().front().enabled);
+        browser.draw(ui);
+        tap.x = 100;
+        tap.y = 70;
+        browser.update({}, {tap}, .016);
+        press(PadButton::Start);
         CHECK(toggles == 3 && !vfs.mods().front().enabled);
     }
     SDL_DestroyRenderer(renderer);
@@ -418,6 +496,8 @@ TEST(gamebanana_menu_touch_pad_cancel_confirm_and_offline) {
     CHECK(toggles == 3);
     press(PadButton::Cross);
     press(PadButton::Cross);
+    press(PadButton::Cross);
+    press(PadButton::Start);
     CHECK(toggles == 4 && cfg.get(vfs.mods_section(), "a") == "off");
     press(PadButton::Down);
     press(PadButton::Cross);
