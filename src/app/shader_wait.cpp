@@ -29,9 +29,12 @@ void ShaderWait::let_go(const char* why) {
 }
 
 bool ShaderWait::frame(bool wanted, const render::WarmProgress& progress, const MenuInput& menu, double dt) {
-    // After completion (including a skipped build finishing in the background), a new list gets its own wait.
-    if (policy_ == Policy::UntilReady && over_ && (progress_.ready() || progress.ready())) *this = ShaderWait(policy_);
-    if (policy_ == Policy::UntilReady && !active_ && progress.ready()) return false;
+    if (policy_ == Policy::UntilReady) {
+        // Skip applies only to this list. An MSAA change can replace it before we ever see it finish.
+        if ((active_ || over_) && progress.generation != progress_.generation) *this = ShaderWait(policy_);
+        if (over_ && (progress_.ready() || progress.ready())) *this = ShaderWait(policy_);
+        if (!active_ && progress.ready()) return false;
+    }
     if (over_ || !wanted) return active_ = false;
     progress_ = progress;
     if (!active_) active_ = true, done_before_ = progress.done;

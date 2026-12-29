@@ -179,6 +179,7 @@ struct WarmDevice; // render/warm_keys.h
 // How far warm_pipelines is with its list.
 struct WarmProgress {
     int done = 0, total = 0;
+    u64 generation = 0; // a sample-count change replaces the list, even if the old one was skipped
     bool ready() const { return done >= total; }
 };
 

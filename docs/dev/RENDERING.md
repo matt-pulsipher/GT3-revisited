@@ -576,13 +576,13 @@ Skip still logs "3D pipeline built on first use" but does not count as a miss.
 
 The "Building shaders" page (`app/shader_wait.*`) holds the game as it opens while the list
 is built: a bar, the count, and Skip (Cross, Circle, Triangle, Start or a tap), which opens the game
-with the rest built behind it. By default the first 0.4 s measure the pace, with the screen black: when under
-5 s of work is left, as on a start whose pipelines the driver kept, the game opens without the page
-and the rest is built while the opening movie and title play. It comes once a run, with a disc open,
-so the first-run screen is never held; not on OpenGL ES, which builds nothing ahead, nor in the
-device test, benchmarks and scripted runs. With `ShaderWait::Policy::UntilReady` (GT4), even
-a quick build waits for completion unless skipped. A later rebuild gets its own wait. The optional
-rendering passes, when requested, count as one job until their build finishes, including on failure.
+with the rest built behind it. The first 0.4 s stay black so a cached build can finish without
+flashing the page. By default the game waits for the whole list, including on a later rebuild
+after an MSAA change. The optional rendering passes, including requested ray tracing, count
+as one job until their build finishes, including on failure. Only callers that explicitly choose
+`ShaderWait::Policy::AllowBackground` let a build with under 5 s left finish behind the menus.
+The wait applies with a disc open, outside the device test, benchmarks and scripted runs.
+OpenGL ES builds nothing ahead.
 `GT3R_SHADER_WAIT=<ms>` (testing) makes each pipeline
 take at least that long and shows the page in scripted runs too.
 

@@ -780,7 +780,7 @@ void GpuContext::warm_pipelines() {
 
 WarmProgress GpuContext::warm_progress() const {
     const int total = warm_total_;
-    WarmProgress p{std::min(warm_done_.load(), total), total};
+    WarmProgress p{std::min(warm_done_.load(), total), total, pipeline_generation()};
     if (cinema_) {
         ++p.total;
         if (!cinema_building_) ++p.done;

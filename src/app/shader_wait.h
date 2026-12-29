@@ -3,8 +3,8 @@
 // The "Building shaders" page as the game opens: while the 3D pipelines races and menus draw with are being built
 // (GpuContext::warm_pipelines) and that will take a while, as on the first start after an install or an update of the game or
 // the driver, the first screen of an open disc is held and this page shows how many are done. Skip, or any of its buttons,
-// opens the game at once; the rest are then built behind it, and those a picture needs first stall a frame each. The default
-// lets quick starts finish behind the menus. UntilReady holds even a quick start, and later rebuilds too.
+// opens the game at once; the rest are then built behind it, and those a picture needs first stall a frame each. By default
+// even quick starts and later rebuilds wait. AllowBackground lets quick starts finish behind the menus.
 
 #include "app/ui.h"
 #include "render/gpu_context.h"
@@ -14,7 +14,7 @@ namespace gt3r {
 class ShaderWait {
 public:
     enum class Policy { AllowBackground, UntilReady };
-    explicit ShaderWait(Policy policy = Policy::AllowBackground) : policy_(policy) {}
+    explicit ShaderWait(Policy policy = Policy::UntilReady) : policy_(policy) {}
 
     // A frame. `wanted`: a disc's first screen is on top and may be held. True while it is held: the screen gets no update, no
     // drawing and no events. Skip releases the current build.

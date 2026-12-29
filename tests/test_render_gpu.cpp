@@ -242,6 +242,12 @@ TEST(render_gpu_warm_up_makes_its_whole_list) {
         CHECK(made == keys.size());
         for (const PipelineKey& k : keys) CHECK(ctx->pipeline(k) != nullptr);
         CHECK(ctx->pipeline_count() == made);
+        CHECK(ctx->warm_misses() == 0);
+        PipelineKey wire;
+        wire.lines = true; // debug wireframe is outside the list
+        CHECK(ctx->pipeline(wire) != nullptr);
+        CHECK(ctx->pipeline(wire) != nullptr);
+        CHECK(ctx->warm_misses() == 1);
     }
 }
 
