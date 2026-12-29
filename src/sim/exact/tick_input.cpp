@@ -70,12 +70,12 @@ void pad_clutch(Car& c, const PadFrame& f, u8 style) {
     // (pedal_clutch_torque): opening and grabbing again would chatter.
     c.pedal.on = u8((f.flags & kPadClutch) != 0 && style == 1);
     c.pedal.engage = kOne - ee::int_to_f(s32(f.clutch)) / F::raw(0x437F0000); // (255)
-    if (c.pedal.on && !(c.race_hold != 0 || c.hold != 0 || c.driver_kind == 8)) {
-        c.clutch_req = c.pedal.engage;
-        return;
-    }
     if (c.race_hold != 0 || c.hold != 0 || c.driver_kind == 8) {
         c.clutch_req = kZero;
+        return;
+    }
+    if (c.pedal.on) {
+        c.clutch_req = c.pedal.engage;
         return;
     }
     if (style == 3) { // the brake axis is the clutch pedal
@@ -331,8 +331,6 @@ void pad_input(Car& c, const PadConstants& k, const PadFrame& f, u8 course_kind)
     c.throttle = c.throttle_pedal;
     set_brake(c, c.brake_pedal);
 }
-
-bool on_pad_path(const Car& c) { return c.control == 0 && (c.driver_kind == 0 || c.hold != 0); }
 
 void driver_input_pad(Car& c, const PadConstants& k, const PadFrame& f, u8 course_kind) {
     c.full_throttle = 1;

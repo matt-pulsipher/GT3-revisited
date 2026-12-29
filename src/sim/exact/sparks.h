@@ -43,7 +43,8 @@ struct Spark {
     Vec3 vel;           // +0x18 velocity
     F inv_mass;         // +0x24 1 / mass
     F size;             // +0x28 half-width w (m)
-    Vec3 normal;        // +0x2C the plane it bounces on: the road under the car at its burst
+    Vec3 normal;        // +0x2C the plane it bounces on, chosen at its burst: the road under the car, or the drawn
+                        // body's plane where SparkRules::body_plane
     F plane_d;          // +0x38
     F life, total;      // +0x3C life remaining, +0x40 its whole life (s)
     // Ours, for drawing between frames: the position before this frame's update (a new particle's burst point), and which
@@ -145,7 +146,8 @@ public:
     u32 serial(int k) const { return leaf_[size_t(k)] ? leaf_serial_[size_t(k)] : pool_[size_t(k)].serial; }
     // Ours: the updates made since the reset (the draw's clock; not the race's state).
     u32 frames() const { return frames_; }
-    // Every field of the pool and lists, for the race's hash (race_record.h).
+    // The pool's and lists' race fields (not the draw's: the serial numbers and earlier positions), for the race's hash
+    // (race_record.h).
     template <class Mix> void mix(Mix&& word) const;
 
 private:

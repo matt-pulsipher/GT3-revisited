@@ -29,7 +29,6 @@ int ReplayFocus::next_car(int from, int dir, int cars) {
 
 void ReplayFocus::begin() {
     e_ = {};
-    for (Entry& e : e_) e.partner = -1;
     hold_.fill(kStartHold);
     rank_.fill(-1);
     prev_rank_.fill(-1);
@@ -208,7 +207,6 @@ void ReplayFocus::step_scores(const std::vector<Car>& cars, int followed, int ta
     if (chance > 1.0f) chance = 1.0f, look = true;
     if (frames_ % 30 == 0) {
         float r = rng_.rand01();
-        if (r >= 1.0f) r = 0;
         if (r < chance) look = true;
     }
     if (!look || n <= 0) return;

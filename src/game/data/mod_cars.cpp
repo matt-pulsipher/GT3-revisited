@@ -151,7 +151,7 @@ void stock_arcade_settings(Bytes& a, Part&& part) {
     set16(0x10C, ge.empty() ? 0 : clamp(h(ge, 0x22), h(ge, 0x26), h(ge, 0x24)));
     set(0xF8, rm.empty() ? 0 : clamp(b(rm, 0x13), b(rm, 0x11), b(rm, 0x12)));
     set(0xF9, rm.empty() ? 0 : clamp(b(rm, 0x3C), b(rm, 0x3A), b(rm, 0x3B)));
-    if (!su.empty()) {
+    { // (no suspension record: every byte 0)
         const int f1 = b(su, 0x2B), f2 = b(su, 0x32), r1 = b(su, 0x39), r2 = b(su, 0x40);
         const std::pair<size_t, int> damper[8] = {{0x2E, f1}, {0x31, f1}, {0x35, f2}, {0x38, f2},
                                                   {0x3C, r1}, {0x3F, r1}, {0x43, r2}, {0x46, r2}};
@@ -161,10 +161,6 @@ void stock_arcade_settings(Bytes& a, Part&& part) {
         set(0xFE, clamp(b(su, 0x4A), 1, b(su, 0x47))), set(0xFF, clamp(b(su, 0x4E), 1, b(su, 0x4B)));
         set16(0x100, clamp(h(su, 0x54), h(su, 0x50), h(su, 0x52))), set16(0x102, clamp(h(su, 0x5A), h(su, 0x56), h(su, 0x58)));
         set16(0x104, clamp(b(su, 0x23), b(su, 0x21), b(su, 0x22))), set16(0x106, clamp(b(su, 0x26), b(su, 0x24), b(su, 0x25)));
-    } else {
-        for (size_t o = 0xF0; o < 0x100; ++o)
-            if (o != 0xF8 && o != 0xF9) set(o, 0);
-        for (size_t o : {0x100, 0x102, 0x104, 0x106}) set16(o, 0);
     }
     set(0x108, tc.empty() ? 0 : clamp(b(tc, 0x11), 1, b(tc, 0x12)));
     set(0x109, as.empty() ? 0 : clamp(b(as, 0x12), 1, b(as, 0x11)));
@@ -504,6 +500,47 @@ bool part_table(TableId t) {
     return (i <= 21 && i != 2) || i == 28 || i == 29;
 }
 
+// The definition's raw pokes ([raw.<table>]) on the car's own stock records, which `stock(slot)` finds.
+template <typename Stock, typename Fail>
+bool apply_raw_pokes(const ModCarDef& def, Stock stock, Fail fail) {
+    for (const ModCarDef::Poke& p : def.pokes) {
+        Bytes* b = nullptr;
+        for (size_t i = 0; i < kCarPartTables.size() && !b; ++i)
+            if (kCarPartTables[i] == int(p.table)) b = stock(int(i));
+        if (!b) return fail(std::string("[raw.") + table_name(p.table) + "]: the car has no own record in that table");
+        size_t w = p.type == 'b' ? 1 : p.type == 'h' ? 2 : 4;
+        if (p.offset < 0x10 || p.offset + w > b->size()) return fail(std::string("[raw.") + table_name(p.table) + "]: offset out of range");
+        if (p.type == 'b') put8(*b, p.offset, clamp8(p.value));
+        else if (p.type == 'h') put16(*b, p.offset, u16(std::lround(p.value)));
+        else if (p.type == 'i') put32(*b, p.offset, u32(std::llround(p.value)));
+        else putf(*b, p.offset, float(p.value));
+    }
+    return true;
+}
+
+// The ModCar fields every mod car takes from its definition; `game` turns its text into game text.
+template <typename Game>
+ModCar mod_car_from_def(const ModCarDef& def, Game game) {
+    ModCar m;
+    m.label = def.label;
+    m.mod = def.mod;
+    m.file = def.file;
+    m.paints = def.paints;
+    for (auto& p : m.paints) p.first = game(p.first); // (as the disc's colour names)
+    m.for_sale = def.for_sale;
+    m.description = game(def.description);
+    m.driver_side = def.driver_side;
+    m.wheel = def.wheel_front.empty() ? def.wheel : def.wheel_front;
+    m.wheel_rear = def.wheel_rear.empty() ? def.wheel : def.wheel_rear;
+    m.tire = tire_used(def) ? mod_path(def.file, def.tire) : std::string(); // (unused beside both axles' own)
+    m.tire_front = mod_path(def.file, def.tire_front);
+    m.tire_rear = mod_path(def.file, def.tire_rear);
+    m.picture = mod_path(def.file, def.picture);
+    m.thumb = mod_path(def.file, def.thumb);
+    m.logo = mod_path(def.file, def.logo);
+    return m;
+}
+
 } // namespace
 
 std::vector<std::pair<u16, bool>> record_text_fields(TableId t) {
@@ -678,18 +715,7 @@ bool add_exported_car(CarDatabase& db, const ModCarDef& def, std::string* error,
             if (int(r->table) == kCarPartTables[size_t(slot)] && rd64(r->bytes, 0) == id) return &r->bytes;
         return nullptr;
     };
-    for (const ModCarDef::Poke& p : def.pokes) {
-        Bytes* b = nullptr;
-        for (size_t i = 0; i < kCarPartTables.size() && !b; ++i)
-            if (kCarPartTables[i] == int(p.table)) b = stock(int(i));
-        if (!b) return fail(std::string("[raw.") + table_name(p.table) + "]: the car has no own record in that table");
-        size_t w = p.type == 'b' ? 1 : p.type == 'h' ? 2 : 4;
-        if (p.offset < 0x10 || p.offset + w > b->size()) return fail(std::string("[raw.") + table_name(p.table) + "]: offset out of range");
-        if (p.type == 'b') put8(*b, p.offset, clamp8(p.value));
-        else if (p.type == 'h') put16(*b, p.offset, u16(std::lround(p.value)));
-        else if (p.type == 'i') put32(*b, p.offset, u32(std::llround(p.value)));
-        else putf(*b, p.offset, float(p.value));
-    }
+    if (!apply_raw_pokes(def, stock, fail)) return false;
     for (int slot : {3, 5, 6, 13, 18})
         if (!stock(slot)) return fail(def.records + ": no stock chassis, body, engine, drivetrain and gearbox of its own");
 
@@ -734,28 +760,12 @@ bool add_exported_car(CarDatabase& db, const ModCarDef& def, std::string* error,
     db.put_record(TableId::Car, std::move(car));
     if (!arcade.empty()) db.put_record(TableId::ArcadeCar, std::move(arcade));
 
-    ModCar m;
-    m.label = def.label;
-    m.mod = def.mod;
-    m.file = def.file;
+    ModCar m = mod_car_from_def(def, game);
     m.exported = true;
     if (!def.sound_bank.empty()) m.sound_dir = mod_path(def.file, def.sound_bank);
-    m.paints = def.paints;
-    for (auto& p : m.paints) p.first = game(p.first);
-    m.for_sale = def.for_sale;
-    m.description = game(def.description);
     float ps = 0;
     if (auto e = db.engine(engine_id)) ps = e->curve_peak_ps() * float(e->torque_scale_pct) / 100.0f;
     choose_arcade_class(def, float(weight), ps, m);
-    m.driver_side = def.driver_side;
-    m.wheel = def.wheel_front.empty() ? def.wheel : def.wheel_front;
-    m.wheel_rear = def.wheel_rear.empty() ? def.wheel : def.wheel_rear;
-    m.tire = tire_used(def) ? mod_path(def.file, def.tire) : std::string(); // (unused beside both axles' own)
-    m.tire_front = mod_path(def.file, def.tire_front);
-    m.tire_rear = mod_path(def.file, def.tire_rear);
-    m.picture = mod_path(def.file, def.picture);
-    m.thumb = mod_path(def.file, def.thumb);
-    m.logo = mod_path(def.file, def.logo);
     db.add_mod_car(std::move(m), {def.tire, def.tire_front, def.tire_rear});
     return true;
 }
@@ -800,8 +810,7 @@ bool add_mod_car(CarDatabase& db, const ModCarDef& def, std::string* error, cons
         if (!part_table || ti == 2) continue; // steer records are shared ("n", "n1")
         if (def.electric && engine_part_table(ti)) continue;
         TableId t = TableId(ti);
-        std::vector<ByteSpan> rows = db.table(t).records;
-        for (ByteSpan r : rows) {
+        for (ByteSpan r : db.table(t).records) {
             if (r.size() < 16 || rd64(r, 8) != donor_code) continue;
             u64 id = rd64(r, 0);
             // Race bodies use other models; electric cars keep only their stock gearing/driveline.
@@ -1068,18 +1077,7 @@ bool add_mod_car(CarDatabase& db, const ModCarDef& def, std::string* error, cons
     }
 
     // --- raw pokes -----------------------------------------------------------------------
-    for (const ModCarDef::Poke& p : def.pokes) {
-        Bytes* b = nullptr;
-        for (size_t i = 0; i < kCarPartTables.size() && !b; ++i)
-            if (kCarPartTables[i] == int(p.table)) b = stock_rec(int(i));
-        if (!b) return fail(std::string("[raw.") + table_name(p.table) + "]: the car has no own record in that table");
-        size_t w = p.type == 'b' ? 1 : p.type == 'h' ? 2 : 4;
-        if (p.offset < 0x10 || p.offset + w > b->size()) return fail(std::string("[raw.") + table_name(p.table) + "]: offset out of range");
-        if (p.type == 'b') put8(*b, p.offset, clamp8(p.value));
-        else if (p.type == 'h') put16(*b, p.offset, u16(std::lround(p.value)));
-        else if (p.type == 'i') put32(*b, p.offset, u32(std::llround(p.value)));
-        else putf(*b, p.offset, float(p.value));
-    }
+    if (!apply_raw_pokes(def, stock_rec, fail)) return false;
 
     Bytes arcade_rec;
     // --- the car record ----------------------------------------------------------------------
@@ -1143,27 +1141,14 @@ bool add_mod_car(CarDatabase& db, const ModCarDef& def, std::string* error, cons
     db.put_record(TableId::Car, std::move(car));
     if (!arcade_rec.empty()) db.put_record(TableId::ArcadeCar, std::move(arcade_rec));
 
-    ModCar m;
-    m.label = def.label;
-    m.mod = def.mod;
-    m.file = def.file;
+    ModCar m = mod_car_from_def(def, game);
     m.donor = def.donor;
     m.electric = def.electric;
-    m.paints = def.paints;
-    for (auto& p : m.paints) p.first = game(p.first); // (as the disc's colour names)
-    m.for_sale = def.for_sale;
-    m.description = game(def.description);
     {
         // Arcade class by weight / power, the game's garage-car table (weight_class.h).
         // Power: the curve's peak with the hidden output factor.
         choose_arcade_class(def, float(weight), peak_kw * 1.35962f * float(output_pct) / 100.0f, m);
     }
-    m.wheel = def.wheel_front.empty() ? def.wheel : def.wheel_front;
-    m.wheel_rear = def.wheel_rear.empty() ? def.wheel : def.wheel_rear;
-    m.tire = tire_used(def) ? mod_path(def.file, def.tire) : std::string(); // (unused beside both axles' own)
-    m.tire_front = mod_path(def.file, def.tire_front);
-    m.tire_rear = mod_path(def.file, def.tire_rear);
-    m.driver_side = def.driver_side;
     m.model_lower = def.model_lower_mm * 0.001f;
     if (def.lamps.any()) m.lamps = std::make_shared<const race::ModLamps>(def.lamps);
     if (!def.materials.empty()) m.materials = std::make_shared<const std::vector<GlbMaterialSettings>>(def.materials);
@@ -1171,9 +1156,6 @@ bool add_mod_car(CarDatabase& db, const ModCarDef& def, std::string* error, cons
         const std::array<std::string, kCarScenes> files = resolve_model_files(def);
         for (size_t i = 0; i < kCarScenes; ++i) m.model_files[i] = mod_path(def.file, files[i]);
     }
-    m.picture = mod_path(def.file, def.picture);
-    m.thumb = mod_path(def.file, def.thumb);
-    m.logo = mod_path(def.file, def.logo);
     if (def.electric) {
         // Regen: lift-off deceleration regen_g (default 0.2 g, typical one-pedal driving) turned
         // into motor torque through the driven tyre and the reduction; power-limited at speed.

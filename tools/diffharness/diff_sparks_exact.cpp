@@ -31,7 +31,6 @@
 #include "sim/exact/sparks.h"
 
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 
 using namespace gt3r;
@@ -43,13 +42,6 @@ namespace ex = sim::exact;
 using ee::F;
 
 using namespace sparks_probe;
-
-// (the arguments passed as they are: integers to %d / %X, doubles to %f)
-template <class... A> std::string fmt(const char* f, A... a) {
-    char s[256];
-    std::snprintf(s, sizeof s, f, a...);
-    return s;
-}
 
 void put_vec(Ee& e, u32 a, const ex::Vec3& v, F w) {
     e.w32(a, v.x.bits), e.w32(a + 4, v.y.bits), e.w32(a + 8, v.z.bits), e.w32(a + 12, w.bits);

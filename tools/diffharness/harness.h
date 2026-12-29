@@ -20,6 +20,7 @@
 #include "program_map.h"
 
 #include <cmath>
+#include <cstdio>
 #include <functional>
 #include <string>
 #include <vector>
@@ -120,6 +121,31 @@ std::string hex128(const u128& v);
 std::string hexf(u32 ps2_bits);
 
 } // namespace gt3r::diff
+
+// Message helpers for tests that import them by name.
+namespace gt3r::diff::report {
+
+// printf to a string of at most 511 characters.
+std::string fmt(const char* f, auto... a) {
+    char b[512];
+    std::snprintf(b, sizeof b, f, a...);
+    return b;
+}
+
+// Checks of one kind: how many ran, how many differed and the first difference.
+struct Count {
+    long n = 0, bad = 0;
+    std::string first;
+    void add(const std::string& label, const std::string& d) {
+        ++n;
+        if (!d.empty() && ++bad == 1) first = label + ": " + d;
+    }
+    std::string line(const char* what) const {
+        return std::string(what) + ": " + std::to_string(bad) + " of " + std::to_string(n) + " differ" + (first.empty() ? "" : "; first: " + first);
+    }
+};
+
+} // namespace gt3r::diff::report
 
 #define DIFF_TEST(id, desc)                                                                                            \
     static void diff_test_##id(::gt3r::diff::DiffContext& ctx);                                                        \

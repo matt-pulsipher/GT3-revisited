@@ -29,7 +29,6 @@
 #include <cmath>
 #include <cstdio>
 #include <memory>
-#include <optional>
 
 using namespace gt3r;
 using namespace gt3r::diff;
@@ -51,12 +50,6 @@ std::string fmt(const char* f, double a = 0, double b = 0, double c = 0) {
 }
 
 F fh(double v) { return F(float(v)); }
-
-u32 zalloc(Ee& ee, u32 n) {
-    u32 a = ee.alloc(n);
-    for (u32 i = 0; i < n; i += 4) ee.w32(a + i, 0);
-    return a;
-}
 
 // The sound / pad vibration calls of the responses and the effect pass: no-ops (they reach game state the tests do not build).
 void patch_effects(Ee& ee) {
@@ -104,7 +97,7 @@ void make_course(Ee& ee, Rng& rng, Scene& sc) {
             links.push_back(k == 0 ? int(l.size()) : k + 1 == l.size() ? -int(l.size()) : 0);
         }
     const u32 nw = u32(all.size());
-    sc.walls = zalloc(ee, 16 * nw);
+    sc.walls = ee.alloc(16 * nw);
     for (u32 i = 0; i < nw; ++i) {
         F x = fh(all[i].x), z = fh(-all[i].y);
         ee.w32(sc.walls + 16 * i, x.bits);
@@ -115,7 +108,7 @@ void make_course(Ee& ee, Rng& rng, Scene& sc) {
         sc.road.wall_points.push_back({{x.host(), 0, z.host()}, tag});
     }
     // segments: 0 <-> 1, and the words before the table (segment -1's list): count 0
-    const u32 segs_mem = zalloc(ee, 0x40 + 2 * 0x40) + 0x40;
+    const u32 segs_mem = ee.alloc(0x40 + 2 * 0x40) + 0x40;
     for (u32 s = 0; s < 2; ++s) {
         ee.w16(segs_mem + 0x40 * s + 0x16, 1);
         ee.w16(segs_mem + 0x40 * s + 0x18, u16(1 - s));
@@ -124,7 +117,7 @@ void make_course(Ee& ee, Rng& rng, Scene& sc) {
         sc.road.segments.push_back(rs);
     }
     // the wall grid: one cell, a group per segment (ids ascending)
-    const u32 grid = zalloc(ee, 0x40), cells = zalloc(ee, 16), list = zalloc(ee, 4 * (nw + 8));
+    const u32 grid = ee.alloc(0x40), cells = ee.alloc(16), list = ee.alloc(4 * (nw + 8));
     ee.w32(grid, cells);
     ee.w16(grid + 4, 2);
     ee.w16(grid + 6, 2);
@@ -150,12 +143,12 @@ void make_course(Ee& ee, Rng& rng, Scene& sc) {
     }
     ee.w16(p, 0);
     g.cell_begin.push_back(u32(g.refs.size()));
-    const u32 rb = zalloc(ee, 0x60), container = zalloc(ee, 0x80);
+    const u32 rb = ee.alloc(0x60), container = ee.alloc(0x80);
     ee.w32(rb + 0x34, segs_mem);
     ee.w32(rb + 0x3C, sc.walls);
     ee.w32(rb + 0x4C, grid);
     ee.w32(container + 0x70, rb);
-    sc.course_ptr = zalloc(ee, 0x10);
+    sc.course_ptr = ee.alloc(0x10);
     ee.w32(sc.course_ptr, container);
     sc.course = std::make_unique<sim::CourseCollision>(sc.road);
     for (const Pt& q : loops[0]) sc.loop0.push_back({q.x, q.y});
@@ -206,7 +199,7 @@ ex::Body make_body(Rng& rng, const Scene& sc, int i, const std::vector<ex::Body>
 // bodies.
 u32 make_manager(Ee& ee, const Scene& sc, const std::vector<ex::Body>& bodies) {
     const int n = int(bodies.size());
-    const u32 cond = zalloc(ee, kCarBase + car_stride() * 8), cm = zalloc(ee, ce::kBody0 + ce::kBodySize * 8);
+    const u32 cond = ee.alloc(kCarBase + car_stride() * 8), cm = ee.alloc(ce::kBody0 + ce::kBodySize * 8);
     ee.w32(cm, cond);
     ee.w32(cm + 4, u32(n));
     ee.w32(cm + 8, sc.course_ptr);
@@ -352,9 +345,9 @@ DIFF_TEST_ALL(model_collide_course, "course walls for the collision step on the 
             ctx.check(false, name + ": no road block");
             continue;
         }
-        std::optional<course::Road> road = course::Road::parse(rs);
-        const sim::CourseCollision ours(*road);
-        const int nseg = int(road->segments.size());
+        const course::Road road = course::Road::parse(rs);
+        const sim::CourseCollision ours(road);
+        const int nseg = int(road.segments.size());
         // segment links, every pair from a few rows (a = -1 included)
         for (int a : {-1, 0, nseg / 3, nseg / 2, nseg - 1})
             for (int b = -1; b < nseg; ++b) {
@@ -364,7 +357,7 @@ DIFF_TEST_ALL(model_collide_course, "course walls for the collision step on the 
             }
         // grid walks: the sweep callback slot replaced by a recorder
         ctx.ee.hle(kSweepCb, [&seen, walls](Ee& ee) { seen.push_back(int((u32(ee.a(0)) - walls) / 16)); }, "candidate recorder");
-        const auto& wp = road->wall_points;
+        const auto& wp = road.wall_points;
         for (int i = 0; i < ctx.iterations / 4; ++i) {
             const auto& c = wp[size_t(ctx.rng.range(0, s64(wp.size()) - 1))].pos;
             float x0 = c.x + ctx.rng.uniform(-6, 6), z0 = c.z + ctx.rng.uniform(-6, 6);
@@ -387,7 +380,7 @@ DIFF_TEST_ALL(model_collide_course, "course walls for the collision step on the 
         // road segment queries: four query records (0x34 bytes: x, height, z, segment / hint, best height, ...); record 0 decides
         const u32 rec = ctx.ee.alloc(4 * 0x34 + 0x40);
         for (int i = 0; i < ctx.iterations / 4; ++i) {
-            const course::RoadSegment& s = road->segments[size_t(ctx.rng.range(0, nseg - 1))];
+            const course::RoadSegment& s = road.segments[size_t(ctx.rng.range(0, nseg - 1))];
             if (s.vertices.empty()) continue;
             const course::Vec3& v = s.vertices[size_t(ctx.rng.range(0, s64(s.vertices.size()) - 1))];
             float x = v.x + ctx.rng.uniform(-3, 3), z = v.z + ctx.rng.uniform(-3, 3);

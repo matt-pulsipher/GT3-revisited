@@ -23,7 +23,8 @@
 namespace gt3r::data {
 
 // Parses a definition (`id`: the file's name without .ini). nullopt with *error on a hard error;
-// unknown keys and dropped values go to *warnings. GT4 campaigns have longer championships.
+// unknown keywords, out-of-range numbers and dropped values go to *warnings (unknown keys are ignored).
+// GT4 campaigns have longer championships.
 std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::string& id, std::string* error,
                                            std::vector<std::string>* warnings = nullptr, int round_limit = ModEventDef::kMaxRaces);
 // All three titles keep the player's entry at index 0. File places are one-based

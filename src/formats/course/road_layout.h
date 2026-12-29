@@ -42,7 +42,7 @@ struct LayoutFromGlb {
 };
 // The road block `gtrw` (its road as the .glb's road layer left it) and AI lines `ai` with what the .glb's layout layer
 // holds: as they are when the file has no layout layer. Throws FormatError on malformed files and objects the rules
-// cannot make (a wall that is not a loop, a checkpoint that is not one line).
+// cannot make (a wall that branches, a checkpoint that is not one line).
 LayoutFromGlb layout_from_glb(ByteSpan glb, ByteSpan gtrw, ByteSpan ai, const LayoutFromGlbOptions& options = {});
 LayoutFromGlb layout_from_glb(const GlbDocument& glb, ByteSpan gtrw, ByteSpan ai, const LayoutFromGlbOptions& options = {});
 

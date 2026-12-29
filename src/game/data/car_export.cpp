@@ -5,6 +5,7 @@
 #include "formats/db/gt_db.h"
 #include "formats/text/charset.h"
 #include "game/data/mod_cars.h"
+#include "game/gt_parts.h"
 #include "race/paint.h"
 
 #include <algorithm>
@@ -23,11 +24,11 @@ namespace {
 constexpr std::array<u16, 31> kGt3RecordSize = {24, 32, 64, 32, 24, 72, 88, 24, 32, 24, 24, 32, 40, 40, 32, 32,
                                                 32, 48, 128, 24, 24, 48, 32, 48, 16, 16, 24, 88, 96, 96, 264};
 
-// The tables whose records belong to one car (its label at +8).
 void put64(Bytes& b, size_t o, u64 v) {
     for (int i = 0; i < 8; ++i) b[o + size_t(i)] = u8(v >> (8 * i));
 }
 
+// The tables whose records belong to one car (its label at +8).
 bool part_table(int t) { return (t <= 21 && t != 2) || t == 28 || t == 29; }
 
 std::string utf8(const std::string& game_text, const text::JisTable* jis) {
@@ -154,11 +155,7 @@ const Car* shop_template(const CarDatabase& db, const Car& car, const ShopIndex&
 // One of the template's parts (`b`, a copy) fitted to the car (ExportOptions), from the two cars' stock records of
 // the table; left as it is when either car has none.
 void fit_part(int t, Bytes& b, const CarDatabase& db, const Car& car, const Car& tmpl) {
-    const int slot = [&] {
-        for (size_t i = 0; i < kCarPartTables.size(); ++i)
-            if (kCarPartTables[i] == t) return int(i);
-        return -1;
-    }();
+    const int slot = game::part_slot(t);
     if (slot < 0) return;
     const ByteSpan* cs = stock_part(db, car, size_t(slot));
     const ByteSpan* ts = stock_part(db, tmpl, size_t(slot));

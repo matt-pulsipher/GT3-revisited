@@ -35,7 +35,6 @@ void blend(std::vector<u32>& px, u32 w, u32 h, int x, int y, u32 c) {
     u32& d = px[size_t(y) * w + size_t(x)];
     const u32 a = c >> 24, da = d >> 24;
     const u32 oa = a + da * (255 - a) / 255;
-    if (oa == 0) return;
     u32 v = oa << 24;
     for (int k = 0; k < 3; ++k) {
         const u32 s = (c >> (8 * k)) & 0xFF, t = (d >> (8 * k)) & 0xFF;
@@ -79,15 +78,14 @@ int side_of(const float* n) {
     return n[2] > 0 ? 5 : 4;
 }
 
-// A triangle's corners on a canvas of w x h. glTF textures repeat and a triangle may lie anywhere in UV space: `wrap` moves
-// it by whole repeats so that its middle is on the picture.
-void guide_points(const float (&uv)[3][2], u32 w, u32 h, bool wrap, float (&p)[3][2]) {
-    float off[2] = {0, 0};
-    if (wrap)
-        for (int a = 0; a < 2; ++a) {
-            const float f = std::floor((uv[0][a] + uv[1][a] + uv[2][a]) / 3);
-            off[a] = std::isfinite(f) ? f : 0;
-        }
+// A triangle's corners on a canvas of w x h. glTF textures repeat and a triangle may lie anywhere in UV space: it is moved
+// by whole repeats so that its middle is on the picture.
+void guide_points(const float (&uv)[3][2], u32 w, u32 h, float (&p)[3][2]) {
+    float off[2];
+    for (int a = 0; a < 2; ++a) {
+        const float f = std::floor((uv[0][a] + uv[1][a] + uv[2][a]) / 3);
+        off[a] = std::isfinite(f) ? f : 0;
+    }
     for (int k = 0; k < 3; ++k) {
         p[k][0] = (uv[k][0] - off[0]) * float(w);
         p[k][1] = (uv[k][1] - off[1]) * float(h);
@@ -123,22 +121,22 @@ std::optional<std::array<float, 3>> own_paint(const data::ModCar& m, int paint) 
     return m.paints[size_t(std::max(paint, 0)) % m.paints.size()].second;
 }
 
-// The body file (cars/day/<model>) a livery's car draws.
-std::string body_of(const data::CarDatabase* db, const std::string& model) {
-    const data::ModCar* m = db ? mod_car_of_key(*db, model) : nullptr;
+// The body file (cars/day/<model>) a livery's car draws (`m`: model's mod car in db, if any).
+std::string body_of(const data::CarDatabase* db, const data::ModCar* m, const std::string& model) {
     const data::Car* c = m ? db->car(m->label) : nullptr;
     return c ? db->model_of(*c) : model;
+}
+
+std::optional<LiveryTemplate> fail(std::string* error, const std::string& m) {
+    if (error) *error = m;
+    return std::nullopt;
 }
 
 } // namespace
 
 std::optional<LiveryTemplate> make_livery_template(ByteSpan car_file, const std::string& model, int paint, int scale,
                                                    std::string* error) {
-    auto fail = [&](const std::string& m) -> std::optional<LiveryTemplate> {
-        if (error) *error = m;
-        return std::nullopt;
-    };
-    if (!CarFile::is_car(car_file)) return fail("not a car file");
+    if (!CarFile::is_car(car_file)) return fail(error, "not a car file");
     scale = std::clamp(scale, 1, 8);
     const CarFile f = CarFile::parse(car_file);
     const gtm1::Gtm1 g = gtm1::Gtm1::parse(f.body);
@@ -160,7 +158,7 @@ std::optional<LiveryTemplate> make_livery_template(ByteSpan car_file, const std:
             auto& l = tris[{set, index}];
             for (u32 k = 0; k + 2 < pr.index_count; k += 3) l.emplace_back(&mesh, size_t(pr.first_index + k));
         }
-    if (tris.empty()) return fail(model + ": no textured triangles at full detail");
+    if (tris.empty()) return fail(error, model + ": no textured triangles at full detail");
     LiveryTemplate out;
     std::map<u32, std::vector<scene::Texture>> sets;      // the set's textures in `paint`
     std::map<u32, std::vector<bool>> recoloured;          // ... which the paints change
@@ -197,7 +195,6 @@ std::optional<LiveryTemplate> make_livery_template(ByteSpan car_file, const std:
         const u32 set = cv.set, index = cv.index;
         const auto& list = cv.tris;
         const std::vector<scene::Texture>& ts = sets[set];
-        if (index >= ts.size()) continue;
         const scene::Texture& t = ts[index];
         const u32 w = t.width * u32(scale), h = t.height * u32(scale);
         const bool body = recoloured[set][index];
@@ -213,24 +210,21 @@ std::optional<LiveryTemplate> make_livery_template(ByteSpan car_file, const std:
         std::snprintf(name, sizeof(name), "guide-set%u-%u.png", set, index);
         gd.file = name, gd.width = w, gd.height = h, gd.body = body;
         gd.rgba.assign(size_t(w) * h, 0);
-        for (const auto& [mesh, i0] : list) {
-            float p[3][2];
-            float nrm[3] = {0, 0, 0};
-            for (int k = 0; k < 3; ++k) {
-                const scene::Vertex& v = mesh->vertices[mesh->indices[i0 + size_t(k)]];
-                p[k][0] = v.uv[0] * float(w), p[k][1] = v.uv[1] * float(h);
-                for (int a = 0; a < 3; ++a) nrm[a] += v.normal[a];
+        // Every triangle filled (pass 0), then every outline over them (pass 1).
+        for (int pass = 0; pass < 2; ++pass)
+            for (const auto& [mesh, i0] : list) {
+                float p[3][2];
+                float nrm[3] = {0, 0, 0};
+                for (int k = 0; k < 3; ++k) {
+                    const scene::Vertex& v = mesh->vertices[mesh->indices[i0 + size_t(k)]];
+                    p[k][0] = v.uv[0] * float(w), p[k][1] = v.uv[1] * float(h);
+                    for (int a = 0; a < 3; ++a) nrm[a] += v.normal[a];
+                }
+                if (pass == 0) fill_triangle(gd.rgba, w, h, p, kGuideSide[side_of(nrm)]);
+                else
+                    for (int k = 0; k < 3; ++k)
+                        line(gd.rgba, w, h, p[k][0], p[k][1], p[(k + 1) % 3][0], p[(k + 1) % 3][1], 0xE0FFFFFFu);
             }
-            fill_triangle(gd.rgba, w, h, p, kGuideSide[side_of(nrm)]);
-        }
-        for (const auto& [mesh, i0] : list) {
-            float p[3][2];
-            for (int k = 0; k < 3; ++k) {
-                const scene::Vertex& v = mesh->vertices[mesh->indices[i0 + size_t(k)]];
-                p[k][0] = v.uv[0] * float(w), p[k][1] = v.uv[1] * float(h);
-            }
-            for (int k = 0; k < 3; ++k) line(gd.rgba, w, h, p[k][0], p[k][1], p[(k + 1) % 3][0], p[(k + 1) % 3][1], 0xE0FFFFFFu);
-        }
         out.canvases.push_back(std::move(c));
         out.guides.push_back(std::move(gd));
     }
@@ -250,10 +244,6 @@ std::optional<LiveryTemplate> make_livery_template(ByteSpan car_file, const std:
 std::optional<LiveryTemplate> make_glb_livery_template(const std::vector<Bytes>& files, const std::string& model,
                                                        const std::optional<std::array<float, 3>>& paint, int paint_index, int scale,
                                                        std::string* error) {
-    auto fail = [&](const std::string& m) -> std::optional<LiveryTemplate> {
-        if (error) *error = m;
-        return std::nullopt;
-    };
     scale = std::clamp(scale, 1, 8);
     std::vector<GlbLiveryTexture> textures; // one per key, in file order
     try {
@@ -262,9 +252,9 @@ std::optional<LiveryTemplate> make_glb_livery_template(const std::vector<Bytes>&
                 if (std::none_of(textures.begin(), textures.end(), [&](const GlbLiveryTexture& x) { return x.key == t.key; }))
                     textures.push_back(std::move(t));
     } catch (const std::exception& e) {
-        return fail(e.what());
+        return fail(error, e.what());
     }
-    if (textures.empty()) return fail("its model has no textures or paint with texture coordinates to paint on");
+    if (textures.empty()) return fail(error, "its model has no textures or paint with texture coordinates to paint on");
     LiveryTemplate out;
     // A car whose picture is no paint material's (its look all in its textures): every canvas is its body's.
     const bool any_paint = std::any_of(textures.begin(), textures.end(), [](const GlbLiveryTexture& t) { return t.paint; });
@@ -298,11 +288,11 @@ std::optional<LiveryTemplate> make_glb_livery_template(const std::vector<Bytes>&
         gd.rgba.assign(size_t(w) * h, 0);
         float p[3][2];
         for (const GlbLiveryTexture::Triangle& tri : t.triangles) {
-            guide_points(tri.uv, w, h, true, p);
+            guide_points(tri.uv, w, h, p);
             fill_triangle(gd.rgba, w, h, p, kGuideSide[side_of(tri.normal)]);
         }
         for (const GlbLiveryTexture::Triangle& tri : t.triangles) {
-            guide_points(tri.uv, w, h, true, p);
+            guide_points(tri.uv, w, h, p);
             for (int k = 0; k < 3; ++k) line(gd.rgba, w, h, p[k][0], p[k][1], p[(k + 1) % 3][0], p[(k + 1) % 3][1], 0xE0FFFFFFu);
         }
         out.canvases.push_back(std::move(c));
@@ -315,20 +305,16 @@ std::optional<LiveryTemplate> make_glb_livery_template(const std::vector<Bytes>&
 
 std::optional<LiveryTemplate> make_livery_template(const Vfs& vfs, const data::CarDatabase& db, const std::string& model, int paint,
                                                    int scale, std::string* error) {
-    auto fail = [&](const std::string& m) -> std::optional<LiveryTemplate> {
-        if (error) *error = m;
-        return std::nullopt;
-    };
     const data::ModCar* m = mod_car_of_key(db, model);
-    if (!m && model.rfind(kModPaintKey, 0) == 0) return fail("no mod car " + model.substr(std::string(kModPaintKey).size()));
+    if (!m && model.rfind(kModPaintKey, 0) == 0) return fail(error, "no mod car " + model.substr(std::string(kModPaintKey).size()));
     if (m && !m->model_files[0].empty()) {
         const std::vector<Bytes> files = glb_files(*m);
-        return files.empty() ? fail(m->label + ": its model cannot be read")
+        return files.empty() ? fail(error, m->label + ": its model cannot be read")
                              : make_glb_livery_template(files, model, own_paint(*m, paint), paint, scale, error);
     }
-    const std::string body = body_of(&db, model);
+    const std::string body = body_of(&db, m, model);
     const std::optional<Bytes> file = vfs.read("cars/day/" + body);
-    if (!file) return fail("cars/day/" + body + " cannot be read");
+    if (!file) return fail(error, "cars/day/" + body + " cannot be read");
     std::optional<LiveryTemplate> t = make_livery_template(*file, body, paint, scale, error);
     if (t) t->ini = template_ini(model, paint);
     return t;
@@ -351,7 +337,7 @@ std::map<u64, scene::Texture> livery_textures(const Vfs& vfs, const data::CarDat
             }
         return out;
     }
-    std::optional<Bytes> data = vfs.read("cars/day/" + body_of(db, model));
+    std::optional<Bytes> data = vfs.read("cars/day/" + body_of(db, mod, model));
     if (!data || !CarFile::is_car(*data)) return out;
     const CarFile f = CarFile::parse(*data);
     const gtm1::Gtm1 g = gtm1::Gtm1::parse(f.body);

@@ -26,8 +26,6 @@ namespace {
 
 constexpr const char* kModId = "my_liveries";
 
-std::string ascii(const std::string& s) { return text::game_text_to_utf8(s, nullptr); }
-
 class NewLiveryScreen : public Screen {
 public:
     bool landscape_ui() const override { return true; }
@@ -138,7 +136,7 @@ private:
         for (const data::Car& c : db_.cars()) {
             const std::string model = db_.model_of(c);
             if (model.empty() || !app.vfs()->exists("cars/day/" + model)) continue;
-            cars_.push_back({c.label, ascii(c.name.empty() ? c.label : c.name), model, -1, db_.mod_car(c.label) != nullptr, c.maker, 0, {}, {}, 0, {}});
+            cars_.push_back({c.label, text::game_text_to_utf8(c.name.empty() ? c.label : c.name, nullptr), model, -1, db_.mod_car(c.label) != nullptr, c.maker, 0, {}, {}, 0, {}});
         }
         std::sort(cars_.begin(), cars_.end(), [](const PickerCar& a, const PickerCar& b) { return a.name < b.name; });
         if (cars_.empty()) {
@@ -153,7 +151,6 @@ private:
         scroll_.jump(0);
         done_ = true;
         failed_ = false;
-        message_.clear();
         const PickerCar& c = cars_[size_t(picker_.car())];
         int paint = picker_.paint();
         std::string colour;

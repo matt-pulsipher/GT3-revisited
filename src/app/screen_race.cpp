@@ -38,9 +38,7 @@ namespace {
 // Even with replay BGM off, the same silent song supplies the same markers to
 // the camera director instead of inheriting playlist position.
 std::optional<u64> benchmark_fixed_song(App& app, BenchmarkSession* benchmark) {
-    if (!benchmark) return std::nullopt;
     const benchmark::MusicMode mode = benchmark->config().music_mode;
-    if (mode == benchmark::MusicMode::Inherit) return std::nullopt;
     benchmark::MusicFacts music;
     music.mode = benchmark::music_mode_name(mode);
     music.pinned_playlist = true;
@@ -408,12 +406,12 @@ void RaceScreen::init(App& app) {
     if (db_ok_) colors_.add_mod_cars(db_); // mod cars' own paints, under paint_key
     if (!db_ok_) error_ = db_.player_error();
     for (const data::Course& c : db_.courses()) {
-        if (c.label.rfind("L_", 0) == 0 || course_path(*app.vfs(), c.label).empty()) continue;
+        if (c.label.rfind("L_", 0) == 0 || course_file_path(*app.vfs(), c.label).empty()) continue;
         courses_.push_back({c.label, c.name.empty() ? c.label : c.name});
     }
     if (courses_.empty())
         for (const char* l : {"trialmt", "deepforest", "grandvalley", "laguna", "midfield", "seattle", "rome"})
-            if (!course_path(*app.vfs(), l).empty()) courses_.push_back({l, l});
+            if (!course_file_path(*app.vfs(), l).empty()) courses_.push_back({l, l});
     for (const data::Car& c : db_.cars()) {
         std::string model = db_.model_of(c);
         if (model.empty() || !app.vfs()->exists("cars/day/" + model)) continue;
@@ -450,9 +448,8 @@ void RaceScreen::init(App& app) {
                 if (db_.car(e0)) preset_.car = e0;
                 else if (const data::CarVariant* v = db_.variant(e0)) preset_.car = v->car;
             }
-            bool listed = false;
-            for (const CourseEntry& c : courses_) listed = listed || c.label == te->course;
-            if (!listed) courses_.push_back({te->course, te->course});
+            list_course(te->course);
+            tt_start_ = event_start(*te);
         }
     // The preset's car= as an arcade or event variant (e.g. a Concept class's "gtcrr_pod_tmv_01"): its base car, run with the
     // variant's own parts and its racing tires, as the menus' Single Race gives it (resolve_launch).
@@ -525,8 +522,6 @@ void RaceScreen::init(App& app) {
             if (!pe->entries.empty() && int(pe->entries.size()) < int(pe->cars_in_race) - 1)
                 race_opponents_ = race::draw_opponents(db_, *pe, int(pe->cars_in_race) - 1, race_info_random(),
                                                        &race_opponent_color_ids_);
-    if (!preset_.tt_event.empty())
-        if (const data::Event* te = db_.event(preset_.tt_event)) tt_start_ = event_start(*te);
     if (preset_.two_player) two_player_ = true;
     if (preset_.laps > 0) race_laps_ = preset_.laps;
     camera_.set_orbit(preset_.oyaw, preset_.opitch, preset_.odist);

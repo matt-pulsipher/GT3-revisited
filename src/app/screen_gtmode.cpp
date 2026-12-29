@@ -36,6 +36,9 @@ namespace gt3r {
 
 namespace {
 
+// The OpenGL jitter table's four sub-pixel offsets, for four-pass accumulation anti-aliasing.
+constexpr float kJ4[4][2] = {{0.375f, 0.25f}, {0.125f, 0.75f}, {0.875f, 0.25f}, {0.625f, 0.75f}};
+
 // 3D models in the GT-mode menus: the "car_render_*" widgets (the car turning
 // slowly on a turntable) and the prize models (the wheel shop's tiles are 2D art).
 // Each model is drawn through RGBA textures so the page's art shows around it (View3D itself
@@ -111,8 +114,8 @@ public:
             if (m && player >= 0) {
                 // menu/showroom_split.fbi; player 2 mirrored.
                 const ShowroomCamera& split = showroom_camera(app, "split");
-                showroom(app, r, placed(box), *m, entry, player == 1 ? mirrored(split) : split, frame, player + 1,
-                         false, 1, env, 2);
+                showroom(app, r, placed(box), *m, entry, player == 1 ? render::mirrored(split) : split, frame,
+                         player + 1, false, 1, env, 2);
             } else if (m) {
                 const bool compulsory = page.rfind("ar/select_compulsory", 0) == 0;
                 showroom(app, r, placed(box), *m, entry, showroom_camera(app, compulsory ? "compulsory" : "single"),
@@ -218,12 +221,6 @@ private:
         if (std::optional<Bytes> f = app.vfs()->read("menu/showroom_" + kind + ".fbi")) c = render::parse_showroom_camera(*f);
         return c;
     }
-    static ShowroomCamera mirrored(const ShowroomCamera& c) { return render::mirrored(c); }
-    static render::DrawOptions showroom_options(const ShowroomCamera& cam, const render::Mat4& view,
-                                                bool mirror = false, SDL_GPUTexture* env = nullptr,
-                                                float reflect = 1) {
-        return render::showroom_options(cam, view, mirror, env, reflect);
-    }
 
     // `frame` >= 0: the menu's frame count since the car appeared (steps the intro by menu
     // frames); else real time.
@@ -320,7 +317,6 @@ private:
         // while the car fades in; not reproduced.)
         auto jittered = [&](SDL_Renderer* rr, SDL_Texture* target, int w, int h, int n, auto&& draw_pass) {
             static const float kJ2[2][2] = {{0.25f, 0.75f}, {0.75f, 0.25f}};
-            static const float kJ4[4][2] = {{0.375f, 0.25f}, {0.125f, 0.75f}, {0.875f, 0.25f}, {0.625f, 0.75f}};
             SDL_Texture*& tmp = targets_for(pass_tex_, w, h).tex;
             if (n > 1 && !tmp) tmp = SDL_CreateTexture(rr, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w, h);
             if (!tmp) n = 1;
@@ -346,7 +342,7 @@ private:
         const int mirror_passes = passes <= 2 || fade < 0.8f ? 1 : 2;
         if (entry.rfind("buycar:", 0) != 0) // car_render_buy draws no floor mirror
         add_mirror(r, page, 0.65f * fade * std::clamp(reflect, 0.0f, 1.0f), [&](int w, int h) {
-            render::DrawOptions o = showroom_options(cam, view, true, env, reflect);
+            render::DrawOptions o = render::showroom_options(cam, view, true, env, reflect);
             o.repeated = canvas_ != nullptr;
             o.clear[0] = o.clear[1] = o.clear[2] = 0;
             o.clear[3] = 1;
@@ -359,7 +355,7 @@ private:
             });
         });
         composite(r, page, [&](SDL_Texture* tex, int w, int h) {
-            render::DrawOptions o = showroom_options(cam, view, false, env, reflect);
+            render::DrawOptions o = render::showroom_options(cam, view, false, env, reflect);
             o.repeated = canvas_ != nullptr;
             picture_options(o);
             render::View3D& v = *view_;
@@ -543,7 +539,6 @@ private:
         // accumulation-AA sub-pixel offset and, when the file's focus distance A > 1, the eye
         // on a circle of the aperture radius around the axis (depth of field); the passes are
         // averaged (pass i weighted 1 / (i + 1)).
-        static const float kJ4[4][2] = {{0.375f, 0.25f}, {0.125f, 0.75f}, {0.875f, 0.25f}, {0.625f, 0.75f}};
         static const float kJ6[6][2] = {{0.4646f, 0.4646f}, {0.1313f, 0.7979f}, {0.5353f, 0.8686f},
                                         {0.8686f, 0.5353f}, {0.7979f, 0.1313f}, {0.2020f, 0.2020f}};
         // At the screen's resolution only the depth of field needs the passes (as in showroom).
@@ -584,50 +579,58 @@ private:
     }
 
     // Turntable render, composited exactly (composite: one transmission picture).
-    void render(App& app, SDL_Renderer* r, const SDL_FRect& dst, const Loaded& m, float zoom, float pitch,
-                float yaw = -1000, float ambient = -1, float fovy = 0.8f, int lights = 0) {
+    void render(App& app, SDL_Renderer* r, const SDL_FRect& dst, const Loaded& m, float zoom, float pitch) {
         if (!view_) view_ = std::make_unique<render::View3D>(*app.gpu());
         view_used_ = frame_;
+        constexpr float fovy = 0.8f;
         render::OrbitCamera cam;
         cam.frame(m.bmin, m.bmax);
-        cam.distance *= zoom * std::tan(cam.fovy * 0.5f) / std::tan(fovy * 0.5f); // same framing, longer lens
+        cam.distance *= zoom * std::tan(cam.fovy * 0.5f) / std::tan(fovy * 0.5f); // the same framing with this lens
         cam.fovy = fovy;
         cam.pitch = pitch;
-        cam.yaw = yaw > -999 ? yaw : 0.6f + float(double(frame_clock::now_ns() / 1000000 % 18000) / 18000.0 * 6.283185307); // 1 turn / 18 s
+        cam.yaw = 0.6f + float(double(frame_clock::now_ns() / 1000000 % 18000) / 18000.0 * 6.283185307); // 1 turn / 18 s
         composite(r, dst, [&](SDL_Texture*, int w, int h) {
             render::DrawOptions o;
-            (void)lights;
             picture_options(o);
-            if (ambient >= 0) o.ambient = ambient;
             view_->draw(r, SDL_FRect{0, 0, float(w), float(h)}, cam, {{m.model.get(), {}, 0}}, o);
         });
+    }
+
+    // Draws `paint(target, w, h)` into a render target of `dst`'s size and puts the renderer's
+    // target and draw blend mode back; the target, or null when `dst` is too small for one.
+    template <class Paint>
+    SDL_Texture* paint_target(SDL_Renderer* r, const SDL_FRect& dst, Paint&& paint) {
+        int w = int(dst.w + 0.5f), h = int(dst.h + 0.5f);
+        if (w < 8 || h < 8) return nullptr;
+        Targets& t = targets_for(targets_, w, h);
+        if (!t.tex) t.tex = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w, h);
+        if (!t.tex) return nullptr;
+        SDL_Texture* prev = SDL_GetRenderTarget(r);
+        SDL_BlendMode prev_blend = SDL_BLENDMODE_BLEND;
+        SDL_GetRenderDrawBlendMode(r, &prev_blend); // clear_picture and accumulate change it
+        SDL_SetRenderTarget(r, t.tex);
+        paint(t.tex, w, h);
+        SDL_FlushRenderer(r);
+        SDL_SetRenderTarget(r, prev);
+        SDL_SetRenderDrawBlendMode(r, prev_blend);
+        return t.tex;
     }
 
     // Draws a 3D picture once over black and adds it to the page scaled by `factor`
     // (GS ALPHA Cs x FIX + Cd).
     template <class Paint>
     void add_mirror(SDL_Renderer* r, const SDL_FRect& dst, float factor, Paint&& paint) {
-        int w = int(dst.w + 0.5f), h = int(dst.h + 0.5f);
-        if (w < 8 || h < 8 || factor <= 0) return;
-        Targets& t = targets_for(targets_, w, h);
-        if (!t.tex) t.tex = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w, h);
-        if (!t.tex) return;
-        SDL_Texture* prev = SDL_GetRenderTarget(r);
-        SDL_BlendMode prev_blend = SDL_BLENDMODE_BLEND;
-        SDL_GetRenderDrawBlendMode(r, &prev_blend);
-        SDL_SetRenderTarget(r, t.tex);
-        paint(w, h);
-        SDL_FlushRenderer(r);
-        SDL_SetRenderTarget(r, prev);
-        SDL_SetRenderDrawBlendMode(r, prev_blend);
+        if (factor <= 0) return;
+        SDL_Texture* tex = paint_target(r, dst, [&](SDL_Texture*, int w, int h) { paint(w, h); });
+        if (!tex) return;
         static const SDL_BlendMode kAdd = SDL_ComposeCustomBlendMode(
             SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD, SDL_BLENDFACTOR_ZERO,
             SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD);
-        SDL_SetTextureBlendMode(t.tex, kAdd);
+        SDL_SetTextureBlendMode(tex, kAdd);
         Uint8 k = Uint8(std::clamp(factor, 0.0f, 1.0f) * 255 + 0.5f);
-        SDL_SetTextureColorMod(t.tex, k, k, k);
-        SDL_RenderTexture(r, t.tex, nullptr, &dst);
-        SDL_SetTextureColorMod(t.tex, 255, 255, 255);
+        SDL_SetTextureColorMod(tex, k, k, k);
+        SDL_RenderTexture(r, tex, nullptr, &dst);
+        SDL_SetTextureColorMod(tex, 255, 255, 255);
         SDL_FlushRenderer(r);
     }
 
@@ -638,27 +641,18 @@ private:
     // through.)
     template <class Paint>
     void composite(SDL_Renderer* r, const SDL_FRect& dst, Paint&& paint, float opacity = 1.0f) {
-        int w = int(dst.w + 0.5f), h = int(dst.h + 0.5f);
-        if (w < 8 || h < 8) return;
-        Targets& t = targets_for(targets_, w, h);
-        if (!t.tex) t.tex = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w, h);
-        if (!t.tex) return;
-        SDL_Texture* prev = SDL_GetRenderTarget(r);
-        SDL_BlendMode prev_blend = SDL_BLENDMODE_BLEND;
-        SDL_GetRenderDrawBlendMode(r, &prev_blend); // clear_picture and accumulate change it
-        SDL_SetRenderTarget(r, t.tex);
-        clear_picture(r);
-        paint(t.tex, w, h);
-        SDL_FlushRenderer(r);
-        SDL_SetRenderTarget(r, prev);
-        SDL_SetRenderDrawBlendMode(r, prev_blend);
+        SDL_Texture* tex = paint_target(r, dst, [&](SDL_Texture* target, int w, int h) {
+            clear_picture(r);
+            paint(target, w, h);
+        });
+        if (!tex) return;
         const float o = std::clamp(opacity, 0.0f, 1.0f);
-        SDL_SetTextureBlendMode(t.tex, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
-        SDL_SetTextureColorModFloat(t.tex, o, o, o);
-        SDL_SetTextureAlphaModFloat(t.tex, o);
-        SDL_RenderTexture(r, t.tex, nullptr, &dst);
-        SDL_SetTextureColorModFloat(t.tex, 1, 1, 1);
-        SDL_SetTextureAlphaModFloat(t.tex, 1);
+        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
+        SDL_SetTextureColorModFloat(tex, o, o, o);
+        SDL_SetTextureAlphaModFloat(tex, o);
+        SDL_RenderTexture(r, tex, nullptr, &dst);
+        SDL_SetTextureColorModFloat(tex, 1, 1, 1);
+        SDL_SetTextureAlphaModFloat(tex, 1);
         SDL_FlushRenderer(r); // the target is reused by the next model of this frame
     }
 
@@ -790,8 +784,6 @@ private:
     }
 
 public:
-    // Before a race: the models, views and targets kept between frames (the pages load them
-    // again when drawn).
     // After each menu frame: the prize model and the 3D view no page drew for kIdleFrames (a
     // presentation that closed, a car page left), and targets unused for 8 frames. Their GPU
     // memory goes back at once instead of staying until the next race.
@@ -816,6 +808,8 @@ public:
         }
     }
 
+    // Before a race: the models, views and targets kept between frames (the pages load them
+    // again when drawn).
     void release(App& app) {
         cars_.clear();
         prize_.reset();

@@ -213,8 +213,6 @@ class Matcher:
         qa, qb = self.ra.get(s, ()), self.rb.get(t, ())
         m = {}
         for (a0, b0), (a1, b1) in zip(anchors, anchors[1:]):
-            if a1 < a0 or b1 < b0:
-                continue
             if a1 - a0 == b1 - b0:
                 for o in range(0, a1 - a0, 4):
                     m[a0 + o] = b0 + o

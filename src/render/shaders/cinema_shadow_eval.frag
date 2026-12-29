@@ -22,10 +22,6 @@ layout(set = 3, binding = 0) uniform ShadowEvalUBO {
     vec4 car_shade[6];  // xyz: a car's position (world), w: its shade from the course (0 deep shade, 1 open sun)
 } u;
 
-float linearize_depth(vec2 uv) {
-    return texture(u_depth, uv).r;
-}
-
 // Bilinear PCF: one textureGather, 4 comparisons per tap.
 float sample_csm_pcf(int c, vec2 uv, float z_cmp, float res, float inv_res) {
     vec2 suv = clamp(uv, vec2(0.001), vec2(0.999));
@@ -115,7 +111,7 @@ float eval_cascade(int c, vec3 world_pos, vec3 world_n, vec3 sun_w, float rot_an
 }
 
 void main() {
-    float depth = linearize_depth(v_uv);
+    float depth = texture(u_depth, v_uv).r;
     if (depth <= 0.05 || depth >= 320.0) {
         o_shadow = vec4(1.0, 0.0, 1.0, 1.0);
         return;

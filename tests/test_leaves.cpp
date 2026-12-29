@@ -112,7 +112,7 @@ TEST(leaf_draw_color) {
     l.ambient = {0.25f, 0.5f, 2.5f};
     l.diffuse = {0.5f, 0.25f, 0};
     const render::Vec3 up{0, 1, 0};
-    // The near side of a face turned to the light: c = -1 x 0.3 -> 0; ambient only, a = 0.5: 16, 32, 160 -> 0x80.
+    // The near side of a face turned to the light: c = -1 x 0.65 -> 0; ambient only, a = 0.5: 16, 32, 160 -> 0x80.
     CHECK(race::leaf_color(up, true, 0.5f, l, 0.3f, 0.7f) == 0x80802010u);
     // The far side: c = 0.3 + 0.35 = 0.65; red 0.5 x 0.65 + 0.125 = 0.45 -> 57 (0x39), green 0.1625 + 0.25 -> 52 (0x34).
     CHECK(race::leaf_color(up, false, 0.5f, l, 0.3f, 0.7f) == 0x80803439u);

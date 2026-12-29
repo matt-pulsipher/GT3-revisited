@@ -293,8 +293,6 @@ public:
 
 private:
     void finish(App& app) {
-        if (done_) return;
-        done_ = true;
         if (player_.active()) LOG_INFO("Movie %s: %s", path_.c_str(), player_.summary().c_str());
         player_.stop();
         app.pop();
@@ -305,7 +303,7 @@ private:
     std::function<void(App&)> on_done_;
     MovieScreenOptions opt_;
     video::MoviePlayer player_;
-    bool started_ = false, done_ = false;
+    bool started_ = false;
 };
 
 } // namespace

@@ -94,5 +94,4 @@ TEST(concept_disc_hud_rows) {
         clear_hud_tables();
         CHECK(hud_layout(HudMode::License).size() == gt3_license.size() && hud_layout(HudMode::License)[0].w == gt3_license[0].w);
     }
-    clear_hud_tables();
 }

@@ -161,12 +161,23 @@ EntryRecords read_entry(Reader& r) {
     return e;
 }
 
+// A car record's later-build and electric fields (SEXT's per car).
+void write_car_ext(Writer& w, const Car& c) {
+    fw(w,c.later.ratio);
+    for (u8 v : c.later.special) w.u8v(v);
+    boolean(w,c.ev.on),fw(w,c.ev.regen_torque),fw(w,c.ev.regen_power),w.u8v(c.ev.waiting);
+}
+void read_car_ext(Reader& r, Car& c, const char* bad_waiting) {
+    c.later.ratio=fr(r);
+    for (u8& v : c.later.special) v=r.u8v();
+    c.ev.on=boolean(r),c.ev.regen_torque=fr(r),c.ev.regen_power=fr(r),c.ev.waiting=r.u8v();
+    need(c.ev.waiting <= 1, bad_waiting);
+}
+
 void write_snapshot_record(Writer& w, const Snapshot& s) {
     w.u8v(s.sub),w.u8v(s.phase),w.u32v(s.frame),w.u32v(s.frames),fw(w,s.frac),w.u32v(s.time);
     write_car_sparse(w,s.car);
-    fw(w,s.car.later.ratio);
-    for (u8 v : s.car.later.special) w.u8v(v);
-    boolean(w,s.car.ev.on),fw(w,s.car.ev.regen_torque),fw(w,s.car.ev.regen_power),w.u8v(s.car.ev.waiting);
+    write_car_ext(w,s.car);
     boolean(w,s.has_body);
     for (const cx::Point& p : s.body) write_point(w,p);
 }
@@ -175,10 +186,7 @@ Snapshot read_snapshot_record(Reader& r) {
     s.sub=r.u8v(),s.phase=r.u8v(),s.frame=r.u32v(),s.frames=r.u32v(),s.frac=fr(r),s.time=r.u32v();
     need(s.sub <= 50 && s.phase < 3, "invalid snapshot timing bytes");
     read_car_sparse(r,s.car);
-    s.car.later.ratio=fr(r);
-    for (u8& v : s.car.later.special) v=r.u8v();
-    s.car.ev.on=boolean(r),s.car.ev.regen_torque=fr(r),s.car.ev.regen_power=fr(r),s.car.ev.waiting=r.u8v();
-    need(s.car.ev.waiting <= 1, "invalid snapshot electric waiting byte");
+    read_car_ext(r,s.car,"invalid snapshot electric waiting byte");
     s.has_body=boolean(r);
     for (cx::Point& p : s.body) p=read_point(r);
     return s;
@@ -467,11 +475,7 @@ void parse_smat(ByteSpan bytes, ExactRaceSnapshot& s) {
 
 Bytes encode_sext(const ExactRaceSnapshot& s) {
     Writer w;
-    for (const Car& c : s.cars) {
-        fw(w,c.later.ratio);
-        for (u8 v : c.later.special) w.u8v(v);
-        boolean(w,c.ev.on),fw(w,c.ev.regen_torque),fw(w,c.ev.regen_power),w.u8v(c.ev.waiting);
-    }
+    for (const Car& c : s.cars) write_car_ext(w,c);
     need(s.stewards.empty() || s.stewards.size() == s.cars.size(), "event steward count mismatch");
     for (const auto& a : s.stewards) {
         w.s32v(a.stops), w.s32v(a.penalties), w.s32v(a.contact_until_ms);
@@ -481,12 +485,7 @@ Bytes encode_sext(const ExactRaceSnapshot& s) {
 }
 void parse_sext(ByteSpan bytes, ExactRaceSnapshot& s, bool event) {
     Reader r(bytes);
-    for (Car& c : s.cars) {
-        c.later.ratio=fr(r);
-        for (u8& v : c.later.special) v=r.u8v();
-        c.ev.on=boolean(r),c.ev.regen_torque=fr(r),c.ev.regen_power=fr(r),c.ev.waiting=r.u8v();
-        need(c.ev.waiting <= 1, "invalid electric waiting byte");
-    }
+    for (Car& c : s.cars) read_car_ext(r,c,"invalid electric waiting byte");
     if (event) {
         s.stewards.resize(s.cars.size());
         for (auto& a : s.stewards) {
@@ -498,6 +497,11 @@ void parse_sext(ByteSpan bytes, ExactRaceSnapshot& s, bool event) {
     }
     r.require_done("SEXT");
 }
+
+// The snapshot's sections, in their order in the file.
+constexpr std::array<suspend::ChunkTag,8> kSectionTags = {
+    suspend::tag("SGLB"),suspend::tag("SCAR"),suspend::tag("SBOD"),suspend::tag("SFLW"),
+    suspend::tag("SMAT"),suspend::tag("SRNG"),suspend::tag("SREC"),suspend::tag("SEXT")};
 
 void write_section_header(Writer& w, suspend::ChunkTag tag, const Bytes& payload) {
     w.bytes(ByteSpan(reinterpret_cast<const u8*>(tag.data()),4));
@@ -536,13 +540,10 @@ Bytes encode_exact_snapshot(const ExactRaceSnapshot& s, u64 checkpoint_tick, u64
         s.recorders ? [&]{ Writer w; write_recorders(w,*s.recorders); return w.finish(); }() : Bytes{},
         encode_sext(s)
     };
-    static constexpr std::array<suspend::ChunkTag,8> tags = {
-        suspend::tag("SGLB"),suspend::tag("SCAR"),suspend::tag("SBOD"),suspend::tag("SFLW"),
-        suspend::tag("SMAT"),suspend::tag("SRNG"),suspend::tag("SREC"),suspend::tag("SEXT")};
     for (size_t k : {size_t(0),size_t(1),size_t(2),size_t(3),size_t(4),size_t(5),size_t(7)}) need(!payloads[k].empty(), "empty mandatory snapshot section");
     out.bytes(ByteSpan(reinterpret_cast<const u8*>("GT3ESNAP"),8));
     out.u32v(1),out.u32v(8),out.u64v(checkpoint_tick),out.u64v(race_hash),out.u32v(cars),out.u32v(flags);
-    for (size_t k=0;k<8;++k) write_section_header(out,tags[k],payloads[k]);
+    for (size_t k=0;k<8;++k) write_section_header(out,kSectionTags[k],payloads[k]);
     return out.finish();
 }
 
@@ -556,13 +557,10 @@ ExactSnapshotPackage parse_exact_snapshot(ByteSpan bytes) {
     out.checkpoint_tick=r.u64v(),out.race_hash=r.u64v(),out.car_count=r.u32v(),out.feature_flags=r.u32v();
     need((out.feature_flags & ~suspend::kKnownFeatureFlags) == 0, "unknown snapshot feature flags");
     need(out.car_count > 0 && out.car_count <= kMaxCars, "invalid exact snapshot car count");
-    static constexpr std::array<suspend::ChunkTag,8> tags = {
-        suspend::tag("SGLB"),suspend::tag("SCAR"),suspend::tag("SBOD"),suspend::tag("SFLW"),
-        suspend::tag("SMAT"),suspend::tag("SRNG"),suspend::tag("SREC"),suspend::tag("SEXT")};
     std::array<Bytes,8> payloads;
     for (size_t k=0;k<8;++k) {
         Bytes tag_bytes=r.bytes(4);
-        need(std::equal(tag_bytes.begin(),tag_bytes.end(),tags[k].data()), "exact snapshot section order mismatch");
+        need(std::equal(tag_bytes.begin(),tag_bytes.end(),kSectionTags[k].data()), "exact snapshot section order mismatch");
         need(r.u32v() == 1, "unsupported snapshot section schema");
         need(r.u32v() == 0, "snapshot section reserved word nonzero");
         const u64 n=r.u64v();
@@ -593,7 +591,6 @@ ExactSnapshotPackage parse_exact_snapshot(ByteSpan bytes) {
         sr.require_done("SREC");
     } else need((out.feature_flags & suspend::kFeatureSoloRecorders) == 0, "missing solo recorder state");
     parse_sext(payloads[7],out.state,(out.feature_flags & suspend::kFeatureEventRules) != 0);
-    need(out.state.cars.size() == out.car_count, "snapshot car count mismatch");
     return out;
 }
 

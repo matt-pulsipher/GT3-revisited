@@ -65,10 +65,6 @@ void slip_ratio(Drive& t, Wheel& w, F x, const Statics& sb, const SlipK& K) {
     if (kOne < s) s = kOne;
     else if (s < kMinusOne) s = kMinusOne;
     const s8 st = t.slip_state;
-    if (st == 0) {
-        w.slip_ratio = F();
-        return;
-    }
     // Low-speed fade by the hub speed (state < 0) or the rim speed (state > 0).
     F r = st < 0 ? x : rim;
     const u8 b = sb.slip_fade[st < 0 ? 0 : 1];

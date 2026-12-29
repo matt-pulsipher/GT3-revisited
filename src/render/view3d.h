@@ -163,6 +163,7 @@ struct DrawOptions {
         float saturation = 1;
         bool own_table = false;
         std::array<std::array<u8, 3>, 256> table{};
+        bool operator==(const PostGrade&) const = default;
     } post_grade;
     // the dissolve: the picture frozen by `snapshot` (the last one shown before this draw)
     // over it at weight `dissolve`; the trail: the last picture shown at weight `trail`
@@ -194,10 +195,12 @@ struct DrawOptions {
         float threshold = 0, radius = 0, sum = 1, gain = 0;
         float offset[2] = {0, 0};
         int samples = 1;
+        bool operator==(const Glow&) const = default;
     } glow;
     struct DepthOfField {
         bool on = false, pyramid = false;
         float f_number = 10, focal_mm = 35, focus = 10, far = 1000;
+        bool operator==(const DepthOfField&) const = default;
     } dof;
     // Off-screen particles: the DrawItem::late items (the tyre smoke, the dust, the spray) drawn
     // into pictures 1 / `offscreen_particles` of the view's size, tested against that size's own
@@ -254,6 +257,8 @@ struct DrawOptions {
         return mod_shaders == ShaderMods::MenuCar ||
                (mod_shaders == ShaderMods::Opaque && !repeated && !transmission && clear[3] >= 1 && composite_alpha >= 1);
     }
+    // (Every field, for View3D::unchanged; what a pointer points to is compared there.)
+    bool operator==(const DrawOptions&) const = default;
 };
 
 // The grade pass's arithmetic on one 8-bit pixel: model.frag's gt3_grade on the CPU (tests).
@@ -343,6 +348,7 @@ struct ItemLights {
     float dir[4][3] = {};          // towards the light (world)
     float diffuse[4][3] = {};
     float specular[4][3] = {};
+    bool operator==(const ItemLights&) const = default;
 };
 
 struct DrawItem {
@@ -512,6 +518,8 @@ struct DrawItem {
     // edges' samples by the texel's alpha (model.frag's coverage_alpha), not the hard test. The course's scenery; not a
     // car's (its texels' alpha is their reflectivity).
     bool alpha_coverage = false;
+    // (Every field, for View3D::unchanged; what a pointer points to is compared there.)
+    bool operator==(const DrawItem&) const = default;
 };
 
 // GT3's far plane (DrawOptions::far_clip) as an item's depth from the eye: 1 / (modelview_scale x
@@ -590,6 +598,46 @@ public:
     void capture_from_env();
 
 private:
+    // Everything a picture was drawn from, kept while the scene stands still (GpuContext::scene_still): draw,
+    // render_env_cube and render_offscreen leave alone what they drew the frame before when all of it is the same again.
+    // A picture that moves by itself is never left (draw: the optional passes, the shader mods, a dissolve or a trail,
+    // photo mode's mean, a capture).
+    struct Drawn {
+        bool drawn = false; // the picture is there, drawn from what follows
+        u64 frame = 0;      // GpuContext::frame_serial when it was last asked for: the frame before, or this one
+        Mat4 view, proj;
+        Vec3 eye;
+        std::vector<DrawItem> items;
+        DrawOptions options;
+        // What the items' and the options' pointers point to, in their order.
+        struct Behind {
+            std::vector<u32> nodes;
+            std::vector<ItemLights> lights;
+            std::vector<u64> targets; // GpuContext::target_drawing of the pictures they sample
+            std::vector<ScreenBatch::Vertex> verts;
+            std::vector<u32> idx;
+            std::vector<ScreenBatch::Draw> draws;
+            std::vector<float> rects;
+            bool operator==(const Behind&) const = default;
+        } behind;
+        // The models' and textures' contents, and the context's settings.
+        u64 changes = 0, pipelines = 0;
+        int width = 0, height = 0, samples = 0, anisotropy = 0;
+        bool scenery_sort = false;
+    };
+    // The same picture again: nothing to draw. Otherwise what it is drawn from is kept in `d`, whose `drawn` the caller
+    // sets once it is.
+    bool unchanged(Drawn& d, int width, int height, const Mat4& view, const Mat4& proj, const Vec3& eye,
+                   const std::vector<DrawItem>& items, const DrawOptions& options);
+    Drawn drawn_, drawn_cube_, drawn_offscreen_[4];
+    Drawn::Behind behind_; // (unchanged's)
+    // The last picture drawn, as the 2D renderer lays it over the frame (composite).
+    struct Composed {
+        SDL_Texture* texture = nullptr;
+        SDL_FRect src{};
+        bool color_only = false, graded = false;
+    } composed_;
+    void composite(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOptions& opt);
     bool frame_alpha_written_ = false; // a DrawItem::frame_alpha pass wrote the target alpha this draw
     void capture_frame(SDL_GPUCommandBuffer* cmd);
     void write_capture();
@@ -738,7 +786,8 @@ private:
     Streamed clip_; // the clipped corners (ClipVertex) and their triangles
     // The post-process passes (DrawOptions::post_grade, dissolve, trail).
     bool post_wanted(const DrawOptions& o) const;
-    bool ensure_post(SDL_GPUTexture** t);
+    bool ensure_post(SDL_GPUTexture** t, SDL_GPUTextureFormat format = GpuContext::kColorFormat,
+                     const char* what = "post-process");
     void encode_post(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, SDL_GPUTexture* picture, int picture_w,
                      int picture_h, float alpha, const DrawOptions::PostGrade* grade, SDL_GPUTexture* table = nullptr,
                      bool single = false);
@@ -794,6 +843,14 @@ private:
         // 1: the result decoded from the sRGB curve to linear light; 2: linear light encoded with it (the running mean's
         // pictures in and out, View3D::add_accumulated / show_accumulated); 0: as it is.
         int transfer = 0;
+        // The w x h corner of a cap_w x cap_h texture, clamped half a texel in.
+        static Resample corner(float w, float h, float cap_w, float cap_h) {
+            Resample r;
+            r.scale[0] = w / cap_w, r.scale[1] = h / cap_h;
+            r.clamp[0] = 0.5f / cap_w, r.clamp[1] = 0.5f / cap_h;
+            r.clamp[2] = (w - 0.5f) / cap_w, r.clamp[3] = (h - 0.5f) / cap_h;
+            return r;
+        }
     };
     // `accum`: into the accumulation target (PipelineKey::accum).
     // `mask` (spin_resolve): a picture-sized mask, black where the taps count (white: left out),
@@ -858,7 +915,6 @@ private:
     // adds up, so a moving bright edge keeps its brightness. Only in a float target: 8 bits of linear light band in the
     // shadows.
     bool accum_linear() const { return ctx_.accum_format() == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT; }
-    bool ensure_accum();
     bool add_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph, bool show = true); // (show: the mean into color_)
     bool show_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph);
     // The end of a draw: the shader mods' passes, the capture, the halving blit, the submit and the composite into the
@@ -919,6 +975,7 @@ private:
 #endif
     SDL_Renderer* grade_state_renderer_ = nullptr;
     SDL_GPUTexture* grade_state_table_ = nullptr;
+    u64 grade_state_samplers_ = 0; // GpuContext::sampler_generation of the sampler it holds
     bool color_ungraded_ = false;
     DrawOptions::PostGrade color_grade_{};
     struct Offscreen {
@@ -927,6 +984,8 @@ private:
     };
     Offscreen offscreen_[4];
     Offscreen direct_; // draw_to's multisampled colour and depth (no colour of its own)
+    void offscreen_targets(const Offscreen& o, SDL_GPUTexture* target, const DrawOptions& opt, SDL_GPUColorTargetInfo& ct,
+                           SDL_GPUDepthStencilTargetInfo& dt) const;
     void release_offscreen();
     SDL_GPUCommandBuffer* pending_cmd_ = nullptr;
     bool batch_ = false;

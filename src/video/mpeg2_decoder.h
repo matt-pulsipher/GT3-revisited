@@ -3,9 +3,10 @@
 // Compact MPEG-2 video decoder (ISO/IEC 13818-2), written for the FMVs on the
 // GT3 disc: Main Profile, 4:2:0, frame pictures with I/P/B coding. It also
 // accepts frame pictures that use field DCT (dct_type) for completeness.
-// Not supported (throws FormatError): MPEG-1 streams, field pictures, field
-// or dual-prime motion compensation, 4:2:2/4:4:4, scalable extensions.
-// See docs/dev/MOVIES.md.
+// Not supported: MPEG-1 streams, field pictures, field or dual-prime motion
+// compensation, 4:2:2/4:4:4, scalable extensions. push() and flush() do not
+// throw for them: such pictures are skipped and slices that fail to decode are
+// dropped, both counted in stats(). See docs/dev/MOVIES.md.
 //
 // Usage: push() elementary-stream bytes as they are demuxed (any chunking),
 // optionally with the PES presentation timestamp that applies to the first
@@ -89,7 +90,6 @@ private:
     Stats stats_;
     std::deque<Frame> out_;
     std::vector<Frame> spare_; // recycled frames to avoid reallocating planes
-    friend struct Impl;
 };
 
 } // namespace gt3r::video

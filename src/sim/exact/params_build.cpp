@@ -960,7 +960,7 @@ s32 convert_params(Spec& spec, const ConvertInputs& in, ParamImage& image) {
         // Springs and dampers.
         spring_block(c, 0x2B8, 0x3A, s.b(0x5E));
         spring_block(c, 0x2FC, 0x4A, s.b(0x5F));
-        // Ride heights (both read spec 0x5C) and the load-transfer heights.
+        // Ride heights (spec 0x5C; the rear 0x5D from Rule::ParamsBuild's ConceptSeoul on) and the load-transfer heights.
         const F rh = cvt(s.b(0x5C)) * c.k.milli;
         const F wfr = p.f(0x24), wre = p.f(0x20), tr = p.f(0x1C), wb = p.f(0x18);
         p.set(0x40, rh);

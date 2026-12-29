@@ -105,8 +105,9 @@ struct WallLine {
 struct WallContact {
     bool hit = false;
     sim::Vec3 point;       // closest point on the wall (y = query y)
-    sim::Vec3 normal;      // horizontal unit vector from the wall towards the query centre
-    float penetration = 0; // radius - distance (> 0 when hit)
+    sim::Vec3 normal;      // horizontal unit vector from the wall towards the query centre (behind the wall: the
+                           // wall's own normal, towards the drivable side)
+    float penetration = 0; // radius - distance (> 0 when hit; behind the wall: radius + the depth behind it)
     int wall = -1;         // index into walls()
     int edge = -1;         // segment index within that polyline
 };
@@ -156,7 +157,8 @@ public:
     // Deepest contact of a sphere (centre, radius) with any solid wall edge
     // (sensor edges are skipped; closed lines include their closing edge),
     // ignoring walls whose height span (with a few metres of margin) does not
-    // include centre.y. hit = false when nothing is within `radius`.
+    // include centre.y. hit = false when nothing is within `radius` and the centre is not
+    // just behind a wall (up to 2 m, within the edge's span).
     WallContact wall_contact(const sim::Vec3& centre, float radius) const;
     // All contacts (one per wall edge touched), for box-shaped bodies the
     // caller can test each corner sphere.
@@ -250,7 +252,8 @@ public:
     // crossing does not start it). `before_line`: the current lap time runs from GO before
     // the car reaches the line (races); else it shows 0 until then. Kept by reset().
     void set_lap1_from_go(bool from_go, bool before_line = true) { from_go_ = from_go, time_before_line_ = before_line; }
-    // A finished car: no more laps or lap times (its lap count stops); distance is still followed.
+    // A finished car: no more laps, splits or lap records (its lap count stops); the current lap's clock
+    // runs on and distance is still followed.
     void freeze() { frozen_ = true; }
 
     void set_sector_distances(std::vector<float> ends); // ascending, last = lap length
@@ -271,8 +274,8 @@ public:
     const std::vector<double>& last_sector_times() const { return last_sectors_; } // previous lap
     float distance() const { return distance_; }         // current track distance
     float lap_progress() const;                          // 0..1 within the current lap
-    // Total race distance travelled (laps * length + distance); monotonic when
-    // driving forwards, decreases when reversing.
+    // The race progress from the start line, unwrapped and signed (negative before the line on
+    // the grid); monotonic when driving forwards, decreases when reversing.
     double race_distance() const;
     // True after the car has moved backwards along the lap for a while.
     bool wrong_way() const { return wrong_way_; }

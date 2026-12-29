@@ -34,22 +34,22 @@ constexpr u8 kVersion = 2; // protocol 8 includes wheel offers
 constexpr u8 kArcadePackage = 32; // lobby flag, after the colour and livery
 
 // Every CarSettings value in a fixed order (encode / decode walk the same list).
-template <class F>
-void each_setting(sim::CarSettings& s, F&& f) {
-    for (int& v : s.gears) f(v);
+template <class S, class F>
+void each_setting(S& s, F&& f) {
+    for (auto& v : s.gears) f(v);
     f(s.final_drive), f(s.gear_slider), f(s.front_torque), f(s.brake_front), f(s.brake_rear);
     f(s.downforce_front), f(s.downforce_rear);
-    for (int& v : s.turbo) f(v);
-    for (int& v : s.camber) f(v);
-    for (int& v : s.ride_height) f(v);
-    for (int& v : s.toe) f(v);
-    for (int& v : s.spring) f(v);
-    for (int& v : s.motion_ratio) f(v);
-    for (int& v : s.damper) f(v);
-    for (int& v : s.arb) f(v);
-    for (int& v : s.lsd) f(v);
+    for (auto& v : s.turbo) f(v);
+    for (auto& v : s.camber) f(v);
+    for (auto& v : s.ride_height) f(v);
+    for (auto& v : s.toe) f(v);
+    for (auto& v : s.spring) f(v);
+    for (auto& v : s.motion_ratio) f(v);
+    for (auto& v : s.damper) f(v);
+    for (auto& v : s.arb) f(v);
+    for (auto& v : s.lsd) f(v);
     f(s.tcs);
-    for (int& v : s.ascc) f(v);
+    for (auto& v : s.ascc) f(v);
 }
 
 // A package's identity: 64 lower-case hex digits (its SHA-256).
@@ -77,8 +77,7 @@ Bytes encode_online_car(const OnlineCar& c) {
     w.u8_(c.paint);
     if (c.kind == OnlineCar::Kind::Garage) {
         for (u64 p : c.parts) w.u32_(u32(p)), w.u32_(u32(p >> 32));
-        sim::CarSettings s = c.settings;
-        each_setting(s, [&](int& v) { w.u32_(u32(s32(v))); });
+        each_setting(c.settings, [&](int v) { w.u32_(u32(s32(v))); });
         w.f32_(c.engine_wear_m);
         w.f32_(c.oil_m);
         w.str(c.wheel);
@@ -113,10 +112,7 @@ Bytes encode_online_car(const OnlineCar& c) {
         w.u8_(c.tires >= 0 ? u8(c.tires) : u8(0xFF));
         w.u8_((tune ? 1 : 0) | (color ? (mod ? 8 : 2) : 0) | (livery ? (mod ? 16 : 4) : 0) |
               (arcade_package ? kArcadePackage : 0));
-        if (tune) {
-            sim::CarSettings t = *c.tune;
-            each_setting(t, [&](int& v) { w.u32_(u32(s32(v))); });
-        }
+        if (tune) each_setting(*c.tune, [&](int v) { w.u32_(u32(s32(v))); });
         if (color)
             for (int k = 0; k < 3; ++k) w.u8_(u8(*c.color >> (8 * k)));
         if (livery) {
@@ -215,7 +211,6 @@ OnlineCar online_car_from_db(const data::CarDatabase& db, const std::string& lab
     OnlineCar c;
     c.car = label;
     c.paint = paint;
-    c.kind = OnlineCar::Kind::Disc;
     if (const data::ModCar* m = db.mod_car(label)) c.kind = OnlineCar::Kind::Mod, c.donor = m->donor;
     if (const data::Car* dc = db.car(label)) c.name = ascii(dc->latin_name.empty() ? label : dc->latin_name);
     return c;
@@ -300,6 +295,12 @@ bool has_tire_records(const data::CarDatabase& db, const std::string& base, int 
     return db.record(data::TableId::FrontTire, "ft_" + base + "_" + sfx) && db.record(data::TableId::RearTire, "rt_" + base + "_" + sfx);
 }
 
+// A disc or mod car's parts and settings (online_car_parts, online_car_settings), when the car is here.
+std::pair<std::array<u64, 27>, sim::CarSettings> lobby_parts_settings(const data::CarDatabase& db, const OnlineCar& c) {
+    const std::array<u64, 27> parts = *online_car_parts(db, c);
+    return {parts, c.tune ? *c.tune : sim::stock_settings(db, c.car, parts)};
+}
+
 bool same(const sim::CarSettings& a, const sim::CarSettings& b) {
     static_assert(std::is_trivially_copyable_v<sim::CarSettings>);
     return std::memcmp(&a, &b, sizeof a) == 0;
@@ -317,9 +318,8 @@ std::string lobby_setup_problem(const data::CarDatabase& db, const OnlineCar& c)
     if (c.tires < 0 && !c.tune) return {};
     if (!db.car(c.car)) return {};
     if (c.tires > 0 && !fitted_tires(db, c.car, c.tires)) return "a part GT Mode does not fit on this car (tires)";
-    const std::optional<std::array<u64, 27>> parts = online_car_parts(db, c);
-    const std::optional<sim::CarSettings> settings = online_car_settings(db, c);
-    return parts && settings ? garage_setup_problem(db, c.car, *parts, *settings) : std::string();
+    const auto [parts, settings] = lobby_parts_settings(db, c);
+    return garage_setup_problem(db, c.car, parts, settings);
 }
 
 } // namespace
@@ -405,8 +405,7 @@ void set_online_car_settings(const data::CarDatabase& db, OnlineCar& c, const si
 
 std::string settings_text(const sim::CarSettings& s) {
     std::string out;
-    sim::CarSettings t = s;
-    each_setting(t, [&](int& v) { out += (out.empty() ? "" : ",") + std::to_string(v); });
+    each_setting(s, [&](int v) { out += (out.empty() ? "" : ",") + std::to_string(v); });
     return out;
 }
 
@@ -443,13 +442,8 @@ std::optional<sim::CarSpec> online_car_spec(const data::CarDatabase& db, const O
     }
     if (c.kind != OnlineCar::Kind::Garage) {
         if (c.tires < 0 && !c.tune) return sim::build_car_spec(db, c.car, error);
-        const std::optional<std::array<u64, 27>> parts = online_car_parts(db, c);
-        const std::optional<sim::CarSettings> settings = online_car_settings(db, c);
-        if (!parts || !settings) {
-            if (error) *error = "no car " + c.car + " here";
-            return std::nullopt;
-        }
-        return sim::build_car_spec(db, c.car, *parts, *settings, error);
+        const auto [parts, settings] = lobby_parts_settings(db, c);
+        return sim::build_car_spec(db, c.car, parts, settings, error);
     }
     std::optional<sim::CarSpec> s = sim::build_car_spec(db, c.car, c.parts, c.settings, error);
     if (!s) return s;
@@ -491,8 +485,7 @@ int online_car_local_paint(const data::CarDatabase& db, const OnlineCar& c, cons
 
 std::string online_car_base(const data::CarDatabase& db, const OnlineCar& c) {
     if (c.kind == OnlineCar::Kind::Arcade)
-        for (const data::CarVariant& v : db.arcade_cars())
-            if ((v.label == c.arcade || v.label == "_" + c.arcade) && db.car(v.car)) return v.car;
+        if (const data::CarVariant* v = arcade_variant(db, c.arcade)) return v->car;
     return db.car(c.car) ? c.car : std::string();
 }
 

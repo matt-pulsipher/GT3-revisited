@@ -32,9 +32,8 @@ using video::Movie;
 std::unique_ptr<Movie> open(Volume& vol, const std::string& path) {
     const Volume::Entry& e = need(vol, path);
     if (e.compressed) throw FormatError(path + " is compressed; movies are stored plain");
-    Volume::Entry entry = e;
     return std::make_unique<Movie>(
-        [&vol, entry](u64 off, void* out, size_t len) { vol.read_range(entry, off, out, len); }, entry.size);
+        [&vol, entry = e](u64 off, void* out, size_t len) { vol.read_range(entry, off, out, len); }, e.size);
 }
 
 double seconds(s64 ticks) { return double(ticks) / 90000.0; }
@@ -54,9 +53,8 @@ int cmd_video_info(Disc& disc, const Args& a) {
         std::printf("audio: none\n");
 
     // Full packet scan (no decoding).
-    Volume::Entry entry = e;
-    PssDemuxer demux([&vol, entry](u64 off, void* out, size_t len) { vol.read_range(entry, off, out, len); },
-                     entry.size);
+    PssDemuxer demux([&vol, entry = e](u64 off, void* out, size_t len) { vol.read_range(entry, off, out, len); },
+                     e.size);
     struct StreamStats {
         u64 packets = 0, bytes = 0;
         s64 first_pts = -1, last_pts = -1;
@@ -230,7 +228,7 @@ int cmd_video_psnr(Disc& disc, const Args& a) {
                 "%u identical, max sample diff %d\n",
                 a[0].c_str(), n, ref_frames + extra, ref_frames ? worst : 0.0, ref_frames ? sum / ref_frames : 0.0,
                 exact, max_diff);
-    return n == ref_frames + extra ? 0 : 1;
+    return ref_frames > 0 && n == ref_frames + extra ? 0 : 1; // (at least one frame compared)
 }
 
 int cmd_video_wav(Disc& disc, const Args& a) {

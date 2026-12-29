@@ -150,7 +150,7 @@ TEST(random_pool_draw) {
         for (int k : d) CHECK(!un[size_t(k)]);
     }
     GameRandom e{5};
-    CHECK(race::draw_pool(e, {}, 3).size() == 3 || race::draw_pool(e, {}, 3).empty());
+    CHECK(race::draw_pool(e, {}, 3).size() == 3); // an empty pool: it ends, n draws
 }
 
 TEST(random_prize_and_trophy_draws) {

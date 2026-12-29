@@ -305,12 +305,11 @@ TEST(glb_plain_body_like_disc_disc) {
         CarModelOptions opt;
         opt.lod = 0;
         opt.wheel_spec = wheel_spec_from_database(db, model).value_or(WheelSpec{});
-        const scene::Model native = load_car_model(*file, opt, model);
-        const std::map<Tri, Surface> want = surfaces(native);
+        scene::Model standing = load_car_model(*file, opt, model);
+        const std::map<Tri, Surface> want = surfaces(standing);
 
         // The body alone, its painted primitives (most of their triangles under a reflection pass) marked, exported
         // standing on the ground and stripped to a plain glTF.
-        scene::Model standing = native;
         std::vector<scene::Mesh> meshes;
         for (scene::Mesh& mesh : standing.meshes) {
             if (mesh.lod > 0 || mesh.name.rfind("wheel_", 0) == 0) continue;

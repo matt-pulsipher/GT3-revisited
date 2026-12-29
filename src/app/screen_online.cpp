@@ -372,7 +372,6 @@ private:
         init_ = true;
         // Online races run on the exact core (GT3's own race step, with this disc's program tables): a machine without it can
         // be in a lobby but cannot race (docs/dev/ONLINE.md "Model").
-        core_problem_.clear();
         std::string err;
         program_ = app.vfs() ? race::exact_program_data(*app.vfs(), &err) : nullptr;
         if (!program_)
@@ -448,7 +447,6 @@ private:
         tire_wear_ = cfg.get("online", "tire_wear").value_or("off") == "on";
         rules_.stock_settings = cfg.get("online", "stock_settings").value_or("off") == "on";
         rules_.favorites_only = cfg.get("online", "any_car").value_or("on") == "off";
-        favorites_.clear();
         const std::string favorites = cfg.get("online", "favorite_cars").value_or("");
         for (std::string_view part : split(favorites, ','))
             if (const std::string label(trim(part)); !label.empty() && std::find(favorites_.begin(), favorites_.end(), label) == favorites_.end())
@@ -526,16 +524,7 @@ private:
                 cars_.push_back(e);
             }
         }
-        size_t garage = cars_.size();
-        for (const data::Car& c : db_.cars()) {
-            std::string model = db_.model_of(c);
-            if (model.empty() || !app.vfs()->exists("cars/day/" + model)) continue;
-            Entry e{c.label, text::game_text_for_ui(c.latin_name.empty() ? c.label : c.latin_name, &jis), model, -1,
-                        db_.mod_car(c.label) != nullptr, text::game_text_for_ui(c.maker, &jis), 0, {}, {}, 0, {}};
-            if (e.mod) e.name += " (mod)";
-            cars_.push_back(e);
-        }
-        std::sort(cars_.begin() + ptrdiff_t(garage), cars_.end(), [](const Entry& a, const Entry& b) { return a.name < b.name; });
+        add_disc_cars(app, db_, jis, cars_);
         if (gs) add_arcade_cars(app, db_, gs->gt().data(), cars_);
         facts_.assign(cars_.size(), std::nullopt);
         tire_choices_.assign(cars_.size(), std::nullopt);
@@ -823,11 +812,6 @@ private:
             if (v[i].label == label || v[i].label == "_" + label || v[i].model == label) return int(i);
         return fallback;
     }
-    int find_course(const std::string& label, int fallback) const {
-        for (size_t i = 0; i < courses_.size(); ++i)
-            if (courses_[i].label == label || courses_[i].label == "_" + label) return int(i);
-        return fallback;
-    }
     const std::string& car_label() const { static const std::string none; return cars_.empty() ? none : cars_[size_t(car_sel_)].label; }
     int paint_count() const {
         if (cars_.empty()) return 1;
@@ -892,7 +876,6 @@ private:
         return allowed == game::kTireTypes ? "All types" :
             std::to_string(allowed) + " of " + std::to_string(game::kTireTypes) + " types";
     }
-    enum LobbyFooter { kFootLeave };
 
     static constexpr int kPowerSteps[] = {0, 200, 250, 300, 350, 400, 450, 500, 600, 700};
     static constexpr int kPowerCount = int(sizeof(kPowerSteps) / sizeof(kPowerSteps[0]));
@@ -952,7 +935,6 @@ private:
     // Entry `index`'s tire types (game::online_tire_choices, found once per car list) that `mask` allows.
     std::vector<int> allowed_tires(int index, u16 mask) const {
         if (index < 0 || size_t(index) >= cars_.size()) return {};
-        if (tire_choices_.size() != cars_.size()) tire_choices_.assign(cars_.size(), std::nullopt);
         std::optional<std::vector<int>>& all = tire_choices_[size_t(index)];
         if (!all) all = game::online_tire_choices(db_, car_at(index, 0));
         std::vector<int> out;
@@ -1041,7 +1023,7 @@ private:
             if (cross) open_tire_rules(app);
             return;
         case kWear:
-            if (!ns.is_host() || (!h && !cross)) break;
+            if (!ns.is_host()) break;
             tire_wear_ = !tire_wear_;
             push_settings();
             break;
@@ -1059,7 +1041,7 @@ private:
                 picker_sound(app, "ok");
                 break;
             }
-            if (!ns.is_host() || !h) break;
+            if (!ns.is_host()) break;
             cpu_grid_.set_limit(cpu_limit(ns));
             if (cpu_grid_.limit() == 0) break;
             cpu_grid_.set_count(std::clamp(cpu_grid_.shown() + (h > 0 ? 1 : -1), 0, cpu_grid_.limit()));
@@ -1072,14 +1054,13 @@ private:
                 picker_sound(app, "ok");
                 break;
             }
-            if (!h) break;
             car_sel_ = (car_sel_ + h % int(cars_.size()) + int(cars_.size())) % int(cars_.size());
             paint_ = 0;
             load_tune(app);
             announce_car();
             break;
         case kTires: {
-            if (cars_.empty() || ready || (!h && !cross)) break;
+            if (cars_.empty() || ready) break;
             const std::vector<int> ok = allowed_tires(car_sel_, rules_of(ns).tires);
             if (ok.empty()) {
                 status("The host allows none of this car's tires", true);
@@ -1105,7 +1086,7 @@ private:
             picker_sound(app, "ok");
             break;
         case kColour: {
-            if ((!h && !cross) || ready || garage_selected()) break;
+            if (ready || garage_selected()) break;
             const int count = paint_count();
             if (count < 2) break;
             paint_ = (paint_ + (h > 0 ? 1 : -1) + count) % count;
@@ -1113,11 +1094,11 @@ private:
             break;
         }
         case kGearbox:
-            if (h || cross) manual_ = !manual_;
+            manual_ = !manual_;
             break;
         case kAsm:
         case kTcs: // our own car's, Ready or not
-            if (h || cross) toggle_aid(row == kAsm);
+            toggle_aid(row == kAsm);
             break;
         default: break;
         }
@@ -1335,8 +1316,8 @@ private:
             if (cross) open_tire_rules(app);
             return;
         }
-        if (!ns.is_host() || (!h && !cross)) return;
-        const int step = h ? (h > 0 ? 1 : -1) : 1; // Cross steps forward
+        if (!ns.is_host()) return;
+        const int step = h < 0 ? -1 : 1; // Cross steps forward
         auto cycle = [&](int& v, int n) { v = (v + step + n + 1) % (n + 1); };
         game::CarRules& r = rules_;
         switch (row) {
@@ -1400,7 +1381,6 @@ private:
             p.notes.push_back({32, Ui::clip(entry_name(cars_[size_t(car_sel_)]) + (why.empty() ? std::string(" is allowed") : ": " + why), 580 - x),
                                why.empty() ? colors::kGood : colors::kBad, x});
         }
-        p.keys = host ? "{Up/Down}: choose   {Left/Right}: change" : "{Up/Down}: choose", p.back = "back to the lobby";
         render_rows_page(ui, p, rules_sel_);
     }
 
@@ -1423,14 +1403,12 @@ private:
             picker_sound(app, "cancel");
             return;
         }
-        if (!ns.is_host() || (!h && !cross)) return;
+        if (!ns.is_host()) return;
         if (row == kTAll) {
             if (!cross) return;
             rules_.tires = game::kAllTires;
-        } else if (row >= 0 && row < game::kTireTypes) {
-            rules_.tires ^= u16(1u << row);
         } else {
-            return;
+            rules_.tires ^= u16(1u << row);
         }
         picker_sound(app, "cursor");
         push_settings();
@@ -1456,7 +1434,6 @@ private:
         p.back = tires_return_ == Page::Lobby ? "back to the lobby" : "back to the rules";
         p.rows.push_back({"Allow all tires", "", "", "", host, false, true});
         p.rows.push_back({capitalized(p.back)});
-        p.keys = host ? "{Up/Down}: choose   {Left/Right} or {Cross}: allow or not" : "{Up/Down}: choose";
         render_rows_page(ui, p, tires_sel_);
     }
 
@@ -1559,7 +1536,7 @@ private:
         game::GarageCar real, work;
         if (!tuning_cars(real, work)) return close_tuning(app);
         const std::vector<int> rows = tune_rows(real, work);
-        update_list_page(app.menu(), tune_sel_, tune_top_, int(rows.size()), [&](int row, int h, bool cross) { tune_action(app, rows[size_t(row)], h, cross); });
+        update_list_page(app.menu(), tune_sel_, tune_top_, int(rows.size()), [&](int row, int h, bool cross) { tune_action(app, rows[size_t(row)], h, cross, real, work); });
     }
 
     void close_tuning(App& app) {
@@ -1568,17 +1545,14 @@ private:
     }
 
     // Left / Right on a slider row moves it (L1 / R1 by ten), Cross on the other rows does them.
-    void tune_action(App& app, int row, int h, bool cross) {
+    void tune_action(App& app, int row, int h, bool cross, const game::GarageCar& real, game::GarageCar& work) {
         if (row == kTuneBack) {
             if (cross) close_tuning(app);
             return;
         }
-        net::Session& ns = net::online();
-        const net::Player* me = ns.my_id() >= 0 ? ns.player(u8(ns.my_id())) : nullptr;
-        if (me && me->ready && !ns.is_host()) return; // Ready: the car is fixed
+        if (my_ready()) return; // Ready: the car is fixed
         game::GtModeSession* gs = game::gt_mode_session();
-        game::GarageCar real, work;
-        if (!gs || !tuning_cars(real, work)) return;
+        if (!gs) return;
         if (row == kTuneStock || row == kTuneGarage) {
             if (!cross) return;
             if (row == kTuneStock) work.settings = sim::stock_settings(db_, real.car, real.parts);
@@ -1604,8 +1578,7 @@ private:
         game::GarageCar real, work;
         if (!gs || !tuning_cars(real, work)) return ui.fill(0, 20, Ui::kWidth, Ui::kHeight - 36, colors::kBackground);
         const Entry& e = cars_[size_t(car_sel_)];
-        const net::Player* me = ns.my_id() >= 0 ? ns.player(u8(ns.my_id())) : nullptr;
-        const bool ready = me && me->ready && !ns.is_host();
+        const bool ready = my_ready();
         ListPage p;
         p.title = "Car settings", p.hint = entry_name(e);
         p.text = ready           ? "Unready to change your settings."
@@ -1629,7 +1602,6 @@ private:
         }
         if (rows.size() <= 3) p.empty = "This car's parts have no adjustable settings.";
         if (rules_of(ns).stock_settings && now != stock) p.warning = "The host allows stock settings only.";
-        p.keys = "{Up/Down}: choose   {Left/Right}: change   {L1}/{R1}: by ten", p.back = "back to the lobby";
         render_list_page(ui, p, tune_sel_, tune_top_);
     }
 
@@ -1705,12 +1677,11 @@ private:
         return car_problem(ns, i, true);
     }
     // How many cars a course's grid holds (0: unknown).
-    int grid_size(const std::string& course) {
+    int grid_size(const std::string& course) const {
         auto [it, fresh] = grid_sizes_.try_emplace(course, 0);
         if (fresh && app_ && app_->vfs()) it->second = course_field_size(*app_->vfs(), course);
         return it->second;
     }
-    int grid_size(const std::string& course) const { return const_cast<OnlineScreen*>(this)->grid_size(course); }
     // Room for CPU cars: the course's field (course_field_size: up to 32 cars) less the players.
     int cpu_limit(const net::Session& ns) const {
         const int slots = grid_size(ns.is_host() ? course_label() : ns.course());
@@ -1870,8 +1841,7 @@ private:
         }
         back_to_lobby();
         remember(); // the page's view and filter
-        const net::Player* me = net::online().my_id() >= 0 ? net::online().player(u8(net::online().my_id())) : nullptr;
-        if (r != CarPicker::Result::Chosen || (me && me->ready && !net::online().is_host())) return;
+        if (r != CarPicker::Result::Chosen || my_ready()) return;
         car_sel_ = car_picker_.car();
         paint_ = cars_[size_t(car_sel_)].garage >= 0 ? 0 : car_picker_.paint();
         load_tune(app);
@@ -2046,7 +2016,7 @@ private:
     OpponentGrid cpu_grid_; // the host's CPU cars (as set here, kept in [online_cpu])
     OpponentGrid cpu_view_; // everyone else's view of the host's
     int picking_cpu_ = -1;  // the CPU car whose car page is open
-    std::map<std::string, int> grid_sizes_; // by course label
+    mutable std::map<std::string, int> grid_sizes_; // by course label
     bool tire_wear_ = false; // the host's
     // The chosen car's lobby tires (a tire type; -1: its own) and settings (none: its own), kept per car ([online_tune]).
     int lobby_tires_ = -1;

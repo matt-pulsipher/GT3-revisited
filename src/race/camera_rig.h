@@ -103,7 +103,7 @@ public:
     // view turns about the car's up axis with the eye in place; the chase views go round the car.
     // Look back takes over while held.
     void set_look(float x, float y) { look_x_ = x, look_y_ = y; }
-    // The look's turn as of the last update(): radians, + right (past pi on the side it turned to).
+    // The look's turn as of the last update(): radians, + right, -pi..pi.
     float look_yaw() const { return look_; }
     // The onboard view (or a custom camera with its mirror on) shows the rear-view mirror now: not
     // looking back or turned to the side.
@@ -208,11 +208,7 @@ public:
     // The eye is in the car: own car hidden, mirror, in-car HUD and sounds. Not during the
     // pre-race shot, which looks at the car from outside (GT3 draws it with the chase HUD). A
     // custom camera is when it hides the car.
-    bool onboard() const {
-        if (intro_ || free_) return false;
-        if (mode_ == CameraMode::Custom) return custom() && custom()->car == CustomCamera::OwnCar::Hidden;
-        return mode_ == CameraMode::Bumper || mode_ == CameraMode::Roof;
-    }
+    bool onboard() const { return hides_car(); }
     // The player's own car body is not drawn now: the in-car views and a custom camera whose car
     // is hidden.
     bool hides_car() const {
@@ -371,7 +367,7 @@ private:
     std::vector<CustomCamera> customs_;
     int custom_id_ = 0;
     HoodCameraProfile hood_profile_;
-    bool body_blocks_ = false; // the custom camera's view across its own car's body (hides_car)
+    bool body_blocks_ = false; // the custom camera's view across its own car's body (body_blocks_view)
     render::Mat4 mount_frame_; // the custom camera's mount frame (rotation, frame -> world; custom_seat)
     render::Vec3 mirror_eye_{};
     render::Mat4 mirror_view_;

@@ -33,11 +33,8 @@ void RaceScreen::load_analyzer(App& app) {
     analyzer_.set_course(app.renderer(), std::move(map), std::move(sectors), len);
 }
 
-// GT3's Analyzer pass over a replay (0x135788): its race played with the data logger recording (race info
-// + 0x70 / + 0x74), car 0 binned after every step (LoggerBinner), the logger table's sector times; its states from the
-// lap's start for the ghost.
-AnalyzerTrack RaceScreen::exact_logger_track(App& app, const Replay& r) {
-    if (!r.exact || !track_ || !load_program_data(app)) return {};
+std::unique_ptr<RaceField> RaceScreen::exact_logger_field(App& app, const Replay& r, bool analysis,
+                                                      std::shared_ptr<const sim::exact::RaceRecord> b, std::string* err) {
     FieldConfig cfg;
     cfg.event = r.event;
     cfg.opponents = r.opponents;
@@ -46,9 +43,18 @@ AnalyzerTrack RaceScreen::exact_logger_track(App& app, const Replay& r) {
     o.ghost = nullptr, o.free_run = nullptr;
     o.kind = r.exact->kind;
     o.logger = o.logger_record = true;
+    if (analysis) o.analysis = true, o.analysis_b = std::move(b), o.logger_tables = nullptr;
     cfg.exact = std::move(o);
+    return RaceField::create(*track_, db_, cfg, err);
+}
+
+// GT3's Analyzer pass over a replay (0x135788): its race played with the data logger recording (race info
+// + 0x70 / + 0x74), car 0 binned after every step (LoggerBinner), the logger table's sector times; its states from the
+// lap's start for the ghost.
+AnalyzerTrack RaceScreen::exact_logger_track(App& app, const Replay& r) {
+    if (!r.exact || !track_ || !load_program_data(app)) return {};
     std::string err;
-    std::unique_ptr<RaceField> f = RaceField::create(*track_, db_, cfg, &err);
+    std::unique_ptr<RaceField> f = exact_logger_field(app, r, false, nullptr, &err);
     const sim::exact::ExactRace* race = f ? exact_race_of(*f) : nullptr;
     if (!race) {
         LOG_WARN("Analyzer: the replay's race cannot be built (%s)", err.c_str());
@@ -81,18 +87,8 @@ bool RaceScreen::exact_analysis_pass(App& app, const Replay& a, std::shared_ptr<
     if (!a.exact || !track_ || !load_program_data(app)) return false;
     const K kind = a.exact->kind;
     if (kind != K::TimeTrial && kind != K::License && kind != K::MachineTest) return false; // (the free run: separate passes)
-    FieldConfig cfg;
-    cfg.event = a.event;
-    cfg.opponents = a.opponents;
-    ExactFieldOptions o = exact_options(app);
-    o.playback = a.exact;
-    o.ghost = nullptr, o.free_run = nullptr;
-    o.kind = kind;
-    o.logger = o.logger_record = true;
-    o.analysis = true, o.analysis_b = b, o.logger_tables = nullptr;
-    cfg.exact = std::move(o);
     std::string err;
-    std::unique_ptr<RaceField> f = RaceField::create(*track_, db_, cfg, &err);
+    std::unique_ptr<RaceField> f = exact_logger_field(app, a, true, b, &err);
     const sim::exact::ExactRace* race = f ? exact_race_of(*f) : nullptr;
     if (!race || !race->recorders()) {
         LOG_WARN("Analyzer: the logger's race cannot be built (%s)", err.c_str());
@@ -121,8 +117,7 @@ bool RaceScreen::exact_analysis_pass(App& app, const Replay& a, std::shared_ptr<
 
 // The REPLAY view's jump (0x1873B8) to the logger's entry k (the sector starting at its mark), on from the step of the pass
 // that read the entry's frame.
-void RaceScreen::exact_analysis_jump(App& app, int k) {
-    (void)app;
+void RaceScreen::exact_analysis_jump(int k) {
     RaceField* f = exact_field();
     if (!f || !analysis_tables_ || analysis_tables_->empty() || (*analysis_tables_)[0].empty()) {
         LOG_WARN("Analyzer: REPLAY: no logger's race or table to jump in (field %d, tables %d, %zu, entries %zu)", f ? 1 : 0,
@@ -200,7 +195,7 @@ void RaceScreen::logger_seek(App& app, float d) {
         const std::vector<float>& s = analyzer_.sector_starts();
         int k = 0;
         while (size_t(k + 1) < s.size() && s[size_t(k + 1)] <= d) ++k;
-        exact_analysis_jump(app, k);
+        exact_analysis_jump(k);
         silence(app);
         return;
     }
@@ -213,8 +208,8 @@ void RaceScreen::logger_seek(App& app, float d) {
     camera_.snap(render_state_);
 }
 
-// The theater's Analyzer, every frame: true while it runs (the race loop does nothing else).
-bool RaceScreen::update_logger(App& app, double dt) {
+// The theater's Analyzer, every frame while it runs (the race loop does nothing else).
+void RaceScreen::update_logger(App& app, double dt) {
     logger_acc_ += dt;
     bool open = true;
     while (open && logger_acc_ >= 1.0 / 60.0) {
@@ -228,11 +223,11 @@ bool RaceScreen::update_logger(App& app, double dt) {
     }
     if (!open) {
         leave(app); // back to the Analyzer's top page
-        return true;
+        return;
     }
     if (analyzer_.view() == Analyzer::View::Graph) {
         silence(app);
-        return true;
+        return;
     }
     if (std::optional<float> s = analyzer_.take_seek()) logger_seek(app, *s);
     for (int i = analyzer_.take_camera_presses(); i > 0; --i) next_view(camera_, 0);
@@ -256,7 +251,6 @@ bool RaceScreen::update_logger(App& app, double dt) {
         analyzer_.set_cursor(a.distance_at_frame(analysis_ && exact_field() ? exact_device_frame(*exact_field(), 0) : player_.tick(),
                                                  logger_begin_));
     if (!analyzer_.playing()) silence(app);
-    return true;
 }
 
 } // namespace gt3r::race_screen

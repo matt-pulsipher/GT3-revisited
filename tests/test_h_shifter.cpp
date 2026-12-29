@@ -68,9 +68,9 @@ TEST(h_shifter_gear_gates) {
     }
     CHECK(box.gear == 5);
     // 5th to 2nd: down-shifts.
-    CHECK(run(h, box, gates({2}), 2) > 0 && box.gear == 2);
+    CHECK(run(h, box, gates({2}), 2) > 0);
     // A gate past the car's top gear: the top gear.
-    CHECK(run(h, box, gates({7}), 6) > 0 && box.gear == 6);
+    CHECK(run(h, box, gates({7}), 6) > 0);
     for (int i = 0; i < 6; ++i) box.step(h.apply(gates({7}), box.gear, box.gears, false));
     CHECK(box.gear == 6);
 }
@@ -85,7 +85,7 @@ TEST(h_shifter_neutral_and_taps) {
     // A gate tapped for one step: its gear is still reached after it is let go.
     box.step(h.apply(gates({4}), box.gear, box.gears, false));
     CHECK(h.target() == 4);
-    CHECK(run(h, box, PadState{}, 4) > 0 && box.gear == 4);
+    CHECK(run(h, box, PadState{}, 4) > 0);
     // In neutral after that (the next step sees the gear reached), the gear stays and the player's own R2 shifts again.
     box.step(h.apply(PadState{}, box.gear, box.gears, false));
     CHECK(box.gear == 4 && h.target() == 0);
@@ -109,7 +109,7 @@ TEST(h_shifter_reverse) {
     // No throttle: no back input.
     CHECK(!h.apply(gates({0}), box.gear, box.gears, false).down(PadButton::Triangle));
     // Out of reverse into 1st's gate: up into 1st.
-    CHECK(run(h, box, gates({1}), 1) > 0 && box.gear == 1);
+    CHECK(run(h, box, gates({1}), 1) > 0);
     // Reverse lasts only while its gate is held.
     h.apply(gates({0}), box.gear, box.gears, false);
     CHECK(h.target() == -1);

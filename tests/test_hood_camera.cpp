@@ -446,8 +446,7 @@ TEST(hood_camera_rig_look_around) {
     sim::VehicleSetup setup;
     const HoodCameraProfile p = make_hood_camera_profile(sedan(), 2.6f);
     const double dt = 1.0 / 60.0;
-    for (const auto& [label, ori] : {std::pair{"identity", sim::Quat{1, 0, 0, 0}},
-                                     std::pair{"pitched", axis_angle(1, 0, 0, kPi / 9)}}) {
+    for (const sim::Quat& ori : {sim::Quat{1, 0, 0, 0}, axis_angle(1, 0, 0, kPi / 9)}) {
         for (float lock : {0.0f, 0.5f, 1.0f})
             for (float angle : {45.0f, 90.0f, 135.0f, 180.0f}) {
                 sim::VehicleState s;

@@ -18,7 +18,7 @@ Replay RaceScreen::finished_recording() const {
     if (run_replay_) return *run_replay_;
     Replay r = recorder_.replay();
     r.final_position = vehicle_->state().position;
-    // What the theater's info panels show, and the car itself (replay format v6).
+    // What the theater's info panels show, and the car itself (replay format v7).
     r.kind = replay_kind();
     r.laps = int(lap_times_.size());
     double sum = 0;
@@ -345,7 +345,7 @@ void RaceScreen::restart_director() {
     cut_clock_.setup(replay_settings_.level, attract_ || backdrop_ ? 0.0f : replay_settings_.music_cuts);
     cut_acc_ = 0;
     last_shot_ = -2;
-    start_dissolve(0.5f);
+    dissolve_.start(0.5f);
     begin_replay_focus();
 }
 
@@ -372,7 +372,7 @@ void RaceScreen::update_camera_manager(double dt) {
     cut_acc_ += dt * 60.0;
     for (int i = 0; cut_acc_ >= 1.0 - 1e-9 && i < 12; ++i) {
         cut_acc_ -= 1.0;
-        step_dissolve();
+        dissolve_.step();
         if (app_) music_.step_markers(app_->audio());
         const MusicMarkers* m = &music_.markers();
         const int mode = director_.view_mode();
@@ -428,17 +428,13 @@ void RaceScreen::avant_garde_frame() {
                                   field && view_settings().current_target() == ReplayFocus::Auto,
                                   cut_clock_.shot_length(), request, hold, u32(frame_clock::counter()));
     if (field) follow(cut.car, cut.pair ? focus_.partner(cut.car) : -1, 1);
-    if (cut.dissolve > 0) start_dissolve(cut.dissolve);
+    if (cut.dissolve > 0) dissolve_.start(cut.dissolve);
     if (debug_)
         LOG_INFO("avant-garde cut: request %d x %.2f car %d procedural %d dissolve %.1f", request,
                  cut_clock_.shot_length(), cut.car, director_.procedural_shot().kind, cut.dissolve);
 }
 
 bool RaceScreen::start_hold() const { return field_ ? field_->race_time() < 0 : tt_hold_ > 0; }
-
-void RaceScreen::start_dissolve(float seconds) { dissolve_.start(seconds); }
-
-void RaceScreen::step_dissolve() { dissolve_.step(); }
 
 // The pad during a replay (presentation §G3; the original's race input maps only Up, Down,
 // Left, Right, Cross, Circle, L1 and R1 there). View modes 0, 3 and 2 with TARGET MANUAL: Up /
@@ -584,17 +580,15 @@ void RaceScreen::step_replay_focus() {
         if (((attract_ && !race_preview_) || backdrop_) && ++attract_car_frames_ > 299 && director_.shot_gate()) {
             next = ReplayFocus::next_car(followed, 1, n);
             attract_car_frames_ = 0;
-            manual = true;
         }
         if (step != 0) next = ReplayFocus::next_car(followed, step, n);
         if (next >= 0 && next != followed) {
             follow(next, -1, 15);
             focus_.set_hold(next, 15);
-            if (manual) { // a 1 s dissolve (presentation §G16), and a new shot when the car is outside this one
-                director_.car_changed(step != 0 ? 15.0 / 60.0 : 0.0, step == 0);
-                if (start_hold()) director_.reset();
-                start_dissolve(1.0f);
-            }
+            // a 1 s dissolve (presentation §G16), and a new shot when the car is outside this one
+            director_.car_changed(step != 0 ? 15.0 / 60.0 : 0.0, step == 0);
+            if (start_hold()) director_.reset();
+            dissolve_.start(1.0f);
         }
         return;
     }
@@ -730,7 +724,7 @@ void RaceScreen::update_shot_filter() {
     const int shot = 1000 + camera_.tv_index();
     if (shot == last_shot_) return;
     last_shot_ = shot;
-    if (director_.roll_look()) start_dissolve(0.5f);
+    if (director_.roll_look()) dissolve_.start(0.5f);
 }
 
 // The grade pass (presentation §G6): in a replay or demonstration only for a shot with levels
@@ -898,12 +892,6 @@ void RaceScreen::back_to_section_start() {
     section_place_ = render::device_test::Runner::kLeadSteps;
 }
 
-void RaceScreen::request_seek(u32 target_tick) {
-    const RaceField* f = exact_field();
-    if (!f) return;
-    scrubber_.request(target_tick, exact_playback_frames(*f));
-}
-
 // A seek has reached its frame: the views, the camera and the effects start from it.
 void RaceScreen::land_seek(App& app) {
     step_.reset();
@@ -1014,7 +1002,6 @@ void RaceScreen::render_replay_scrub(Ui& ui) {
     const RaceField* f = exact_field();
     if (!f || !scrub_allowed() || quick_) return timeline.forget();
     const u32 total = exact_playback_frames(*f);
-    if (total == 0) return timeline.forget();
     const race::ReplayTransport& scrub = scrubber_.transport();
     if (!scrub.bar_visible() && !scrubber_.seek().active()) {
         timeline.forget();

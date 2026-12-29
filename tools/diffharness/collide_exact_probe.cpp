@@ -216,7 +216,6 @@ std::string drill_step(Ee& ee, u32 cm, const std::vector<u8>& pre, const ex::Cou
     std::vector<ex::Body> ours = read_bodies(ee, cm, walls, course);
     std::string fail;
     auto check = [&](const std::string& what) {
-        if (!fail.empty()) return false;
         std::string d = first_difference(ours, read_bodies(ee, cm, walls));
         if (!d.empty()) fail = what + ": " + d;
         return fail.empty();

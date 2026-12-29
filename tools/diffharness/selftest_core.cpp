@@ -54,13 +54,19 @@ SELF_TEST(core_unaligned, "LWL/LWR/LDL/LDR/SWL/SWR/SDL/SDR") {
     ee.gpr[a1].lo = 0xA1A2A3A4A5A6A7A8ull;
     run_code(ee, {I(0x2A, a0, a1, 3), I(0x2E, a0, a1, 0), I(0x2C, a0, a1, 14), I(0x2D, a0, a1, 8)});
     ctx.check(ee.r32(buf + 16) == 0xA6A7A820u && ee.r8(buf + 20) == 0xA5 && ee.r8(buf + 21) == 0x25, "swl/swr");
-    ctx.check(ee.r64(buf + 24) == 0xA2A3A4A5A6A7A8A8ull, "sdl/sdr");
+    ctx.check(ee.r64(buf + 24) == 0xA2A3A4A5A6A7A8A8ull, "sdl/sdr (a whole doubleword, then 7 bytes of it)");
+    // A doubleword across two aligned blocks: SDL at buf+29 and SDR at buf+22 store bytes 22-29 and nothing beside them.
+    for (u32 i = 0; i < 32; ++i) ee.w8(buf + i, u8(0x10 + i));
+    run_code(ee, {I(0x2C, a0, a1, 12), I(0x2D, a0, a1, 5)});
+    bool across = ee.r8(buf + 21) == 0x25 && ee.r8(buf + 30) == 0x2E;
+    for (u32 i = 0; i < 8; ++i) across = across && ee.r8(buf + 22 + i) == u8(0xA8 - i);
+    ctx.check(across, "sdl/sdr across a doubleword boundary");
 }
 
-SELF_TEST(core_branches, "delay slots, likely branches, jal/jr") {
+SELF_TEST(core_branches, "delay slots: beq and the likely bnel") {
     Ee& ee = ctx.ee;
     ee.gpr[a0].lo = 0;
-    // beq taken executes the delay slot; beql not taken skips it.
+    // beq taken executes the delay slot; bnel not taken skips it.
     run_code(ee, {addiu(v0, zero, 0),
                   I(0x04, a0, zero, 2), addiu(v0, v0, 1), addiu(v0, v0, 100), // taken: skips +100
                   I(0x15, a0, zero, 2), addiu(v0, v0, 10),                    // bnel not taken: skips +10

@@ -10,7 +10,6 @@
 
 #include <optional>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace gt3r::game {
@@ -25,10 +24,7 @@ const ConceptRules* concept_rules_now();
 // The car (database label) of a car page entry (its picture's name), "" when unknown.
 std::string concept_entry_car(const std::string& entry);
 // The course page's entries of a game ("single_race": the courses whose license has a medal), in the list's order.
-void concept_arcade_entries(const std::string& page, const std::string& game, const std::string& car_class,
-                            std::vector<std::string>& entries);
-// The course page's code-filled art (total length).
-std::vector<std::pair<std::string, std::string>> concept_course_parts(const std::string& entry);
+void concept_arcade_entries(const std::string& page, const std::string& game, std::vector<std::string>& entries);
 // A race request's game-side fields (the car's label, a single race's code at its level).
 void concept_prepare(menu::flow::GameRequest& r);
 // Back from the settings menu, in the race it was opened from: the request's cars as the garage has them now. True

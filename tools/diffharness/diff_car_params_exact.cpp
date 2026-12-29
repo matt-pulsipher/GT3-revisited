@@ -229,17 +229,7 @@ bool run_original(Ee& ee, const Bytes& gtar_bytes, const data::CarDatabase& db, 
     }
 }
 
-struct Count {
-    long n = 0, bad = 0;
-    std::string first;
-    void add(const std::string& label, const std::string& d) {
-        ++n;
-        if (!d.empty() && ++bad == 1) first = label + ": " + d;
-    }
-    std::string line(const char* what) const {
-        return std::string(what) + ": " + std::to_string(bad) + " of " + std::to_string(n) + " differ" + (first.empty() ? "" : "; first: " + first);
-    }
-};
+using report::Count;
 
 // How many runs differ in each word of an image (the words most often off, with the run count), for the notes.
 struct WordTally {
@@ -348,16 +338,8 @@ void perturb(Rng& g, ex::Spec& s) {
 
 DIFF_TEST_ALL(model_car_params_exact, "spec builder 0x1DA308 + converter 0x1DBFD8 (P = car+0x10) vs sim::exact, byte for byte, every car") {
     data::CarDatabase db;
-    if (!db.load(ctx.disc->volume())) {
-        ctx.check(false, "database load: " + db.error());
-        return;
-    }
-    const Volume::Entry* ge = ctx.disc->volume().find(db_path(ctx.disc->volume()));
-    if (!ge) {
-        ctx.check(false, db_path(ctx.disc->volume()) + " not found");
-        return;
-    }
-    const Bytes gtar = ctx.disc->volume().read(*ge);
+    Bytes gtar;
+    if (!rs::load_database(ctx, db, gtar)) return;
     std::string derr;
     g_data = start_setup::program_data(ctx, derr);
     if (!g_data) {

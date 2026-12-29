@@ -23,10 +23,6 @@ namespace {
 
 using namespace gt3r::menu;
 
-bool ends_with(const std::string& s, std::string_view suf) {
-    return s.size() >= suf.size() && s.compare(s.size() - suf.size(), suf.size(), suf) == 0;
-}
-
 class MenuScreen : public Screen {
 public:
     ~MenuScreen() override { clear_view(); }
@@ -78,7 +74,7 @@ public:
         if (!error_.empty()) body = menu_message(ui, body, error_, true);
         files_list_.draw(ui, body, int(files_.size()), [&](int i, UiRect box, bool selected, bool held) {
             const auto& file = files_[size_t(i)];
-            menu_row(ui, box, file, ends_with(file, ".imgs") ? "Images" : "Layout", selected, false, true, held);
+            menu_row(ui, box, file, file.ends_with(".imgs") ? "Images" : "Layout", selected, false, true, held);
         });
         if (files_.empty()) menu_note(ui, body, "No menu files");
         menu_footer(ui, "{Cross} Open   {L1}/{R1} Language   {L2}/{R2} Page   {Triangle} Back");
@@ -101,9 +97,9 @@ private:
         for (auto& f : list_menu_files(*app.vfs(), lang, ".imgs")) files_.push_back(f);
         for (auto& f : list_menu_files(*app.vfs(), "", ".imgs")) files_.push_back(f);
         for (const std::string& name : app.vfs()->list_dir("race/" + lang + "/"))
-            if (ends_with(name, ".imgs")) files_.push_back("race/" + lang + "/" + name);
+            if (name.ends_with(".imgs")) files_.push_back("race/" + lang + "/" + name);
         for (const std::string& name : app.vfs()->list_dir("race/"))
-            if (ends_with(name, ".imgs")) files_.push_back("race/" + name);
+            if (name.ends_with(".imgs")) files_.push_back("race/" + name);
         files_list_.reset(std::clamp(files_list_.selected, 0, std::max(0, int(files_.size()) - 1)));
     }
 
@@ -152,7 +148,7 @@ private:
         focus_ = -1;
         layers_.clear();
         try {
-            if (ends_with(path, ".imgs")) {
+            if (path.ends_with(".imgs")) {
                 auto data = app.vfs()->read(path);
                 if (!data) throw FormatError("cannot read " + path);
                 imgs_ = std::make_unique<Imgs>(Imgs::parse(*data));
@@ -221,7 +217,6 @@ private:
             }
             return;
         }
-        if (!scene_) return;
         int pc = page_count();
         if (pc && h) {
             page_ = (page_ + h + pc) % pc;
@@ -250,7 +245,7 @@ private:
         if (tool == Labels || m.pressed(PadButton::Circle)) render_opts_.widget_labels = !render_opts_.widget_labels;
         if (tool == Outlines || m.pressed(PadButton::Cross)) render_opts_.outlines = !render_opts_.outlines;
         if (tool == Aspect || m.pressed(PadButton::Select)) aspect43_ = !aspect43_;
-        if ((tool == Font || m.pressed(PadButton::Start)) && renderer_) {
+        if (tool == Font || m.pressed(PadButton::Start)) {
             game_font_ = !game_font_ && fonts_.loaded();
             if (game_font_) renderer_->set_text_drawer(make_game_font_drawer(fonts_));
             else renderer_->set_text_drawer(draw_text_debug_font);
@@ -263,16 +258,6 @@ private:
         o.layer_visible = layers_;
         o.focus = focus_;
         return o;
-    }
-
-    void draw_checker(Ui& ui, const SDL_FRect& r) {
-        const float cell = 8;
-        for (float y = 0; y < r.h; y += cell)
-            for (float x = 0; x < r.w; x += cell) {
-                bool odd = (int(x / cell) + int(y / cell)) & 1;
-                ui.fill(r.x + x, r.y + y, std::min(cell, r.w - x), std::min(cell, r.h - y),
-                        odd ? Color{60, 60, 66} : Color{44, 44, 50});
-            }
     }
 
     void render_view(App& app, Ui& ui) {

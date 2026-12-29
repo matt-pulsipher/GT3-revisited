@@ -95,8 +95,8 @@ struct Settings {
         const int side = seat_side == SeatSide::Left ? -1 : seat_side == SeatSide::Right ? 1 : seat_side == SeatSide::Car ? car_side : 0;
         return {float(side) * seat_offset, seat_height, -seat_forward};
     }
-    int refresh_hz = 90;      // refresh = 72 | 80 | 90 | 120 (what the headset offers)
-    float eye_scale = 1.0f;   // resolution = 0.7 .. 1.3 of the headset's recommended size
+    int refresh_hz = 90;      // refresh = 60 .. 144 Hz: the nearest rate the headset offers is requested
+    float eye_scale = 1.0f;   // resolution = 0.5 .. 1.5 of the headset's recommended size
     bool window_crop = true;  // window_crop = on: the desktop window's eye view centered where the head looks
     static Settings load(const IniDocument& cfg);
     void save(IniDocument& cfg) const;

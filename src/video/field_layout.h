@@ -9,8 +9,9 @@ namespace gt3r::video {
 // Most GT3 movies are "field-split": each 640x448 MPEG frame holds the two
 // fields of an interlaced 60 Hz picture as two 640x224 halves (top half =
 // first field, bottom half = second field, 1/60 s later). The PS2 displays
-// them as interlaced fields; on a progressive display we show each half
-// line-doubled ("bob"), giving 60 pictures per second. Other movies (the
+// them as interlaced fields; on a progressive display we show a full picture
+// rebuilt for each field (deinterlace_fields; a frame that cannot be rebuilt:
+// the half line-doubled, "bob"), giving 60 pictures per second. Other movies (the
 // ending credits) are ordinary progressive frames. There is no flag in the
 // stream, so the layout is detected from the picture content. Survey of all
 // 51 files (gt3tool video-survey): 48 field-split (>= 94% of frames have a

@@ -25,7 +25,6 @@ void align(Bytes& b, size_t a) { b.resize((b.size() + a - 1) / a * a, 0); }
 // The program of the node at `start`, op by op, with each op's offset (and the end: the offset past op 0x00).
 std::vector<SourceOp> parse_program(ByteSpan d, size_t start, std::vector<size_t>& at) {
     std::vector<SourceOp> ops;
-    std::vector<size_t> skips; // per op 0x0A: the offset it jumps to
     size_t pc = start;
     for (;;) {
         if (pc >= d.size()) throw FormatError("GTM1 program runs off the end");
@@ -42,8 +41,7 @@ std::vector<SourceOp> parse_program(ByteSpan d, size_t start, std::vector<size_t
         if (op.code == 0x0A) {
             n = 1 + 12 * size_t(d[a]);
             const size_t f = a + n;
-            skips.push_back(f + size_t(s32(s16(rd16(d, f)))));
-            op.skip_to = skips.size() - 1; // resolved below
+            op.skip_to = f + size_t(s32(s16(rd16(d, f)))); // the offset it jumps to, resolved below
             op.operands.assign(d.begin() + ptrdiff_t(a), d.begin() + ptrdiff_t(a + n));
             ops.push_back(std::move(op));
             pc = a + n + 2;
@@ -59,8 +57,7 @@ std::vector<SourceOp> parse_program(ByteSpan d, size_t start, std::vector<size_t
     }
     for (SourceOp& op : ops)
         if (op.code == 0x0A) {
-            const size_t target = skips[op.skip_to];
-            auto it = std::find(at.begin(), at.end(), target);
+            auto it = std::find(at.begin(), at.end(), op.skip_to);
             if (it == at.end()) throw FormatError("GTM1 box cull jumps into an op");
             op.skip_to = size_t(it - at.begin()); // (the end: ops.size())
         }
@@ -126,15 +123,10 @@ Bytes packet_bytes(const SourcePacket& p) {
     };
     check(p.pos1.size()), check(p.normals.size()), check(p.normals1.size()), check(p.colors.size());
     check(p.colors1.size()), check(p.uv.size()), check(p.uv1.size()), check(p.env_normals.size());
-    auto v3 = [&](u32 addr, const std::vector<std::array<float, 3>>& v, bool masked) {
+    // V2-32 or V3-32 (by the attribute's width).
+    auto floats = [&](u32 addr, const auto& v, bool masked) {
         if (v.empty()) return;
-        add32(b, unpack_code(2, 0, u32(n), addr, masked));
-        for (const auto& x : v)
-            for (float f : x) addf(b, f);
-    };
-    auto v2 = [&](u32 addr, const std::vector<std::array<float, 2>>& v) {
-        if (v.empty()) return;
-        add32(b, unpack_code(1, 0, u32(n), addr, true));
+        add32(b, unpack_code(u32(v[0].size()) - 1, 0, u32(n), addr, masked));
         for (const auto& x : v)
             for (float f : x) addf(b, f);
     };
@@ -146,8 +138,8 @@ Bytes packet_bytes(const SourcePacket& p) {
     add32(b, unpack_code(2, 0, 1, 0xC0, false));
     add32(b, (p.gif[0] & ~0x7FFFu) | u32(n));
     add32(b, p.gif[1]), add32(b, p.gif[2]);
-    v3(0x00, p.pos, false);
-    v3(0x20, p.pos1, false);
+    floats(0x00, p.pos, false);
+    floats(0x20, p.pos1, false);
     // The strip table: the count, then (vertices - 2) x 3 per strip.
     size_t total = 0;
     for (u32 s : p.strips) {
@@ -159,13 +151,13 @@ Bytes packet_bytes(const SourcePacket& p) {
     b.push_back(u8(p.strips.size()));
     for (u32 s : p.strips) b.push_back(u8((s - 2) * 3));
     align(b, 4);
-    v3(0x80, p.normals, false);
+    floats(0x80, p.normals, false);
     c8(0x80, p.colors);
-    v3(0xA0, p.normals1, false);
+    floats(0xA0, p.normals1, false);
     c8(0xA0, p.colors1);
-    v2(0x40, p.uv);
-    v3(0x40, p.env_normals, true);
-    v2(0x60, p.uv1);
+    floats(0x40, p.uv, true);
+    floats(0x40, p.env_normals, true);
+    floats(0x60, p.uv1, true);
     align(b, 16); // NOP padding (code 0)
     return b;
 }
@@ -219,8 +211,7 @@ Source source_of(const Gtm1& g) {
     // Animator targets: the op whose operand each writes.
     for (const Gtm1::Animator& a : g.animators) {
         SourceAnimator sa;
-        sa.animator = a;
-        sa.animator.targets.clear();
+        sa.animator = {a.type, a.speed, a.start, a.first, a.end, {}};
         for (u32 t : a.targets) {
             bool found = false;
             for (size_t n = 0; n < at.size() && !found; ++n)

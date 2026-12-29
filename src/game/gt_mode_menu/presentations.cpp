@@ -31,7 +31,6 @@ bool run_counter(Show& sh, const GameState& st, bool confirm) {
 
 } // namespace
 
-bool counter_done(const Show& sh) { return sh.counter.state == 3; }
 bool trophy_ok() {
     const MenuState& ms = menu_state();
     return ms.show && ms.show->counter.done_frame >= 0 &&
@@ -72,8 +71,6 @@ bool car_get_holding() {
     const MenuState& ms = menu_state();
     return ms.show && ms.show->page == "car_get" && !ms.show->car_get.roulette.released;
 }
-
-bool car_get_ok() { return !car_get_holding(); }
 
 namespace {
 
@@ -219,6 +216,12 @@ int name_cursor() {
     return s && named_entry() ? int(s->name_box.cursor) : -1;
 }
 
+int queue_record_name(const std::string& key, int rank) {
+    if (rank >= 0)
+        menu_state().shows.push_back({"name_entry", "name_entry", {}, "", "", 0, {}, key, rank, "", 0, "", true, {}, {}});
+    return rank;
+}
+
 } // namespace gt_menu
 
 using namespace gt_menu;
@@ -243,18 +246,14 @@ int add_license_record(const std::string& code, double seconds) {
     if (auto rr = gt.rules(code); rr && !rr->entries.empty())
         if (const data::CarVariant* v = gt.db().variant(rr->entries[0])) test_car = v->car;
     int rank = gt.add_record("lic:" + code, seconds, test_car, true, 6);
-    if (rank >= 0)
-        menu_state().shows.push_back({"name_entry", "name_entry", {}, "", "", 0, {}, "lic:" + code, rank, "", 0, "", true, {}, {}});
-    return rank;
+    return queue_record_name("lic:" + code, rank);
 }
 
 int add_course_time_trial_record(const std::string& course, double best_lap, const std::string& car) {
     GtModeSession* s = S();
     if (!s) return -1;
     int rank = s->gt().record_course_time_trial(course, best_lap, car);
-    if (rank >= 0)
-        menu_state().shows.push_back({"name_entry", "name_entry", {}, "", "", 0, {}, "ct:" + course, rank, "", 0, "", true, {}, {}});
-    return rank;
+    return queue_record_name("ct:" + course, rank);
 }
 
 int add_machine_test_record(const std::string& code, double value) {
@@ -262,9 +261,7 @@ int add_machine_test_record(const std::string& code, double value) {
     if (!s) return -1;
     const GarageCar* ride = s->gt().state().ride_car();
     int rank = s->gt().record_machine_test(code, value, ride ? ride->car : std::string());
-    if (rank >= 0)
-        menu_state().shows.push_back({"name_entry", "name_entry", {}, "", "", 0, {}, "mt:" + code, rank, "", 0, "", true, {}, {}});
-    return rank;
+    return queue_record_name("mt:" + code, rank);
 }
 
 std::string presentation_model(const std::string& page, int* serial, float* fade) {

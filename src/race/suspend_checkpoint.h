@@ -35,8 +35,8 @@ struct WriteMetadata {
     xs::ResumeMetadata resume;
     // Optional GPNT presentation rows in canonical entry order. Absence writes an old-compatible v1 checkpoint.
     std::optional<xs::PaintMetadata> paint;
-    // Mandatory GLCH launch/career shell for career-bearing GT Mode checkpoints. Absent for the
-    // self-contained arcade/practice shapes.
+    // The GLCH launch/career shell (every suspend in the app writes one; mandatory for GT Mode's, whose
+    // career it carries). Optional to write_checkpoint; a reader must understand it when present.
     std::optional<xs::LaunchMetadata> launch;
     // A solo visit's best run so far (a replay, race::Replay::serialize) and its ghost's run when that is another one (a race
     // record, RaceRecord::serialize): what the runs after this one race against. Optional GBRN and GGHO chunks; empty: none.

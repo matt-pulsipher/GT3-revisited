@@ -135,9 +135,17 @@ TEST(car_export_synthetic) {
     auto spec = sim::build_car_spec(*dst, "alpha_sces50858", &err);
     CHECK(spec.has_value());
     if (spec) CHECK(spec->peak_torque() > 0);
-    // Loading it again (another database load) gives the same car.
+    // Loading it again into the same database replaces the car: the same counts, model and steering.
+    const size_t cars = dst->cars().size(), mod_cars = dst->mod_cars().size();
     data::load_mod_car_files(*dst, {mod + "/cars/alpha_sces50858.ini"}, "cars_sces50858");
     CHECK(dst->mod_car_errors().empty());
+    CHECK(dst->cars().size() == cars && dst->mod_cars().size() == mod_cars);
+    const data::Car* again = dst->car("alpha_sces50858");
+    CHECK(again != nullptr);
+    if (!again) return;
+    CHECK(dst->model_of(*again) == "zz0001_sces50858");
+    const ByteSpan* steer_again = dst->record(TableId::Steer, again->parts[2]);
+    CHECK(steer_again && steer_again->size() > 0x11 && (*steer_again)[0x11] == 30);
 }
 
 namespace {
@@ -299,7 +307,7 @@ TEST(car_export_concept_to_gt3) {
             }
         }
         std::printf("  %d shop parts fitted, %d failed\n", fitted, failed);
-        CHECK(failed == 0);
+        CHECK(fitted > 0 && failed == 0);
         std::filesystem::remove_all(temp_dir("car_export_concept"));
     }
 }

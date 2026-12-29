@@ -1,9 +1,9 @@
 // AI line diagnostics (ai workstream).
 //
 //   ai-survey [prefix]   per course and AI line: point count, lap coverage,
-//                        share of points on the pit lane, mean lateral offset
-//                        from line 5, and histograms of the per-point flag
-//                        bytes.
+//                        points on the pit lane, mean lateral offset from
+//                        the track's center line, and histograms of the
+//                        per-point flag bytes.
 
 #include "tool.h"
 

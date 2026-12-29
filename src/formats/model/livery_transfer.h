@@ -2,8 +2,8 @@
 
 // A livery on the lower-detail models (docs/dev/CUSTOM_PAINTS.md "Liveries"): a car's race file
 // draws its body at three levels of detail, and the lower two have texture layouts of their own,
-// so a livery painted on the full-detail textures does not reach them by key. Each of their
-// texels the livery does not cover is carried from the full-detail body instead: the texel's
+// so a livery painted on the full-detail textures does not reach them by key. Each texel of their
+// textures the livery does not cover by key is carried from the full-detail body instead: the texel's
 // point on its own triangle, the nearest point on the full-detail body that faces the same way
 // (within kReach), and the livery's colour and coverage there. Painted once, it shows at every
 // distance; a texel whose nearest full-detail surface the livery does not cover stays as it is.
@@ -12,8 +12,6 @@
 #include "scene/model.h"
 
 namespace gt3r {
-
-struct CarModelOptions;
 
 namespace livery_transfer {
 

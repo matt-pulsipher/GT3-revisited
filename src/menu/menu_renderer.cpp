@@ -62,9 +62,7 @@ void draw_text_debug_font(SDL_Renderer* r, const TextDrawRequest& req) {
             start = nl + 1;
         }
     }
-    int anchor = st.align & 0x0F;
-    if (anchor > 8) anchor = 4;
-    int col = anchor % 3, row = anchor / 3;
+    const auto [col, row] = text_anchor(st.align);
     float line_h = 8 * gy * 1.25f;
     float block_h = line_h * (lines.size() - 1) + 8 * gy;
     const SDL_FRect& b = req.box;
@@ -130,18 +128,32 @@ void MenuRenderer::set_scene(const MenuScene* scene) {
     scene_ = scene, scene_load_ = load;
 }
 
+namespace {
+
+// While a page draws: the renderer clipped to its destination (whole pixels), alpha blending; the earlier clip back after.
+struct DestinationClip {
+    SDL_Renderer* r;
+    SDL_Rect clip, old{};
+    bool had;
+    DestinationClip(SDL_Renderer* renderer, const SDL_FRect& dst)
+        : r(renderer), clip{int(dst.x), int(dst.y), int(dst.w + 0.5f), int(dst.h + 0.5f)}, had(SDL_RenderClipEnabled(renderer)) {
+        SDL_GetRenderClipRect(r, &old);
+        SDL_SetRenderClipRect(r, &clip);
+        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    }
+    ~DestinationClip() { SDL_SetRenderClipRect(r, had ? &old : nullptr); }
+};
+
+} // namespace
+
 void MenuRenderer::draw_elements(const std::vector<ElementDraw>& list, const RenderOptions& ro,
                                  const SDL_FRect& dst) {
     if (ro.images)
         for (const ElementDraw& d : list)
             if (d.kind == ElementDraw::Kind::Element && d.element && d.alpha > 0.0f && !d.hide_parts)
                 texture(d.scene ? d.scene : scene_, *d.element);
-    SDL_Rect old_clip;
-    bool had_clip = SDL_RenderClipEnabled(r_);
-    SDL_GetRenderClipRect(r_, &old_clip);
-    SDL_Rect clip{int(dst.x), int(dst.y), int(dst.w + 0.5f), int(dst.h + 0.5f)};
-    SDL_SetRenderClipRect(r_, &clip);
-    SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
+    const DestinationClip guard(r_, dst);
+    const SDL_Rect& clip = guard.clip;
     for (const ElementDraw& d : list) {
         if (d.alpha <= 0.0f) continue;
         if (d.has_clip) {
@@ -168,7 +180,6 @@ void MenuRenderer::draw_elements(const std::vector<ElementDraw>& list, const Ren
         }
         if (d.has_clip) SDL_SetRenderClipRect(r_, &clip);
     }
-    SDL_SetRenderClipRect(r_, had_clip ? &old_clip : nullptr);
 }
 
 void MenuRenderer::draw(int page, const SceneOptions& so, const RenderOptions& ro, const SDL_FRect& dst) {
@@ -176,12 +187,7 @@ void MenuRenderer::draw(int page, const SceneOptions& so, const RenderOptions& r
     const std::vector<DrawItem> items = scene_->draw_list(page, so);
     if (ro.images)
         for (const DrawItem& it : items) texture(scene_, *it.element);
-    SDL_Rect old_clip;
-    bool had_clip = SDL_RenderClipEnabled(r_);
-    SDL_GetRenderClipRect(r_, &old_clip);
-    SDL_Rect clip{int(dst.x), int(dst.y), int(dst.w + 0.5f), int(dst.h + 0.5f)};
-    SDL_SetRenderClipRect(r_, &clip);
-    SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
+    const DestinationClip guard(r_, dst);
     drawing_ = scene_;
     for (const DrawItem& it : items) {
         ElementDraw t;
@@ -189,7 +195,6 @@ void MenuRenderer::draw(int page, const SceneOptions& so, const RenderOptions& r
         draw_element(*it.element, t, ro, dst);
     }
     drawing_ = nullptr;
-    SDL_SetRenderClipRect(r_, had_clip ? &old_clip : nullptr);
 }
 
 void MenuRenderer::draw_element(const Element& e, const ElementDraw& t, const RenderOptions& ro, const SDL_FRect& dst) {
@@ -254,7 +259,6 @@ void MenuRenderer::draw_element(const Element& e, const ElementDraw& t, const Re
             req.style = &cut;
         }
         SDL_Rect old_clip{};
-        bool clipped = false;
         if (t.text_clip) {
             bool had = SDL_RenderClipEnabled(r_);
             SDL_GetRenderClipRect(r_, &old_clip);
@@ -262,7 +266,6 @@ void MenuRenderer::draw_element(const Element& e, const ElementDraw& t, const Re
             SDL_Rect both = c;
             if (had) SDL_GetRectIntersection(&c, &old_clip, &both);
             SDL_SetRenderClipRect(r_, &both);
-            clipped = true;
             if (!had) old_clip = {0, 0, 0, 0};
         }
         req.box = {left + t.text_dx * sx, top, right - left, bottom - top};
@@ -273,7 +276,7 @@ void MenuRenderer::draw_element(const Element& e, const ElementDraw& t, const Re
         if (t.has_text_color) tc = {t.text_color.r, t.text_color.g, t.text_color.b, tc.a};
         req.color = modulate(tc);
         text_(r_, req);
-        if (clipped) SDL_SetRenderClipRect(r_, old_clip.w ? &old_clip : nullptr);
+        if (t.text_clip) SDL_SetRenderClipRect(r_, old_clip.w ? &old_clip : nullptr);
     }
     if (ro.outlines || (widget && ro.widget_labels)) {
         SDL_FRect box{left, top, right - left, bottom - top};
@@ -291,6 +294,14 @@ void MenuRenderer::draw_element(const Element& e, const ElementDraw& t, const Re
 
 void MenuRenderer::draw_effect(const ElementDraw& t, const SDL_FRect& dst) {
     const float sx = dst.w / kMenuWidth, sy = dst.h / kMenuHeight;
+    // Geometry without a texture uses the renderer's draw blend mode: `mode` for it, the earlier one back after.
+    auto untextured = [&](SDL_BlendMode mode, const SDL_Vertex* vs, int nv, const int* is, int ni) {
+        SDL_BlendMode old;
+        SDL_GetRenderDrawBlendMode(r_, &old);
+        SDL_SetRenderDrawBlendMode(r_, mode);
+        SDL_RenderGeometry(r_, nullptr, vs, nv, is, ni);
+        SDL_SetRenderDrawBlendMode(r_, old);
+    };
     if (t.kind == ElementDraw::Kind::Quad) {
         SDL_FColor col{t.fill.r, t.fill.g, t.fill.b, t.fill.a * t.alpha};
         SDL_Vertex qv[4];
@@ -300,11 +311,7 @@ void MenuRenderer::draw_effect(const ElementDraw& t, const SDL_FRect& dst) {
             qv[i].tex_coord = {0, 0};
         }
         static const int qi[6] = {0, 1, 2, 0, 2, 3};
-        SDL_BlendMode old;
-        SDL_GetRenderDrawBlendMode(r_, &old);
-        SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
-        SDL_RenderGeometry(r_, nullptr, qv, 4, qi, 6);
-        SDL_SetRenderDrawBlendMode(r_, old);
+        untextured(SDL_BLENDMODE_BLEND, qv, 4, qi, 6);
         return;
     }
     if (!t.has_box && !t.element) return;
@@ -376,12 +383,7 @@ void MenuRenderer::draw_effect(const ElementDraw& t, const SDL_FRect& dst) {
         set(v[2], right, bottom, c);
         set(v[3], left, bottom, c);
     }
-    SDL_BlendMode old;
-    SDL_GetRenderDrawBlendMode(r_, &old);
-    // Geometry without a texture uses the renderer's draw blend mode.
-    SDL_SetRenderDrawBlendMode(r_, mode);
-    SDL_RenderGeometry(r_, nullptr, v, n, idx, ni);
-    SDL_SetRenderDrawBlendMode(r_, old);
+    untextured(mode, v, n, idx, ni);
 }
 
 std::vector<u32> render_page_rgba(const MenuScene& scene, int page, const SceneOptions& so, const RenderOptions& ro,
@@ -416,9 +418,7 @@ std::vector<u32> render_page_rgba(const MenuScene& scene, int page, const SceneO
 void apply_text_inset(std::vector<ElementDraw>& list) {
     for (ElementDraw& d : list) {
         if (!d.element || !d.element->text || d.kind != ElementDraw::Kind::Element) continue;
-        int anchor = d.element->text->align & 0x0F;
-        if (anchor > 8) continue; // centred
-        int col = anchor % 3;
+        const int col = text_anchor(d.element->text->align).col;
         if (col == 0) d.text_dx += kTextInset;
         else if (col == 2) d.text_dx -= kTextInset;
     }

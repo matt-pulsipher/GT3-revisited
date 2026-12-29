@@ -16,6 +16,17 @@ V3 sub(const V3& a, const V3& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]
 float dot(const V3& a, const V3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 V3 cross(const V3& a, const V3& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
 
+// A triangle's unit face normal `n`, on the side of its vertex normals' sum `vn`; false for a triangle with no area.
+bool face_normal(const V3 (&p)[3], const V3& vn, V3& n) {
+    n = cross(sub(p[1], p[0]), sub(p[2], p[0]));
+    const float len = std::sqrt(dot(n, n));
+    if (len < 1e-9f) return false;
+    for (float& c : n) c /= len;
+    if (dot(n, vn) < 0)
+        for (float& c : n) c = -c;
+    return true;
+}
+
 V3 transformed(const scene::Mesh& m, const float* p) {
     const auto& t = m.transform;
     return {t[0] * p[0] + t[4] * p[1] + t[8] * p[2] + t[12], t[1] * p[0] + t[5] * p[1] + t[9] * p[2] + t[13],
@@ -145,13 +156,7 @@ int apply(scene::Model& model, const scene::Model& reference) {
                     t.uv[j][0] = v.uv[0], t.uv[j][1] = v.uv[1];
                     for (int a = 0; a < 3; ++a) vn[a] += v.normal[a];
                 }
-                V3 fn = cross(sub(t.p[1], t.p[0]), sub(t.p[2], t.p[0]));
-                const float len = std::sqrt(dot(fn, fn));
-                if (len < 1e-9f) continue;
-                for (float& c : fn) c /= len;
-                if (dot(fn, vn) < 0)
-                    for (float& c : fn) c = -c;
-                t.n = fn;
+                if (!face_normal(t.p, vn, t.n)) continue;
                 t.tex = &tex;
                 ref.push_back(t);
             }
@@ -188,15 +193,11 @@ int apply(scene::Model& model, const scene::Model& reference) {
             }
             const float area = (px[1][0] - px[0][0]) * (px[2][1] - px[0][1]) - (px[2][0] - px[0][0]) * (px[1][1] - px[0][1]);
             if (std::fabs(area) < 1e-6f) continue;
-            V3 fn = cross(sub(p[1], p[0]), sub(p[2], p[0]));
-            const float len = std::sqrt(dot(fn, fn));
-            if (len < 1e-9f) continue;
             V3 vn{0, 0, 0};
             for (int j = 0; j < 3; ++j)
                 for (int a = 0; a < 3; ++a) vn[a] += v[j]->normal[a];
-            for (float& c : fn) c /= len;
-            if (dot(fn, vn) < 0)
-                for (float& c : fn) c = -c;
+            V3 fn;
+            if (!face_normal(p, vn, fn)) continue;
             const int x0 = std::max(0, int(std::floor(std::min({px[0][0], px[1][0], px[2][0]})))),
                       x1 = std::min(int(w) - 1, int(std::ceil(std::max({px[0][0], px[1][0], px[2][0]})))),
                       y0 = std::max(0, int(std::floor(std::min({px[0][1], px[1][1], px[2][1]})))),

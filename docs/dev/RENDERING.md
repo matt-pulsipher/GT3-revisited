@@ -94,6 +94,20 @@ renderer then composites the view as an ordinary texture
   The rule follows the allocation even when dynamic resolution drops below 100%. Native, smaller
   and fixed-size views still allow cycling when overwriting a target. A pass that loads the
   previous contents always keeps the same texture.
+- A still scene (a paused race; off unless the game asks): `GpuContext::set_scene_still`, said again
+  each frame, has `View3D::draw`, `render_env_cube` and `render_offscreen` compare everything they are
+  drawn from with the frame before (`View3D::unchanged`): the camera, every field of the items and the
+  options and what their pointers point to, the targets' size, the context's settings, the pictures they
+  sample (`GpuContext::target_drawing`) and `render::gpu_changes`, which every upload and every change to a
+  `GpuModel` raises. All of it the same: nothing is drawn, and `draw` lays its last picture over the frame
+  again. The game still builds its items each frame, so its own state goes on as if the scene had been
+  drawn. A new field of `DrawItem` or `DrawOptions` is compared without being listed. Every half second
+  (`GpuContext::kStillNs`) one frame is drawn and uploaded whatever is the same, so a change that none of
+  this sees is in the picture by then. Every event of the app, the display and the window, and new
+  samplers, count as a change. Drawn each time all the same: a view with an optional pass, a dissolve, a
+  trail, a snapshot or photo mode's mean, one that samples a texture whose contents nobody counts, and
+  everything in a headset, on OpenGL ES or with shader mods. The dynamic resolution and the car detail do
+  not judge the frames of a scene that is held (`holding_scene`). Test `render_gpu_still_scene`.
 - Photo mode's motion blur (ours; RACE.md "Pause"): `DrawOptions::accumulate` = Add lays the
   finished picture over a running mean at 1 / k (the k-th since `View3D::reset_accumulation`;
   `encode_resample` into a target-sized texture of `GpuContext::accum_format`: RGBA16F where the
@@ -163,7 +177,8 @@ game with a message.
 ## Shaders
 
 Shaders are authored once in Vulkan GLSL (`src/render/shaders/model.vert`,
-`model.frag`; `present.vert` / `.frag` are VR's present pass, [VR](VR.md); `gamma.frag` /
+`model.frag`; `present.vert` / `.frag` are VR's present pass, [VR](VR.md), and `present.vert` also draws the cinema
+passes' full-screen triangle; `gamma.frag` /
 `.vert` the player's gamma, "Frame structure"; `no_color.frag` the depth reset, "GT3 lighting") and
 compiled **offline**. The outputs are committed, so CI and
 the Android Gradle build need no shader tools:

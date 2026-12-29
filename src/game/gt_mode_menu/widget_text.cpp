@@ -11,7 +11,6 @@
 #include "game/gt_setting.h"
 #include "sim/car_spec.h"
 #include "sim/exact/params_build.h"
-#include "sim/exact/params_build.h"
 
 #include <cmath>
 #include <cstdio>
@@ -109,38 +108,38 @@ std::optional<std::string> widget_text(const std::string& page, const Element& e
         return s->focus_car.empty() ? std::string() : car_name(gt, s->focus_car);
     }
     if (c == "goods_car_price") {
-        // Widget "<car>_price[N]" on the dealer pages (0x11D2F8): "Cr. %s", "----" for a car not
-        // for sale (flag bit 0).
+        // Widget "<car>_price[N]" on the dealer pages (0x11D2F8): "Cr. %s" (credits_text), "----" for
+        // a car not for sale (flag bit 0). Other money texts are the plain number next to a Cr. icon.
         std::string car = e.name.substr(0, e.name.rfind("_price"));
         if (const DealerCar* d = gt.data().catalog.dealer_car(car)) car = d->car;
         if (!gt.db().car(car)) return std::string();
-        return gt.car_flags(car) & 1 ? std::string("----") : cr_pre(gt.car_price(car));
+        return gt.car_flags(car) & 1 ? std::string("----") : credits_text(gt.car_price(car));
     }
     if (c == "car_buy_price") {
-        if (starts(page, "hm/") && focus_g) return cr_num(gt.car_price(focus_g->car));
+        if (starts(page, "hm/") && focus_g) return format_credits(gt.car_price(focus_g->car));
         // The dealer car page (0x11CC98): the price, "----" for a car not for sale (flag bit 0).
         // After the Cr. icon one space in (the reference dealer car pages: " 17,000").
         if (s->focus_car.empty()) return std::string();
-        return gt.car_flags(s->focus_car) & 1 ? std::string("----") : " " + cr_num(gt.car_price(s->focus_car));
+        return gt.car_flags(s->focus_car) & 1 ? std::string("----") : " " + format_credits(gt.car_price(s->focus_car));
     }
     if (c == "car_sell_price") {
         // (The garage car page insets its texts instead: extra_draws.)
         const std::string pad = starts(page, "hm/hm_car") ? "" : " ";
-        return focus_g ? (gt.car_flags(focus_g->car) & 2 ? std::string("----") : pad + cr_num(gt.sell_price(*focus_g)))
+        return focus_g ? (gt.car_flags(focus_g->car) & 2 ? std::string("----") : pad + format_credits(gt.sell_price(*focus_g)))
                        : std::string();
     }
     if (starts(c, "price_")) {
         std::string item = c.substr(6);
         // After a Cr. icon: " 3,000" (the reference shop pages).
-        if (item == "wheel") return " " + cr_num(gt.data().wheel_price());
-        if (item == "car_wash") return " " + cr_num(gt.data().car_wash_price());
-        if (item == "oil_change") return " " + cr_num(gt.data().oil_change_price());
+        if (item == "wheel") return " " + format_credits(gt.data().wheel_price());
+        if (item == "car_wash") return " " + format_credits(gt.data().car_wash_price());
+        if (item == "oil_change") return " " + format_credits(gt.data().oil_change_price());
         // A part's price: no space (the part pages inset their texts: extra_draws).
         int g = goods_of_item(item);
         if (g < 0 || !ride) return std::string("----");
         if (gt.owns(g)) return std::string("Purchased");
         auto o = gt.part_offer(g);
-        return o ? cr_num(o->price) : std::string("----");
+        return o ? format_credits(o->price) : std::string("----");
     }
     if (c == "car_previous_torque" || c == "car_current_torque") {
         // The Installed page (ts_fit_end1 / 3): despite the class names, the power before the
@@ -195,7 +194,7 @@ std::optional<std::string> widget_text(const std::string& page, const Element& e
         int p = std::atoi(c.c_str() + 11) - 1;
         auto r = gt.rules(s->race_code);
         if (!r || p < 0 || p > 5) return std::string();
-        return cr_num(r->prize[size_t(p)]);
+        return format_credits(r->prize[size_t(p)]);
     }
     if (starts(c, "regulation_")) {
         auto r = gt.rules(s->race_code);
@@ -237,10 +236,10 @@ std::optional<std::string> widget_text(const std::string& page, const Element& e
             else std::snprintf(buf, sizeof buf, "%.1f km", st.distance_m / 1000.0);
             return std::string(buf);
         }
-        if (c == "status_prize_money") return " " + cr_num(st.prize_money); // after the Cr. icon
+        if (c == "status_prize_money") return " " + format_credits(st.prize_money); // after the Cr. icon
         if (c == "status_no_trophy") return std::to_string(st.trophies);
         if (c == "status_no_cars") return std::to_string(st.garage.size());
-        if (c == "status_ttl_car_price") return " " + cr_num(value);
+        if (c == "status_ttl_car_price") return " " + format_credits(value);
         if (c == "status_ave_prize_car") return std::to_string(st.prize_cars);
         if (c == "status_no_lc_g") return std::to_string(gold);
         if (c == "status_no_lc_s") return std::to_string(silver);
@@ -338,8 +337,7 @@ std::optional<std::string> widget_text(const std::string& page, const Element& e
         if (c == "spec_engine_type") return sum.layout;
         if (c == "spec_aspiration") return sum.aspiration;
         if (c == "spec_tread_f" || c == "spec_tread_r") {
-            const data::Car* dcar = gt.db().car(car);
-            auto body = dcar ? gt.db().body(dcar->parts[5]) : std::nullopt;
+            auto body = gt.db().body(dc->parts[5]);
             if (!body) return std::string("-");
             return num("%.0f mm", c == "spec_tread_f" ? body->front_tread_mm : body->rear_tread_mm);
         }

@@ -63,7 +63,7 @@ public:
     // `path` replaces `key` unless an earlier file already does; true when added. `source`
     // names where it came from (a mod's id).
     bool add_file(u64 key, std::string path, std::string source = {}, size_t priority = 0);
-    // Every PNG under `dir` (any depth) named by a key; returns how many it added.
+    // Every PNG under `dir` (up to 16 folders deep) named by a key; returns how many it added.
     size_t add_folder(const std::string& dir, const std::string& source = {});
     size_t size() const { return files_.size() + pcsx2_files_.size(); }
     bool has_pcsx2() const { return !pcsx2_files_.empty(); }
@@ -102,7 +102,7 @@ private:
     mutable std::unordered_set<const File*> broken_; // files that did not load (warned once)
 };
 
-// The PNGs under `dir` (any depth) whose names end in a key, sorted by path.
+// The PNGs under `dir` (up to 16 folders deep) whose names end in a key, each folder in name order.
 std::vector<std::pair<u64, std::string>> pictures_in(const std::string& dir);
 
 // The pack the decoders replace textures from. None by default: tools and tests see the disc's

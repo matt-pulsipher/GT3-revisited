@@ -11,12 +11,7 @@ namespace gt3r {
 
 namespace {
 
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
 // The game's corner order for these quads (a triangle strip): (y, z) = (1, 1), (1, -1), (-1, 1),
 // (-1, -1) in units of the brake radius.

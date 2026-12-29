@@ -28,11 +28,7 @@ namespace {
 constexpr char kShapedMagic[8] = {'G', 'T', '3', 'R', 'I', 'M', '1', 0};
 constexpr size_t kShapedHeader = 0x14;
 
-float rdf(ByteSpan d, size_t o) {
-    float f;
-    std::memcpy(&f, d.data() + o, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
 } // namespace
 

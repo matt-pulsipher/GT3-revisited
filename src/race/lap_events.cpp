@@ -192,7 +192,6 @@ void EventDisplay::add(Message m, float duration, float delay) {
     free->m = std::move(m);
     free->duration = duration;
     free->elapsed = -start;
-    free->used = true;
 }
 
 void EventDisplay::queue(Message m, float duration) { add(std::move(m), duration, 0.0f); }
@@ -209,7 +208,6 @@ void EventDisplay::gap(long long gap_ms, bool picture, int car) {
     m.dy = 25;
     if (picture) {
         m.dx = gap_ms >= 0 ? 37.0f : -37.0f;
-        icon_.set = true;
         icon_.car = car;
         icon_.dx = gap_ms >= 0 ? -62.0f : 62.0f;
         icon_.dy = 20;
@@ -242,13 +240,13 @@ void EventDisplay::clear() { *this = EventDisplay{}; }
 std::vector<const EventDisplay::Message*> EventDisplay::visible() const {
     std::vector<const Message*> out;
     for (const Slot& s : slots_)
-        if (s.used && s.duration > 0 && s.elapsed >= 0 && s.elapsed <= s.duration) out.push_back(&s.m);
+        if (s.duration > 0 && s.elapsed >= 0 && s.elapsed <= s.duration) out.push_back(&s.m);
     return out;
 }
 
 EventDisplay::Icon EventDisplay::icon() const {
     const IconState& i = icon_;
-    if (!i.set || i.duration <= 0 || i.elapsed < 0 || i.elapsed > i.duration || ((i.blink / 12) & 1)) return {};
+    if (i.duration <= 0 || i.elapsed < 0 || i.elapsed > i.duration || ((i.blink / 12) & 1)) return {};
     return {true, i.car, i.dx, i.dy};
 }
 

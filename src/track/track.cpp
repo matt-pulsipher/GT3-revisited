@@ -4,8 +4,6 @@
 #include "vfs/vfs.h"
 
 #include <algorithm>
-#include <cstdio>
-#include <cstdlib>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -290,7 +288,6 @@ Track::Track(course::Road road, course::AiLines ai, std::string label)
             double d = double(b.z - c.z) * (a.x - c.x) + double(c.x - b.x) * (a.z - c.z);
             if (std::fabs(d) < 1e-9) {
                 // Degenerate in XZ (vertical): never contains a point.
-                t.a1 = t.b1 = t.a2 = t.b2 = 0;
                 t.c1 = t.c2 = -1;
             } else {
                 // l0 = ((b.z-c.z)(x-c.x) + (c.x-b.x)(z-c.z)) / d
@@ -423,7 +420,7 @@ Track::Track(course::Road road, course::AiLines ai, std::string label)
                 if (!ok && in_run) {
                     in_run = false;
                     float hi = d - kStep;
-                    // Prefer the run containing the gate midpoint, else the nearest, then the widest.
+                    // At least 3 m wide; the lowest 4 x distance from the gate midpoint less the width wins.
                     float dist = (run_lo <= 0 && hi >= 0) ? 0.f : std::min(std::fabs(run_lo), std::fabs(hi));
                     float score = dist * 4 - (hi - run_lo);
                     if (hi - run_lo >= 3.0f && score < best_score)
@@ -516,9 +513,6 @@ sim::SurfaceHit Track::probe_or_ground(float x, float z, float y_max) const {
     sim::SurfaceHit h = probe(x, z, y_max);
     if (h.hit) return h;
     const Impl& m = *impl_;
-    h.normal = {0, 1, 0};
-    h.surface = 0;
-    h.segment = -1;
     // Nearest road vertex within ~24 m (preferring those below y_max), else
     // the centre line.
     float best = kInf, best_y = 0;
@@ -896,9 +890,6 @@ bool LapTimer::update(const sim::Vec3& position, double time) {
             started_ = true;
             // A race times lap 1 from GO; otherwise the crossing starts it.
             lap_start_ms_ = sector_start_ms_ = from_go_ ? 0 : crossing_ms(before, progress_, 0.0, t_prev, time);
-            sector_ = 0;
-            sector_times_.clear();
-            next_cp_ = 0;
         }
         return false;
     }

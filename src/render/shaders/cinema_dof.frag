@@ -10,7 +10,7 @@
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_color;
 
-layout(set = 2, binding = 0) uniform sampler2D u_color; // full-res linear HDR scene color (RGBA16F)
+layout(set = 2, binding = 0) uniform sampler2D u_color; // full-res linear HDR scene color (RGB)
 layout(set = 2, binding = 1) uniform sampler2D u_depth; // full-res reversed-Z depth (D32_FLOAT, nearest)
 layout(set = 2, binding = 2) uniform sampler2D u_dof;   // half-res prefiltered (pass 1/3) or gathered bokeh (pass 2)
 layout(set = 2, binding = 3) uniform sampler2D u_coc;   // half-res dilated near-field CoC (pass 4/1/2, R16F)

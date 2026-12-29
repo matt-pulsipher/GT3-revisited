@@ -142,15 +142,11 @@ u64 fnv(std::string_view s) {
 const Event* base_event(const CarDatabase& db, const ModEventDef& def) {
     auto usable = [](const Event* e) { return e && e->bytes.size() >= kMinSize && e->race_mode == "RACE_MODE_SINGLE"; };
     if (const Event* e = db.event(def.base); !def.base.empty() && usable(e)) return e;
-    auto ends = [](const std::string& s, const char* t) {
-        size_t n = std::strlen(t);
-        return s.size() >= n && s.compare(s.size() - n, n, t) == 0;
-    };
     const Event* any = nullptr;
     for (const Event& e : db.events()) {
         if (e.label.empty() || e.label[0] != 'G' || !usable(&e) || e.cars_in_race < 2) continue;
         if (!any) any = &e;
-        if (ends(e.label, def.championship ? "_0501" : "_0001")) return &e;
+        if (e.label.ends_with(def.championship ? "_0501" : "_0001")) return &e;
     }
     return any;
 }
@@ -614,20 +610,19 @@ bool add_mod_event(CarDatabase& db, const ModEventDef& def, std::string* error, 
     // The tunes: variant records of their cars with their parts, as the disc's opponents are.
     std::map<std::string, std::string> tuned; // "tune:<name>" -> its variant's label
     for (const ModEventTune& t : ev.def.tunes) {
-        const Car* car = db.car(t.car);
-        if (!car) {
+        std::vector<std::string> left_out;
+        const std::optional<std::array<u64, 27>> parts = mod_event_tune_parts(db, t, &left_out);
+        if (!parts) {
             warn("tune " + t.name + ": no car '" + t.car + "' here, left out");
             continue;
         }
-        std::vector<std::string> left_out;
-        const std::array<u64, 27> parts = *mod_event_tune_parts(db, t, &left_out);
         for (const std::string& item : left_out)
             warn("tune " + t.name + ": no part '" + item + "' for " + t.car + ", left out");
         std::string label = ev.series + "_" + to_lower(t.name);
         for (char& c : label)
             if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_') c = '_';
         db.add_label(label);
-        db.put_record(TableId::CarVariant, sim::exact::variant_record(db, label, t.car, parts));
+        db.put_record(TableId::CarVariant, sim::exact::variant_record(db, label, t.car, *parts));
         tuned["tune:" + t.name] = label;
     }
     auto to_variants = [&](std::vector<ModEventCar>& pool) {
@@ -680,14 +675,13 @@ bool add_mod_event(CarDatabase& db, const ModEventDef& def, std::string* error, 
         if (allowed.empty()) return fail("none of its allowed cars is on this disc");
         const db::Table& t = db.table(TableId::Regulation);
         if (t.records.empty()) return fail("this disc has no regulations to build one on");
-        Bytes reg(t.records.front().begin(), t.records.front().end());
+        Bytes reg(t.records.front().size(), u8(0));
         const size_t slots = (reg.size() - 8) / 8;
         if (allowed.size() > slots) {
             warn(std::to_string(allowed.size()) + " allowed cars, only the first " + std::to_string(slots) + " fit");
             allowed.resize(slots);
         }
         regulation = ev.series + "_reg";
-        std::fill(reg.begin(), reg.end(), u8(0));
         put64(reg, 0, db::id_hash(regulation));
         for (size_t i = 0; i < allowed.size(); ++i) put64(reg, 8 + 8 * i, db::id_hash(allowed[i]));
         db.add_label(regulation);
@@ -864,12 +858,11 @@ void load_mod_event_files(CarDatabase& db, const std::vector<std::string>& files
         if (!def || !add_mod_event(db, *def, &err, &warns)) {
             LOG_WARN("Mod event %s: %s", f.c_str(), err.c_str());
             db.add_mod_car_error(f + ": " + err);
-            for (const std::string& w : warns) db.add_mod_car_warning(f + ": " + w);
-            continue;
+        } else {
+            any = true;
         }
         // (the Mods screen lists them under the file, as it does a car's)
         for (const std::string& w : warns) db.add_mod_car_warning(f + ": " + w);
-        any = true;
     }
     if (any) db.rebuild();
 }
