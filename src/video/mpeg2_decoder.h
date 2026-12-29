@@ -90,7 +90,6 @@ private:
     Stats stats_;
     std::deque<Frame> out_;
     std::vector<Frame> spare_; // recycled frames to avoid reallocating planes
-    friend struct Impl;
 };
 
 } // namespace gt3r::video

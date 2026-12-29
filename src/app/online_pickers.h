@@ -69,12 +69,9 @@ public:
     // Rectangles in UI units; the art is fitted (aspect kept) and centred. False when
     // there is no art for the name.
     bool car_icon(App& app, const std::string& car, const SDL_FRect& dst, float alpha = 1, float bright = 1);
-    // The maker's logo from GT Mode's dealers (a tuner's from the tune shop).
-    bool maker_logo(App& app, const std::string& maker, const SDL_FRect& dst, float alpha = 1);
     // The dealer region of a maker (0 Japan, 1 USA, 2 Germany, ... as GT Mode lists them;
-    // -1 = none) and the region's flag.
+    // -1 = none).
     int maker_region(App& app, const std::string& maker);
-    bool region_flag(App& app, int region, const SDL_FRect& dst, float alpha = 1);
     bool course_icon(App& app, const std::string& course, const SDL_FRect& dst, float alpha = 1);
     bool course_map(App& app, const std::string& course, const SDL_FRect& dst, float alpha = 1);
     bool course_logo(App& app, const std::string& course, const SDL_FRect& dst, float alpha = 1);

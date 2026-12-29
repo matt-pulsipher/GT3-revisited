@@ -171,7 +171,7 @@ public:
     // A push button: `primary` is the accent-filled main action. Under the VR controller's
     // pointer (set_pointer) it shows focused.
     void button(const UiRect& r, std::string_view label, bool focused, bool pressed, bool primary = false);
-    // The VR controller's pointer (App::xr_pointer), for the buttons' and tabs' hover look.
+    // The VR controller's pointer (App::xr_pointer), for the buttons' hover look.
     void set_pointer(bool on, float x, float y) { pointer_on_ = on, pointer_x_ = x, pointer_y_ = y; }
     // A button of the screen's own that a finger reaches before the on-screen touch controls
     // drawn over it (the footer's actions: "back" at the bottom right sits under the menu
@@ -187,17 +187,10 @@ public:
     void header(std::string_view title, std::string_view hint);
     void footer(std::string_view hint);
     // Settings-style widgets. Sizes follow touch(): finger-sized on phones.
-    // A tab of a tab bar at (x, y), `h` tall; returns its width. Under the VR pointer it shows
-    // focused.
-    float tab(float x, float y, float h, std::string_view label, bool active, bool focused);
+    // The width of a tab of a tab bar labeled `label`.
     float tab_width(std::string_view label) const { return std::ceil(text_width(label)) + (touch_ ? 20 : 16); }
-    // ON/OFF switch vertically centred on `cy`; toggle_width() wide.
-    void toggle_pill(float x, float cy, bool on, bool enabled = true);
-    float toggle_width() const { return touch_ ? 52.0f : 46.0f; }
     // Slider track with a fill and a knob, vertically centred on `cy`; `v` 0..1.
     void slider(float x, float cy, float w, float v, bool focused, bool enabled = true);
-    // Small outlined tag ("RESTART") at (x, y); returns its width.
-    float tag(float x, float y, std::string_view label, Color c);
     // Draws a list with a highlighted row; scrolls to keep `selected` visible.
     // Returns the index of the first visible row.
     int list_window(int count, int selected, int rows);

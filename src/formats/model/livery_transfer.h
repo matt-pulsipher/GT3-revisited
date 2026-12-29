@@ -13,8 +13,6 @@
 
 namespace gt3r {
 
-struct CarModelOptions;
-
 namespace livery_transfer {
 
 inline constexpr float kReach = 0.06f; // metres: further from the full-detail body, a texel keeps its own colour

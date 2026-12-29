@@ -311,7 +311,7 @@ void header_text(Page& pg, const std::string& text) {
             if (e.name == "category") set_name_text(e, text);
 }
 
-void patch_series_pages(MenuScene& scene, const EventAdd& a, const MblFile& mbl) {
+void patch_series_pages(MenuScene& scene, const EventAdd& a) {
     const std::string title = menu_text(data::mod_event_title(a.ev->def, scene_language(scene)));
     const data::ModEvent& ev = *a.ev;
     int image = -2;
@@ -350,7 +350,6 @@ void patch_series_pages(MenuScene& scene, const EventAdd& a, const MblFile& mbl)
             pg.name = a.entry;
             finish(pg);
         }
-    (void)mbl;
 }
 
 // The event's item on its league page: the strip icon (its icon, else its picture), the flyer
@@ -472,7 +471,7 @@ void patch_event_layout(const menu::flow::FileReader& read, MenuScene& scene, co
     if (plan.adds.empty() || !database(read)) return;
     add_custom_league(scene, plan, mbl);
     for (const EventAdd& a : plan.adds) {
-        patch_series_pages(scene, a, mbl);
+        patch_series_pages(scene, a);
         Page* pg = layout_page(scene, a.league);
         const Page* from = layout_page(scene, a.league_from);
         const MblPage* ff = page_of(mbl, a.league_from);

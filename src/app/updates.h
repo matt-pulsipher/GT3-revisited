@@ -74,7 +74,7 @@ public:
     bool modal() const { return dialog_.open || dialog_.wait_release; }
     // Every frame before the screens update: shows the startup prompt when one is due and the
     // top screen allows it (Screen::update_prompts).
-    void frame(App& app, bool screen_allows);
+    void frame(bool screen_allows);
     void dialog_update(App& app);                       // menu input (when modal())
     void dialog_event(App& app, const SDL_Event& e);    // pointer input (render coordinates)
     bool dialog_clickable(float x, float y) const;      // Screen::clickable for the dialog

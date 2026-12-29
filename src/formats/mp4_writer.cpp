@@ -941,7 +941,6 @@ void Mp4Writer::run() {
         return;
     }
     std::vector<u8> nv12(size_t(w_) * h_ * 3 / 2);
-    u32 index = 0;
     for (;;) {
         Item it;
         {
@@ -956,7 +955,7 @@ void Mp4Writer::run() {
         std::string e;
         if (!it.rgba.empty()) {
             rgba_to_nv12(w_, h_, it.rgba.data(), nv12.data());
-            e = enc->write(nv12, index);
+            e = enc->write(nv12, written_);
         } else {
             e = enc->write_audio(it.pcm, it.first);
         }
@@ -968,7 +967,7 @@ void Mp4Writer::run() {
             cv_.notify_all();
             break;
         }
-        if (!it.rgba.empty()) ++index, ++written_;
+        if (!it.rgba.empty()) ++written_;
     }
     const std::string e = enc->close();
     if (!e.empty()) {

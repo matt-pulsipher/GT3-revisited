@@ -33,22 +33,16 @@ constexpr bool takes_best_lap(long long lap_ms, bool recording_kept, long long b
 
 class GhostLap {
 public:
-    void clear() { frames_.clear(), shown_.clear(); }
-    // `shown` false: the ghost car is not drawn on this frame.
-    void add(const sim::VehicleState& s, bool shown = true) { frames_.push_back(s), shown_.push_back(shown); }
+    void clear() { frames_.clear(); }
+    void add(const sim::VehicleState& s) { frames_.push_back(s); }
     bool empty() const { return frames_.empty(); }
     size_t size() const { return frames_.size(); }
-    // State `seconds` after the lap started (interpolated); false when past the end or hidden.
+    // State `seconds` after the lap started (interpolated); false when past the end.
     bool state_at(double seconds, double tick_hz, sim::VehicleState& out) const;
-    std::vector<sim::VehicleState>& frames() { return frames_; } // (edits drop the shown flags)
-    bool shown(size_t i) const { return shown_.size() != frames_.size() || shown_[i]; }
-    void set_shown(size_t i, bool on) {
-        if (i < shown_.size()) shown_[i] = on;
-    }
+    std::vector<sim::VehicleState>& frames() { return frames_; }
 
 private:
     std::vector<sim::VehicleState> frames_;
-    std::vector<bool> shown_;
 };
 
 } // namespace gt3r::race
@@ -61,7 +55,7 @@ inline bool GhostLap::state_at(double seconds, double tick_hz, sim::VehicleState
     if (frames_.empty() || seconds < 0) return false;
     double f = seconds * tick_hz;
     size_t i = size_t(f);
-    if (i + 1 >= frames_.size() || !shown(i)) return false;
+    if (i + 1 >= frames_.size()) return false;
     out = interpolate(frames_[i], frames_[i + 1], float(f - double(i)));
     return true;
 }

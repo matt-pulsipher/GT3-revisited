@@ -125,8 +125,6 @@ void RaceScreen::open_photo(App& app) {
         toast("Photo mode is not available in VR");
         return;
     }
-#else
-    (void)app;
 #endif
     photo_anims_ = course_animations();
     photo_.emplace();

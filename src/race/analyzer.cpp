@@ -446,14 +446,12 @@ void Analyzer::draw(SDL_Renderer* r, const SDL_FRect& dst) {
     if (view_ == View::Graph) draw_graph(r, dst);
     renderer_->set_scene(&*scene_);
     std::vector<menu::ElementDraw> list;
-    auto add = [&](const menu::Element* e, float dx = 0, float dy = 0, float brightness = 1,
-                   const std::string* txt = nullptr) {
+    auto add = [&](const menu::Element* e, float dx = 0, float dy = 0, float brightness = 1) {
         if (!e) return;
         menu::ElementDraw d;
         d.element = e;
         d.dx = dx, d.dy = dy;
         d.brightness = brightness;
-        if (txt) d.text = std::make_shared<const std::string>(*txt);
         list.push_back(d);
     };
     // The bottom band.

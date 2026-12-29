@@ -182,13 +182,11 @@ private:
     struct Slot {
         Message m;
         float elapsed = 0, duration = 0;
-        bool used = false;
     };
     void add(Message m, float duration, float delay);
     std::array<Slot, kSlots> slots_{};
     float queue_end_ = 0, group_start_ = 0;
     struct IconState {
-        bool set = false;
         int car = 0;
         float dx = 0, dy = 0, elapsed = 0, duration = 0;
         int blink = 0;

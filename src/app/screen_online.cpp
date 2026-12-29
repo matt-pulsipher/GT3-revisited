@@ -878,7 +878,6 @@ private:
         return allowed == game::kTireTypes ? "All types" :
             std::to_string(allowed) + " of " + std::to_string(game::kTireTypes) + " types";
     }
-    enum LobbyFooter { kFootLeave };
 
     static constexpr int kPowerSteps[] = {0, 200, 250, 300, 350, 400, 450, 500, 600, 700};
     static constexpr int kPowerCount = int(sizeof(kPowerSteps) / sizeof(kPowerSteps[0]));
@@ -1384,7 +1383,6 @@ private:
             p.notes.push_back({32, Ui::clip(entry_name(cars_[size_t(car_sel_)]) + (why.empty() ? std::string(" is allowed") : ": " + why), 580 - x),
                                why.empty() ? colors::kGood : colors::kBad, x});
         }
-        p.keys = host ? "{Up/Down}: choose   {Left/Right}: change" : "{Up/Down}: choose", p.back = "back to the lobby";
         render_rows_page(ui, p, rules_sel_);
     }
 
@@ -1438,7 +1436,6 @@ private:
         p.back = tires_return_ == Page::Lobby ? "back to the lobby" : "back to the rules";
         p.rows.push_back({"Allow all tires", "", "", "", host, false, true});
         p.rows.push_back({capitalized(p.back)});
-        p.keys = host ? "{Up/Down}: choose   {Left/Right} or {Cross}: allow or not" : "{Up/Down}: choose";
         render_rows_page(ui, p, tires_sel_);
     }
 
@@ -1607,7 +1604,6 @@ private:
         }
         if (rows.size() <= 3) p.empty = "This car's parts have no adjustable settings.";
         if (rules_of(ns).stock_settings && now != stock) p.warning = "The host allows stock settings only.";
-        p.keys = "{Up/Down}: choose   {Left/Right}: change   {L1}/{R1}: by ten", p.back = "back to the lobby";
         render_list_page(ui, p, tune_sel_, tune_top_);
     }
 

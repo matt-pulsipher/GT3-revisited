@@ -122,12 +122,11 @@ private:
 // Car shadows (GT3 car model nodes 1 and 6; colour and direction from the course's Env0):
 // node 1 is sheared along the light (x' = x + d.x y, y' = 0, z' = z + d.z y in the car's ground
 // frame), node 6 is the contact shadow under the car; both are lifted 2 cm, blended over the
-// road (no depth writes), RGB = `rgb`, alpha = vertex alpha x alpha_scale (x brightness for node 1).
+// road (no depth writes), RGB = `rgb`, alpha = vertex alpha x alpha_scale (x CarLook::shadow for node 1).
 struct CarShadowParams {
     bool enabled = false;
     float rgb[3] = {0, 0, 0};
     float alpha_scale = 0.5f; // Env0 +0xA6C
-    float brightness = 1.0f;  // node 1 factor F (Env0 +0xAB0 / +0xAB8 by road shade)
     render::Vec3 shear{0, 0, 0}; // world-space shift per metre of height (Env0 +0xA70..+0xA78)
     // Node 5, the headlamp pool on the road ahead (night / dusk courses): Env0 +0x58 scales
     // its vertex alpha; drawn additively (Cs As + Cd) in the ground frame. 0 = not drawn.
@@ -157,7 +156,7 @@ struct WheelTrack {
 struct CarLook {
     float light_scale[3] = {1, 1, 1};
     float reflection = 1;
-    float shadow = 1;
+    float shadow = 1; // F (Env0 +0xAB0 / +0xAB8 by road shade)
     float lamp = 0; // brake-lamp factor k/4 (lamp materials' emission)
     bool brake_now = false; // the brake pedal is pressed this frame (the lit-lens geometry)
     // Which drawing of the car this is, 0 the car, 1 its ghost, and which car of the race (cars of one model share their

@@ -60,7 +60,7 @@ class CoursePointLights {
 public:
     // `gtrw` = course file slot 28. Inactive (day course) when byte +0x21 is 0.
     void load(ByteSpan gtrw);
-    bool active() const { return active_ && !lamps_.empty(); }
+    bool active() const { return !lamps_.empty(); }
     const std::vector<CourseLamp>& lamps() const { return lamps_; }
     // Up to four lamps for a car at `p` whose front-left wheel is over lamp index `hint`
     // (lamp_index of the wheel's road attribute A; a car keeps its last one while the wheel
@@ -73,7 +73,6 @@ public:
 private:
     // The nine lamps around `hint` with their weights, strongest first (stable).
     std::vector<SelectedLamp> candidates(const SunParams& env, const render::Vec3& p, int hint) const;
-    bool active_ = false;
     std::vector<CourseLamp> lamps_;
 };
 

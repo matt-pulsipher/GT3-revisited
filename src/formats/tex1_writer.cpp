@@ -213,7 +213,6 @@ Bytes write_tex1(const Source& s) {
         std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
             return u64(s.textures[a].width) * s.textures[a].height > u64(s.textures[b].width) * s.textures[b].height;
         });
-        std::map<std::tuple<u32, u32, u32, const std::vector<u32>*>, size_t> seen;
         for (size_t i : order) {
             const Texture& t = s.textures[i];
             size_t same = i;

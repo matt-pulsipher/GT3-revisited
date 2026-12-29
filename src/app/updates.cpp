@@ -185,12 +185,11 @@ void Updates::open_dialog(net::UpdatePrompt kind) {
     startup_due_ = false;
 }
 
-void Updates::frame(App& app, bool screen_allows) {
+void Updates::frame(bool screen_allows) {
     if (startup_due_ && screen_allows && !modal()) {
         LOG_INFO("Update dialog: %s", prompt() == net::UpdatePrompt::Required ? "update required" : "update available");
         open_dialog();
     }
-    (void)app;
 }
 
 void Updates::close_dialog(App& app, bool later) {

@@ -347,7 +347,7 @@ void arcade_entries(const std::string& page, const std::string& game, const std:
                     std::vector<std::string>& entries) {
     GtModeSession* s = S();
     if (!s) return;
-    if (concept_active()) return concept_arcade_entries(page, game, car_class, entries);
+    if (concept_active()) return concept_arcade_entries(page, game, entries);
     const GtMode& gt = s->gt();
     if (page == "ar/select_course") {
         const char* list = game == "time_attack" ? "TIME_ATTACK" : game == "two_player_battle" ? "TWO_PLAYER"

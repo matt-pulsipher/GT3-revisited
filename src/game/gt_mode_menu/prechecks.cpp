@@ -110,7 +110,6 @@ std::string intercept(const std::string& page, const MblItem& it) {
     // the purchase, so here: the new car (the head of the garage, index 0) is not the ride car.
     if (act == "check_ride_car" && gt.state().ride > 0 && page == "00cmn/cd_bought")
         return "00cmn/cd_ride_sure";
-    (void)page;
     return {};
 }
 

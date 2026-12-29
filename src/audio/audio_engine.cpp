@@ -312,7 +312,7 @@ bool AudioEngine::play_sequence_file(Vfs& vfs, const std::string& path, int inde
         LOG_WARN("Cannot decode %s; playing sequence %d", path.c_str(), index);
         return false;
     }
-    start_stream(std::move(stream), nullptr, volume, true, path);
+    start_stream(std::move(stream), volume, true, path);
     replaced_sequence_ = index;
     return true;
 }
@@ -365,7 +365,6 @@ void SDLCALL AudioEngine::feed_voices(void* user, SDL_AudioStream* stream, int a
 bool AudioEngine::play_music(Vfs& vfs, const std::string& path, bool loop, float volume, bool resume) {
     if (!music_stream_) return false;
     std::unique_ptr<AdsStream> stream;
-    std::shared_ptr<Bytes> data;
     try {
         std::string src = vfs.source_of(path);
         const Volume::Entry* e = vfs.base() ? vfs.base()->find(path) : nullptr;
@@ -381,7 +380,7 @@ bool AudioEngine::play_music(Vfs& vfs, const std::string& path, bool loop, float
         } else {
             auto bytes = vfs.read(path);
             if (!bytes) return false;
-            data = std::make_shared<Bytes>(std::move(*bytes));
+            auto data = std::make_shared<Bytes>(std::move(*bytes));
             AdsHeader h = AdsHeader::parse(*data);
             if (u64(h.body_offset) + h.body_size > data->size()) throw FormatError("ADS truncated");
             stream = std::make_unique<AdsStream>(
@@ -391,7 +390,7 @@ bool AudioEngine::play_music(Vfs& vfs, const std::string& path, bool loop, float
         LOG_ERROR("Cannot play %s: %s", path.c_str(), ex.what());
         return false;
     }
-    start_stream(std::make_unique<AdsMusic>(std::move(stream)), std::move(data), volume, resume, path);
+    start_stream(std::make_unique<AdsMusic>(std::move(stream)), volume, resume, path);
     return true;
 }
 
@@ -399,7 +398,7 @@ bool AudioEngine::play_music_file(const std::string& path, bool loop, float volu
     if (!music_stream_) return false;
     std::unique_ptr<MusicStream> stream = open_music_file(path, loop);
     if (!stream) return false;
-    start_stream(std::move(stream), nullptr, volume, resume, path, trim);
+    start_stream(std::move(stream), volume, resume, path, trim);
     return true;
 }
 
@@ -409,8 +408,8 @@ std::unique_ptr<MusicStream> open_ads_music(AdsStream::ReadFn read) {
     return std::make_unique<AdsMusic>(std::make_unique<AdsStream>(AdsHeader::parse(head), std::move(read), false));
 }
 
-void AudioEngine::start_stream(std::unique_ptr<MusicStream> stream, std::shared_ptr<Bytes> data, float volume,
-                               bool resume, const std::string& what, float trim) {
+void AudioEngine::start_stream(std::unique_ptr<MusicStream> stream, float volume, bool resume, const std::string& what,
+                               float trim) {
     sequencer_.stop(voices_);
     replaced_sequence_ = -1;
     const u32 rate = stream->sample_rate(), channels = stream->channels();
@@ -426,7 +425,6 @@ void AudioEngine::start_stream(std::unique_ptr<MusicStream> stream, std::shared_
         SDL_SetAudioStreamFormat(music_stream_, &in, nullptr);
         music_length_ = length;
         music_ = std::move(stream);
-        music_data_ = std::move(data);
         music_finished_ = false;
         capture_reset_ = true;
         stream_level_ = volume;
@@ -456,7 +454,6 @@ void AudioEngine::stop_stream() {
     {
         std::lock_guard lock(mutex_);
         music_.reset();
-        music_data_.reset();
         capture_reset_ = true;
         if (music_stream_) SDL_ClearAudioStream(music_stream_);
     }

@@ -414,11 +414,10 @@ bool Pylons::shadow_matrix(const Body& b, const render::Vec3& light, render::Mat
     float nl = n.x * light.x + n.y * light.y + n.z * light.z;
     if (std::fabs(nl) < 0.05f) return false;
     const float L[3] = {light.x, light.y, light.z}, P[4] = {n.x, n.y, n.z, b.plane_d};
-    const float N[3] = {n.x, n.y, n.z};
     render::Mat4 proj;
     for (int r = 0; r < 3; ++r)
         for (int c = 0; c < 4; ++c)
-            proj.at(r, c) = (r == c ? 1.0f : 0.0f) - L[r] * P[c] / nl + 1e-3f * N[r] * P[c];
+            proj.at(r, c) = (r == c ? 1.0f : 0.0f) - L[r] * P[c] / nl + 1e-3f * P[r] * P[c];
     out = proj * body_matrix(b.rot, b.pos);
     return true;
 }

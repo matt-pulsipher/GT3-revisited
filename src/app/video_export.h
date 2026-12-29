@@ -188,7 +188,6 @@ private:
     bool step_done_ = true;  // this tick's renders drawn (or none): the replay may step
     bool frame_end_ = false; // this tick ends a frame
     bool at_end_ = false, finished_ = false, failed_ = false;
-    bool fresh_ = true;      // a frame's picture read (or none yet): the mean emptied as the next frame's first render is added
     bool any_ = false;       // the mean holds a render
     bool env_ok_ = false;
     bool preview_drawn_ = false; // the preview shown this app frame

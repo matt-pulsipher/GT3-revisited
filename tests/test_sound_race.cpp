@@ -61,22 +61,22 @@ TEST(sound_car_models) {
     // Turbo: level from the load above 0.75, scaled 0.2 per step; blow-off
     // once when the throttle drops under 75 %, re-armed above 90 %.
     Turbo t;
-    t.step(true, 1.0f, 1.75f, 1.75f, 600, 3000, 0);
+    t.step(true, 1.0f, 1.75f, 600, 3000, 0);
     t.tick();
     CHECK(t.level() == 25 && std::abs(t.spool().pitch - 3000 / 6144.0f) < 1e-5f && t.take_blow_off() == 0);
     CHECK(t.level() == 25); // read again (a frame without a step, above 60 Hz): not scaled again
-    t.step(true, 0.2f, 1.6f, 0.5f, 100, 2000, 0);
+    t.step(true, 0.2f, 1.6f, 100, 2000, 0);
     t.tick();
-    t.step(true, 0.2f, 0.5f, 0.5f, 100, 1000, 0);
+    t.step(true, 0.2f, 0.5f, 100, 1000, 0);
     t.tick(); // two steps before the next frame (below 60 Hz): the firing waits for it
     CHECK(std::abs(t.take_blow_off() - (1.6f - 0.8f) / 256 * 2.5f) < 1e-6f);
     CHECK(t.take_blow_off() == 0); // played once, not again until re-armed
-    t.step(true, 0.95f, 0.5f, 0.6f, 100, 1000, 0);
+    t.step(true, 0.95f, 0.5f, 100, 1000, 0);
     t.tick();
-    t.step(true, 0.5f, 1.2f, 0.6f, 100, 1000, 0);
+    t.step(true, 0.5f, 1.2f, 100, 1000, 0);
     t.tick();
     CHECK(t.take_blow_off() > 0);
-    t.step(false, 1, 2, 2, 600, 0, 0);
+    t.step(false, 1, 2, 600, 0, 0);
     t.tick();
     CHECK(t.level() == 0);
 }
@@ -1114,8 +1114,8 @@ TEST(sound_turbo_blow_off_on_upshift) {
         run.step(in);
         if (run.field->race_time() <= 0) continue; // (the start's hold)
         race::CarExtraSounds::Step st = race::CarExtraSounds::step_inputs(*car.telemetry(), car.facts()->turbo);
-        processed.step(st.turbo, st.throttle, prev_load, st.load, st.torque, st.lag0, st.lag1);
-        pad.step(st.turbo, in.throttle, prev_load, st.load, st.torque, st.lag0, st.lag1);
+        processed.step(st.turbo, st.throttle, prev_load, st.torque, st.lag0, st.lag1);
+        pad.step(st.turbo, in.throttle, prev_load, st.torque, st.lag0, st.lag1);
         prev_load = st.load;
         processed.tick();
         pad.tick();

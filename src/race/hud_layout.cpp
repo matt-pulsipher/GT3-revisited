@@ -184,10 +184,6 @@ constexpr HudRow kLogger[] = {
     {P::Gear, 1, kAny, 44, 180, 0, 0, 0, 0},
 };
 
-} // namespace
-
-namespace {
-
 // set_hud_tables' rows by mode number.
 std::map<u8, std::vector<HudRow>>& disc_rows() {
     static std::map<u8, std::vector<HudRow>> rows;

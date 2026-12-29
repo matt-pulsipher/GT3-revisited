@@ -403,8 +403,8 @@ void RaceMusic::follow_piece(AudioEngine& audio) {
     // replay cameras cut at the disc songs' pace rather than on their 2 s countdown.
     if (marked_request_ && audio.bgm().current() == bgm::kRace && (!t || !t->markers.any())) {
         const u64 seed = !history_.empty() ? history_[at_].id : 0;
-        fallback_ = fallback_markers(audio.music_length(), seed);
-        markers_.start(&fallback_);
+        const sound::MadsMarkers fallback = fallback_markers(audio.music_length(), seed);
+        markers_.start(&fallback);
         return;
     }
     markers_.start(marked_request_ && t ? &t->markers : nullptr);

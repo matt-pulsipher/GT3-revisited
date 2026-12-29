@@ -53,7 +53,7 @@ std::string medal_time(u32 ms) { return ms ? format_time_ms(ms) : std::string("-
 
 // The presentations of a prize pass's grants, in the milestone sequence's order (concept §8 step 3): the cars one
 // after another, then the pages of MOVIE0, MOVIE1 (and its movie), the pod race and the credit transfer.
-void queue_grants(const GtData& d, const ConceptRules& rules, const ConceptRun& run, const std::vector<ConceptGrant>& grants) {
+void queue_grants(const GtData& d, const ConceptRules& rules, const std::vector<ConceptGrant>& grants) {
     MenuState& ms = menu_state();
     auto simple = [&](const char* page) {
         Show sh{};
@@ -84,7 +84,6 @@ void queue_grants(const GtData& d, const ConceptRules& rules, const ConceptRun& 
         ms.shows.push_back(std::move(sh));
         ++cars;
     }
-    (void)run;
     auto has = [&](int kind) { return std::any_of(grants.begin(), grants.end(), [&](const ConceptGrant& g) { return g.kind == kind; }); };
     if (has(3)) simple("concept_moviea");
     if (has(4)) {
@@ -114,8 +113,7 @@ std::string concept_entry_car(const std::string& entry) {
     return d.db.car(entry) ? entry : std::string();
 }
 
-void concept_arcade_entries(const std::string& page, const std::string& game, const std::string& car_class,
-                            std::vector<std::string>& entries) {
+void concept_arcade_entries(const std::string& page, const std::string& game, std::vector<std::string>& entries) {
     const GtMode& gt = S()->gt();
     const GtData& d = gt.data();
     const ConceptRules& rules = rules_of(d);
@@ -129,7 +127,6 @@ void concept_arcade_entries(const std::string& page, const std::string& game, co
                 if (game != "single_race" || concept_course_open(state(), rules.course_index(c.course))) wanted.push_back(c.course);
         keep_in_order(entries, wanted, false);
     }
-    (void)car_class; // (the car page's entries: ConceptHooks::cars, which knows the course)
 }
 
 namespace {
@@ -269,7 +266,7 @@ void concept_on_result(const GameResult& r) {
     const std::vector<ConceptGrant> grants = concept_prize_pass(rules, st, run);
     for (const ConceptGrant& g : grants) LOG_INFO("concept: %s granted", g.name.c_str());
     if (!grants.empty()) last_grant() = grants.back().name;
-    queue_grants(d, rules, run, grants);
+    queue_grants(d, rules, grants);
     concept_set_presents(st, grants);
     if (saving_enabled()) save_progress(s);
 }

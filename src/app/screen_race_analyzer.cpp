@@ -117,8 +117,7 @@ bool RaceScreen::exact_analysis_pass(App& app, const Replay& a, std::shared_ptr<
 
 // The REPLAY view's jump (0x1873B8) to the logger's entry k (the sector starting at its mark), on from the step of the pass
 // that read the entry's frame.
-void RaceScreen::exact_analysis_jump(App& app, int k) {
-    (void)app;
+void RaceScreen::exact_analysis_jump(int k) {
     RaceField* f = exact_field();
     if (!f || !analysis_tables_ || analysis_tables_->empty() || (*analysis_tables_)[0].empty()) {
         LOG_WARN("Analyzer: REPLAY: no logger's race or table to jump in (field %d, tables %d, %zu, entries %zu)", f ? 1 : 0,
@@ -196,7 +195,7 @@ void RaceScreen::logger_seek(App& app, float d) {
         const std::vector<float>& s = analyzer_.sector_starts();
         int k = 0;
         while (size_t(k + 1) < s.size() && s[size_t(k + 1)] <= d) ++k;
-        exact_analysis_jump(app, k);
+        exact_analysis_jump(k);
         silence(app);
         return;
     }
@@ -209,8 +208,8 @@ void RaceScreen::logger_seek(App& app, float d) {
     camera_.snap(render_state_);
 }
 
-// The theater's Analyzer, every frame: true while it runs (the race loop does nothing else).
-bool RaceScreen::update_logger(App& app, double dt) {
+// The theater's Analyzer, every frame while it runs (the race loop does nothing else).
+void RaceScreen::update_logger(App& app, double dt) {
     logger_acc_ += dt;
     bool open = true;
     while (open && logger_acc_ >= 1.0 / 60.0) {
@@ -224,11 +223,11 @@ bool RaceScreen::update_logger(App& app, double dt) {
     }
     if (!open) {
         leave(app); // back to the Analyzer's top page
-        return true;
+        return;
     }
     if (analyzer_.view() == Analyzer::View::Graph) {
         silence(app);
-        return true;
+        return;
     }
     if (std::optional<float> s = analyzer_.take_seek()) logger_seek(app, *s);
     for (int i = analyzer_.take_camera_presses(); i > 0; --i) next_view(camera_, 0);
@@ -252,7 +251,6 @@ bool RaceScreen::update_logger(App& app, double dt) {
         analyzer_.set_cursor(a.distance_at_frame(analysis_ && exact_field() ? exact_device_frame(*exact_field(), 0) : player_.tick(),
                                                  logger_begin_));
     if (!analyzer_.playing()) silence(app);
-    return true;
 }
 
 } // namespace gt3r::race_screen

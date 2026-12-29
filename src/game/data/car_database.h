@@ -144,13 +144,6 @@ bool country_drives_on_left(std::string_view country);
 // The side for a maker's country; Unknown for none.
 DriverSide country_driver_side(std::string_view maker_country);
 
-// One record of any table, plus the ids resolved for convenience.
-struct RawRecord {
-    u64 id = 0;
-    std::string label;
-    ByteSpan bytes;
-};
-
 struct PartInfo {
     std::string label; // e.g. "tk_r34_gtr_v_99_c"
     std::string car;   // e.g. "r34_gtr_v_99"
@@ -243,8 +236,6 @@ struct Tire {
     std::array<std::string, 4> compound; // table 27 labels (first three used by physics)
     std::array<std::string, 4> force_vol; // table 26 labels
 };
-
-struct TireCompound { std::string label; ByteSpan bytes; };
 
 // Car (table 30): default parts + catalogue data.
 struct Car {

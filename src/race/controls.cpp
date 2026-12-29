@@ -21,7 +21,6 @@ float pressure_to_pedal(u8 pressure, const ControlConfig& cfg) {
 }
 
 void ControlMapper::reset() {
-    digital_steer_ = 0;
     prev_up_ = prev_down_ = false;
     reverse_ = false;
 }

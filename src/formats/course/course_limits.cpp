@@ -7,7 +7,6 @@
 #include "formats/texture_pack.h"
 
 #include <algorithm>
-#include <optional>
 #include <set>
 
 namespace gt3r::course {
@@ -15,12 +14,12 @@ namespace gt3r::course {
 namespace {
 
 // The Tex1 sets of a section: a GTM1 block's (by blob), or the section itself.
-std::vector<std::pair<u32, ByteSpan>> sets_of(const Bytes& section, std::optional<gtm1::Gtm1>& block) {
+std::vector<std::pair<u32, ByteSpan>> sets_of(const Bytes& section) {
     std::vector<std::pair<u32, ByteSpan>> out;
     if (gtm1::Gtm1::is_gtm1(section)) {
-        block = gtm1::Gtm1::parse(section);
-        for (size_t b = 0; b < block->texsets.size(); ++b) {
-            ByteSpan sub = block->data.subspan(block->texsets[b]);
+        const gtm1::Gtm1 block = gtm1::Gtm1::parse(section);
+        for (size_t b = 0; b < block.texsets.size(); ++b) {
+            ByteSpan sub = block.data.subspan(block.texsets[b]);
             if (Tex1::is_tex1(sub)) out.push_back({u32(b), sub});
         }
     } else if (Tex1::is_tex1(section)) {
@@ -41,9 +40,8 @@ void Ps2Limits::add(ByteSpan course) {
     const std::array<Bytes, kSlotCount> sections = sections_of(course);
     u32 total = 0;
     for (size_t slot = 0; slot < kSlotCount; ++slot) {
-        std::optional<gtm1::Gtm1> block;
         u32 sum = 0;
-        for (const auto& [blob, set] : sets_of(sections[slot], block)) {
+        for (const auto& [blob, set] : sets_of(sections[slot])) {
             const u32 n = tex1::set_blocks(set);
             set_blocks = std::max(set_blocks, n), sum += n;
         }
@@ -59,9 +57,8 @@ Ps2Report check_ps2_limits(const std::array<Bytes, kSlotCount>& sections, const 
     auto warn = [&](std::string w) { report.warnings.push_back(std::move(w)); };
     u32 total = 0;
     for (size_t slot = 0; slot < kSlotCount; ++slot) {
-        std::optional<gtm1::Gtm1> block;
         u32 sum = 0;
-        for (const auto& [blob, set] : sets_of(sections[slot], block)) {
+        for (const auto& [blob, set] : sets_of(sections[slot])) {
             const u32 n = tex1::set_blocks(set);
             sum += n;
             if (limits.set_blocks && n > limits.set_blocks)
@@ -84,8 +81,7 @@ Ps2Report check_ps2_limits(const std::array<Bytes, kSlotCount>& sections, const 
     for (size_t slot = 0; slot < kSlotCount; ++slot) {
         const scene::Model* m = sources[slot];
         if (!m) continue;
-        std::optional<gtm1::Gtm1> block;
-        for (const auto& [blob, set] : sets_of(sections[slot], block)) {
+        for (const auto& [blob, set] : sets_of(sections[slot])) {
             const std::string prefix = "set" + std::to_string(blob) + "_";
             std::vector<scene::Texture> now;
             gtm1::decode_texture_set(set, now, prefix, 0, nullptr, false);

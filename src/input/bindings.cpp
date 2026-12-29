@@ -715,10 +715,6 @@ std::string_view race_action_name(const PadTarget& t) {
     }
 }
 
-} // namespace gt3r
-
-namespace gt3r {
-
 namespace {
 
 Profile load_profile(const IniDocument& cfg, const std::string& section) {

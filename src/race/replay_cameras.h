@@ -411,7 +411,7 @@ private:
     int state() const;
     Shot evaluate(const GtrcRecord& r, float D, const render::Vec3& car, double dt, const Pair* pair = nullptr);
     // (`car`: a new shot leaves the settled aim in it)
-    Shot update_shot(float s, int lap, render::Vec3& car, double dt, float aspect, const Pair* pair);
+    Shot update_shot(float s, int lap, render::Vec3& car, double dt, const Pair* pair);
 
     const GtrcScript* s_;
     int mode_ = 0;
