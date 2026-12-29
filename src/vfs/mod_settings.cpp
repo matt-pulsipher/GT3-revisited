@@ -3,6 +3,8 @@
 #include "base/file.h"
 #include "base/sha256.h"
 #include "render/mod_shader_source.h"
+#include <algorithm>
+#include <cstdio>
 #include <cerrno>
 #include <climits>
 #include <cmath>
@@ -13,14 +15,113 @@
 #include <set>
 
 namespace gt3r {
+namespace {
+using Kind = ModSetting::Kind;
+
+bool numeric(std::string_view text, double& result) {
+    if (text.empty() || text.size() > 32 || text.find_first_not_of("0123456789+-.eE") != text.npos) return false;
+    std::string token(text);
+    char* end = nullptr;
+    result = std::strtod(token.c_str(), &end);
+    return end == token.data() + token.size() && std::isfinite(result) && std::abs(result) <= 1e9;
+}
+bool on_step(double index) {
+    return std::abs(index - std::round(index)) < 1e-6;
+}
+std::string clean(std::string_view text) {
+    return std::string(trim(text.substr(0, text.find_first_of(";#"))));
+}
+} // namespace
+
+std::string ModSetting::display(std::string_view text) const {
+    if (kind == Kind::Toggle) return text == "on" ? "On" : "Off";
+    return std::string(text);
+}
+float ModSetting::uniform() const {
+    if (kind == Kind::Toggle) return value == "on" ? 1.f : 0.f;
+    if (kind == Kind::Choice) return float(std::find(options.begin(), options.end(), value) - options.begin());
+    return std::strtof(value.c_str(), nullptr);
+}
+void ModSetting::slide(double fraction) {
+    const double index = std::round(std::clamp(fraction, 0., 1.) * (maximum - minimum) / step);
+    char buf[48];
+    double v = minimum + index * step;
+    if (std::abs(v) < step * 1e-8) v = 0;
+    std::snprintf(buf, sizeof(buf), "%.15g", v);
+    if (valid(buf)) value = buf;
+}
+
+std::vector<ModSetting> mod_options(const IniDocument& ini) {
+    std::vector<ModSetting> result;
+    std::set<std::string> uniforms;
+    if (auto existing = ini.find("shader.parameters"))
+        for (const auto& [k, v] : existing->entries)
+            uniforms.insert(k);
+    for (const auto& section : ini.sections()) {
+        if (!section.name.starts_with("setting.")) continue;
+        ModSetting f;
+        f.name = section.name.substr(8);
+        auto bad = [&] { throw FormatError("Invalid mod setting: " + section.name.substr(0, 64)); };
+        if (result.size() >= 32 || f.name.empty() || f.name.size() > 48 ||
+            f.name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") != f.name.npos)
+            bad();
+        std::map<std::string, std::string> props;
+        for (auto& [k, v] : section.entries) {
+            if (v.size() > 1024 || v.find_first_of("\r\n\0", 0, 3) != v.npos || !props.emplace(k, clean(v)).second) bad();
+        }
+        f.label = props["label"].empty() ? f.name : props["label"];
+        f.note = props["description"];
+        f.shader = props["shader"];
+        if (f.label.size() > 80 || f.note.size() > 320) bad();
+        if (!f.shader.empty() && (!render::mod_shader_param_name_ok(f.shader) || !uniforms.insert(f.shader).second ||
+                                  uniforms.size() > render::kModShaderMaxParams))
+            bad();
+        auto type = props["type"];
+        if (type == "toggle")
+            f.kind = Kind::Toggle;
+        else if (type == "slider") {
+            f.kind = Kind::Slider;
+            if (!numeric(props["min"], f.minimum) || !numeric(props["max"], f.maximum) || !numeric(props["step"], f.step) ||
+                f.minimum >= f.maximum || f.step < 1e-6)
+                bad();
+            double count = (f.maximum - f.minimum) / f.step;
+            if (std::round(count) < 1 || std::round(count) > 10000 || !on_step(count)) bad();
+        } else if (type == "choice") {
+            f.kind = Kind::Choice;
+            for (auto part : split(props["options"], ',')) {
+                auto item = trim(part);
+                if (item.empty() || item.size() > 48 || item == "Reset to default" || f.options.size() >= 16 ||
+                    std::find(f.options.begin(), f.options.end(), item) != f.options.end())
+                    bad();
+                f.options.emplace_back(item);
+            }
+            if (f.options.size() < 2) bad();
+        } else
+            bad();
+        f.default_value = props["default"];
+        f.value = props.count("value") ? props["value"] : f.default_value;
+        if (!f.valid(f.default_value) || !f.valid(f.value)) bad();
+        result.push_back(std::move(f));
+    }
+    return result;
+}
+
 bool ModSetting::at_default() const {
     // Compare at the precision used by the game. Stepping back to 1.0 may produce "1".
     if (value == default_value) return true;
+    if (kind == Kind::Slider) return std::strtod(value.c_str(), nullptr) == std::strtod(default_value.c_str(), nullptr);
+    if (custom()) return false;
     if (integer) return std::strtoll(value.c_str(), nullptr, 10) == std::strtoll(default_value.c_str(), nullptr, 10);
     return std::strtof(value.c_str(), nullptr) == std::strtof(default_value.c_str(), nullptr);
 }
 
 bool ModSetting::valid(std::string_view text) const {
+    if (kind == Kind::Toggle) return text == "on" || text == "off";
+    if (kind == Kind::Slider) {
+        double v;
+        return numeric(text, v) && v >= minimum && v <= maximum && on_step((v - minimum) / step);
+    }
+    if (kind == Kind::Choice) return std::find(options.begin(), options.end(), text) != options.end();
     if (text.empty() || text.size() > 63 || text.find_first_not_of("0123456789+-.eE") != text.npos) return false;
     std::string token(text);
     char* end = nullptr;
@@ -59,7 +160,7 @@ std::optional<std::string> source(const fs::path& file) {
     if (!data) throw FormatError("Cannot read mod.ini.");
     return std::string(data->begin(), data->end());
 }
-// Track the spans of the numeric tokens so all other bytes survive a save.
+// Track the spans of the editable tokens so all other bytes survive a save.
 struct Document {
     ModSettings settings;
     struct Span {
@@ -73,6 +174,7 @@ struct Document {
         std::string_view text = settings.source ? std::string_view(*settings.source) : std::string_view{};
         settings.fields.push_back({"Priority", "0", {}, true});
         spans.push_back({text.npos, 0});
+        std::map<std::string_view, Span> custom;
         std::string_view section;
         std::set<std::string_view> keys;
         for (auto raw : split(text, '\n')) {
@@ -84,7 +186,10 @@ struct Document {
                     auto rest = trim(line.substr(close + 1));
                     if (rest.empty() || rest.front() == ';' || rest.front() == '#') {
                         section = trim(line.substr(1, close - 1));
-                        if (section == "mod") priority_at = raw.data() - text.data() + raw.size();
+                        const size_t end = raw.data() - text.data() + raw.size();
+                        if (section == "mod") priority_at = end;
+                        if (section.starts_with("setting.") && !custom.emplace(section.substr(8), Span{end, 0}).second)
+                            throw FormatError("Duplicate setting section.");
                     }
                 }
                 continue;
@@ -93,14 +198,17 @@ struct Document {
             if (eq == line.npos) continue;
             auto key = trim(line.substr(0, eq));
             bool priority = section == "mod" && key == "priority";
-            if (!priority && (section != "shader.parameters" || !render::mod_shader_param_name_ok(key))) continue;
+            bool option = section.starts_with("setting.") && key == "value";
+            if (!priority && !option && (section != "shader.parameters" || !render::mod_shader_param_name_ok(key))) continue;
             auto value = trim(line.substr(eq + 1));
             auto marker = value.find_first_of(";#");
             auto number = trim(value.substr(0, marker));
             ModSetting field{priority ? "Priority" : std::string(key), std::string(number),
                              marker == value.npos ? "" : std::string(trim(value.substr(marker + 1, 160))), priority};
             Span span{size_t(number.data() - text.data()), number.size()};
-            if (priority) {
+            if (option) {
+                custom.at(section.substr(8)) = span;
+            } else if (priority) {
                 if (spans[0].at != text.npos || !field.valid(number)) throw FormatError("Check the priority in mod.ini.");
                 settings.fields[0] = field;
                 spans[0] = span;
@@ -112,6 +220,11 @@ struct Document {
         }
         for (auto& field : settings.fields)
             field.default_value = field.value;
+        if (!custom.empty())
+            for (auto& f : mod_options(IniDocument::parse(text))) {
+                spans.push_back(custom.at(f.name));
+                settings.fields.push_back(std::move(f));
+            }
     }
 };
 std::string digest(std::string_view data) {
@@ -136,6 +249,7 @@ void load_defaults(const std::string& mods, const std::string& folder, ModSettin
     // A different manifest in a reused folder is a new baseline.
     if (record.get("defaults", "manifest") != digest(settings.source.value_or(""))) return;
     for (auto& f : settings.fields) {
+        if (f.custom()) continue;
         auto value = record.get("defaults", key(f));
         if (value && f.valid(*value)) f.default_value = *value;
     }
@@ -152,7 +266,7 @@ ModDefaultsChange::ModDefaultsChange(const std::string& mods, const std::string&
     IniDocument record;
     record.set("defaults", "manifest", digest(installed));
     for (const auto& f : defaults.fields)
-        record.set("defaults", key(f), f.default_value);
+        if (!f.custom()) record.set("defaults", key(f), f.default_value);
     file_ = utf8(target);
     backup_ = utf8(backup);
     temp_ = utf8(temp);
@@ -206,7 +320,10 @@ void save_mod_settings(const std::string& mods, const std::string& folder, const
         if (value == old.value) continue;
         if (!old.valid(value)) throw FormatError("Invalid value for " + old.name);
         const auto span = doc.spans[i];
-        if (span.at != text.npos)
+        if (old.custom() && !span.length) {
+            bool crlf = span.at && text[span.at - 1] == '\r';
+            changes[span.at] = {0, "\nvalue = " + value + (crlf ? "\r" : "")};
+        } else if (span.at != text.npos)
             changes[span.at] = {span.length, value};
         else if (doc.priority_at != text.npos) {
             const bool crlf = doc.priority_at && text[doc.priority_at - 1] == '\r';

@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -68,6 +69,12 @@ struct ModInfo {
     // every shaders/*.glsl by name), and their parameters ([shader.parameters]: name = number, at most 16).
     std::vector<std::string> shaders;
     std::vector<std::pair<std::string, float>> shader_params;
+    // Validated [setting.id] values, scoped to this mod. Conditions only filter discovered content.
+    std::map<std::string, std::string> settings;
+    std::set<std::string> excluded;
+    bool excludes(const std::string& path) const {
+        return !excluded.empty() && path.starts_with(root + "/") && excluded.contains(path.substr(root.size() + 1));
+    }
 };
 
 // Layered read-only filesystem: enabled mods (by priority) over GT3.VOL.

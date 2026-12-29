@@ -1,4 +1,5 @@
 #include "vfs/vfs.h"
+#include "vfs/mod_settings.h"
 #include "formats/pcsx2_textures.h"
 
 #include "base/config.h"
@@ -114,6 +115,25 @@ bool read_mod_shaders(const IniDocument& ini, const std::string& root, ModInfo& 
     return true;
 }
 
+// Match declarations against files we already discover. No path from a condition is opened.
+void read_options(const IniDocument& ini, ModInfo& mod) {
+    const auto fields = mod_options(ini);
+    for (const auto& f : fields) {
+        mod.settings.emplace(f.name, f.value);
+        if (!f.shader.empty()) mod.shader_params.emplace_back(f.shader, f.uniform());
+    }
+    if (const auto* rules = ini.find("settings.requires")) {
+        for (const auto& [path, condition] : rules->entries) {
+            auto expr = trim(std::string_view(condition).substr(0, condition.find_first_of(";#")));
+            auto colon = expr.find(':');
+            auto key = trim(expr.substr(0, colon));
+            auto it = mod.settings.find(std::string(key));
+            if (colon == expr.npos || it == mod.settings.end() || it->second != trim(expr.substr(colon + 1)))
+                mod.excluded.insert(path);
+        }
+    }
+}
+
 // A mod's textures/ (keys and paths) and its PCSX2 pictures, once: a registered pack's from the listing its mod keeps
 // when there is one (Pcsx2Relister lists the pack again), else from the pack, then kept in that listing.
 void list_mod_textures(ModInfo& m) {
@@ -126,6 +146,10 @@ void list_mod_textures(ModInfo& m) {
         m.pcsx2_pictures = texture_pack::pcsx2_pictures_in(m.pcsx2_folder);
         if (m.pcsx2_registered && !texture_pack::write_pcsx2_listing(m.root, m.pcsx2_folder, m.pcsx2_pictures))
             LOG_WARN("Could not save %s/%s", m.root.c_str(), texture_pack::kPcsx2ListingFile);
+    }
+    if (!m.excluded.empty()) {
+        std::erase_if(m.textures, [&](const auto& entry) { return m.excludes(entry.second); });
+        std::erase_if(m.pcsx2_pictures, [&](const auto& entry) { return m.excludes(entry.second); });
     }
     m.textures_listed = true;
 }
@@ -185,6 +209,13 @@ std::vector<ModInfo> Vfs::discover_mods(const std::string& mods_dir, const IniDo
             }
             mod.priority = std::atoi(ini->get("mod", "priority").value_or("0").c_str());
             shader_list = read_mod_shaders(*ini, root, mod);
+            try {
+                read_options(*ini, mod);
+            } catch (const FormatError& e) {
+                LOG_WARN("Mod %s: %s", mod.id.c_str(), e.what());
+                if (auto rules = ini->find("settings.requires"))
+                    for (auto& entry : rules->entries) mod.excluded.insert(entry.first);
+            }
             const std::string discs = ini->get("mod", "discs").value_or("");
             for (std::string_view d : split(discs, ','))
                 if (!trim(d).empty()) mod.discs.emplace_back(trim(d));
@@ -217,6 +248,11 @@ std::vector<ModInfo> Vfs::discover_mods(const std::string& mods_dir, const IniDo
         if (mod.shaders.empty() && !shader_list) // (every shaders/*.glsl by name)
             for (const std::string& name : list_host_dir(root + "/shaders"))
                 if (name.size() > 5 && to_lower(name.substr(name.size() - 5)) == ".glsl") mod.shaders.push_back(root + "/shaders/" + name);
+        if (!mod.excluded.empty()) {
+            std::erase_if(mod.files, [&](const auto& f) { return mod.excluded.contains("files/" + f); });
+            for (auto* list : {&mod.cars, &mod.makers, &mod.courses, &mod.events, &mod.liveries, &mod.wheels, &mod.shaders})
+                std::erase_if(*list, [&](const auto& f) { return mod.excludes(f); });
+        }
         if (all_textures || mod.active()) list_mod_textures(mod); // (one that is off: when it is turned on, or the mods page counts them)
         LOG_INFO("Mod '%s' (%s): %zu files, %zu cars, %zu events, %zu wheels, %s textures, %zu shader passes, priority %d, %s",
                  mod.name.c_str(), mod.id.c_str(), mod.files.size(), mod.cars.size(), mod.events.size(), mod.wheels.size(),

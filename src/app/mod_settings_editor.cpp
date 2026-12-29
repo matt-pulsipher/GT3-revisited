@@ -9,6 +9,7 @@
 
 namespace gt3r {
 namespace {
+using Kind = ModSetting::Kind;
 struct Task {
     std::atomic<bool> done{false};
     bool saving = false, saved = false;
@@ -33,6 +34,9 @@ std::string setting_label(std::string_view key) {
     }
     return out.empty() ? std::string(key) : out;
 }
+std::string label_of(const ModSetting& f) {
+    return f.label.empty() ? setting_label(f.name) : f.label;
+}
 } // namespace
 
 struct ModSettingsEditor::State {
@@ -49,7 +53,10 @@ struct ModSettingsEditor::State {
     TextKeyboard keyboard;
     TextKeyboard::Result typed = TextKeyboard::Result::None;
     MenuList list;
-    UiRect save, reset, back;
+    UiRect save, reset, back, reject, accept;
+    bool confirming = false, affirmative = false;
+    MenuChoices choices;
+    int sliding = -1;
     std::string restored;
     std::vector<MenuField::Place> places;
     int count() const { return int(settings.fields.size()) + 1; }
@@ -91,7 +98,7 @@ struct ModSettingsEditor::State {
             settings = std::move(t->settings);
             original.push_back(enabled ? "Enabled" : "Disabled");
             for (const auto& field : settings.fields)
-                original.push_back(field.value);
+                original.push_back(field.display(field.value));
             return Result::Editing;
         }
         for (const auto& m : vfs->mods()) {
@@ -110,13 +117,50 @@ struct ModSettingsEditor::State {
         const int i = list.selected;
         if (i <= 0 || i >= count()) return;
         auto& field = settings.fields[i - 1];
-        const auto label = setting_label(field.name);
+        const auto label = label_of(field);
         restored = field.at_default() ? label + " is already at its default."
-                                      : label + " reset to " + field.default_value + ". Save changes to apply.";
+                                      : label + " reset to " + field.display(field.default_value) + ". Save changes to apply.";
         field.value = field.default_value;
         message.clear();
     }
+    void confirmReset(const MenuInput& m, const std::vector<MenuAction>& actions) {
+        if (m.horizontal()) affirmative = m.horizontal() > 0;
+        bool cancel = m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle);
+        bool agree = false;
+        if (m.pressed(PadButton::Cross)) {
+            agree = affirmative;
+            cancel = !affirmative;
+        }
+        for (const auto& a : actions) {
+            if (a.kind == MenuAction::Kind::Back) cancel = true;
+            if (a.kind != MenuAction::Kind::Click) continue;
+            if (accept.contains(a.x, a.y))
+                agree = true;
+            else
+                cancel = true;
+        }
+        if (!cancel && !agree) return;
+        confirming = false;
+        if (!cancel) {
+            settings.reset();
+            restored = "Settings reset. Save changes to apply.";
+            message.clear();
+        }
+    }
     Result update(const MenuInput& m, const std::vector<MenuAction>& actions, double dt) {
+        if (confirming) {
+            confirmReset(m, actions);
+            return Result::Editing;
+        }
+        if (choices.active()) {
+            auto& field = settings.fields[list.selected - 1];
+            const int result = choices.update(m, actions, dt);
+            if (result == int(field.options.size()))
+                restoreValue();
+            else if (result >= 0)
+                field.value = field.options[result];
+            return Result::Editing;
+        }
         if (keyboard.is_open()) {
             auto result = std::exchange(typed, TextKeyboard::Result::None);
             if (result == TextKeyboard::Result::None) result = keyboard.update(m, actions, editing);
@@ -129,7 +173,9 @@ struct ModSettingsEditor::State {
                     if (field.valid(editing))
                         field.value = editing;
                     else
-                        message = field.integer ? "Enter a whole number." : "Enter a finite number.";
+                        message = field.kind == Kind::Slider ? "Enter a value in range using the specified step."
+                                  : field.integer            ? "Enter a whole number."
+                                                             : "Enter a finite number.";
                 }
             }
             return Result::Editing;
@@ -151,16 +197,40 @@ struct ModSettingsEditor::State {
     void editInput(const MenuInput& m, const std::vector<MenuAction>& actions, double dt) {
         auto apply = [&] { run(true); };
         auto restore = [&] {
-            settings.reset();
-            restored = "Priority and shader values reset. Save changes to apply.";
-            message.clear();
+            list.cancel();
+            confirming = true;
+            affirmative = false;
+            reject = accept = {};
         };
         if (m.pressed(PadButton::Start)) return apply();
         if (m.pressed(PadButton::Square)) return restore();
         if (m.pressed(PadButton::L2)) return restoreValue();
         int step = m.horizontal();
+        bool slid = false;
         for (const auto& a : actions) {
-            if (a.kind != MenuAction::Kind::Click) continue;
+            using Action = MenuAction::Kind;
+            if (a.kind == Action::Press || a.kind == Action::DragEnd || a.kind == Action::Click) sliding = -1;
+            if (a.kind == Action::Drag || a.kind == Action::Click) {
+                const bool tap = a.kind == Action::Click;
+                for (const auto& p : places) {
+                    if (p.track.w <= 0) continue;
+                    if (sliding < 0) {
+                        float x = tap ? a.x : a.sx, y = tap ? a.y : a.sy;
+                        if (list.at(x, y) != p.row || !p.track.contains(x, y)) continue;
+                        if (!tap && std::abs(a.x - x) <= std::abs(a.y - y)) continue;
+                        if (!tap) sliding = p.row;
+                    } else if (sliding != p.row)
+                        continue;
+                    list.cancel();
+                    list.selected = p.row;
+                    settings.fields[p.row - 1].slide((a.x - p.track.x) / p.track.w);
+                    restored.clear();
+                    message.clear();
+                    slid = true;
+                    break;
+                }
+            }
+            if (a.kind != Action::Click) continue;
             if (save.contains(a.x, a.y)) return apply();
             if (reset.contains(a.x, a.y)) return restore();
             for (const auto& p : places) {
@@ -169,6 +239,7 @@ struct ModSettingsEditor::State {
                 if (p.forward.contains(a.x, a.y)) step = 1;
             }
         }
+        if (slid) return;
         const int previous = list.selected;
         int click = list.update(m, actions, dt, count() + 2);
         if (previous != list.selected) restored.clear();
@@ -189,13 +260,32 @@ struct ModSettingsEditor::State {
             return;
         }
         auto& field = settings.fields[i - 1];
+        if (field.kind == Kind::Toggle) {
+            field.value = (step ? step > 0 : field.value != "on") ? "on" : "off";
+            return;
+        }
+        if (field.kind == Kind::Choice) {
+            const int index = int(std::find(field.options.begin(), field.options.end(), field.value) - field.options.begin());
+            if (step) {
+                field.value = field.options[std::clamp(index + step, 0, int(field.options.size()) - 1)];
+            } else {
+                auto options = field.options;
+                options.push_back("Reset to default");
+                choices.open(label_of(field), std::move(options), index);
+            }
+            return;
+        }
         if (!step) {
             editing = field.value;
-            keyboard.open(setting_label(field.name), "Set", false, TextKeyboard::Layout::Setting);
+            keyboard.open(label_of(field), "Set", false, TextKeyboard::Layout::Setting);
             start_text_input(window, true);
             return;
         }
         double value = std::strtod(field.value.c_str(), nullptr);
+        if (field.kind == Kind::Slider) {
+            field.slide((value - field.minimum + step * field.step) / (field.maximum - field.minimum));
+            return;
+        }
         // Explicit 0/1 descriptions are common for shader options like lens selection.
         if (!field.integer && (value == 0 || value == 1) && field.note.starts_with("0 =") &&
             field.note.find("1 =") != std::string::npos) {
@@ -245,9 +335,17 @@ struct ModSettingsEditor::State {
                     status.draw(ui, box, selected, pressed, i, false);
                 } else {
                     auto& field = settings.fields[i - 1];
-                    auto label = setting_label(field.name);
-                    MenuField item{Style::Choice, label, field.value};
-                    item.steps = true;
+                    auto label = label_of(field);
+                    auto value = field.display(field.value);
+                    auto style = Style::Choice;
+                    if (field.kind == Kind::Toggle) style = Style::Switch;
+                    if (field.kind == Kind::Slider) style = Style::Slider;
+                    MenuField item{style, label, value};
+                    item.steps = field.kind == Kind::Number || field.kind == Kind::Slider;
+                    if (style == Style::Slider)
+                        item.fraction =
+                            float((std::strtod(field.value.c_str(), nullptr) - field.minimum) / (field.maximum - field.minimum));
+                    if (style == Style::Switch) item.fraction = field.value == "on" ? 1 : 0;
                     const bool changed = !field.at_default();
                     item.value_color = changed ? colors::kAccent : p.ink;
                     auto hit = item.draw(ui, box, selected, pressed, i, false);
@@ -270,12 +368,14 @@ struct ModSettingsEditor::State {
         y += 62;
         if (!pic && chosen < count() && box.bottom() - y > 105) {
             ui.fill(box.x, y, box.w, 1, p.line);
-            const auto label = chosen ? setting_label(settings.fields[chosen - 1].name) : "Status";
+            const auto label = chosen ? label_of(settings.fields[chosen - 1]) : "Status";
             ui.label({box.x, y + 10, box.w, 25}, label, 18, p.ink, 0, FontFace::Title);
             ui.label({box.x, y + 36, box.w, 22}, "Saved value   " + original[chosen], 16, p.edge);
             y += 62;
             if (chosen) {
-                ui.label({box.x, y, box.w, 22}, "Default value   " + settings.fields[chosen - 1].default_value, 16, p.muted);
+                ui.label({box.x, y, box.w, 22},
+                         "Default value   " + settings.fields[chosen - 1].display(settings.fields[chosen - 1].default_value), 16,
+                         p.muted);
                 y += 26;
             }
         }
@@ -283,17 +383,24 @@ struct ModSettingsEditor::State {
         if (!restored.empty())
             help = restored;
         else if (chosen == count() + 1)
-            help = "Restore priority and shader values. Status stays as selected. Save changes to apply.";
+            help = "Restore this mod's settings to their defaults. Status stays as selected.";
         else if (chosen == count())
             help = "Save these settings and return to the previous page.";
         else if (!chosen)
-            help = "Status applies to this disc. Priority and shader values apply to all discs in this profile.";
+            help = "Status applies to this disc. Other settings apply to all discs in this profile.";
         else if (chosen == 1)
             help = "Higher priority wins when two mods replace the same file.";
         else {
             const auto& field = settings.fields[chosen - 1];
-            help =
-                field.note.empty() ? "Select the value to enter an exact number, or use the minus and plus buttons." : field.note;
+            help = field.note;
+            if (field.kind == Kind::Slider) {
+                char range[104];
+                std::snprintf(range, sizeof(range), "%.8g to %.8g, step %.8g. ", field.minimum, field.maximum, field.step);
+                help = range + help;
+            }
+            if (help.empty())
+                help = field.custom() ? "Select to change this setting."
+                                      : "Select the value to enter an exact number, or use the minus and plus buttons.";
         }
         for (auto& line : Ui::wrap(help, box.w * Ui::kBodyEm / 16)) {
             if (y + 21 > box.bottom()) break;
@@ -310,8 +417,17 @@ struct ModSettingsEditor::State {
                 y += 21;
             }
         }
-        if (chosen > 0 && chosen < count())
-            ui.footer("{Left} {Right} Adjust   {Cross} Edit   {L2} Reset value   {Square} Reset all   {Start} Save   {Triangle} Cancel");
+        if (confirming) {
+            const std::array<std::string, 2> lines{"Replace all setting values for this mod? Status stays as selected.",
+                                                   "Nothing is saved until you choose Save changes."};
+            menu_dialog(ui, "Reset all to defaults?", lines, "Cancel", "Reset all", affirmative, reject, accept);
+            ui.footer("{Left} {Right} Choose   {Cross} Select   {Triangle} Cancel");
+        } else if (choices.active()) {
+            choices.draw(ui);
+            ui.footer("{Cross} Select   {Triangle} Cancel");
+        } else if (chosen > 0 && chosen < count())
+            ui.footer("{Left} {Right} Adjust   {Cross} Edit   {L2} Reset value   {Square} Reset all   {Start} Save   {Triangle} "
+                      "Cancel");
         else
             ui.footer("{Cross} Select   {Square} Reset all   {Start} Save   {Triangle} Cancel");
     }
@@ -352,11 +468,16 @@ bool ModSettingsEditor::busy() const {
 }
 bool ModSettingsEditor::clickable(float x, float y) const {
     auto& s = *state_;
+    if (s.confirming) return s.reject.contains(x, y) || s.accept.contains(x, y);
+    if (s.choices.active()) return s.choices.clickable(x, y);
     if (s.keyboard.is_open()) return s.keyboard.clickable(x, y);
     return s.back.contains(x, y) || (!busy() && (s.list.at(x, y) >= 0 || s.save.contains(x, y) || s.reset.contains(x, y)));
 }
 void ModSettingsEditor::cancel_contact() {
-    if (state_) state_->list.cancel();
+    if (state_) {
+        state_->list.cancel();
+        state_->sliding = -1;
+    }
 }
 void ModSettingsEditor::event(const SDL_Event& e) {
     auto& s = *state_;

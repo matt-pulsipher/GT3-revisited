@@ -6,7 +6,8 @@
 #include <vector>
 
 namespace gt3r {
-// First field is priority. Remaining fields are declared shader parameters.
+class IniDocument;
+// Priority, legacy shader parameters, then typed author declarations.
 // Retain the source for an exact comparison when saving, including comments.
 struct ModSetting {
     std::string name, value, note;
@@ -14,7 +15,18 @@ struct ModSetting {
     bool at_default() const;
     bool integer = false;
     std::string default_value{};
+    enum class Kind { Number, Toggle, Slider, Choice };
+    Kind kind = Kind::Number;
+    std::string label{}, shader{};
+    std::vector<std::string> options{};
+    double minimum = 0, maximum = 1, step = 1;
+    bool custom() const { return kind != Kind::Number; }
+    std::string display(std::string_view text) const;
+    float uniform() const;
+    void slide(double fraction);
 };
+// The editor, runtime and updater share the same schema and validation.
+std::vector<ModSetting> mod_options(const IniDocument& ini);
 struct ModSettings {
     std::optional<std::string> source;
     std::vector<ModSetting> fields;

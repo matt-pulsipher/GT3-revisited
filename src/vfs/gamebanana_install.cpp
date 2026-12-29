@@ -115,6 +115,10 @@ std::string fingerprint(Job& job, const fs::path& dir, bool incoming = false) {
                 for (auto& kv : s->entries)
                     ini.set("shader.parameters", kv.first, "");
             }
+            // Only the player override is mutable. Defaults, options and bindings are package data.
+            for (auto& section : ini.sections())
+                if (section.name.starts_with("setting."))
+                    std::erase_if(section.entries, [](const auto& e) { return e.first == "value"; });
             auto normalized = ini.serialize();
             if (normalized != "[mod]\n\n" && !normalized.empty()) hashes[name] = sha256_hex(bytes(normalized));
             continue;
@@ -200,6 +204,15 @@ void preserve(const fs::path& old, const fs::path& fresh) {
             now.set("shader.parameters", key, value);
             changed = true;
         }
+    }
+    const auto incoming = mod_options(now);
+    for (const auto& field : mod_options(was)) {
+        if (field.at_default()) continue;
+        auto match = std::find_if(incoming.begin(), incoming.end(), [&](const auto& f) { return f.name == field.name; });
+        if (match == incoming.end() || match->kind != field.kind || !match->valid(field.value))
+            throw FormatError("Update cannot preserve " + field.label + ". Reset it or back up your mod first.");
+        now.set("setting." + field.name, "value", field.value);
+        changed = true;
     }
     if (changed && !now.save(utf8(fresh / "mod.ini"))) throw FormatError("Cannot preserve mod settings.");
 }

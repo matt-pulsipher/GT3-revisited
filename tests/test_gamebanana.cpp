@@ -298,6 +298,121 @@ TEST(gamebanana_failed_multi_mod_commit_restores_all) {
     CHECK(read(s.mods / "b/mod.ini") == ini);
 }
 
+const std::string controls = R"([setting.badges]
+type = toggle
+label = Show badges
+default = on
+description = Display badges on the doors.
+
+[setting.paint]
+type = choice
+options = Classic, Neon, Silver
+default = Classic
+
+[setting.parts]
+type = choice
+options = Stripes, Lights, Numbers
+default = Stripes
+
+[setting.bloom]
+type = slider
+min = 0
+max = 2
+step = 0.25
+default = 0.75
+shader = glowAmount
+
+[settings.requires]
+files/logo.bin = badges:on
+cars/road.ini = paint:Classic
+courses/night.ini = parts:Lights
+events/extra.ini = parts:Lights
+)";
+
+TEST(mod_settings_custom_options_control_content) {
+    Store s;
+    const auto dir = s.mods / "Local";
+    for (auto name : {"files", "cars", "events", "courses"})
+        fs::create_directories(dir / name);
+    for (auto file : {"files/logo.bin", "cars/road.ini", "courses/night.ini", "events/extra.ini"})
+        std::ofstream(dir / file) << "test";
+    std::ofstream(dir / "mod.ini", std::ios::binary) << ini << controls;
+    auto open = [&] { return read_mod_settings(s.mods.string(), "Local"); };
+    auto edit = open();
+    CHECK(edit.fields.size() == 6);
+    CHECK(edit.fields[2].label == "Show badges" && edit.fields[2].note == "Display badges on the doors.");
+    auto scan = [&] { return Vfs::discover_mods(s.mods.string(), nullptr, "", "", true).front(); };
+    auto before = scan();
+    CHECK(before.settings.at("paint") == "Classic" && before.files.size() == 1 && before.cars.size() == 1);
+    CHECK(before.courses.empty() && before.events.empty());
+    edit.fields[2].value = "off";
+    edit.fields[3].value = "Silver";
+    edit.fields[4].value = "Lights";
+    edit.fields[5].slide(.64);
+    CHECK(edit.fields[5].value == "1.25" && !edit.fields[5].valid("1.28"));
+    save_mod_settings(s.mods.string(), "Local", edit, s.job.cancel);
+    auto after = scan();
+    CHECK(after.settings.at("badges") == "off" && after.settings.at("paint") == "Silver");
+    CHECK(after.files.empty() && after.cars.empty() && after.courses.size() == 1 && after.events.size() == 1);
+    CHECK(after.shader_params.size() == 2 && after.shader_params[1].first == "glowAmount" &&
+          after.shader_params[1].second == 1.25f);
+    edit = open();
+    CHECK(edit.fields[4].value == "Lights");
+    CHECK(!edit.fields[4].valid("Lights, Numbers") && !edit.fields[4].valid("Lights, Missing"));
+    CHECK(!edit.fields[3].valid("Other") && !edit.fields[2].valid("on\n[mod]"));
+    edit.reset();
+    save_mod_settings(s.mods.string(), "Local", edit, s.job.cancel);
+    auto reset = scan();
+    CHECK(reset.settings == before.settings && reset.shader_params == before.shader_params && reset.files == before.files);
+    CHECK(read(dir / "mod.ini").find("default = 0.75") != std::string::npos);
+}
+
+TEST(mod_settings_invalid_schema_and_injection) {
+    for (auto prop :
+         {"type = command\ndefault = on", "type = toggle\ndefault = yes", "type = choice\noptions = A, A\ndefault = A",
+          "type = choice\noptions = A, B\ndefault = C", "type = slider\nmin = 0\nmax = 1\nstep = 0\ndefault = 0",
+          "type = slider\nmin = 0\nmax = 1\nstep = 0.1\ndefault = nan", "type = toggle\ndefault = on\nvalue = off\nvalue = on",
+          "type = toggle\ndefault = on\nshader = strength"}) {
+        CHECK(refused([&] { mod_options(IniDocument::parse(ini + "[setting.a]\n" + prop)); }));
+    }
+    std::string many;
+    for (int i = 0; i < 33; ++i)
+        many += "[setting.a" + std::to_string(i) + "]\ntype=toggle\ndefault=on\n";
+    CHECK(refused([&] { mod_options(IniDocument::parse(many)); }));
+}
+
+TEST(gamebanana_custom_settings_survive_compatible_updates) {
+    Store s;
+    auto package = [&](std::string text) {
+        s.zip = write_zip({{"mod.ini", blob(ini + text)}, {"files/logo.bin", blob("test")}});
+    };
+    package(controls);
+    s.install();
+    auto mod = s.mod();
+    auto receipt = inventory(s.job, s.data, 26834, {mod}).at(1);
+    auto edit = read_settings(s.job, s.data, 26834, mod, receipt, "blue-sky");
+    edit.fields[4].value = "Lights";
+    edit.fields[5].value = "1.25";
+    save_settings(s.job, s.data, 26834, mod, receipt, "blue-sky", edit);
+    CHECK(inventory(s.job, s.data, 26834, {mod}).at(1).conflict.empty());
+    auto update = controls;
+    update.replace(update.find("0.75"), 4, "0.5");
+    s.id = 6;
+    package(update);
+    s.install();
+    auto file = s.mods / "blue-sky/mod.ini";
+    auto good = read(file);
+    edit = read_mod_settings(s.mods.string(), "blue-sky");
+    CHECK(edit.fields[4].value == "Lights" && edit.fields[5].value == "1.25" && edit.fields[5].default_value == "0.5");
+    update.replace(update.find("Lights"), 6, "Extras");
+    package(update);
+    s.id = 7;
+    CHECK(refused([&] { s.install(); }));
+    CHECK(read(file) == good && inventory(s.job, s.data, 26834, {mod}).at(1).file == 6);
+    std::ofstream(file, std::ios::app) << "\n[setting.extra]\ntype = toggle\ndefault = on\n";
+    CHECK(!inventory(s.job, s.data, 26834, {mod}).at(1).conflict.empty());
+}
+
 TEST(mod_settings_offline_editor_for_external_folders) {
     Store s;
     const std::string folder = "Shader Pack (2)";
@@ -395,10 +510,20 @@ TEST(mod_settings_offline_editor_for_external_folders) {
     saved = read(dir / "mod.ini");
     open(selected());
     press(PadButton::Square);
+    press(PadButton::Start); // Save must not bypass confirmation.
+    CHECK(editor.active() && scans == 2);
+    press(PadButton::Cross); // Cancel is initially selected.
+    CHECK(editor.active());
+    press(PadButton::Square);
+    press(PadButton::Triangle); // Back only dismisses the question.
+    CHECK(editor.active());
     press(PadButton::Triangle);
     CHECK(!editor.active() && read(dir / "mod.ini") == saved && scans == 2);
     open(selected());
     press(PadButton::Square);
+    press(PadButton::Right);
+    press(PadButton::Cross);
+    CHECK(editor.active() && read(dir / "mod.ini") == saved);
     press(PadButton::Start);
     CHECK(!editor.active() && !selected().enabled && writes == 1 && scans == 3);
     CHECK(read(dir / "mod.ini") == ini && selected().priority == 5 && selected().shader_params.front().second == 1);
@@ -411,6 +536,30 @@ TEST(mod_settings_offline_editor_for_external_folders) {
     CHECK(editor.active() && writes == 1 && scans == 3 && read(dir / "mod.ini") == saved);
     press(PadButton::Triangle);
     CHECK(!fs::exists(s.root / "gamebanana"));
+    std::ofstream(dir / "mod.ini", std::ios::binary) << ini << controls;
+    open(selected());
+    for (int i = 0; i < 3; ++i)
+        press(PadButton::Down);
+    press(PadButton::Cross); // Badges off
+    press(PadButton::Down);
+    press(PadButton::Cross);
+    press(PadButton::Down);
+    press(PadButton::Cross); // Neon
+    press(PadButton::Down);
+    press(PadButton::Cross);
+    press(PadButton::Down); // Cancel without changing the dropdown.
+    press(PadButton::Triangle);
+    press(PadButton::Cross);
+    press(PadButton::Down);
+    press(PadButton::Cross); // Add lights
+    press(PadButton::Down);
+    press(PadButton::Right);
+    press(PadButton::Square);
+    press(PadButton::Cross); // Cancel all-reset without discarding the draft.
+    press(PadButton::Start);
+    CHECK(!editor.active() && selected().settings.at("badges") == "off");
+    CHECK(selected().settings.at("paint") == "Neon" && selected().settings.at("parts") == "Lights");
+    CHECK(selected().settings.at("bloom") == "1");
 }
 
 TEST(mod_settings_defaults_follow_manifest_and_profile) {
@@ -663,7 +812,24 @@ TEST(gamebanana_menu_touch_pad_cancel_confirm_and_offline) {
         CHECK(!vfs.mods().front().enabled && toggles == 1);
     }
     press(PadButton::L2);
-    press(PadButton::Square);
+    {
+        Ui ui(renderer, MenuTitle::TT);
+        ui.set_layout(1024, 768, {0, 0, 1024, 768}, true);
+        auto tap = [&](float x, float y) {
+            browser.draw(ui);
+            CHECK(browser.clickable(x, y));
+            MenuAction a{MenuAction::Kind::Click};
+            a.finger = true;
+            a.x = x;
+            a.y = y;
+            browser.update({}, {a}, .016);
+        };
+        tap(100, 740);
+        tap(400, 430); // Cancel
+        tap(100, 740);
+        tap(620, 430); // Confirm
+        CHECK(vfs.mods().front().priority == 8);
+    }
     press(PadButton::Start);
     CHECK(!vfs.mods().front().enabled && read(s.mods / "blue-sky/mod.ini") == ini);
     press(PadButton::L2);
