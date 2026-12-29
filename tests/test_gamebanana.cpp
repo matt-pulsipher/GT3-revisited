@@ -287,6 +287,111 @@ TEST(gamebanana_failed_multi_mod_commit_restores_all) {
     CHECK(read(s.mods / "b/mod.ini") == ini);
 }
 
+TEST(mod_settings_offline_editor_for_external_folders) {
+    Store s;
+    const std::string folder = "Shader Pack (2)";
+    auto dir = s.mods / folder;
+    fs::create_directories(dir);
+    std::ofstream(dir / "mod.ini", std::ios::binary) << ini;
+    fs::create_directories(s.mods / "Other");
+    std::ofstream(s.mods / "Other/mod.ini", std::ios::binary) << ini;
+    IniDocument cfg;
+    Vfs vfs(nullptr);
+    vfs.scan_mods(s.mods.string(), &cfg);
+    auto selected = [&]() -> const ModInfo& {
+        for (auto& m : vfs.mods())
+            if (m.id == folder) return m;
+        throw FormatError("Test mod missing.");
+    };
+    ModSettingsEditor editor;
+    int writes = 0, scans = 0;
+    ModSettingsEditor::Host host{[&](auto* mods) {
+                                     ++scans;
+                                     vfs.apply_mods(std::move(*mods));
+                                 },
+                                 [&](const std::string& id, bool on) {
+                                     ++writes;
+                                     cfg.set(vfs.mods_section(), id, on ? "on" : "off");
+                                     vfs.set_mod_enabled(id, on);
+                                 }};
+    auto settle = [&] {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (editor.busy() && std::chrono::steady_clock::now() < deadline) {
+            editor.update({}, {}, .016);
+            std::this_thread::yield();
+        }
+        CHECK(!editor.busy());
+    };
+    auto open = [&](const ModInfo& mod) {
+        editor.open(nullptr, s.mods.string(), vfs, cfg, mod, host);
+        settle();
+    };
+    auto press = [&](PadButton key) {
+        CHECK(editor.active());
+        MenuInput m;
+        PadState p{};
+        p.buttons = u16(1u << unsigned(key));
+        p.connected = true;
+        m.update(p, .016);
+        editor.update(m, {}, .016);
+        settle();
+    };
+    ModInfo incompatible = selected();
+    incompatible.for_disc = false;
+    open(incompatible);
+    CHECK(!editor.active());
+    open(selected());
+    press(PadButton::Cross);
+    press(PadButton::Down);
+    press(PadButton::Left);
+    press(PadButton::Triangle);
+    CHECK(!editor.active() && read(dir / "mod.ini") == ini && !writes && !scans);
+    open(selected());
+    press(PadButton::Cross);
+    press(PadButton::Down);
+    press(PadButton::Left);
+    press(PadButton::Down);
+    press(PadButton::Right);
+    press(PadButton::Start);
+    CHECK(!editor.active() && writes == 1 && scans == 1 && !selected().enabled);
+    CHECK(cfg.get(vfs.mods_section(), folder) == "off");
+    CHECK(selected().priority == 4 && selected().shader_params.front().second == 1.05f);
+    CHECK(read(s.mods / "Other/mod.ini") == ini);
+    CHECK(!fs::exists(s.root / "gamebanana"));
+    open(selected());
+    press(PadButton::Cross);
+    std::ofstream(dir / "mod.ini", std::ios::binary) << ini;
+    press(PadButton::Start);
+    CHECK(editor.active() && writes == 1 && scans == 1 && read(dir / "mod.ini") == ini);
+    press(PadButton::Triangle);
+    CHECK(!fs::exists(s.root / "gamebanana"));
+}
+
+TEST(mod_settings_local_path_and_removal_guards) {
+    Store s;
+    const auto mods = s.mods.string();
+    auto dir = s.mods / "Soft glow";
+    fs::create_directories(dir);
+    auto edit = read_mod_settings(mods, "Soft glow");
+    CHECK(edit.fields.size() == 1);
+    edit.fields.front().value = "20";
+    std::atomic<bool> cancel{false};
+    for (auto bad : {"", ".", "..", "../outside", "a/b", "a\\b"})
+        CHECK(refused([&] { save_mod_settings(mods, bad, edit, cancel); }));
+    fs::remove_all(dir);
+    CHECK(refused([&] { save_mod_settings(mods, "Soft glow", edit, cancel); }));
+    CHECK(!fs::exists(dir));
+    fs::create_directory(dir);
+    std::ofstream(s.root / "outside") << "untouched";
+    std::error_code ec;
+    fs::create_symlink(s.root / "outside", dir / "mod.ini", ec);
+    if (!ec) {
+        CHECK(refused([&] { read_mod_settings(mods, "Soft glow"); }));
+        CHECK(refused([&] { save_mod_settings(mods, "Soft glow", edit, cancel); }));
+        CHECK(read(s.root / "outside") == "untouched");
+    }
+}
+
 TEST(gamebanana_settings_preserve_comments_and_refuse_external_changes) {
     Store s;
     const std::string source =

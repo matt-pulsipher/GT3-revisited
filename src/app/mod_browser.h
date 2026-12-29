@@ -1,8 +1,6 @@
 #pragma once
-#include "app/landscape.h"
+#include "app/mod_settings_editor.h"
 #include "net/gamebanana.h"
-#include "vfs/vfs.h"
-#include <functional>
 #include <memory>
 
 namespace gt3r {
@@ -12,10 +10,7 @@ public:
     explicit ModBrowser(gb::Transport transport = gb::get);
     bool busy() const;
     ~ModBrowser();
-    struct Host {
-        std::function<void(std::vector<ModInfo>*)> rescan;
-        std::function<void(const std::string&, bool)> set_enabled;
-    };
+    using Host = ModSettingsEditor::Host;
     template <class App> void open(int game, App& app) {
         open(game, app.data_dir(), app.window(), app.vfs(), app.config(),
              {[&app](auto* mods) { app.rescan_mods(mods); }, [&app](const auto& id, bool on) { app.set_mod_enabled(id, on); }});

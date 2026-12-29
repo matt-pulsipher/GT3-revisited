@@ -48,6 +48,20 @@ What a .zip may hold:
 
 To share a mod, zip its folder (`my_mod/` with its `mod.ini` inside).
 
+## Installed mod settings
+
+Select a mod in **Mods** and choose **Settings** below its details.
+With a compatible mod highlighted, **L2** (keyboard **Z**) opens the same editor
+directly. This works offline for local ZIPs, copied folders and RecompLauncher
+installs. It does not require a GameBanana listing or change launcher records.
+
+Status applies to this disc. Priority and any numeric shader values apply to
+all discs in the profile. Use left/right or the minus and plus buttons, or
+select a number to enter an exact value. **Save changes** (Start) applies the
+edits. **Cancel** discards them. Both return to where you opened the editor.
+Priority and shader changes are written to the selected folder’s `mod.ini`.
+An external installer may replace that file on update.
+
 ## GameBanana mods
 
 Open **Mods → Browse Mods** (R2, or **Mod tools** on small screens) to load the
@@ -81,13 +95,9 @@ For a bundle, open the submission and choose a folder. Opening settings keeps
 the current status. **R2** (keyboard **C**) on the card or settings row switches
 the mod on or off immediately.
 
-In **Mod settings**, status applies to the current disc. Priority and shader
-values apply to all discs using the same profile. Higher priority wins when two
-mods replace the same file. Use left/right or the minus and plus buttons, or
-select a number to enter an exact value. **Save changes** (Start) applies the
-edits and returns to the previous page. **Cancel** discards them. The browser
-checks the installed files locally before saving. Manage external or edited
-folders in **Mods**.
+This opens the [installed mod editor](#installed-mod-settings). The browser
+also checks that the installation still matches its record. Manage external
+or edited folders in **Mods**.
 
 Return to **Mods** to reorder or remove a mod. ZIP import
 and local management work offline. To look for newer files, choose **Check for

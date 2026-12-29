@@ -17,13 +17,21 @@ Only the menu thread calls the game's usual `set_mod_enabled`. Mirror its
 per-disc setting in the session config so later installs and the exit scan
 keep the choice. Toggling and editing settings require no GameBanana request.
 
-Card and detail actions open the same editor. It stages the current disc's
-status, folder priority and numeric shader parameters. A worker verifies the
-receipt and reads the current manifest. Saving verifies the receipt again and
-checks for byte changes, including other edits to parameters. It replaces only
-the changed numeric tokens and stages the new file outside the mod folder.
-After a successful save, the browser applies the updated discovery result
-through the game’s usual rescan path. Cancel discards the draft.
+## Shared mod settings
+
+The regular Mods screens and the browser use `app/mod_settings_editor`.
+It owns field input, the keyboard, draft, worker lifetime and the return to
+the calling screen. Each game supplies the same callbacks for disc status
+and applying the worker's scan. The selected folder ID preserves focus even
+when priority changes the display order.
+
+The regular menu opens the selected VFS folder directly. It never creates a
+GameBanana receipt. The browser supplies a storage adapter that also verifies
+the receipt and payload before reading and saving. Both use `vfs/mod_settings`
+to read priority and shader parameters and preserve all other manifest bytes.
+The writer rejects linked folders and files, checks for concurrent changes and
+stages a replacement in a temporary subdirectory on the same filesystem.
+Cancel discards the draft.
 
 ## Requests and lifetime
 

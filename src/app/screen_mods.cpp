@@ -8,6 +8,7 @@
 #include "app/app.h"
 #include "app/landscape.h"
 #include "app/mod_browser.h"
+#include "app/mod_settings_editor.h"
 #include "base/app_identity.h"
 #include "app/screen_registry.h"
 #include "base/config.h"
@@ -172,12 +173,14 @@ class ModsScreen : public Screen {
 public:
     bool landscape_ui() const override { return true; }
     bool clickable(float x, float y) const override {
+        if (settings_.active()) return settings_.clickable(x, y);
         if (browser_.active()) return browser_.clickable(x, y);
         if (confirm_) return yes_.contains(x, y) || no_.contains(x, y);
         if (texture_job_) return stop_.contains(x, y);
         return !job_ && (tools_.active() || controls_.at(x, y) != nullptr || list_.at(x, y) >= 0);
     }
     void cancel_contact() override {
+        settings_.cancel_contact();
         browser_.cancel_contact();
         pointer_.clear();
         list_.cancel();
@@ -186,6 +189,10 @@ public:
     }
 
     void on_event(App& app, const SDL_Event& e) override {
+        if (settings_.active()) {
+            settings_.event(e);
+            return pointer_.event(e, true);
+        }
         if (browser_.active()) {
             browser_.event(e);
             return pointer_.event(e, true);
@@ -201,6 +208,15 @@ public:
 
     void update(App& app, double dt) override {
         const auto actions = pointer_.take();
+        if (settings_.active()) {
+            const auto result = settings_.update(app.menu(), actions, dt);
+            if (result == ModSettingsEditor::Result::Saved) {
+                cars_loaded_ = false;
+                select(app, settings_.folder);
+            }
+            if (!settings_.message.empty()) say(settings_.message, result == ModSettingsEditor::Result::Failed);
+            return;
+        }
         if (browser_.active()) {
             if (browser_.update(app.menu(), actions, dt)) rescan(app, &browser_.scanned);
             return;
@@ -280,6 +296,7 @@ public:
                 case Open: return open_folder(app);
                 case Tools: return tools_.open("Mod tools", {"Add PCSX2 texture pack", "Save textures", "New livery", "Browse Mods"});
                 case Remove: if (n) ask_remove(app, list_.selected); return;
+                case Configure: if (n) configure(app); return;
                 case Toggle: if (n) toggle(app, list_.selected); return;
                 }
             }
@@ -297,6 +314,7 @@ public:
         if (list_.selected != before) details_.jump(0);
         if (m.pressed(PadButton::Cross) && n) toggle(app, list_.selected);
         else if (m.pressed(PadButton::Square) && n) ask_remove(app, list_.selected);
+        else if (m.pressed(PadButton::L2) && n) configure(app);
         else if (m.pressed(PadButton::R2)) browse(app);
         else if (m.pressed(PadButton::Start)) pick(app);
         else if (m.pressed(PadButton::Select) && can_open_folder()) open_folder(app);
@@ -310,6 +328,7 @@ public:
     }
 
     void render(App& app, Ui& ui) override {
+        if (settings_.active()) return settings_.draw(ui);
         if (browser_.active()) return browser_.draw(ui);
         app.vfs()->list_textures(); // Include counts for disabled packs when the player opens Mods.
         const auto& mods = app.vfs()->mods();
@@ -351,8 +370,8 @@ public:
             }, false, ui.touch() ? 48.0f : 35.0f);
             render_details(app, ui, mods[size_t(list_.selected)], {left.right(), body.y, body.right() - left.right(), body.h});
         }
-        ui.footer(reading_ ? "{Up/Down} Scroll   {Left} Mods   {Cross} On/off   {Square} Remove   {Triangle} Back" :
-                  "{R2} Browse Mods   {Cross} On/off   {Right} Details   {Square} Remove   {Start} Install   {Select} Folder   {Circle} Textures   {R1} Pack   {L1} Livery   {Triangle} Back");
+        ui.footer(reading_ ? "{Up/Down} Scroll   {Left} Mods   {Cross} On/off   {L2} Settings   {Square} Remove   {Triangle} Back" :
+                  "{R2} Browse Mods   {Cross} On/off   {L2} Settings   {Right} Details   {Square} Remove   {Start} Install   {Select} Folder   {Circle} Textures   {R1} Pack   {L1} Livery   {Triangle} Back");
         tools_.draw(ui);
         if (job_ && !confirm_) render_progress(ui);
         if (texture_job_) render_progress(ui);
@@ -362,7 +381,7 @@ public:
     bool takes_dropped_file(const std::string& path) const override { return can_install() && is_zip_name(path); }
 
 private:
-    enum Action { Back = 1, Browse, Install, Open, Tools, Toggle, Remove };
+    enum Action { Back = 1, Browse, Install, Open, Tools, Configure, Toggle, Remove };
     struct Confirm {
         enum Kind { None, Remove, Replace, SaveTextures, Convert } kind = None;
         std::string title, yes;
@@ -373,6 +392,13 @@ private:
     };
 
     // --- actions ---
+
+    void configure(App& app) {
+        if (pick_ || pack_pick_) return;
+        const ModInfo& mod = app.vfs()->mods()[size_t(list_.selected)];
+        if (!mod.for_disc) return say("This mod is for another disc.", true);
+        settings_.open(app, mod);
+    }
 
     void toggle(App& app, int i) {
         const ModInfo& mod = app.vfs()->mods()[size_t(i)];
@@ -652,9 +678,12 @@ private:
         const UiRect view{box.x, box.y, box.w, box.h - bh};
         ui.fill(view.x, view.y, view.w, view.h, p.paper);
         ui.fill(box.x, view.bottom(), box.w, bh, p.dark);
-        const UiRect toggle_button{box.x, view.bottom(), box.w * .5f, bh};
-        const UiRect remove{toggle_button.right(), view.bottom(), box.w * .5f, bh};
+        const UiRect settings{box.x, view.bottom(), mod.for_disc ? box.w / 3 : 0, bh};
+        const UiRect toggle_button{settings.right(), view.bottom(), (box.w - settings.w) * .5f, bh};
+        const UiRect remove{toggle_button.right(), view.bottom(), toggle_button.w, bh};
         if (mod.for_disc) {
+            menu_button(ui, settings, "Settings");
+            controls_.add(settings, Configure);
             menu_button(ui, toggle_button, mod.enabled ? "Disable" : "Enable", reading_);
             controls_.add(toggle_button, Toggle);
         } else ui.label(inset(toggle_button, 8), "Other disc", 15, p.muted, .5f);
@@ -864,6 +893,7 @@ private:
         if (!pick_ && !pack_pick_) browser_.open(kGameBananaGame, app);
     }
     ModBrowser browser_;
+    ModSettingsEditor settings_;
     MenuList list_;
     MenuScroll details_, question_;
     PointerInput pointer_;

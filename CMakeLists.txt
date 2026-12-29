@@ -165,7 +165,7 @@ if(GT3R_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
   # (tests/test_replay_scrub.cpp); the video export (tests/test_video_export.cpp).
   set(GT3R_TEST_APP_SOURCES src/app/ui.cpp src/app/landscape.cpp src/app/launcher.cpp src/app/vehicle_catalog.cpp src/app/ui_font.cpp src/app/button_prompts.cpp src/app/menu_widgets.cpp
                  src/app/online_lobby.cpp src/app/online_lobby_pages.cpp src/app/course_pages.cpp src/app/lobby_pickers.cpp src/app/opponent_grid.cpp src/app/online_race_ui.cpp src/app/text_keyboard.cpp
-                 src/app/mod_browser.cpp src/app/screen_touch_overlay.cpp src/app/replay_timeline.cpp src/app/replay_scrubber.cpp
+                 src/app/mod_browser.cpp src/app/mod_settings_editor.cpp src/app/screen_touch_overlay.cpp src/app/replay_timeline.cpp src/app/replay_scrubber.cpp
                  src/app/video_export.cpp src/app/suspend_probe.cpp src/app/suspend_ux.cpp src/app/shader_wait.cpp)
   # Include the same objects directly in both executables, preserving self-registration.
   list(TRANSFORM GT3R_TEST_APP_SOURCES PREPEND "${CMAKE_SOURCE_DIR}/")
