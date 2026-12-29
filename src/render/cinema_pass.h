@@ -155,6 +155,7 @@ struct CinemaOptions {
     // This frame's spray input (tier4), not owned.
     const CinemaFluidFrame* fluid = nullptr;
 
+    bool operator==(const CinemaOptions&) const = default;
     bool any() const { return tier1 || tier2 || tier3 || tier4; }
     bool needs_aux() const { return (tier2 && (gtao || motion_blur || bokeh_dof)) || tier3 || (tier4 && volumetric_spray); }
 };

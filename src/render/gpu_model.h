@@ -9,7 +9,9 @@
 #include "render/math3d.h"
 #include "scene/model.h"
 
+#include <array>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace gt3r::render {
@@ -96,10 +98,12 @@ public:
         struct Sphere {
             Vec3 center;
             float radius = 0;
+            bool operator==(const Sphere&) const = default;
         };
         std::vector<Sphere> primitive_spheres; // parallel to `primitives`
         std::vector<u8> primitive_min_alpha;   // parallel to `primitives`: minimum vertex alpha byte (0..255)
         std::vector<u8> primitive_tex_min_alpha; // parallel to `primitives`: minimum texel alpha in uv_region (empty: use TextureInfo::min_alpha)
+        bool operator==(const MeshInfo&) const = default;
     };
     struct TextureInfo {
         bool has_texture() const { return texture != nullptr; } // (the texture itself: sampled_texture)
@@ -149,13 +153,17 @@ public:
     void flush();
 
     const std::vector<MeshInfo>& meshes() const { return meshes_; }
-    MeshInfo* mutable_mesh(size_t mesh_index) { return mesh_index < meshes_.size() ? &meshes_[mesh_index] : nullptr; }
+    MeshInfo* mutable_mesh(size_t mesh_index) {
+        note_gpu_change(); // (what the caller does with it is not seen)
+        return mesh_index < meshes_.size() ? &meshes_[mesh_index] : nullptr;
+    }
     // Replaces geometry from already-flattened buffers and precomputed MeshInfos (skips assemble() and sqrt() bounds).
     bool update_geometry_raw(const std::vector<scene::Vertex>& verts, const std::vector<u32>& indices,
                              std::vector<MeshInfo>&& meshes);
     // Conservatively pads a mesh's and its primitives' bounding spheres (e.g. morph-target animations).
     void expand_bounds(size_t mesh_index, float pad) {
         if (pad <= 0.0f || mesh_index >= meshes_.size()) return;
+        note_gpu_change();
         meshes_[mesh_index].radius += pad;
         for (auto& s : meshes_[mesh_index].primitive_spheres) s.radius += pad;
     }
@@ -216,6 +224,10 @@ private:
     };
     // Copies the uploads into their buffers through staging_ in one command buffer.
     bool stage(const Upload* uploads, int count);
+    // While the scene stands still (GpuContext::scene_still): true when the update writes what the last one wrote, so
+    // that there is nothing to upload and the model has not changed. Otherwise the change is counted (note_gpu_change).
+    bool same_update(const std::vector<scene::Vertex>& vertices, const std::vector<u32>* indices = nullptr,
+                     const std::vector<MeshInfo>* before = nullptr);
     // Fills node_start_ / node_meshes_ from meshes_.
     void index_nodes();
     // A texture of index_texture.
@@ -251,6 +263,7 @@ private:
     SDL_GPUTransferBuffer* staging_ = nullptr;
     u32 staging_capacity_ = 0;
     std::vector<u32> uploaded_indices_; // update_geometry: the index buffer's contents
+    std::optional<std::array<u64, 2>> updated_; // same_update: the vertices and indices last written, scene still
     bool keep_ = false;
     Geometry geometry_;
     // The ray tracing tree's build (rt_blas), shared with the worker building it.
