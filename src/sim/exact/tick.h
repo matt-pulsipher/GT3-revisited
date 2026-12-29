@@ -165,8 +165,6 @@ void set_brake(Car& c, F p);
 void pad_hud(Car& c, const PadFrame& f);
 // 0x1E4CB0: pad_controls, then the throttle into the engine's throttle and the brake pedal into every wheel.
 void pad_input(Car& c, const PadConstants& k, const PadFrame& f, u8 course_kind);
-// Phase 3's pad path: control source 0, and driver kind 0 or the hold counter running (the other cars take the AI paths).
-bool on_pad_path(const Car& c);
 // Phase 3 (0x1E4D38) for a car on the pad path (control source 0 and driver kind 0 or the hold counter running): the
 // full-throttle flag set, pad_hud, pad_input; the phase then runs the AI driver object's update (ai_update; driver_input below
 // is the whole phase).

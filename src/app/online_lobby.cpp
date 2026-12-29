@@ -1004,15 +1004,6 @@ std::string& OnlineLobby::edit_target() {
     }
 }
 
-int OnlineLobby::edit_row() const {
-    switch (edit_) {
-    case Edit::Address: return kJoinIp;
-    case Edit::Name: return kName;
-    case Edit::Code: return kJoinCode;
-    default: return kServer;
-    }
-}
-
 void OnlineLobby::begin_edit(Edit which, After then) {
     edit_ = which;
     after_edit_ = then;

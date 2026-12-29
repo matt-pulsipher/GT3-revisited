@@ -640,7 +640,6 @@ public:
     std::string model_of(const GarageCar& c) const;
 
 private:
-    float rand01() { return GameRandom::rand01(state_.rng); }
     int prize_paint(const PrizeCar& pc);   // paint index of a prize candidate (random when unset)
     int pick_prize(const PrizeSet& set);   // weighted candidate pick
     int add_prize_car_paint(const std::string& car, int paint, const std::string& origin);

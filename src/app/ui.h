@@ -215,10 +215,6 @@ private:
     std::vector<UiRect> touch_first_;
 };
 
-// `s` split into lines of at most `max_chars` characters at spaces (words
-// longer than a line are cut). Ui::wrap() measures the drawn width instead.
-std::vector<std::string> wrap_text(std::string_view s, size_t max_chars);
-
 // One pointer (mouse with the left button, or a finger) as press / move /
 // release, for tap-and-drag handling. Mouse events SDL synthesizes from
 // touches and touch events synthesized from the mouse are ignored, so each

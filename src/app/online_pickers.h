@@ -34,8 +34,6 @@ struct CarFacts;
 class GtData;
 }
 
-// How many cars a course's start grid holds (its road's grid slots, as the race reads them), 0 when it cannot be read.
-int course_grid_size(const Vfs& vfs, const std::string& course);
 // The most cars one of our own races (Quick race's custom race, mod events, online) holds on a course: kMaxFieldCars where
 // the course has a start grid and racing lines (the places past its grid are made along its main line,
 // race::FieldConfig::made_grid), else its grid's slots; 0 when it cannot be read.
@@ -66,7 +64,6 @@ public:
     // Rectangles in UI units; the art is fitted (aspect kept) and centred. False when
     // there is no art for the name.
     bool car_icon(App& app, const std::string& car, const SDL_FRect& dst, float alpha = 1, float bright = 1);
-    bool has_car_icon(App& app, const std::string& car);
     // The maker's logo from GT Mode's dealers (a tuner's from the tune shop).
     bool maker_logo(App& app, const std::string& maker, const SDL_FRect& dst, float alpha = 1);
     // The dealer region of a maker (0 Japan, 1 USA, 2 Germany, ... as GT Mode lists them;

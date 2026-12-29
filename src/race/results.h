@@ -374,7 +374,6 @@ public:
     // The same from any reader of the menu files (tests).
     bool load(const menu::flow::FileReader& read, SDL_Renderer* r, text::GameFonts& fonts, const std::string& pmb,
               const std::string& lang = "US");
-    bool loaded() const { return ctl_ != nullptr; }
     // The list (quick_menu_column): row i = list entry i, the player's row in orange.
     void set_rows(std::vector<ResultRow> rows) { rows_ = std::move(rows); }
     // Code-filled text widgets by name (e.g. qm_license_name, qm_license_time_gold).

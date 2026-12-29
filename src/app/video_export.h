@@ -213,7 +213,6 @@ public:
     bool start(const Start& s);
     const std::string& error() const { return error_; }
     const VideoExportSettings& settings() const { return plan_.settings(); }
-    const VideoExportPlan& plan() const { return plan_; }
     bool failed() const { return plan_.failed(); }
     void fail() { plan_.fail(); } // (the picture could not be read back)
     bool finished() const { return plan_.finished(); }

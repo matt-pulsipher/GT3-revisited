@@ -388,7 +388,6 @@ private:
     void copy_address(int i);
     void edit_pointer(MenuInput& m);
     std::string& edit_target();
-    int edit_row() const;
     void begin_edit(Edit which, After then = After::Nothing);
     void end_edit(MenuInput& m, bool keep);
     void to_lobby(int from, bool host);

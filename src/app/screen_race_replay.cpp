@@ -898,12 +898,6 @@ void RaceScreen::back_to_section_start() {
     section_place_ = render::device_test::Runner::kLeadSteps;
 }
 
-void RaceScreen::request_seek(u32 target_tick) {
-    const RaceField* f = exact_field();
-    if (!f) return;
-    scrubber_.request(target_tick, exact_playback_frames(*f));
-}
-
 // A seek has reached its frame: the views, the camera and the effects start from it.
 void RaceScreen::land_seek(App& app) {
     step_.reset();
