@@ -280,10 +280,13 @@ is alpha-tested, its failing texels write nothing on the GS, so the alpha that l
 there before stays: the primitive carries the test's reference and that earlier
 alpha (`scene::Primitive::under_ref` / `under_alpha`; the triangle's own under it,
 else, where the triangle's texels include cut-out ones, the alpha of the nearest
-triangle an earlier pass wrote within 60 cm behind it (looking into the car), else
-the mean of its corners', in five steps), and the renderer weights texels at or
-below the reference with it. In the wheel arches that is
-usually 0, so the reflection doesn't haze over the wheels; in the windows the roof
+triangle an earlier pass wrote within 60 cm behind it (looking into the car), in
+five steps), and the renderer weights texels at or below the reference with it.
+Where no surface is found, an open hole takes 0, so the reflection doesn't haze
+over the wheels. A blended, alpha-write-masked layer on the same triangle that
+passes the frame's alpha test everywhere covers the hole with glass. An unbacked
+hole then keeps the background's full alpha, as it does in the per-pixel path.
+An earlier surface's alpha, even zero, stays as it was. In the windows the roof
 and pillar passes cut out, it is the alpha-only shell's 0x80 (the Alto Works,
 `sz0004`: issue 278) or the cabin's (the Celica GT-FOUR's rear window, `ty0028`:
 issue 378, where most of the frame's corners had nothing written and the glass went
