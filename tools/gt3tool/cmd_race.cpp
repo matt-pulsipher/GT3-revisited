@@ -96,7 +96,7 @@ int race_blend(Disc& disc, const Args& a) {
                     }
                 }
                 if (all && a.size() > 5 && a[5] == "red") {
-                    // Only packets whose texture x vertex colour comes out red-dominant.
+                    // Only packets whose texture x vertex color has red over 60 and over 1.8 times green.
                     double acc[3] = {};
                     if (tex && tex != 0x1FF && sets.count(d.texset) && tex - 1 < sets[d.texset].size()) {
                         const scene::Texture& t = sets[d.texset][tex - 1];
@@ -159,7 +159,7 @@ int race_sheen(Disc& disc, const Args& a) {
     return 0;
 }
 
-// Body packets with most vertices inside a sphere (car frame): what is drawn there.
+// Body packets with at least three vertices inside a sphere (car frame): what is drawn there.
 int race_carprims(Disc& disc, const Args& a) {
     Bytes data = disc.volume().read(need(disc.volume(), "cars/day/" + a[0]));
     CarFile cf = CarFile::parse(data);

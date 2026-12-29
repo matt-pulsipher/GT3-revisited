@@ -95,7 +95,6 @@ TEST(tyre_wear_keeps_minimal_curve_valid) {
     data::CarDatabase db;
     race::apply_wear_x(rules, 8, db);
     CHECK(rules[0x31] == 1 && rules[0x33] == 2 && rules[0x2C] == 3);
-    CHECK(rules[0x31] >= 1 && rules[0x31] < rules[0x33] && rules[0x33] < rules[0x2C]);
 }
 
 TEST(tyre_wear_injects_donor) {

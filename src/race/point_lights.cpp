@@ -9,21 +9,14 @@
 namespace gt3r::race {
 
 namespace {
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 } // namespace
 
 void CoursePointLights::load(ByteSpan g) {
-    active_ = false;
     lamps_.clear();
     if (g.size() < 0x60 || std::memcmp(g.data(), "GTRW", 4) != 0) return;
-    active_ = g[0x21] == 1;
     u32 n = rd32(g, 0x58), off = rd32(g, 0x5C);
-    if (!active_ || n == 0 || n > 4096 || off + size_t(n) * 0x20 > g.size()) return;
+    if (g[0x21] != 1 || n == 0 || n > 4096 || off + size_t(n) * 0x20 > g.size()) return;
     for (u32 i = 0; i < n; ++i) {
         size_t o = off + 0x20 * size_t(i);
         CourseLamp l;
@@ -163,9 +156,7 @@ void ReflectionDiscMesh::update(render::GpuContext& ctx, const std::vector<Refle
             }
         }
         scene::Primitive prim;
-        prim.first_index = 0;
         prim.index_count = u32(mesh.indices.size());
-        prim.texture = -1;
         prim.flags = scene::kAlphaBlend | scene::kUnlit | scene::kNoDepthWrite | scene::kDoubleSided;
         mesh.primitives.push_back(prim);
         model.meshes.push_back(std::move(mesh));

@@ -205,16 +205,6 @@ private:
         filter(0);
     }
 
-    void draw_checker(Ui& ui, const SDL_FRect& r) {
-        const float cell = 8;
-        for (float y = 0; y < r.h; y += cell)
-            for (float x = 0; x < r.w; x += cell) {
-                bool odd = (int(x / cell) + int(y / cell)) & 1;
-                ui.fill(r.x + x, r.y + y, std::min(cell, r.w - x), std::min(cell, r.h - y),
-                        odd ? Color{60, 60, 66} : Color{44, 44, 50});
-            }
-    }
-
     // The file's textures into the texture dump folder, named by key.
     void save_textures(App& app, const std::string& path) {
         std::optional<Bytes> data = app.vfs()->read(path);

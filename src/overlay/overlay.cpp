@@ -59,7 +59,7 @@ u64 thread_cpu_ns() {
 }
 
 // The registry keys of a state's callbacks, and of the tables on_camera is given each time.
-const char kMainCallback = 0, kCameraCallback = 0, kCameraTables = 0;
+const char kMainCallback = 0, kCameraCallback = 0, kCameraTables = 0, kContactCallback = 0;
 enum CameraTable { kViewTable = 1, kAccelTable, kBoxTable, kWheelsTable, kWheelTable }; // (kWheelTable .. + 3)
 
 // One picture as on_camera sees it: Camera plus what the host works out from it.
@@ -84,6 +84,10 @@ struct Vm {
     const Graph* graph = nullptr;
     const CameraFrame* view = nullptr;
     Lens lens;
+    std::span<const Contact> contacts;
+    std::vector<Emission>* emissions = nullptr;
+    const Contact* contact = nullptr;
+    int remaining = 0;
     const RaceFeed* feed = nullptr;
     unsigned hidden = 0;
     Cut cut;
@@ -245,6 +249,64 @@ struct Vm {
         lua_pushlstring(l, value.data(), n);
         lua_setfield(l, -2, name);
     }
+    static void vector_field(lua_State* l, const char* key, render::Vec3 v) {
+        lua_createtable(l, 0, 3);
+        field(l, "x", v.x);
+        field(l, "y", v.y);
+        field(l, "z", v.z);
+        lua_setfield(l, -2, key);
+    }
+
+    static render::Vec3 read_vector(lua_State* l, const char* key, render::Vec3 fallback, float bound) {
+        lua_getfield(l, 2, key);
+        if (!lua_isnil(l, -1)) {
+            luaL_checktype(l, -1, LUA_TTABLE);
+            auto component = [&](const char* name) {
+                lua_getfield(l, -1, name);
+                const float value = number(l, -1, -bound, bound);
+                lua_pop(l, 1);
+                return value;
+            };
+            fallback = {component("x"), component("y"), component("z")};
+        }
+        lua_pop(l, 1);
+        return fallback;
+    }
+
+    static int emit(lua_State* l) {
+        auto& vm = get(l);
+        if (!vm.contact) return luaL_error(l, "effects.emit outside on_contact");
+        size_t len;
+        const char* kind = luaL_checklstring(l, 1, &len);
+        if (std::string_view(kind, len) != "sparks") return luaL_error(l, "unknown particle effect");
+        luaL_checktype(l, 2, LUA_TTABLE);
+        Emission e;
+        e.position = read_vector(l, "position", vm.contact->position, 1000000);
+        e.velocity = read_vector(l, "velocity", vm.contact->velocity, 500);
+        lua_getfield(l, 2, "count");
+        const auto count = luaL_optnumber(l, -1, 1);
+        if (!std::isfinite(count) || count < 0) return luaL_error(l, "invalid particle count");
+        e.count = int(std::min<double>(vm.remaining, count));
+        if (e.count) {
+            vm.emissions->push_back(e);
+            vm.remaining -= e.count;
+        }
+        return 0;
+    }
+
+    static void contact_frame(lua_State* l, const Contact& c) {
+        lua_createtable(l, 0, 9);
+        integer(l, "entry", c.entry);
+        if (c.other) integer(l, "other", c.other);
+        string(l, "kind", c.other ? "vehicle" : "scenery");
+        vector_field(l, "position", c.position);
+        vector_field(l, "normal", c.normal);
+        vector_field(l, "velocity", c.velocity);
+        field(l, "impulse", c.impulse);
+        field(l, "sliding_speed", c.sliding_speed);
+        flag(l, "held", c.held);
+    }
+
     static void optional(lua_State* l, const char* name, double n) {
         if (n >= 0 && std::isfinite(n)) field(l, name, n);
     }
@@ -530,6 +592,12 @@ struct Vm {
             lua_setfield(l, -2, "save_results");
         }
         lua_setglobal(l, "hud");
+        if (mod.effects) {
+            lua_newtable(l);
+            lua_pushcfunction(l, emit);
+            lua_setfield(l, -2, "emit");
+            lua_setglobal(l, "effects");
+        }
         lua_newtable(l);
         const char* names[] = {"line", "rect", "circle", "text", "sprite", "image"};
         for (int i = 0; i < (mod.broadcast ? 6 : 5); ++i) {
@@ -550,11 +618,16 @@ struct Vm {
         if (luaL_loadbufferx(l, reinterpret_cast<const char*>(mod.source.data()), mod.source.size(), "@overlay", "t") != LUA_OK)
             return lua_error(l);
         lua_call(l, 0, 0);
-        // A camera mod needs on_camera and may also draw with on_hud.
+        // Camera and effects mods may also draw with on_hud.
         const char* callback = mod.hook == Hook::Hud ? "on_hud" : "on_engine_curve";
         lua_getglobal(l, callback);
-        if (!lua_isfunction(l, -1) && !mod.camera) return luaL_error(l, "expected function %s", callback);
+        if (!lua_isfunction(l, -1) && !mod.camera && !mod.effects) return luaL_error(l, "expected function %s", callback);
         lua_rawsetp(l, LUA_REGISTRYINDEX, &kMainCallback);
+        if (mod.effects) {
+            lua_getglobal(l, "on_contact");
+            if (!lua_isfunction(l, -1)) return luaL_error(l, "expected function on_contact");
+            lua_rawsetp(l, LUA_REGISTRYINDEX, &kContactCallback);
+        }
         if (mod.camera) {
             lua_getglobal(l, "on_camera");
             if (!lua_isfunction(l, -1)) return luaL_error(l, "expected function on_camera");
@@ -572,6 +645,16 @@ struct Vm {
 
     static int invoke(lua_State* l) {
         auto& vm = get(l);
+        if (!vm.contacts.empty()) {
+            for (const Contact& c : vm.contacts) {
+                lua_rawgetp(l, LUA_REGISTRYINDEX, &kContactCallback);
+                contact_frame(l, c);
+                vm.contact = &c;
+                lua_call(l, 1, 0);
+                vm.contact = nullptr;
+            }
+            return 0;
+        }
         if (vm.view) {
             lua_rawgetp(l, LUA_REGISTRYINDEX, &kCameraCallback);
             camera_frame(l, *vm.view);
@@ -678,6 +761,7 @@ void Host::reload(const Vfs* vfs, const IniDocument& config, std::string_view di
         e.director = m.overlay->director;
         e.results = m.overlay->results;
         e.camera = m.overlay->camera;
+        e.effects = m.overlay->effects;
         e.error = m.overlay->error;
         if (!e.error.empty()) continue;
         const auto file = File::open(m.root + "/" + m.overlay->script);
@@ -697,7 +781,7 @@ void Host::reload(const Vfs* vfs, const IniDocument& config, std::string_view di
         if (e.broadcast) {
             // (A camera mod's key differs, so its approval never carries over from a script without it.)
             const std::string key = std::string("hud2:") + (e.director ? "1" : "0") + (e.results ? "1:" : "0:") +
-                                    (e.camera ? "camera:" : "") + e.digest;
+                                    (e.camera ? "camera:" : "") + (e.effects ? "effects:" : "") + e.digest;
             e.digest = sha256_hex({reinterpret_cast<const u8*>(key.data()), key.size()});
         }
         e.section = section_for(key, m.id);
@@ -777,6 +861,39 @@ bool Host::director() const {
 bool Host::camera_active() const {
     return access(Hook::Hud, false) == net::HudPolicy::Full &&
            std::any_of(mods_.begin(), mods_.end(), [](const auto& m) { return m->camera && m->active; });
+}
+
+bool Host::effects_active() const {
+    return access(Hook::Hud, false) == net::HudPolicy::Full &&
+           std::any_of(mods_.begin(), mods_.end(), [](const auto& m) { return m->effects && m->active; });
+}
+
+std::span<const Emission> Host::contacts(std::span<const Contact> step) {
+    emissions_.clear();
+    if (step.empty() || !effects_active()) return {};
+    for (auto& e : mods_) {
+        if (!e->effects || !e->active) continue;
+        if (!e->vm) e->vm = std::make_unique<Vm>(*e, commands_);
+        const auto start = commands_.size(), before = emissions_.size();
+        Vm& vm = *e->vm;
+        vm.feed = nullptr;
+        vm.contacts = step.first(std::min<size_t>(step.size(), 64));
+        vm.emissions = &emissions_;
+        vm.remaining = 32;
+        e->error = vm.call(nullptr, nullptr);
+        vm.contacts = {};
+        vm.contact = nullptr;
+        vm.emissions = nullptr;
+        commands_.resize(start);
+        if (!e->error.empty()) {
+            emissions_.resize(before);
+            e->active = false;
+            e->stopped = true;
+            e->vm.reset();
+            LOG_WARN("Overlay %s stopped: %s", e->id.c_str(), e->error.c_str());
+        }
+    }
+    return emissions_;
 }
 
 CameraPose apply(const Camera& in, const Lens& lens) {

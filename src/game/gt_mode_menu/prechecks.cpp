@@ -17,8 +17,7 @@ namespace {
 
 std::string popup_for(Check c, int license = -1) {
     if (c == Check::NoLicense && license >= 0) return std::string("lc/no_license_") + license_menu_id(License(license));
-    if (c == Check::AlreadyHave) return "ts/already_you_have";
-    return c == Check::Ok || c == Check::Unknown ? std::string() : std::string(check_name(c));
+    return c == Check::Unknown ? std::string() : std::string(check_name(c));
 }
 
 } // namespace
@@ -111,7 +110,6 @@ std::string intercept(const std::string& page, const MblItem& it) {
     // the purchase, so here: the new car (the head of the garage, index 0) is not the ride car.
     if (act == "check_ride_car" && gt.state().ride > 0 && page == "00cmn/cd_bought")
         return "00cmn/cd_ride_sure";
-    (void)page;
     return {};
 }
 

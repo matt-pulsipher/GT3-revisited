@@ -188,7 +188,6 @@ bool ZipArchive::parse(std::string* error) {
 
     const Bytes cd = file_->read_at(cd_offset, size_t(cd_size));
     size_t p = 0;
-    entries_.clear();
     entries_.reserve(size_t(count));
     for (u64 i = 0; i < count; ++i) {
         if (cd.size() - p < 46 || le32(&cd[p]) != 0x02014b50) return fail(error, "damaged .zip file");

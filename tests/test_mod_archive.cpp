@@ -45,7 +45,7 @@ Bytes raw_deflate(const std::string& s) {
     return out;
 }
 
-// A .zip of `items`; zip64 writes every size and offset in ZIP64 form.
+// A .zip of `items`; zip64 writes the central directory's sizes and offsets and the end records in ZIP64 form.
 Bytes make_zip(const std::vector<ZipItem>& items, bool zip64 = false) {
     Bytes out, cd;
     for (const ZipItem& it : items) {

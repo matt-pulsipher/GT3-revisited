@@ -97,10 +97,8 @@ bool EngineSound::load(Vfs& vfs, int sound_id, int variant, std::string* error, 
 
 void EngineSound::set_banks(std::shared_ptr<const sound::EngineBank> engine,
                             std::shared_ptr<const sound::EngineBank> exhaust) {
-    engine_ = std::move(engine);
-    exhaust_ = std::move(exhaust);
-    players_[0] = Player{engine_, {}};
-    players_[1] = Player{exhaust_, {}};
+    players_[0] = Player{std::move(engine), {}};
+    players_[1] = Player{std::move(exhaust), {}};
     level_engine_ = level_exhaust_ = 0;
     accum_ = kTick; // tick immediately on the first update
     state_ = State{};
@@ -202,10 +200,7 @@ void EngineSound::run_player(VoiceMixer& mixer, Player& p, int rpm, u16 pitch_sc
         st.layer[k] = want[k];
         st.gain[k] = 0;
         st.pitch[k] = 0;
-        if (want[k] < 0) {
-            slot = Slot{};
-            continue;
-        }
+        if (want[k] < 0) continue;
         const sound::EngineLayer& L = layers[want[k]];
         const bool fresh = !slot.voice.valid();
 

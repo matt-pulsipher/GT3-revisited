@@ -224,7 +224,7 @@ CarExtraSounds::Step CarExtraSounds::step_inputs(const sim::VehicleTelemetry& t,
 }
 
 void CarExtraSounds::step(const Step& s) {
-    turbo_.step(s.turbo, s.throttle, prev_load_, s.load, s.torque, s.lag0, s.lag1);
+    turbo_.step(s.turbo, s.throttle, prev_load_, s.torque, s.lag0, s.lag1);
     turbo_.tick();
     prev_load_ = s.load;
 }

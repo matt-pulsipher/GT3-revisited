@@ -57,7 +57,7 @@ public:
             languages_.update(MenuInput{}, actions, dt, n);
         } else if (mode_ == Mode::Fonts) {
             const int n = int(fonts_.names().size());
-            if (n && h) font_sel_ = (font_sel_ + h + n) % n;
+            if (h) font_sel_ = (font_sel_ + h + n) % n;
             if (m.vertical() || m.pressed(PadButton::Cross) || tool == Variant) variant_ ^= 1;
         } else if (mode_ == Mode::Kanji) {
             kanji_.tick(dt);
@@ -144,8 +144,6 @@ private:
 
     void render_fonts(Ui& ui) {
         auto names = fonts_.names();
-        if (names.empty()) return;
-        font_sel_ = std::clamp(font_sel_, 0, int(names.size()) - 1);
         GameFont* f = fonts_.get(names[font_sel_]);
         const LatinFont& d = f->data();
         char info[160];

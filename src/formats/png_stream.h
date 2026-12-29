@@ -56,7 +56,7 @@ public:
     unsigned encoders() const; // running
     size_t bytes() const;      // memory held: the frames' and, at most, the encoders'
     const std::string& dir() const { return dir_; }
-    // The segment file for frame `frame` (its name in dir()).
+    // The name in dir() of segment file number `index` (from 0).
     static std::string segment_name(u32 index);
 
 private:

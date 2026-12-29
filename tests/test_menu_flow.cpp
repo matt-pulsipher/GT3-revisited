@@ -36,8 +36,8 @@ using namespace gt3r::test::menusynth;
 
 namespace {
 
-// Two pages in pmb 1 ("top" with three buttons, "opt" with a multi item and
-// a back target), one page in pmb 2 that imports "status" from pmb 1.
+// Three pages in pmb 1 ("top" with three buttons, "opt" with a multi item and
+// a back target, "status"), one page in pmb 2 that imports "status" from pmb 1.
 SynElement el(const char* name, float x, float y, float w, float h, float z, u32 rgba = 0xFFFFFFFF) {
     SynElement e;
     e.name = name;
@@ -395,6 +395,13 @@ TEST(menu_flow_disabled_and_fade) {
 
 namespace {
 
+// The menu sets loaded by the game's control classes.
+const char* const kControlSets[] = {"arcade",       "arcade_mini",   "car_get",          "consolation_prize", "gt_mode",
+                                    "gtmode_mini",  "language",      "lc_get",           "logger",            "memorycard",
+                                    "name_entry",   "not_get_car",   "option",           "pause",             "records",
+                                    "replay_panel", "setting",       "trophy_get",       "qm_arc_tt_free",    "qm_arc_tt_ltd",
+                                    "qm_gt_event",  "qm_gt_license", "qm_gt_result",     "qm_arc_result"};
+
 // Where a draw puts its element: the replacement box, else the element's own place.
 bool drawn_at(const ElementDraw& d, float x, float y) {
     const float dx = d.has_box ? d.box.x : d.element->x + d.dx, dy = d.has_box ? d.box.y : d.element->y + d.dy;
@@ -559,14 +566,8 @@ TEST(menu_flow_disc_targets) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
     Vfs vfs(&disc->volume());
-    // The menu sets loaded by the game's control classes.
-    const char* sets[] = {"arcade",       "arcade_mini",   "car_get",          "consolation_prize", "gt_mode",
-                          "gtmode_mini",  "language",      "lc_get",           "logger",            "memorycard",
-                          "name_entry",   "not_get_car",   "option",           "pause",             "records",
-                          "replay_panel", "setting",       "trophy_get",       "qm_arc_tt_free",    "qm_arc_tt_ltd",
-                          "qm_gt_event",  "qm_gt_license", "qm_gt_result",     "qm_arc_result"};
     int pages = 0, found = 0, links = 0, links_ok = 0, sets_ok = 0;
-    for (const char* name : sets) {
+    for (const char* name : kControlSets) {
         if (!vfs.exists(std::string("menu/") + name + ".mbl")) continue;
         MenuSet set(vfs_reader(vfs), name, "US");
         ++sets_ok;
@@ -602,13 +603,8 @@ TEST(menu_flow_disc_highlights_on_their_items) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
     Vfs vfs(&disc->volume());
-    const char* sets[] = {"arcade",       "arcade_mini",   "car_get",          "consolation_prize", "gt_mode",
-                          "gtmode_mini",  "language",      "lc_get",           "logger",            "memorycard",
-                          "name_entry",   "not_get_car",   "option",           "pause",             "records",
-                          "replay_panel", "setting",       "trophy_get",       "qm_arc_tt_free",    "qm_arc_tt_ltd",
-                          "qm_gt_event",  "qm_gt_license", "qm_gt_result",     "qm_arc_result"};
     int buttons = 0, elsewhere = 0, on_button = 0, wheel_shop = 0;
-    for (const char* name : sets) {
+    for (const char* name : kControlSets) {
         if (!vfs.exists(std::string("menu/") + name + ".mbl")) continue;
         MenuSet set(vfs_reader(vfs), name, "US");
         for (const MblPage& p : set.flow().pages) {
@@ -694,10 +690,6 @@ TEST(menu_flow_disc_race_page_hooks) {
     CHECK(end && race_page_hook(end->name, end->items) == RacePageHook::None);
 }
 
-// Every car dealer page (the countries' maker lists and the makers' car lists) is a strip
-// of tiles in its window: the focused tile is inside the window, and a pointer over a
-// tile focuses it (VR / mouse). England and Germany name their window "menu_dealer";
-// the Toyota list keeps four of its cars parked below the screen instead of to the right.
 // A horizontal selector's row and scroll bar (menus §4.6; GT3's ButtonList and ScrollBar): the
 // buttons 4 units apart, centred while the row fits the window; the scroll bar draws nothing,
 // track included, while the row is no longer than the bar, else the track and the hidden
@@ -804,6 +796,10 @@ TEST(menu_flow_column_layout) {
     CHECK(near(column_layout({}, 0, 300, y, total), 0) && y.empty() && near(total, 0));
 }
 
+// Every car dealer page (the countries' maker lists and the makers' car lists) is a strip
+// of tiles in its window: the focused tile is inside the window, and a pointer over a
+// tile focuses it (VR / mouse). England and Germany name their window "menu_dealer";
+// the Toyota list keeps four of its cars parked below the screen instead of to the right.
 TEST(menu_flow_disc_dealer_strips) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");

@@ -33,7 +33,7 @@ struct Setting {
 };
 
 struct Manifest {
-    bool broadcast = false, director = false, results = false, camera = false;
+    bool broadcast = false, director = false, results = false, camera = false, effects = false;
     std::map<std::string, std::string> images;
     Hook hook = Hook::Hud;
     std::string script, error;
@@ -109,6 +109,19 @@ static constexpr float kMinFov = 1 * 3.14159265f / 180, kMaxFov = 120 * 3.141592
 // widened or narrowed within kMinFov .. kMaxFov (a lens already outside keeps its side).
 CameraPose apply(const Camera& in, const Lens& lens);
 
+// One race step's physical contacts. World coordinates are in metres, y up.
+// Entry numbers start at one. A zero other denotes scenery.
+struct Contact {
+    int entry = 0, other = 0;
+    render::Vec3 position, normal, velocity;
+    float impulse = 0, sliding_speed = 0; // N s, m/s
+    bool held = false;
+};
+struct Emission {
+    render::Vec3 position, velocity;
+    int count = 0; // sparks
+};
+
 struct Command {
     enum Kind { Line, Rect, Circle, Text, Sprite, Image } kind;
     float x, y, w, h, angle; // line: w,h are the endpoint, angle is the stroke width
@@ -121,7 +134,7 @@ struct Extension {
     std::string id, section, digest, error;
     Hook hook = Hook::Hud;
     bool approved = false, active = false;
-    bool broadcast = false, director = false, results = false, camera = false;
+    bool broadcast = false, director = false, results = false, camera = false, effects = false;
     std::map<std::string, std::shared_ptr<const PngImage>, std::less<>> images;
     const char* permissions() const;
     std::vector<Setting> settings;
@@ -147,6 +160,9 @@ public:
     // Run every camera mod's on_camera for this picture. False (and `out` untouched) when
     // none is active or all of them leave the view as it is.
     bool camera(const Camera& in, CameraPose& out);
+    // Offline only. Submit the whole step together so callbacks share a resource budget.
+    bool effects_active() const;
+    std::span<const Emission> contacts(std::span<const Contact> step);
     void begin_race(std::string_view data_dir = {});
     void observe(Race sample);
     unsigned hidden() const { return hidden_; }
@@ -160,6 +176,7 @@ private:
     struct Instance;
     std::vector<std::unique_ptr<Instance>> mods_;
     std::vector<Command> commands_;
+    std::vector<Emission> emissions_;
     RaceFeed feed_;
     std::string data_dir_;
     unsigned hidden_ = 0;

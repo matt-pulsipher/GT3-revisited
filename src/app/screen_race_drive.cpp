@@ -109,15 +109,14 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
     // The race pad when it drives this step (the car reads it itself: RaceVehicle::set_pad); player 2's.
     const PadState* live_pad = nullptr;
     bool live_pad2 = false;
+    // A replay stops at the end of its recording (race/post_run.h).
+    if (replaying_ && race::replay_over(backdrop_ ? race::PlayMode::Backdrop : race::PlayMode::Replay, player_.done())) return;
     // The display's clocks (the title, the replay mark) advance with each race step, while a
     // replay has frames (presentation §B3, §G7).
-    if (!replaying_ || !race::replay_over(backdrop_ ? race::PlayMode::Backdrop : race::PlayMode::Replay, player_.done()))
-        title_clock_.step(), mark_timer_.step();
+    title_clock_.step(), mark_timer_.step();
     if (replaying_) {
-        // A replay stops at the end of its recording (race/post_run.h). The race plays its record; the recorded inputs are
-        // the HUD's.
+        // The race plays its record; the recorded inputs are the HUD's.
         const bool done = player_.done();
-        if (race::replay_over(backdrop_ ? race::PlayMode::Backdrop : race::PlayMode::Replay, done)) return;
         dropped_keyframes_.release();
         in = player_.next_inputs();
         if (done && !replay_.inputs.empty()) in.automatic = replay_.inputs.back().automatic; // (the car's gearbox)
@@ -332,8 +331,8 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
         opp_trip_m_.resize(size_t(field_->opponents()), 0.0);
         for (int i = 0; i < field_->opponents(); ++i) opp_trip_m_[size_t(i)] += double(field_->opponent_state(i).speed_kmh) / 3.6 * dt;
     }
-    update_gear_hint(s);
-    update_dirt(dt);
+    update_gear_hint();
+    update_dirt();
     update_smoke(dt);
     weather_t_ += dt; // (the weather's clock: the run's ticks)
     // The heat haze lenses drift every frame, whatever the camera (presentation §L6). Live views
@@ -438,9 +437,6 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
     // (No respawns, as in GT3: a car stays where it is.)
 }
 
-// GT3R_RACE_TRACE=<file>: one line per race step with the player's car after it, for comparing a
-// run with its replay ("L" live, "R" replay; the ticks simulated so far, the driver kind the step
-// ran with, position and orientation as exact hex floats, the speed).
 void RaceScreen::step_car_looks(float seconds) {
     if (car_visual_) car_visual_->step_look(0, vehicle_->state(), seconds);
     if (field_ && field_->has_second())
@@ -450,6 +446,9 @@ void RaceScreen::step_car_looks(float seconds) {
             if (opp_visuals_[size_t(i)]) opp_visuals_[size_t(i)]->step_look(2 + i, f->opponent_state(i), seconds);
 }
 
+// GT3R_RACE_TRACE=<file>: one line per race step with the player's car after it, for comparing a
+// run with its replay ("L" live, "R" replay; the ticks simulated so far, the driver kind the step
+// ran with, position and orientation as exact hex floats, the speed).
 void RaceScreen::trace_tick() {
     static FILE* f = [] {
         const char* p = SDL_getenv("GT3R_RACE_TRACE");
@@ -518,7 +517,10 @@ void RaceScreen::update_drive(App& app, double dt) {
     }
     const MenuInput& m = app.menu();
     if (online_ && !online_update(app, dt)) return;
-    if (logger_mode_ && update_logger(app, dt)) return;
+    if (logger_mode_) {
+        update_logger(app, dt);
+        return;
+    }
     if (preset_.export_video && replaying_ && !paused_ && !export_ && !export_setup_) { // (tests: export=1)
         preset_.export_video = false;
         open_export_setup(app);
@@ -891,16 +893,14 @@ ForceFeedbackState RaceScreen::feedback(const sim::VehicleState& s, const sim::V
 
 // The recommended-gear hint: the one the car's own AI driver object keeps (+0xAC / +0xAD, its gear and whether it blinks
 // in a braking zone), live runs only.
-void RaceScreen::update_gear_hint(const sim::VehicleState& s) {
-    (void)s;
+void RaceScreen::update_gear_hint() {
     hint_gear_ = -1, hint_blink_ = false;
     if (vehicle_ && !replaying_) hint_gear_ = vehicle_->gear_hint(hint_blink_);
 }
 
 // Dirt (GT3: the car's condition word, 0..0.8, weakens the reflection passes as 1 - dirt): the car's own, as its tyre
 // effects keep it (physics §8.3b); the wet Route 5 shows none.
-void RaceScreen::update_dirt(double dt) {
-    (void)dt;
+void RaceScreen::update_dirt() {
     const sim::VehicleTelemetry* tp = vehicle_ ? vehicle_->telemetry() : nullptr;
     if (!tp || replaying_) return;
     for (const data::Course& c : db_.courses())

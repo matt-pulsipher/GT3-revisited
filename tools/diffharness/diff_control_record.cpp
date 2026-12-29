@@ -1,6 +1,7 @@
 // GT3's pad frame recorder (AutomobileControlRecord::Recorder and its Manager) against sim::exact::ControlRecorder
-// (src/sim/exact/control_record.h): the same frames recorded by both into the same record memory, every byte of the memory
-// and the recorder's words compared after every frame and at the close, then the recording played back and sought.
+// (src/sim/exact/control_record.h): the same frames recorded by both into the same record memory, the recorder's words
+// compared after every frame and at the close, every byte of the memory at the close, then the recording played back and
+// sought.
 
 #include "harness.h"
 #include "program_map.h"

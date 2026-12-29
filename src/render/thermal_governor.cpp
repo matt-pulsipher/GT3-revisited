@@ -216,7 +216,6 @@ void ThermalGovernor::frame(double now_s, double frame_ms, bool race, float refr
     }
     blocked_for_s_ = std::min(blocked_for_s_ * 2, tune_.blocked_max_s);
     move_to(now_s, to, "slow", fps);
-    probing_ = false; // (not the temperature's: the wait for a step up stays)
 }
 
 bool ThermalGovernor::take_change(Change& out) {

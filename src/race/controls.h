@@ -31,8 +31,6 @@ struct ControlConfig {
     float stick_deadzone = 0.06f;    // fraction of half the stick range ignored around the centre
     float stick_exponent = 1.25f;    // >1 softens small inputs (fine control near centre)
     float pedal_deadzone = 8.0f;     // pressure units (0..255) ignored at the bottom of the travel
-    float digital_steer_rate = 2.8f; // D-pad: full lock per second while held
-    float digital_return_rate = 5.0f;// D-pad: return to centre per second when released
     bool automatic = true;
 };
 
@@ -76,7 +74,6 @@ public:
 
 private:
     ControlConfig cfg_;
-    float digital_steer_ = 0;
     int kind_ = 2;
     bool prev_up_ = false, prev_down_ = false;
     bool reverse_ = false;

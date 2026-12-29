@@ -184,7 +184,7 @@ license run plays no replay by itself (§A8).
 ### §A6 License quick menu
 
 License tests open with `qm_gt_license1.pmb` before the first run and after
-every run. The test's name ("B-3", from the event code, `license_title`), its
+every run. The test's name ("B-3", from the event code, `license_test_label`), its
 three target times and the test's description panel (the page layout named
 after the event) fill the page.
 

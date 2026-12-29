@@ -510,6 +510,9 @@ SDL's trigger rumble does nothing there.
   CONTINUE / EXIT, time trials / licence tests / machine tests CONTINUE / EXIT / TRY AGAIN,
   replays CONTINUE / EXIT / REPLAY OPTIONS; EXIT asks "Exit race?" (OK / CANCEL) and ends the
   race into its quick menu; the selected button blinks (30-frame fade); SE cursor / ok / cancel.
+  The scene stands still and is drawn about twice a second (`GpuContext::set_scene_still`, RENDERING.md);
+  each frame online, in split screen, with the optional passes, and with a ghost (the half of its samples
+  that shows it swaps each frame).
   A finish that sets a session record (`race::sets_record` / `locks_retry` in `rank_finish`:
   the player's run, not a replay, demo or failed run, a time at or under the session's best
   lap before it, none yet counting: the visit's first time-trial or 0-400 m / 0-1000 m finish

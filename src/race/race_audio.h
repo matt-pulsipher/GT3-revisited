@@ -249,7 +249,6 @@ private:
     bool same_song_ = false;      // set_first_song was called
     bool run_song_ = false;       // a race song started in this run
     bool song_changed_ = false;   // a race song started (take_song_change)
-    sound::MadsMarkers fallback_; // the markers of a race song without its own (follow_piece)
     Cues last_;
     std::mt19937 rng_{frame_clock::random_seed()}; // (--shot: the same songs on every run)
 };

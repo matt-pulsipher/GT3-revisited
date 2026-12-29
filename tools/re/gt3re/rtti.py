@@ -283,12 +283,8 @@ class Rtti:
                     a += 8
                 self.vtables[vt] = v
                 c.vtables.append(v)
-                for cr in A.code_refs_to(vt):
-                    fn = A.func_at(cr.frm)
-                    if fn:
-                        c.ctor_dtor.add(fn.start)
                 # a vtable may also be addressed at entry 1 (some compilers point past the header)
-                for cr in A.code_refs_to(vt + 8):
+                for cr in A.code_refs_to(vt) + A.code_refs_to(vt + 8):
                     fn = A.func_at(cr.frm)
                     if fn:
                         c.ctor_dtor.add(fn.start)

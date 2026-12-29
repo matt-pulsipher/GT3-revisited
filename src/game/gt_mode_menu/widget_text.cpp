@@ -11,7 +11,6 @@
 #include "game/gt_setting.h"
 #include "sim/car_spec.h"
 #include "sim/exact/params_build.h"
-#include "sim/exact/params_build.h"
 
 #include <cmath>
 #include <cstdio>
@@ -338,8 +337,7 @@ std::optional<std::string> widget_text(const std::string& page, const Element& e
         if (c == "spec_engine_type") return sum.layout;
         if (c == "spec_aspiration") return sum.aspiration;
         if (c == "spec_tread_f" || c == "spec_tread_r") {
-            const data::Car* dcar = gt.db().car(car);
-            auto body = dcar ? gt.db().body(dcar->parts[5]) : std::nullopt;
+            auto body = gt.db().body(dc->parts[5]);
             if (!body) return std::string("-");
             return num("%.0f mm", c == "spec_tread_f" ? body->front_tread_mm : body->rear_tread_mm);
         }

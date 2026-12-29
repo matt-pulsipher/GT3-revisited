@@ -4,6 +4,7 @@
 #include "formats/gs_memory.h"
 #include "formats/tex1.h"
 #include "formats/texture_pack.h"
+#include "race/surface_class.h"
 
 #include <algorithm>
 #include <cmath>
@@ -13,23 +14,9 @@
 namespace gt3r::race {
 
 namespace {
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 constexpr float kT1[8] = {0.9953f, 0.0044f, 0.1186f, 0.5101f, 0.0353f, 0.7672f, 0.2763f, 0.9419f};
 constexpr float kT2[8] = {0.0066f, 1.0f, 0.7265f, 0.4041f, 0.9955f, 0.177f, 0.6997f, 0.0529f};
-// Surface index -> smoke class: 0, 1, 7..11 tarmac; 2 grass; 3 gravel; 4 sand; 5 dirt; 6, 12+ wet.
-int class_of(int s) {
-    if (s == 2) return 1;
-    if (s == 3) return 2;
-    if (s == 4) return 3;
-    if (s == 5) return 4;
-    if (s == 6 || s >= 12) return 5;
-    return 0;
-}
 } // namespace
 
 float TyreSmoke::rand01() {
@@ -129,7 +116,7 @@ float TyreSmoke::farthest(const render::Vec3& eye) const {
 
 void TyreSmoke::emit(const render::Vec3& contact, int surface_index, float intensity, float sun, bool right_side) {
     if (!gpu_ || intensity <= 0.001f) return;
-    int c = class_of(surface_index);
+    int c = surface_class(surface_index);
     const Class& k = classes_[size_t(c)];
     if (k.opacity < 0.01f) return;
     Puff* slot = nullptr;

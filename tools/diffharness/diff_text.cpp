@@ -113,6 +113,6 @@ void run_font(DiffContext& ctx, const char* path) {
 } // namespace
 
 DIFF_TEST(text_measure_kerning, "text measure step 0x24D230 (MMI kerning) vs text::layout_text width") {
-    run_font(ctx, "font/system.fnt");
-    run_font(ctx, "font/menu.fnt");
+    for (const char* path : {"font/system.fnt", "font/menu.fnt"}) run_font(ctx, path);
+    ctx.check(ctx.stats.samples > 0, "a string measured");
 }

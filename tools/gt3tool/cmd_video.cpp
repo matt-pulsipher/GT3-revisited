@@ -228,7 +228,7 @@ int cmd_video_psnr(Disc& disc, const Args& a) {
                 "%u identical, max sample diff %d\n",
                 a[0].c_str(), n, ref_frames + extra, ref_frames ? worst : 0.0, ref_frames ? sum / ref_frames : 0.0,
                 exact, max_diff);
-    return n == ref_frames + extra ? 0 : 1;
+    return ref_frames > 0 && n == ref_frames + extra ? 0 : 1; // (at least one frame compared)
 }
 
 int cmd_video_wav(Disc& disc, const Args& a) {

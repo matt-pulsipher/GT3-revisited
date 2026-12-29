@@ -83,9 +83,10 @@ private:
     };
     std::vector<Button> row() const;
     bool asks_suspend() const { return confirm_ && suspend_offered_; }
-    std::optional<SDL_FRect> button_box(int i) const; // menu units, x / y bottom left
+    std::optional<SDL_FRect> button_box(const std::vector<Button>& b, int i) const; // row b's; menu units, x / y bottom left
     int button_at(float x, float y) const; // -1 = none (a disabled one counts as none)
     Result choose();                       // the cursor's button, as Circle / Cross
+    void move_cursor(int i);               // to button i, with the cursor sound if it moves
 
     std::optional<menu::MenuScene> scenes_[3];
     std::unique_ptr<menu::MenuRenderer> renderer_;

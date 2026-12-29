@@ -15,7 +15,6 @@
 namespace gt3r::game {
 
 constexpr int kGoodsCount = 87;
-constexpr int kGoodsNone = 87;
 
 struct Goods {
     int table = -1; // paramdb table (data::TableId)

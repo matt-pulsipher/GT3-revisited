@@ -151,7 +151,6 @@ private:
         scroll_.jump(0);
         done_ = true;
         failed_ = false;
-        message_.clear();
         const PickerCar& c = cars_[size_t(picker_.car())];
         int paint = picker_.paint();
         std::string colour;

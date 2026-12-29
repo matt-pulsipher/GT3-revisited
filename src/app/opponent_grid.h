@@ -60,7 +60,6 @@ public:
     static constexpr int kSkills = 4;
     static constexpr int kConceptSkills = 3; // a Gran Turismo Concept disc's single-race levels
     static constexpr int kDefaultSkill = 1;
-    static constexpr float kRowH = 22, kCarH = 37;
     // "Easy" .. "Professional"; on a Gran Turismo Concept disc its levels "Normal", "Professional", "Ace".
     static const char* skill_name(int skill, bool concept_levels = false);
     static std::string ordinal(int n);        // "1st", "2nd", ...
@@ -106,7 +105,6 @@ public:
     void set_read_only(bool on) { read_only_ = on; } // no arrows; action() changes nothing
     // A Gran Turismo Concept disc: the skills are its three single-race levels (concept_cpu_driver).
     void set_concept_levels(bool on);
-    bool concept_levels() const { return concept_; }
     int skills() const { return int(names_.size()); }
     const std::string& skill_text(int skill) const { return names_[size_t(std::clamp(skill, 0, skills() - 1))]; }
     int count() const { return count_; }
@@ -150,7 +148,6 @@ public:
     int who(int row) const;     // an opponent's, kPlayer, or kNobody for the rows above the lineup
     int who_at(int place) const { return who(kLineup + place * (tire_stages_ ? 2 : 1)); } // the car on a place, 0 pole
     bool tire_row(int row) const { return tire_stages_ && row >= kLineup && (row - kLineup) % 2 == 1; } // (who(): its car's)
-    float row_h(int row) const { return row < kLineup || tire_row(row) ? kRowH : kCarH; }
     // Cross (`cross`) or left / right (`h`) on a row: whose car to choose (who()), else kNobody (the grid changed itself). On a
     // Tires row a step of one changes the kind, a bigger one (L1 / R1) the set.
     int action(int row, int h, bool cross);
@@ -158,20 +155,6 @@ public:
     // Direct selection uses the same ordering and limits as the shoulder buttons.
     std::vector<std::string> options(int row, int& current, std::string& title) const;
     void choose(int row, int choice);
-    // The ids a row's parts go to the page's `hits` with, the row's as `row` and its arrows as `left` and `right`, each with `arg`;
-    // a Tires row's second box's arrows as `left2` and `right2`.
-    struct Hits {
-        HitList& hits;
-        const PointerInput& pointer;
-        int row, left, right, arg;
-        int left2 = -1, right2 = -1;
-    };
-    struct RowTheme {
-        Color background, selection, edge;
-        ValueArrowStyle left, right;
-    };
-    void render_row(Ui& ui, int row, const UiRect& r, bool focused, const Hits& h,
-                    const RowTheme* theme = nullptr);
 
 private:
     std::array<Car, kMaxCars> cars_;
@@ -182,9 +165,7 @@ private:
     int player_tires_ = -1;
     int& tires_of(int who) { return who == kPlayer ? player_tires_ : cars_[size_t(who)].tires; }
     const std::string& label_of(int who) const;
-    void render_tires(Ui& ui, int who, const UiRect& r, bool focused, const Hits& h);
     bool read_only_ = false;
-    bool concept_ = false;
     std::vector<std::string> names_{"Easy", "Normal", "Hard", "Professional"};
     std::string count_text_ = "Opponents", place_text_ = "Your place", players_text_;
     int player_car_ = 0, player_paint_ = 0;

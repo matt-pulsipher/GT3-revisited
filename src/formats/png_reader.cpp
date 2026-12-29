@@ -9,6 +9,8 @@
 namespace gt3r {
 
 namespace {
+constexpr u8 kSig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+
 u32 be32(ByteSpan d, size_t o) { return u32(d[o]) << 24 | u32(d[o + 1]) << 16 | u32(d[o + 2]) << 8 | d[o + 3]; }
 
 // Undoes a row's filter where the row is. `B`: the bytes a pixel takes (what the filters call "left" is B bytes back);
@@ -52,7 +54,6 @@ PngImage decode_png(ByteSpan d, u32 max_dim) {
 }
 
 PngImage decode_png(ByteSpan d, u32 max_dim, u64 max_pixels) {
-    static const u8 kSig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
     if (d.size() < 33 || std::memcmp(d.data(), kSig, 8) != 0) throw FormatError("PNG: bad signature");
     u32 w = 0, h = 0;
     int depth = 0, ctype = 0, interlace = 0;
@@ -129,10 +130,8 @@ PngImage decode_png(ByteSpan d, u32 max_dim, u64 max_pixels) {
 }
 
 std::optional<std::pair<u32, u32>> png_size(ByteSpan d) {
-    static const u8 kPng[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
-    if (d.size() < 24 || std::memcmp(d.data(), kPng, 8) != 0 || std::memcmp(d.data() + 12, "IHDR", 4) != 0) return std::nullopt;
-    auto be = [&](size_t o) { return u32(d[o]) << 24 | u32(d[o + 1]) << 16 | u32(d[o + 2]) << 8 | d[o + 3]; };
-    return std::make_pair(be(16), be(20));
+    if (d.size() < 24 || std::memcmp(d.data(), kSig, 8) != 0 || std::memcmp(d.data() + 12, "IHDR", 4) != 0) return std::nullopt;
+    return std::make_pair(be32(d, 16), be32(d, 20));
 }
 
 } // namespace gt3r

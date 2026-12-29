@@ -53,13 +53,11 @@ DIFF_TEST(vu0_transform_point, "point transform 0x2580EC (VMULAx/VMADDAy/VMADDAz
 
 DIFF_TEST(vu0_clip_code, "clip code 0x24BF10 (VCLIPw, CFC2 clip flags) vs host, w > 0") {
     float m[4][4];
-    int tested = 0;
-    for (int i = 0; i < ctx.iterations * 4 && tested < ctx.iterations; ++i) {
-        set_matrix(ctx, 24, m);
-        float p[3] = {ctx.rng.uniform(-3, 3), ctx.rng.uniform(-3, 3), ctx.rng.uniform(-3, 3)};
+    // One point under the matrix in m (and vf24-vf27); false (nothing compared) when w <= 0 or a coordinate is near the edge.
+    auto compare = [&](const float p[3]) {
         double t[4];
         for (int r = 0; r < 4; ++r) t[r] = m[0][r] * double(p[0]) + m[1][r] * double(p[1]) + m[2][r] * double(p[2]) + m[3][r];
-        if (t[3] <= 0.01) continue; // the w < 0 branch remaps the flags; covered only via the interpreter
+        if (t[3] <= 0.01) return false; // the w < 0 branch remaps the flags; covered only via the interpreter
         bool near_edge = false;
         u32 ours = 0;
         for (int k = 0; k < 3; ++k) {
@@ -67,12 +65,26 @@ DIFF_TEST(vu0_clip_code, "clip code 0x24BF10 (VCLIPw, CFC2 clip flags) vs host, 
             if (t[k] > t[3]) ours |= 1u << (2 * k);
             if (t[k] < -t[3]) ours |= 2u << (2 * k);
         }
-        if (near_edge) continue;
-        ++tested;
+        if (near_edge) return false;
         auto bits = [](float f) { return Arg::integer(s64(ps2f::from_host(f))); };
         u32 orig = u32(ctx.ee.call(kClipCode, {bits(p[0]), bits(p[1]), bits(p[2])}).v0.lo);
         ctx.expect_eq(orig, ours, [&] {
             return "p=(" + std::to_string(p[0]) + "," + std::to_string(p[1]) + "," + std::to_string(p[2]) + ")";
         });
+        return true;
+    };
+    // A fixed point first, so every run compares one: the identity matrix, p = (2, 0, 0) past +x.
+    for (int c = 0; c < 4; ++c)
+        for (int r = 0; r < 4; ++r) {
+            m[c][r] = c == r ? 1.0f : 0.0f;
+            ctx.ee.vf[24 + c][r] = ps2f::from_host(m[c][r]);
+        }
+    const float past_x[3] = {2, 0, 0};
+    compare(past_x);
+    int tested = 0;
+    for (int i = 0; i < ctx.iterations * 4 && tested < ctx.iterations; ++i) {
+        set_matrix(ctx, 24, m);
+        float p[3] = {ctx.rng.uniform(-3, 3), ctx.rng.uniform(-3, 3), ctx.rng.uniform(-3, 3)};
+        tested += compare(p);
     }
 }
