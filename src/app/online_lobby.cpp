@@ -834,22 +834,12 @@ void OnlineLobby::join_through(const std::string& server, const std::string& cod
 }
 
 void OnlineLobby::update_discord_prompt(MenuInput& m) {
-    bool yes = m.pressed(PadButton::Cross), no = m.pressed(PadButton::Circle) || m.pressed(PadButton::Triangle);
-    using K = PointerInput::Action::Kind;
-    prompt_.tick(m.dt());
-    for (const PointerInput::Action& a : pointer_.take())
-        if (prompt_.input(a)) continue;
-        else if (a.kind == K::Back) no = true;
-        else if (a.kind == K::Click)
-            if (const HitArea* h = hits_.at(a.x, a.y)) {
-                yes = yes || h->id == kHitPromptYes;
-                no = no || h->id == kHitPromptNo;
-            }
-    if (!yes && !no) return;
+    const std::optional<bool> answer = prompt_answer(m);
+    if (!answer) return;
     const DiscordPrompt p = *discord_;
     discord_.reset();
     m.suppress();
-    if (yes && !no) join_through(p.server, p.code);
+    if (*answer) join_through(p.server, p.code);
     else status(net::online().active() ? "Stayed in this session" : "Did not join", false);
 }
 

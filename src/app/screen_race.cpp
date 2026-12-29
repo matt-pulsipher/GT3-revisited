@@ -450,9 +450,8 @@ void RaceScreen::init(App& app) {
                 if (db_.car(e0)) preset_.car = e0;
                 else if (const data::CarVariant* v = db_.variant(e0)) preset_.car = v->car;
             }
-            bool listed = false;
-            for (const CourseEntry& c : courses_) listed = listed || c.label == te->course;
-            if (!listed) courses_.push_back({te->course, te->course});
+            list_course(te->course);
+            tt_start_ = event_start(*te);
         }
     // The preset's car= as an arcade or event variant (e.g. a Concept class's "gtcrr_pod_tmv_01"): its base car, run with the
     // variant's own parts and its racing tires, as the menus' Single Race gives it (resolve_launch).
@@ -525,8 +524,6 @@ void RaceScreen::init(App& app) {
             if (!pe->entries.empty() && int(pe->entries.size()) < int(pe->cars_in_race) - 1)
                 race_opponents_ = race::draw_opponents(db_, *pe, int(pe->cars_in_race) - 1, race_info_random(),
                                                        &race_opponent_color_ids_);
-    if (!preset_.tt_event.empty())
-        if (const data::Event* te = db_.event(preset_.tt_event)) tt_start_ = event_start(*te);
     if (preset_.two_player) two_player_ = true;
     if (preset_.laps > 0) race_laps_ = preset_.laps;
     camera_.set_orbit(preset_.oyaw, preset_.opitch, preset_.odist);

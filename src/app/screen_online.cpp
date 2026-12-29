@@ -526,16 +526,7 @@ private:
                 cars_.push_back(e);
             }
         }
-        size_t garage = cars_.size();
-        for (const data::Car& c : db_.cars()) {
-            std::string model = db_.model_of(c);
-            if (model.empty() || !app.vfs()->exists("cars/day/" + model)) continue;
-            Entry e{c.label, text::game_text_for_ui(c.latin_name.empty() ? c.label : c.latin_name, &jis), model, -1,
-                        db_.mod_car(c.label) != nullptr, text::game_text_for_ui(c.maker, &jis), 0, {}, {}, 0, {}};
-            if (e.mod) e.name += " (mod)";
-            cars_.push_back(e);
-        }
-        std::sort(cars_.begin() + ptrdiff_t(garage), cars_.end(), [](const Entry& a, const Entry& b) { return a.name < b.name; });
+        add_disc_cars(app, db_, jis, cars_);
         if (gs) add_arcade_cars(app, db_, gs->gt().data(), cars_);
         facts_.assign(cars_.size(), std::nullopt);
         tire_choices_.assign(cars_.size(), std::nullopt);
@@ -821,11 +812,6 @@ private:
             if (!v[i].arcade.empty() && (v[i].arcade == label || v[i].arcade == "_" + label)) return int(i);
         for (size_t i = 0; i < v.size(); ++i)
             if (v[i].label == label || v[i].label == "_" + label || v[i].model == label) return int(i);
-        return fallback;
-    }
-    int find_course(const std::string& label, int fallback) const {
-        for (size_t i = 0; i < courses_.size(); ++i)
-            if (courses_[i].label == label || courses_[i].label == "_" + label) return int(i);
         return fallback;
     }
     const std::string& car_label() const { static const std::string none; return cars_.empty() ? none : cars_[size_t(car_sel_)].label; }
@@ -1559,7 +1545,7 @@ private:
         game::GarageCar real, work;
         if (!tuning_cars(real, work)) return close_tuning(app);
         const std::vector<int> rows = tune_rows(real, work);
-        update_list_page(app.menu(), tune_sel_, tune_top_, int(rows.size()), [&](int row, int h, bool cross) { tune_action(app, rows[size_t(row)], h, cross); });
+        update_list_page(app.menu(), tune_sel_, tune_top_, int(rows.size()), [&](int row, int h, bool cross) { tune_action(app, rows[size_t(row)], h, cross, real, work); });
     }
 
     void close_tuning(App& app) {
@@ -1568,17 +1554,14 @@ private:
     }
 
     // Left / Right on a slider row moves it (L1 / R1 by ten), Cross on the other rows does them.
-    void tune_action(App& app, int row, int h, bool cross) {
+    void tune_action(App& app, int row, int h, bool cross, const game::GarageCar& real, game::GarageCar& work) {
         if (row == kTuneBack) {
             if (cross) close_tuning(app);
             return;
         }
-        net::Session& ns = net::online();
-        const net::Player* me = ns.my_id() >= 0 ? ns.player(u8(ns.my_id())) : nullptr;
-        if (me && me->ready && !ns.is_host()) return; // Ready: the car is fixed
+        if (my_ready()) return; // Ready: the car is fixed
         game::GtModeSession* gs = game::gt_mode_session();
-        game::GarageCar real, work;
-        if (!gs || !tuning_cars(real, work)) return;
+        if (!gs) return;
         if (row == kTuneStock || row == kTuneGarage) {
             if (!cross) return;
             if (row == kTuneStock) work.settings = sim::stock_settings(db_, real.car, real.parts);
@@ -1604,8 +1587,7 @@ private:
         game::GarageCar real, work;
         if (!gs || !tuning_cars(real, work)) return ui.fill(0, 20, Ui::kWidth, Ui::kHeight - 36, colors::kBackground);
         const Entry& e = cars_[size_t(car_sel_)];
-        const net::Player* me = ns.my_id() >= 0 ? ns.player(u8(ns.my_id())) : nullptr;
-        const bool ready = me && me->ready && !ns.is_host();
+        const bool ready = my_ready();
         ListPage p;
         p.title = "Car settings", p.hint = entry_name(e);
         p.text = ready           ? "Unready to change your settings."
@@ -1870,8 +1852,7 @@ private:
         }
         back_to_lobby();
         remember(); // the page's view and filter
-        const net::Player* me = net::online().my_id() >= 0 ? net::online().player(u8(net::online().my_id())) : nullptr;
-        if (r != CarPicker::Result::Chosen || (me && me->ready && !net::online().is_host())) return;
+        if (r != CarPicker::Result::Chosen || my_ready()) return;
         car_sel_ = car_picker_.car();
         paint_ = cars_[size_t(car_sel_)].garage >= 0 ? 0 : car_picker_.paint();
         load_tune(app);

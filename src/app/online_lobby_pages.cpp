@@ -133,6 +133,12 @@ void OnlineLobby::render_cpu_page(Ui& ui, OpponentGrid& g, int room) {
 }
 
 std::optional<bool> OnlineLobby::download_answer(const MenuInput& m) {
+    const std::optional<bool> answer = prompt_answer(m);
+    if (answer) prompt_ = {};
+    return answer;
+}
+
+std::optional<bool> OnlineLobby::prompt_answer(const MenuInput& m) {
     bool yes = m.pressed(PadButton::Cross), no = m.pressed(PadButton::Circle) || m.pressed(PadButton::Triangle);
     prompt_.tick(m.dt());
     for (const auto& a : pointer_.take()) {
@@ -145,10 +151,7 @@ std::optional<bool> OnlineLobby::download_answer(const MenuInput& m) {
             }
         }
     }
-    if (no || yes) {
-        prompt_ = {};
-        return !no;
-    }
+    if (no || yes) return !no;
     return std::nullopt;
 }
 

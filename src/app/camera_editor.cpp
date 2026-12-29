@@ -23,11 +23,6 @@ constexpr float kScrollStart = 6;            // units a press on the panel moves
 
 using Mount = race::CustomCamera::Mount;
 
-float stick(const PadState& p, PadAxis a) {
-    const float v = p.axis_f(a);
-    return std::fabs(v) < kDeadZone ? 0.0f : (v - std::copysign(kDeadZone, v)) / (1 - kDeadZone);
-}
-
 std::string degrees(float v) { return std::to_string(int(std::lround(v))) + " deg"; }
 
 std::string metres(float v) {
@@ -50,6 +45,11 @@ void take_view(race::CustomCamera& to, const race::CustomCamera& from) {
 }
 
 } // namespace
+
+float camera_stick(const PadState& p, PadAxis a) {
+    const float v = p.axis_f(a);
+    return std::fabs(v) < kDeadZone ? 0.0f : (v - std::copysign(kDeadZone, v)) / (1 - kDeadZone);
+}
 
 CameraEditor::CameraEditor(race::CustomCamera cam, bool is_new, Defaults defaults)
     : cam_(std::move(cam)), start_(cam_), is_new_(is_new), defaults_(std::move(defaults)) {
@@ -513,8 +513,8 @@ void CameraEditor::event(const SDL_Event& e, const Scene& s) {
 
 void CameraEditor::pad_input(const PadState& pad, const Scene& s, double dt) {
     const float t = float(std::min(dt, 0.1));
-    const float lx = stick(pad, PadAxis::LX), ly = stick(pad, PadAxis::LY);
-    const float rx = stick(pad, PadAxis::RX), ry = stick(pad, PadAxis::RY);
+    const float lx = camera_stick(pad, PadAxis::LX), ly = camera_stick(pad, PadAxis::LY);
+    const float rx = camera_stick(pad, PadAxis::RX), ry = camera_stick(pad, PadAxis::RY);
     const float ud = (pad.down(PadButton::R2) ? 1.0f : 0.0f) - (pad.down(PadButton::L2) ? 1.0f : 0.0f);
     if (lx == 0 && ly == 0 && rx == 0 && ry == 0 && ud == 0) return;
     if (page_ == Page::Mirror) {

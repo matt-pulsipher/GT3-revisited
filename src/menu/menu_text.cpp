@@ -38,4 +38,13 @@ TextDrawer make_game_font_drawer(text::GameFonts& fonts) {
     };
 }
 
+std::function<float(const std::string&, const std::string&)> make_game_font_measure(text::GameFonts& fonts) {
+    return [&fonts](const std::string& font, const std::string& s) -> float {
+        text::TextStyle st;
+        text::GameFont* f = fonts.loaded() ? fonts.resolve(font, st) : nullptr;
+        if (!f || s.empty()) return 0.0f;
+        return f->measure_game(ByteSpan(reinterpret_cast<const u8*>(s.data()), s.size()), st).x;
+    };
+}
+
 } // namespace gt3r::menu

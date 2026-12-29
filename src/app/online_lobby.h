@@ -369,6 +369,8 @@ private:
     bool other_server(const std::string& server) const; // named, and not the player's own
     void discord_frame();
     void update_discord_prompt(MenuInput& m);
+    // The yes/no prompt's answer this frame (no wins when both are pressed), or none.
+    std::optional<bool> prompt_answer(const MenuInput& m);
     void render_discord_prompt(Ui& ui);
     void course_frame(MenuInput& m);
     game::CourseDownload course_download_;

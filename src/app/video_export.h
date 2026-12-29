@@ -77,6 +77,7 @@ struct VideoExportSettings {
     int camera = 0;      // the replay camera: the game's choices (VideoExportHost::cameras), 0 the first
     bool use_mp4() const { return mp4 && Mp4Writer::available(); }
     int width() const; // the height at the aspect, even
+    bool operator==(const VideoExportSettings&) const = default;
 
     // [video_export] in `c`: each value missing or not offered `defaults`'s (a height and an angle offered before: the
     // nearest, saved_height and saved_shutter). `cameras`: the game's replay cameras (replay_camera, lower case).

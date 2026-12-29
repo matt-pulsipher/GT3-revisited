@@ -108,6 +108,11 @@ void RaceScreen::resolve_online() {
     }
 }
 
+void RaceScreen::list_course(const std::string& label) {
+    for (const CourseEntry& c : courses_)
+        if (c.label == label) return;
+    courses_.push_back({label, label});
+}
 
 // A suspended race resumed: the launch it was asked for with (resolve_launch: the car with its parts and tires, its
 // condition, the event, the options that apply), then what the race itself decides (its course, car and field) and what the
@@ -120,9 +125,7 @@ void RaceScreen::resolve_suspended_launch() {
     const race::suspend::ShellState shell = race::suspend::shell_from_launch_metadata(*box.launch);
     const size_t player = std::min<size_t>(box.context.player_entry_index, rec.entries.size() - 1);
     preset_.course = rec.course;
-    bool listed = false;
-    for (const CourseEntry& c : courses_) listed = listed || c.label == preset_.course;
-    if (!listed) courses_.push_back({preset_.course, preset_.course});
+    list_course(preset_.course);
     const std::string exact_car = db_.label(rec.entries[player].eq.car);
     if (const std::string base = race::exact_base_car(db_, exact_car); !base.empty()) preset_.car = base;
     race_opponents_ = shell.field_opponents;
@@ -215,16 +218,7 @@ void RaceScreen::resolve_launch() {
     std::string course = launch_.request.course;
     if ((course.empty() || course_path(*app_->vfs(), course).empty()) && ev) course = ev->course;
     if (course.empty() || course_path(*app_->vfs(), course).empty()) course = "trialmt";
-    // Menu car ids are database labels without their leading '_'; variants map to their base car.
-    auto base_car = [&](const std::string& id) -> std::string {
-        for (const std::string& l : {id, "_" + id}) {
-            if (db_.car(l)) return l;
-            if (const data::CarVariant* v = db_.variant(l)) return v->car;
-            for (const data::CarVariant& v : db_.arcade_cars())
-                if (v.label == l && db_.car(v.car)) return v.car;
-        }
-        return {};
-    };
+    auto base_car = [&](const std::string& id) { return race::menu_base_car(db_, id); };
     // A licence test's car and colour in the game's language (gt_mode §21, docs/dev/GT_MODE.md "Language"): entry 0, or
     // entry 1.
     const game::LicenseCar license = ev ? game::license_car(db_, *ev, db_.language()) : game::LicenseCar{};
@@ -234,10 +228,7 @@ void RaceScreen::resolve_launch() {
     if (car.empty()) car = "r34_gtr_v_99";
     preset_.course = course;
     preset_.car = car;
-    // Courses the menu offers that are not in the database course list (e.g. licence layouts).
-    bool listed = false;
-    for (const CourseEntry& c : courses_) listed = listed || c.label == course;
-    if (!listed) courses_.push_back({course, course});
+    list_course(course); // (courses the menu offers that are not in the database course list, e.g. licence layouts)
     // Races with opponents: the event gives the field, laps and AI parameters.
     if ((rq.mode == "single_race" || rq.mode == "go_race") && db_.event(code)) race_event_ = code;
     // Ours: a mod event race's point-to-point section (issue 707): GT mode's and the arcade's single races, not online.

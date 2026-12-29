@@ -165,10 +165,7 @@ void VideoExportSetup::step(VideoExportHost& host, int row, int dir) {
         break;
     default: return;
     }
-    const bool same = before.mp4 == s.mp4 && before.fps == s.fps && before.height == s.height && before.wide == s.wide &&
-                      before.shutter == s.shutter && before.samples == s.samples && before.reflections == s.reflections &&
-                      before.sound == s.sound && before.music == s.music && before.camera == s.camera;
-    if (same) return host.menu_sound(VideoExportHost::Sound::Disabled); // (at the list's end)
+    if (before == s) return host.menu_sound(VideoExportHost::Sound::Disabled); // (at the list's end)
     host.menu_sound(VideoExportHost::Sound::Cursor);
     host.settings_changed(s);
 }

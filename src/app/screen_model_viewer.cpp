@@ -130,8 +130,8 @@ public:
     }
 
     void render(App& app, Ui& ui) override {
+        if (app.gpu() && !view_) view_ = std::make_unique<render::View3D>(*app.gpu());
         if (clean_) { // only the model, over the whole window (cut-out renders)
-            if (app.gpu() && !view_) view_ = std::make_unique<render::View3D>(*app.gpu());
             if (view_ && model_) {
                 std::vector<render::DrawItem> draw{{model_.get(), {}, -2}};
                 view_->draw(ui.renderer(), {0, 0, float(Ui::kWidth), float(Ui::kHeight)}, camera_, draw, options_);
@@ -164,7 +164,6 @@ public:
                     {{Wire, wire_name(options_.wire)}, {Detail, lod},
                      {Cull, std::string("Cull  ") + cull_name(options_.cull)}, {Grid, "Grid", show_grid_}});
         const SDL_FRect vr{view_box_.x, view_box_.y, view_box_.w, view_box_.h};
-        if (app.gpu() && !view_) view_ = std::make_unique<render::View3D>(*app.gpu());
         if (view_ && model_ && index_.size()) {
             std::vector<render::DrawItem> draw{{model_.get(), {}, -2}};
             if (show_grid_ && grid_) draw.push_back({grid_.get(), {}, -1, true});
