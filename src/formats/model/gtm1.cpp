@@ -1104,6 +1104,7 @@ struct Written {
     int pass = -1;          // the draw that wrote it (its index in the run)
     bool masked = false;    // a pass with the alpha write-masked: the frame alpha is not its own
     bool reflection = false; // a reflection pass (which leaves the frame alpha at 0x80)
+    bool unbacked = false;   // a cut-out with no surface found behind it, distinct from a surface that wrote zero
 };
 
 // Ray t from `o` along `d` into triangle k (Moller-Trumbore), its barycentrics in `bary`; < -1 = none.
@@ -1507,11 +1508,11 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                 if (best[s] < 1e30f) sum += alpha[s], ++hits;
             return hits ? sum / float(hits) : -1.0f;
         };
-        // Records triangle (p, w) x 3 in written_tris; `keep`: a pass with the alpha write-masked
-        // only fills a triangle nothing wrote before. `tested`: the pass's GS alpha test (an opaque
-        // textured pass), whose failing texels keep the alpha this triangle held before.
+        // Records triangle (p, w) x 3 in written_tris. A write-masked pass (`keep`) estimates
+        // the alpha only where nothing wrote before. `tested`: the pass's GS alpha test (an
+        // opaque textured pass), whose failing texels keep the alpha this triangle held before.
         auto write_tri = [&](const std::array<const float*, 3>& p, const std::array<Written, 3>& w, bool keep,
-                             const Draw* tested) {
+                             const Draw* tested, bool blended = false) {
             std::array<int, 3> o{0, 1, 2};
             std::sort(o.begin(), o.end(), [&](int a, int b) {
                 return std::lexicographical_compare(p[size_t(a)], p[size_t(a)] + 3, p[size_t(b)], p[size_t(b)] + 3);
@@ -1537,15 +1538,15 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                 // corners on the body around it: public issue 362) lets a reflection pass that
                 // tests the destination alpha add part of itself where it adds all or nothing.
                 u32 under = 0;
+                bool unbacked = false;
                 if (auto it = written_tris.find(c); it != written_tris.end() && !it->second[0].masked)
                     under = (it->second[0].weight + it->second[1].weight + it->second[2].weight) / 3;
-                else if (float a = has_holes(cut, {{{tw[0].uv[0], tw[0].uv[1]}, {tw[1].uv[0], tw[1].uv[1]}, {tw[2].uv[0], tw[2].uv[1]}}})
-                                       ? alpha_behind(c, tw[0].pass)
-                                       : -1.0f;
-                         a >= 0)
-                    under = u32(a + 0.5f);
+                else if (has_holes(cut, {{{tw[0].uv[0], tw[0].uv[1]}, {tw[1].uv[0], tw[1].uv[1]}, {tw[2].uv[0], tw[2].uv[1]}}})) {
+                    if (float a = alpha_behind(c, tw[0].pass); a >= 0) under = u32(a + 0.5f);
+                    else unbacked = true;
+                }
                 under = std::min<u32>(255, (under + 32) / 64 * 64); // five values: few extra primitives
-                for (Written& x : tw) x.under_ref = ref, x.under = under;
+                for (Written& x : tw) x.under_ref = ref, x.under = under, x.unbacked = unbacked;
             } else if (keep && tw[0].texture >= 0 && tw[1].texture == tw[0].texture &&
                        tw[2].texture == tw[0].texture &&
                        has_holes(tw[0].texture, {{{tw[0].uv[0], tw[0].uv[1]}, {tw[1].uv[0], tw[1].uv[1]}, {tw[2].uv[0], tw[2].uv[1]}}})) {
@@ -1577,6 +1578,15 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                     return sum;
                 };
                 if (inside(tw) > inside(it->second)) it->second = tw;
+            } else if (!fresh && it->second[0].unbacked && blended && tw[0].texture >= 0) {
+                // A blended layer on the frame's own triangle that clears its alpha test
+                // everywhere covers the hole with glass. Where the cabin is out of reach
+                // (the sides of the Toyota Sera's windshield), keep the background's full
+                // alpha as in View3D. The frame's solid texels still use their own alpha.
+                const u32 va = std::min({tw[0].vertex_alpha, tw[1].vertex_alpha, tw[2].vertex_alpha});
+                const float coverage = float(va * lowest_alpha(tw[0].texture)) / (255 * 255);
+                if (coverage > it->second[0].under_ref)
+                    for (Written& x : it->second) x.under = 255;
             }
         };
         auto& reflected = frame.reflected;
@@ -1875,7 +1885,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                     for (u32 k = prim.first_index; k + 2 < prim.first_index + prim.index_count; k += 3) {
                         u32 a = mesh.indices[k], b = mesh.indices[k + 1], c = mesh.indices[k + 2];
                         write_tri({mesh.vertices[a].pos, mesh.vertices[b].pos, mesh.vertices[c].pos},
-                                  {ws[a - base], ws[b - base], ws[c - base]}, masked, tested);
+                                  {ws[a - base], ws[b - base], ws[c - base]}, masked, tested, dp.prim.abe && d.alpha_mode == 0x44);
                     }
                 }
                 if (opt.program_alpha_test && d.alpha_test && prim.texture >= 0 && !dp.prim.abe) {

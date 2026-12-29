@@ -7,10 +7,12 @@
 #include "formats/model/car_model.h"
 #include "formats/model/gltf_export.h"
 #include "formats/model/gtm1.h"
+#include "formats/model/gtm1_writer.h"
 #include "formats/model/tyre_model.h"
 #include "formats/model/wheel_model.h"
 #include "formats/model/wheel_spec.h"
 #include "formats/ps2/vif.h"
+#include "formats/tex1_writer.h"
 #include "game/data/car_database.h"
 
 #include <algorithm>
@@ -198,6 +200,61 @@ TEST(gtm1_car_morph_draws_synthetic) {
     c.morphs = &none;
     m = gtm1::build_model(g, c);
     CHECK(m.meshes.size() == 2 && x1(m.meshes[0]) == 1 && none.empty());
+}
+
+// A window frame with a hole, followed by glass on exactly the same triangle. Only the
+// hole takes the background alpha, and only when there is glass and no earlier alpha.
+TEST(gtm1_weighted_reflection_glass_over_cutout) {
+    auto reflection = [](bool glass, int backing, u32 glass_alpha = 0x6E, float depth = 0) {
+        tex1::Source textures;
+        tex1::Texture t;
+        t.psm = u32(Psm::CT32), t.width = t.height = 8, t.tex0 = 1ull << 34;
+        t.texels.assign(64, 0x40000000u);
+        t.texels[0] = 0;
+        textures.textures.push_back(t);
+        t.texels.assign(64, glass_alpha << 24);
+        textures.textures.push_back(t);
+
+        gtm1::SourcePacket frame;
+        frame.mat = 1;
+        frame.gif = {0x8000, 0x301E4000, 0x1412};
+        frame.strips = {3};
+        frame.pos = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+        frame.colors.assign(3, {0x80, 0x80, 0x80, 0x80});
+        frame.uv = {{0, 0}, {0.9f, 0}, {0, 0.9f}};
+        auto pane = frame, base = frame;
+        pane.mat = 2, pane.gif[1] = 0x303E4000; // blended
+        base.mat = 0, base.uv.clear();
+        if (backing >= 0) {
+            for (auto& color : base.colors) color[3] = u8(backing);
+            for (auto& pos : base.pos) pos[2] = depth;
+        }
+        auto env = pane;
+        env.mat = 0, env.uv.clear(), env.env_normals.assign(3, {0, 0, 1});
+
+        gtm1::Source s;
+        s.texsets = {tex1::write_tex1(textures)}, s.texset_table = {0};
+        s.chunks = {{0, {base}}, {0, {frame}}, {0, {pane}}, {2, {env}}};
+        auto& ops = s.nodes.emplace_back().program;
+        if (backing >= 0) ops = {{0x24, {255, 255, 255, 0}}, {0x04, {0}}, {0x24, {0, 0, 0, 0}}};
+        ops.push_back({0x04, {1}});
+        if (glass) ops.insert(ops.end(), {{0x24, {0, 0, 0, 255}}, {0x04, {2}}, {0x24, {0, 0, 0, 0}}});
+        ops.insert(ops.end(), {{0x20, {0x58, 0}}, {0x04, {3}}, {0, {}}});
+        gtm1::Options o;
+        o.program_alpha_test = o.weighted_reflection = true;
+        const auto model = gtm1::decode_gtm1(gtm1::write_gtm1(s), o);
+        const auto& p = model.meshes.at(0).primitives.back();
+        CHECK((p.flags & scene::kEnvironmentMap) && p.texture == 0 && p.under_ref > 0);
+        return p.under_alpha;
+    };
+    CHECK(reflection(true, -1) == 1.0f);
+    CHECK(reflection(false, -1) == 0.0f); // bare cut-out, e.g. a wheel arch
+    CHECK(reflection(true, -1, 0) == 0.0f); // clear overlay
+    CHECK(reflection(true, -1, 0x20) == 0.0f); // fails the frame's GREATER 0x20 test
+    for (float depth : {0.0f, 0.3f}) { // an earlier write on the same triangle or the cabin 30 cm behind it
+        CHECK(reflection(true, 0, 0x6E, depth) == 0.0f);
+        CHECK(reflection(true, 0x40, 0x6E, depth) == 128.0f / 255.0f);
+    }
 }
 
 // Weighted reflection over a write-masked glass pass (`frame_alpha_reflection == false`, OpenGL ES):
