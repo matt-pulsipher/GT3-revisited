@@ -15,11 +15,17 @@ struct Vec3f {
 
 constexpr u32 rgba(u32 r, u32 g, u32 b, u32 a = 255) { return r | (g << 8) | (b << 16) | (a << 24); }
 
-scene::Texture checker(const char* name, u32 size, u32 cells, u32 c0, u32 c1, bool clamp) {
+// A size x size texture, every texel 0 (transparent black).
+scene::Texture square_texture(const char* name, u32 size) {
     scene::Texture t;
     t.name = name;
     t.width = t.height = size;
     t.rgba.resize(size_t(size) * size);
+    return t;
+}
+
+scene::Texture checker(const char* name, u32 size, u32 cells, u32 c0, u32 c1, bool clamp) {
+    scene::Texture t = square_texture(name, size);
     for (u32 y = 0; y < size; ++y)
         for (u32 x = 0; x < size; ++x) {
             bool odd = ((x * cells / size) + (y * cells / size)) & 1;
@@ -36,10 +42,7 @@ scene::Texture checker(const char* name, u32 size, u32 cells, u32 c0, u32 c1, bo
 
 // Soft round sprite, opaque centre fading to transparent edges.
 scene::Texture glow(const char* name, u32 size, u32 rgb) {
-    scene::Texture t;
-    t.name = name;
-    t.width = t.height = size;
-    t.rgba.resize(size_t(size) * size);
+    scene::Texture t = square_texture(name, size);
     for (u32 y = 0; y < size; ++y)
         for (u32 x = 0; x < size; ++x) {
             float dx = (x + 0.5f) / size * 2 - 1, dy = (y + 0.5f) / size * 2 - 1;
@@ -52,10 +55,7 @@ scene::Texture glow(const char* name, u32 size, u32 rgb) {
 
 // Cut-out pattern: opaque stripes with fully transparent gaps (alpha test).
 scene::Texture stripes(const char* name, u32 size) {
-    scene::Texture t;
-    t.name = name;
-    t.width = t.height = size;
-    t.rgba.resize(size_t(size) * size);
+    scene::Texture t = square_texture(name, size);
     for (u32 y = 0; y < size; ++y)
         for (u32 x = 0; x < size; ++x) {
             bool on = ((x + y) / (size / 8)) & 1;
@@ -225,10 +225,7 @@ scene::Model make_test_model(int variant) {
 scene::Model make_ground_grid(const float bmin[3], const float bmax[3]) {
     scene::Model g;
     g.name = "grid";
-    scene::Texture t;
-    t.name = "grid";
-    t.width = t.height = 64;
-    t.rgba.assign(64 * 64, rgba(0, 0, 0, 0));
+    scene::Texture t = square_texture("grid", 64);
     for (u32 i = 0; i < 64; ++i)
         for (u32 k : {0u, 1u, 63u}) {
             t.rgba[k * 64 + i] = rgba(150, 160, 180, 200);

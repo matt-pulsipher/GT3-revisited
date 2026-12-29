@@ -2,7 +2,7 @@
 // voice mixer, and rev any car's engine with the pressure-sensitive Cross
 // button (analog trigger in the default bindings). Effects whose region has
 // the effect-send flag go through the reverb (R2 toggles the game's studio C
-// setting; L2 switches Gaussian/cubic interpolation).
+// setting; L2 steps through Gaussian, cubic and sinc interpolation).
 
 #include "app/app.h"
 #include "app/menu_tools.h"

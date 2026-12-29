@@ -129,13 +129,10 @@ u16 rv_version(ByteSpan data) {
 }
 
 bool rv_parse(ByteSpan data, Rv& type, Reader& body) {
-    if (data.size() < 7 || std::memcmp(data.data(), kRvMagic, 4) != 0) return false;
-    Reader r(data);
-    r.bytes(4);
-    if (r.u16_() != kRendezvousVersion) return false;
-    type = Rv(r.u8_());
-    body = r;
-    return r.ok();
+    if (rv_version(data) != kRendezvousVersion) return false;
+    type = Rv(data[kRvHeader - 1]);
+    body = Reader(data.subspan(kRvHeader));
+    return true;
 }
 
 void put_u64(Writer& w, u64 v) { w.u32_(u32(v)), w.u32_(u32(v >> 32)); }

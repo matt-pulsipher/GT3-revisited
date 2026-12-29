@@ -6,13 +6,7 @@
 
 namespace gt3r::race {
 
-void ReplayTransport::reset() {
-    paused_ = false;
-    dragging_ = false;
-    paused_before_drag_ = false;
-    speed_index_ = kNormalSpeedIndex;
-    bar_timer_ = 0.0;
-}
+void ReplayTransport::reset() { *this = ReplayTransport{}; }
 
 std::string ReplayTransport::speed_label() const {
     const double s = speed();
@@ -31,12 +25,6 @@ void ReplayTransport::set_paused(bool paused) { paused_ = paused; }
 
 void ReplayTransport::cycle_speed() {
     speed_index_ = (speed_index_ + 1) % kSpeeds.size();
-    reveal();
-}
-
-void ReplayTransport::step_speed(int delta) {
-    const int n = int(kSpeeds.size());
-    speed_index_ = size_t(std::clamp(int(speed_index_) + delta, 0, n - 1));
     reveal();
 }
 

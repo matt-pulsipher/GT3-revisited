@@ -9,12 +9,7 @@
 namespace gt3r::race {
 
 namespace {
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 } // namespace
 
 void CoursePointLights::load(ByteSpan g) {
@@ -163,9 +158,7 @@ void ReflectionDiscMesh::update(render::GpuContext& ctx, const std::vector<Refle
             }
         }
         scene::Primitive prim;
-        prim.first_index = 0;
         prim.index_count = u32(mesh.indices.size());
-        prim.texture = -1;
         prim.flags = scene::kAlphaBlend | scene::kUnlit | scene::kNoDepthWrite | scene::kDoubleSided;
         mesh.primitives.push_back(prim);
         model.meshes.push_back(std::move(mesh));

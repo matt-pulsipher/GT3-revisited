@@ -19,19 +19,15 @@ namespace gt3r::course {
 
 namespace {
 
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
-void wr16(Bytes& d, size_t o, u16 v) {
-    d[o] = u8(v), d[o + 1] = u8(v >> 8);
-}
-
-std::string lower(std::string s) {
+// A mesh or material name for parsing: lower case, a 3D program's copy suffix (".001") gone, underscores as spaces.
+std::string plain_name(std::string s) {
     for (char& c : s) c = char(std::tolower(u8(c)));
+    if (const size_t dot = s.rfind('.'); dot != std::string::npos && dot + 1 < s.size() &&
+                                         std::all_of(s.begin() + long(dot) + 1, s.end(), [](char c) { return std::isdigit(u8(c)); }))
+        s.resize(dot);
+    std::replace(s.begin(), s.end(), '_', ' ');
     return s;
 }
 
@@ -86,13 +82,7 @@ std::string road_surface_name(u16 material, u16 flags, const RoadSurfaceNames& n
 }
 
 std::optional<std::pair<u16, u16>> parse_road_surface_name(const std::string& name, const RoadSurfaceNames& names) {
-    std::string s = lower(name);
-    // (a 3D program's copy: "surface grass.001")
-    if (const size_t dot = s.rfind('.'); dot != std::string::npos && dot + 1 < s.size() &&
-                                         std::all_of(s.begin() + long(dot) + 1, s.end(), [](char c) { return std::isdigit(u8(c)); }))
-        s.resize(dot);
-    std::replace(s.begin(), s.end(), '_', ' ');
-    std::istringstream in(s);
+    std::istringstream in(plain_name(name));
     std::string w;
     if (!(in >> w) || w != "surface" || !(in >> w)) return std::nullopt;
     auto number = [](const std::string& t, u32 max) -> std::optional<u32> {
@@ -258,8 +248,8 @@ RoadMesh read_road_layer(const GlbDocument& glb, const RoadMesh& original, const
             }
         }
         for (const GlbPlainPrimitive& p : m.primitives) {
-            const std::pair<u16, u16> s = p.material >= 0 ? surface[size_t(p.material)] : std::pair<u16, u16>{0, 0};
             if (p.material < 0) throw FormatError("road layer: a mesh \"" + m.name + "\" has triangles without a material");
+            const std::pair<u16, u16> s = surface[size_t(p.material)];
             for (size_t i = 0; i + 2 < p.indices.size(); i += 3) {
                 const u32 a = p.indices[i], b = p.indices[i + 1], c = p.indices[i + 2];
                 if (!placed[a] || !placed[b] || !placed[c]) {
@@ -328,12 +318,7 @@ RoadMesh read_road_layer(const GlbDocument& glb, const RoadMesh& original, const
 
 // "segment <n>" (case aside, a 3D program's ".001" suffix ignored): n; else none.
 std::optional<u32> segment_of_mesh(const std::string& name) {
-    std::string s = lower(name);
-    if (const size_t dot = s.rfind('.'); dot != std::string::npos && dot + 1 < s.size() &&
-                                         std::all_of(s.begin() + long(dot) + 1, s.end(), [](char c) { return std::isdigit(u8(c)); }))
-        s.resize(dot);
-    std::replace(s.begin(), s.end(), '_', ' ');
-    std::istringstream in(s);
+    std::istringstream in(plain_name(name));
     std::string w;
     unsigned long n = 0;
     if (!(in >> w) || w != "segment" || !(in >> n) || n > 0xFFFE || (in >> w)) return std::nullopt;
@@ -504,7 +489,6 @@ RoadMesh reshaped_road(const GlbPlainLayer& file, const std::vector<std::pair<u1
             key[i] = u64(1) << 63 | it->second; // (no original triangle has it)
         }
         for (const GlbPlainPrimitive& p : m.primitives) {
-            if (p.material < 0) throw FormatError("road layer: a mesh \"" + m.name + "\" has triangles without a material");
             for (size_t i = 0; i + 2 < p.indices.size(); i += 3) {
                 const u32 a = p.indices[i], b = p.indices[i + 1], c = p.indices[i + 2];
                 if (a >= n || b >= n || c >= n) throw FormatError("road layer: a triangle's corner is not a vertex of its mesh");

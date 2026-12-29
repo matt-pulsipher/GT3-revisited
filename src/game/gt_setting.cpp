@@ -473,13 +473,7 @@ int setting_owned_goods(const std::string& a) {
 }
 
 void save_setting_file(GameState& s, const GarageCar& car) {
-    SettingFile f;
-    f.car = car.car;
-    f.parts = car.parts;
-    f.settings = car.settings;
-    f.ref_final = car.ref_final;
-    f.day = s.day;
-    s.setting_files.push_back(std::move(f));
+    write_setting_file(s, car, -1, 0, 0);
     int n = 0;
     for (const SettingFile& x : s.setting_files) n += x.car == car.car;
     for (auto it = s.setting_files.begin(); n > kSettingFilesPerCar && it != s.setting_files.end();)

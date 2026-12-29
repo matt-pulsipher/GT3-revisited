@@ -68,16 +68,6 @@ using namespace gt3r::menu::flow;
 
 constexpr double kFrame = 1.0 / 60.0;
 
-// GameFlow::measure_text with the game fonts (menu units at the font's own size).
-std::function<float(const std::string&, const std::string&)> font_measure(text::GameFonts& fonts) {
-    return [&fonts](const std::string& font, const std::string& s) -> float {
-        text::TextStyle st;
-        text::GameFont* f = fonts.loaded() ? fonts.resolve(font, st) : nullptr;
-        if (!f || s.empty()) return 0.0f;
-        return f->measure_game(ByteSpan(reinterpret_cast<const u8*>(s.data()), s.size()), st).x;
-    };
-}
-
 MenuKeys keys_from_pad(const PadState& pad) {
     MenuKeys k = 0;
     auto set = [&](MenuKey key, bool on) {
@@ -432,7 +422,8 @@ private:
         return true;
     }
 
-    // The title's note that a race is suspended. Looked for once a second, and the files are only read when they changed.
+    // The title's note that a race is suspended. Looked for on the first title draw and then every 60th, and the
+    // files are only read when they changed.
     void refresh_resume_hint(App& app) {
         if (--hint_cooldown_ > 0) return;
         hint_cooldown_ = 60;
@@ -523,7 +514,7 @@ private:
         apply_options(app);
         try {
             flow_ = std::make_unique<GameFlow>(vfs_reader(*app.vfs()), lang_);
-            flow_->measure_text = font_measure(fonts_);
+            flow_->measure_text = make_game_font_measure(fonts_);
             connect_options(app);
             game::install_replay_theater(app.save_folder(), app.vfs()); // Replay Theater files
             install_save_dialogs(app);                                // the save page's file dialogs
@@ -598,7 +589,7 @@ private:
         lang_ = app.language();
         renderer_->clear_cache();
         flow_ = std::make_unique<GameFlow>(vfs_reader(*app.vfs()), lang_);
-        flow_->measure_text = font_measure(fonts_);
+        flow_->measure_text = make_game_font_measure(fonts_);
         connect_options(app);
         flow_->start();
         transition_.stop();

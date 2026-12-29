@@ -240,21 +240,19 @@ void check_pictures(const course::Ps2Report& report, const scene::Model& b, cons
     std::map<u64, const course::Picture*> by_key;
     for (const course::Picture& p : report.pictures) by_key[p.key] = &p;
     CHECK(by_key.size() == report.pictures.size());
-    size_t expected = 0;
     std::set<u64> seen;
     for (const scene::Texture& y : b.textures) {
         auto it = picture_size.find(y.name);
         if (it == picture_size.end() || (it->second.first <= y.width && it->second.second <= y.height)) continue;
         const u64 key = texture_pack::key_of(y.width, y.height, y.rgba.data());
         if (!seen.insert(key).second) continue;
-        ++expected;
         auto p = by_key.find(key);
         CHECK(p != by_key.end());
         if (p == by_key.end()) continue;
         CHECK(p->second->texture == layer + " " + y.name);
         CHECK(p->second->width == it->second.first && p->second->height == it->second.second);
     }
-    CHECK(expected == report.pictures.size());
+    CHECK(seen.size() == report.pictures.size());
 }
 
 } // namespace

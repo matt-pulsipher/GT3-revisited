@@ -22,7 +22,7 @@ struct PsAdpcmDecoder {
 // Encoder for generated sounds (mod EV motors). Picks the filter and shift
 // per frame that decode closest to the input, tracking the decoder's history
 // so errors do not accumulate. `pcm` is cut into 28-sample frames (the last
-// one zero-padded); `flags(i)` gives frame i's flags byte.
+// one zero-padded); `flags(i, frames)` gives frame i's flags byte (null: 0).
 Bytes ps_adpcm_encode(const s16* pcm, size_t count, u8 (*flags)(size_t frame, size_t frames));
 
 } // namespace gt3r

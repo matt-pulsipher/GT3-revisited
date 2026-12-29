@@ -63,7 +63,7 @@ struct Input {
     Pose grip[2], aim[2];
     // Steering wheel (Settings::wheel): held while both grips are squeezed.
     bool wheel_held = false;
-    float wheel_angle = 0; // the hands' angle (radians), unwrapped from frame to frame
+    float wheel_angle = 0; // hands' roll from level (radians), unwrapped while held
     // Rumble from the virtual gamepad (0..1 per side), re-sent every frame while on.
     float rumble[2] = {};
     SDL_JoystickID pad_id = 0;
@@ -144,7 +144,6 @@ struct Session::Impl {
     void destroy_input();
 };
 
-XrPosef to_xr(const Pose& p);
 Pose from_xr(const XrPosef& p);
 
 // xr_runtimes.cpp: OpenXR runtimes on this computer besides the system's choice ([vr] runtime).

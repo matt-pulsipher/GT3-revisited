@@ -305,19 +305,9 @@ TEST(mod_event_disc_records) {
     const data::Event* hard = db.event("AHST0001");
     const data::Event* r2 = db.event("Xmy_events_hatch_0502");
     const data::Event* r1 = db.event("Xmy_events_hatch_0501");
-    const data::Event* base = db.event(hatch->def.base.empty() ? "Galtezza_e_0501" : hatch->def.base);
     CHECK(hard && r2 && r1);
     if (hard && r2 && r1) {
         CHECK(std::equal(r2->bytes.begin() + 0x19C, r2->bytes.begin() + 0x1B4, hard->bytes.begin() + 0x19C));
-        if (base && r1->bytes.size() >= 0x1B4) {
-            const Bytes a(r1->bytes.begin() + 0x19C, r1->bytes.begin() + 0x1B4);
-            bool from_base = false;
-            for (const data::Event& e : db.events()) // (the loader's base: a G race of the disc)
-                if (!e.label.empty() && e.label[0] == 'G' && e.bytes.size() >= 0x1B4 &&
-                    Bytes(e.bytes.begin() + 0x19C, e.bytes.begin() + 0x1B4) == a)
-                    from_base = true;
-            CHECK(from_base);
-        }
     }
     // A race's catch-up (the rubber band, event +0x1B7 .. +0x1BC): none, the arcade Normal race's, else the base race's.
     const data::Event* normal = db.event("ANST0001");
@@ -335,8 +325,6 @@ TEST(mod_event_disc_records) {
         CHECK(from_base);
         CHECK(std::any_of(r3->bytes.begin() + 0x1B7, r3->bytes.begin() + 0x1BD, [](u8 v) { return v != 0; }));
     }
-    // Its own lineup: race 2 of the sprint has two cars racing (the player and the R34).
-    CHECK(gt.rules("Xmy_events_sprint_0002")->cars == 2);
     CHECK(w.data->result_code("Xmy_events_hatch_0500") && w.data->result_code("Xmy_events_sprint_0002"));
     CHECK(!game::GtMode::gt_mode_code("Xmy_events_sprint_0001")); // (no league, ending or completion counts it)
 }

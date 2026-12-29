@@ -480,11 +480,10 @@ void for_each_texture(const std::string& path, ByteSpan data, const std::functio
             const std::vector<u32> animated = clut.records(); // record order: sorted
             for (size_t i = 0; i < full.size(); ++i) {
                 const scene::Texture& t = full[i];
-                if (t.width == 0 || t.height == 0) continue;
                 FileTexture ft;
                 ft.key = key_of(t.width, t.height, t.rgba.data());
-                if (p == 0) plain.resize(std::max(plain.size(), i + 1)), plain[i] = ft.key;
-                else if (i < plain.size() && plain[i] == ft.key) continue; // the paint leaves it as it is
+                if (p == 0) plain.push_back(ft.key);
+                else if (plain[i] == ft.key) continue; // the paint leaves it as it is
                 ft.name = label + "-" + std::to_string(i) + (p ? "-paint" + std::to_string(p) : "");
                 ft.set = bytes, ft.index = i, ft.paint = p, ft.texture = &t;
                 ft.animated = std::binary_search(animated.begin(), animated.end(), u32(i));

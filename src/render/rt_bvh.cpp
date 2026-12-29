@@ -276,6 +276,21 @@ inline bool intersect_tri_mt(const Vec3& orig, const Vec3& dir, float t_min, flo
     return true;
 }
 
+// Pushes the children of an inner node (`first` and first + 1, relative to `base` in `nodes`) whose boxes the ray
+// enters onto `stack`, the nearer last so it is popped first.
+inline void push_children(std::span<const RtGpuNode> nodes, uint32_t base, uint32_t first, const Vec3& orig,
+                          const Vec3& inv_dir, float t_min, float t_max, uint32_t* stack, int& sp) {
+    const uint32_t c0 = first, c1 = first + 1;
+    float t0 = 0.0f, t1 = 0.0f;
+    const bool h0 = intersect_aabb(orig, inv_dir, nodes[base + c0].bmin, nodes[base + c0].bmax, t_min, t_max, t0);
+    const bool h1 = intersect_aabb(orig, inv_dir, nodes[base + c1].bmin, nodes[base + c1].bmax, t_min, t_max, t1);
+    if (h0 && h1) {
+        if (t0 < t1) { stack[sp++] = c1; stack[sp++] = c0; }
+        else         { stack[sp++] = c0; stack[sp++] = c1; }
+    } else if (h0) stack[sp++] = c0;
+    else if (h1) stack[sp++] = c1;
+}
+
 inline Vec3 safe_inv_dir(const Vec3& d) {
     auto inv = [](float c) { return std::abs(c) > 1e-9f ? (1.0f / c) : (c >= 0.0f ? 1e9f : -1e9f); };
     return {inv(d.x), inv(d.y), inv(d.z)};
@@ -728,22 +743,9 @@ void build_rt_tlas(std::vector<RtGpuInstance>& instances, const std::vector<RtAa
     out_nodes.clear();
     const uint32_t n = uint32_t(instances.size());
     if (n == 0 || inst_bounds.size() != n) return;
-
-    std::vector<BuildPrim> prims(n);
-    for (uint32_t i = 0; i < n; ++i) {
-        prims[i].bounds = inst_bounds[i];
-        prims[i].centroid = inst_bounds[i].centroid();
-        prims[i].index = i;
-    }
-
     out_nodes.reserve(n * 2);
-    out_nodes.emplace_back();
-    build_bvh_recursive(out_nodes, 0, 0, prims, 0, n, 0, kMaxLeafInsts, 0.12f, 0, kMaxTlasDepth);
-
-    std::vector<RtGpuInstance> reordered(n);
-    for (uint32_t i = 0; i < n; ++i) {
-        reordered[i] = instances[prims[i].index];
-    }
+    std::vector<RtGpuInstance> reordered;
+    append_sub_tlas(instances, inst_bounds, reordered, out_nodes);
     instances.swap(reordered);
 }
 
@@ -788,30 +790,12 @@ bool rt_trace_cpu_any(const Vec3& orig, const Vec3& dir, float t_min, float t_ma
                             if (intersect_tri_mt(lo, ld, t_min, t_max, tri, ht, hu, hv)) return true;
                         }
                     } else if (bsp + 2 <= 64) {
-                        const uint32_t c0 = bnode.left_or_first;
-                        const uint32_t c1 = c0 + 1;
-                        float t0 = 0.0f, t1 = 0.0f;
-                        const bool h0 = intersect_aabb(lo, linv, blas_nodes[nb + c0].bmin, blas_nodes[nb + c0].bmax, t_min, t_max, t0);
-                        const bool h1 = intersect_aabb(lo, linv, blas_nodes[nb + c1].bmin, blas_nodes[nb + c1].bmax, t_min, t_max, t1);
-                        if (h0 && h1) {
-                            if (t0 < t1) { bstack[bsp++] = c1; bstack[bsp++] = c0; }
-                            else         { bstack[bsp++] = c0; bstack[bsp++] = c1; }
-                        } else if (h0) bstack[bsp++] = c0;
-                        else if (h1) bstack[bsp++] = c1;
+                        push_children(blas_nodes, nb, bnode.left_or_first, lo, linv, t_min, t_max, bstack, bsp);
                     }
                 }
             }
         } else if (tsp + 2 <= 64) {
-            const uint32_t c0 = tnode.left_or_first;
-            const uint32_t c1 = c0 + 1;
-            float t0 = 0.0f, t1 = 0.0f;
-            const bool h0 = intersect_aabb(orig, inv_d, tlas_nodes[c0].bmin, tlas_nodes[c0].bmax, t_min, t_max, t0);
-            const bool h1 = intersect_aabb(orig, inv_d, tlas_nodes[c1].bmin, tlas_nodes[c1].bmax, t_min, t_max, t1);
-            if (h0 && h1) {
-                if (t0 < t1) { tstack[tsp++] = c1; tstack[tsp++] = c0; }
-                else         { tstack[tsp++] = c0; tstack[tsp++] = c1; }
-            } else if (h0) tstack[tsp++] = c0;
-            else if (h1) tstack[tsp++] = c1;
+            push_children(tlas_nodes, 0, tnode.left_or_first, orig, inv_d, t_min, t_max, tstack, tsp);
         }
     }
     return false;
@@ -827,8 +811,6 @@ RtCpuHit rt_trace_cpu_closest(const Vec3& orig, const Vec3& dir, float t_min, fl
 
     uint32_t tstack[64];
     int tsp = 0;
-    float root_t = 0.0f;
-    if (!intersect_aabb(orig, inv_d, tlas_nodes[0].bmin, tlas_nodes[0].bmax, t_min, best.t, root_t)) return best;
     tstack[tsp++] = 0;
 
     while (tsp > 0) {
@@ -849,8 +831,6 @@ RtCpuHit rt_trace_cpu_closest(const Vec3& orig, const Vec3& dir, float t_min, fl
                 const uint32_t tb = inst.blas_tri_offset;
 
                 float bt = 0.0f;
-                if (!intersect_aabb(lo, linv, blas_nodes[nb].bmin, blas_nodes[nb].bmax, t_min, best.t, bt)) continue;
-
                 uint32_t bstack[64];
                 int bsp = 0;
                 bstack[bsp++] = 0;
@@ -873,30 +853,12 @@ RtCpuHit rt_trace_cpu_closest(const Vec3& orig, const Vec3& dir, float t_min, fl
                             }
                         }
                     } else if (bsp + 2 <= 64) {
-                        const uint32_t c0 = bnode.left_or_first;
-                        const uint32_t c1 = c0 + 1;
-                        float t0 = 0.0f, t1 = 0.0f;
-                        const bool h0 = intersect_aabb(lo, linv, blas_nodes[nb + c0].bmin, blas_nodes[nb + c0].bmax, t_min, best.t, t0);
-                        const bool h1 = intersect_aabb(lo, linv, blas_nodes[nb + c1].bmin, blas_nodes[nb + c1].bmax, t_min, best.t, t1);
-                        if (h0 && h1) {
-                            if (t0 < t1) { bstack[bsp++] = c1; bstack[bsp++] = c0; }
-                            else         { bstack[bsp++] = c0; bstack[bsp++] = c1; }
-                        } else if (h0) bstack[bsp++] = c0;
-                        else if (h1) bstack[bsp++] = c1;
+                        push_children(blas_nodes, nb, bnode.left_or_first, lo, linv, t_min, best.t, bstack, bsp);
                     }
                 }
             }
         } else if (tsp + 2 <= 64) {
-            const uint32_t c0 = tnode.left_or_first;
-            const uint32_t c1 = c0 + 1;
-            float t0 = 0.0f, t1 = 0.0f;
-            const bool h0 = intersect_aabb(orig, inv_d, tlas_nodes[c0].bmin, tlas_nodes[c0].bmax, t_min, best.t, t0);
-            const bool h1 = intersect_aabb(orig, inv_d, tlas_nodes[c1].bmin, tlas_nodes[c1].bmax, t_min, best.t, t1);
-            if (h0 && h1) {
-                if (t0 < t1) { tstack[tsp++] = c1; tstack[tsp++] = c0; }
-                else         { tstack[tsp++] = c0; tstack[tsp++] = c1; }
-            } else if (h0) tstack[tsp++] = c0;
-            else if (h1) tstack[tsp++] = c1;
+            push_children(tlas_nodes, 0, tnode.left_or_first, orig, inv_d, t_min, best.t, tstack, tsp);
         }
     }
 
@@ -1159,25 +1121,22 @@ bool RtScene::update(SDL_GPUCommandBuffer* cmd, std::span<const DrawItem> items,
         auto push_sub = [&](const RtSubBlas& sub) {
             if (!sub.valid()) return;
             const RtAabb wb = is_ident ? sub.bounds : transform_rt_aabb(sub.bounds, item.transform);
+            // The squared distance from p to wb.
+            auto dist2 = [&](const Vec3& p) {
+                const Vec3 d = Vec3{std::clamp(p.x, wb.lo.x, wb.hi.x), std::clamp(p.y, wb.lo.y, wb.hi.y),
+                                    std::clamp(p.z, wb.lo.z, wb.hi.z)} - p;
+                return dot(d, d);
+            };
             uint32_t iflags = base_iflags;
             bool casts_shadow = is_car;
             if (!is_car) {
-                if (course_max_dist > 0.0f) {
-                    const Vec3 clamped{std::clamp(eye.x, wb.lo.x, wb.hi.x), std::clamp(eye.y, wb.lo.y, wb.hi.y),
-                                       std::clamp(eye.z, wb.lo.z, wb.hi.z)};
-                    const Vec3 d = clamped - eye;
-                    if (dot(d, d) > max_dist2) return;
-                }
+                if (course_max_dist > 0.0f && dist2(eye) > max_dist2) return;
                 if (do_sun_shadows) {
                     if (car_center_count == 0) {
                         casts_shadow = true;
                     } else {
                         for (int ci = 0; ci < car_center_count; ++ci) {
-                            const Vec3& cp = car_centers[ci];
-                            const Vec3 cl{std::clamp(cp.x, wb.lo.x, wb.hi.x), std::clamp(cp.y, wb.lo.y, wb.hi.y),
-                                          std::clamp(cp.z, wb.lo.z, wb.hi.z)};
-                            const Vec3 dc = cl - cp;
-                            if (dot(dc, dc) <= sun_car_max_d2) {
+                            if (dist2(car_centers[ci]) <= sun_car_max_d2) {
                                 casts_shadow = true;
                                 break;
                             }
@@ -1188,11 +1147,7 @@ bool RtScene::update(SDL_GPUCommandBuffer* cmd, std::span<const DrawItem> items,
                     const Vec3 bc = wb.centroid();
                     const float br = length(wb.hi - bc);
                     for (const RtShadowLightCone& hl : headlights) {
-                        const Vec3 cl{std::clamp(hl.pos.x, wb.lo.x, wb.hi.x),
-                                      std::clamp(hl.pos.y, wb.lo.y, wb.hi.y),
-                                      std::clamp(hl.pos.z, wb.lo.z, wb.hi.z)};
-                        const Vec3 d = cl - hl.pos;
-                        if (dot(d, d) > hl.range * hl.range) continue;
+                        if (dist2(hl.pos) > hl.range * hl.range) continue;
                         // Conservative forward half-space test against the headlight aim direction.
                         const Vec3 far_c{hl.dir.x >= 0.0f ? wb.hi.x : wb.lo.x,
                                          hl.dir.y >= 0.0f ? wb.hi.y : wb.lo.y,
@@ -1266,8 +1221,9 @@ bool RtScene::update(SDL_GPUCommandBuffer* cmd, std::span<const DrawItem> items,
 
         // Build dedicated compact SAH BVH2 sub-TLASes inside the same GPU buffers:
         //   1. car_tlas_root_:    car bodies/wheels/accessories only (road sun, brake-lamp, streetlamp rays).
-        //   2. shadow_tlas_root_: built separately only when shadow pruning dropped >= 25% of scenery instances
-        //                         (night city tracks); otherwise reuse full_tlas (root 0) with zero extra CPU cost.
+        //   2. shadow_tlas_root_: the car tree when the casters are as many as the cars; else built separately
+        //                         when shadow pruning dropped over 25% of all instances (over 10% without sun
+        //                         shadows; night city tracks); otherwise reuse full_tlas (root 0), no extra CPU cost.
         car_tlas_root_ = append_sub_tlas(cpu_car_insts_, cpu_car_bounds_, cpu_insts_, cpu_tlas_nodes_);
         const bool worth_shadow_tlas = do_sun_shadows
             ? (cpu_shadow_insts_.size() * 4u < full_inst_count * 3u)

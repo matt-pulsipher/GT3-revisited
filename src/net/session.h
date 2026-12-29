@@ -2,15 +2,17 @@
 
 // An online battle session (the original's i.LINK Battle over IP; docs/dev/ONLINE.md).
 //
-// One player hosts (player id 0, binds a UDP port); up to five join. The host runs the
-// lobby (roster, settings, load, go) on a small reliable, ordered channel per
-// connection. Every player simulates only its own car and sends its state every tick.
+// One player hosts (player id 0, binds a UDP port); others join, up to kMaxPlayers in all. The
+// host runs the lobby (roster, settings, load, go) on a small reliable, ordered channel per
+// connection. Every player simulates only its own car (the host its CPU cars too) and sends
+// its state every tick.
 //
 // Race traffic is a mesh: clients also connect to each other directly. The host hands
 // out each player's endpoints (the address it sees them at, plus their LAN addresses)
 // and both sides send "punch" datagrams to every candidate at once, which opens the
 // NAT mappings on both ends (UDP hole punching). A pair that cannot connect within a
-// few seconds stays relayed: the host forwards their states. Clocks are kept in step
+// few seconds goes through the relay server's channel for the pair, when there is a relay
+// server; otherwise the host forwards their states. Clocks are kept in step
 // with the host by NTP-style ping exchanges (the minimum-round-trip sample wins), so
 // the countdown starts at the same instant everywhere.
 //
@@ -119,11 +121,11 @@ std::string version_mismatch(const GameVersion& ours, const GameVersion& host);
 // Why a game speaking another online protocol (theirs) was refused by this host: who must update.
 std::string protocol_mismatch(u16 theirs);
 
-// The relay server refused us because this game is older than its min_online
-// (docs/dev/ONLINE.md "Versions and updates").
 // The host's refusal of a player whose disc does not match its own.
 std::string disc_mismatch(const OnlineDisc& host, const OnlineDisc& theirs);
 
+// The relay server refused us because this game is older than its min_online
+// (docs/dev/ONLINE.md "Versions and updates").
 struct UpdateRequired {
     GameVersion latest; // 0.0.0: not told
     std::string url;    // the release page ("" if the server has none)
@@ -351,6 +353,7 @@ private:
     void server_failed(const std::string& why);
     void bind(u64 key, u64 token, u8 a, u8 b);
     void send_join_punch(const Address& to, u64 nonce, bool from_host, bool heard);
+    void send_punch_packet(const Address& to, u64 key, u8 sender, u8 target, bool heard);
     bool unanswered(const Conn& c) const;
     void connect_host(const Address& addr, u64 relay_key);
     void handle_punch(const Address& from, ByteSpan data);
@@ -364,6 +367,10 @@ private:
     void flush(Conn& c, double now);
     bool send_datagram(Conn& c, const Writer& w); // false: the socket did not take it
     void drop(Conn& c, const std::string& reason);
+    void shut_down(); // stops receiving, closes the socket, forgets every connection and player (sends nothing)
+    void start_host(const std::string& name, const std::string& car, u8 paint); // host: id 0, a new token, us alone
+    void send_car(Conn& host, const std::string& car, u8 paint, bool ready); // client: our car to the host
+    void broadcast_finish(u8 id, double race_time, double best_lap);
     void push(Event e) { events_.push_back(std::move(e)); }
     void punch(double now);
     void send_punch(const Address& to, u8 target, bool heard);
@@ -371,7 +378,7 @@ private:
     void start_load();    // host: the Load itself
     void client_countdown(const Conn& host); // client: after both Go and a clock sample
     void release_slots(); // host: tells the relay server the race's link slots are free
-    bool direct_pair(u8 a, u8 b) const; // host: both report a direct link
+    bool direct_pair(u8 a, u8 b) const; // host: both report a link of their own (direct or relayed)
     Writer roster_msg() const;
     Writer settings_msg() const;
     Writer hello_msg(const std::string& name, const std::string& car, u8 paint) const; // a joining client's Hello

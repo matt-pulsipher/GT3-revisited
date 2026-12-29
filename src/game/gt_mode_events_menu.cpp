@@ -84,11 +84,6 @@ std::string dir_of(const std::string& page) { return page.substr(0, page.find_la
 std::string m_layer(const data::ModEvent& e) { return "m_mod_" + e.series; }
 std::string s_layer(const data::ModEvent& e) { return "s_mod_" + e.series; }
 
-const MblPage* page_of(const MblFile& mbl, const std::string& name) {
-    int i = mbl.find_page(name);
-    return i < 0 ? nullptr : &mbl.pages[size_t(i)];
-}
-
 int race_items(const MblPage& p) {
     return int(std::count_if(p.items.begin(), p.items.end(), [](const MblItem& it) { return it.action == "set_race_code"; }));
 }
@@ -173,15 +168,15 @@ void patch_event_flow(const menu::flow::FileReader& read, MblFile& mbl) {
         if (!on_disc) add_custom_league();
         a.league = on_disc ? ev.def.league : std::string(kCustomLeague);
         a.league_from = on_disc ? ev.def.league : plan.custom_from;
-        if (mbl.find_page(a.league) < 0 || mbl.find_page(a.league_from) < 0) continue;
+        const MblPage* lf = page_of(mbl, a.league_from);
+        if (mbl.find_page(a.league) < 0 || !lf) continue;
 
         // The template: a disc series of the same kind with room for every race, the league's
         // own first, then the one with the fewest races to drop.
         const int n = int(ev.races.size());
         const bool champ = !ev.champ.empty();
         std::set<std::string> own;
-        if (const MblPage* lp = page_of(mbl, a.league_from))
-            for (const MblItem& it : lp->items) own.insert(it.link);
+        for (const MblItem& it : lf->items) own.insert(it.link);
         const MblPage* t = nullptr;
         std::pair<int, int> best{2, 1000};
         for (const std::string& name : series) {
@@ -233,8 +228,7 @@ void patch_event_flow(const menu::flow::FileReader& read, MblFile& mbl) {
         ep.back = a.page;
 
         // Its item on the league page: the page's first series item, renamed.
-        const MblPage* lf = page_of(mbl, a.league_from);
-        if (!lf || lf->items.empty()) continue;
+        if (lf->items.empty()) continue;
         MblItem li = lf->items.front();
         li.name = ev.item();
         li.link = a.page;
@@ -321,6 +315,16 @@ void patch_series_pages(MenuScene& scene, const EventAdd& a, const MblFile& mbl)
     const std::string title = menu_text(data::mod_event_title(a.ev->def, scene_language(scene)));
     const data::ModEvent& ev = *a.ev;
     int image = -2;
+    // The event's picture (or title) on the page's backdrop, its header, and the page into the file.
+    auto finish = [&](Page& pg) {
+        for (Layer& l : pg.layers)
+            if (l.name == "defaultLayer") {
+                bool shown = picture_backdrop(scene, l.elements, ev, image);
+                if (!shown && !l.elements.empty()) l.elements.push_back(title_text(l.elements.front(), title, 300));
+            }
+        if (!a.own_league_header) header_text(pg, a.league == kCustomLeague ? kCustomTitle : "");
+        scene.mutable_file().pages.push_back(std::move(pg));
+    };
     // The series page.
     if (scene.file().find_page(a.page) < 0)
         if (const Page* tp = layout_page(scene, a.tmpl)) {
@@ -337,27 +341,14 @@ void patch_series_pages(MenuScene& scene, const EventAdd& a, const MblFile& mbl)
                 }
             }
             pg.items = std::move(items);
-            bool shown = false;
-            for (Layer& l : pg.layers)
-                if (l.name == "defaultLayer") {
-                    shown = picture_backdrop(scene, l.elements, ev, image);
-                    if (!shown && !l.elements.empty()) l.elements.push_back(title_text(l.elements.front(), title, 300));
-                }
-            if (!a.own_league_header) header_text(pg, a.league == kCustomLeague ? kCustomTitle : "");
-            scene.mutable_file().pages.push_back(std::move(pg));
+            finish(pg);
         }
     // The entry page.
     if (scene.file().find_page(a.entry) < 0)
         if (const Page* tp = layout_page(scene, a.tmpl_entry)) {
             Page pg = *tp;
             pg.name = a.entry;
-            for (Layer& l : pg.layers)
-                if (l.name == "defaultLayer") {
-                    bool shown = picture_backdrop(scene, l.elements, ev, image);
-                    if (!shown && !l.elements.empty()) l.elements.push_back(title_text(l.elements.front(), title, 300));
-                }
-            if (!a.own_league_header) header_text(pg, a.league == kCustomLeague ? kCustomTitle : "");
-            scene.mutable_file().pages.push_back(std::move(pg));
+            finish(pg);
         }
     (void)mbl;
 }
@@ -370,14 +361,7 @@ void add_league_item(MenuScene& scene, Page& pg, const Page& from, const MblPage
     const std::string title = menu_text(data::mod_event_title(ev.def, lang));
     const std::string description = menu_text(data::mod_event_description(ev.def, lang));
     if (find_item(pg, ev.item())) return;
-    const MblItem& first = from_flow.items.front();
-    const Element* item = find_item(from, first.name);
-    const Layer* m = nullptr;
-    const Layer* s = nullptr;
-    for (const Layer& l : from.layers) {
-        if (l.name == first.str40) m = &l;
-        if (l.name == first.str80) s = &l;
-    }
+    const auto [item, m, s] = first_slot(from, from_flow);
     const int image = add_picture(scene, ev.def.picture);
     if (item) {
         Element e = *item;
@@ -462,7 +446,6 @@ void add_custom_league(MenuScene& scene, const EventPlan& plan, const MblFile& m
     if (!row.alt.empty()) focus_colors = row.alt.front().colors;
     std::vector<Element> alt = row.alt;
     set_name_text(row, kCustomTitle);
-    row.text->font = "sw_20#1";
     if (!alt.empty()) {
         Element a = row;
         a.name = std::string(kCustomItem) + "_a";
@@ -495,16 +478,13 @@ void patch_event_layout(const menu::flow::FileReader& read, MenuScene& scene, co
         const MblPage* ff = page_of(mbl, a.league_from);
         if (!pg || !from || !ff || ff->items.empty()) continue;
         // (Custom Events: its own first item is an event; the disc league's first series is the model.)
-        if (a.league == kCustomLeague) {
-            const MblPage* disc = page_of(mbl, plan.custom_from);
-            const Page* dp = layout_page(scene, plan.custom_from);
-            if (!disc || !dp || disc->items.empty()) continue;
-            Page copy = *dp;
-            add_league_item(scene, *pg, copy, *disc, a);
-        } else {
-            Page copy = *from;
-            add_league_item(scene, *pg, copy, *ff, a);
+        if (a.league == kCustomLeague && a.league_from != plan.custom_from) {
+            ff = page_of(mbl, plan.custom_from);
+            from = layout_page(scene, plan.custom_from);
+            if (!ff || !from || ff->items.empty()) continue;
         }
+        Page copy = *from;
+        add_league_item(scene, *pg, copy, *ff, a);
     }
 }
 

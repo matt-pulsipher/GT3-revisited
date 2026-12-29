@@ -349,7 +349,6 @@ Bytes write_tex1(const Source& s) {
     // The file: header, texture records, animations, buffer table, upload data.
     Bytes out(0x30 + 0x28 * s.textures.size(), 0);
     std::memcpy(out.data(), "Tex1", 4);
-    wr16(out, 0x10, 0);
     wr16(out, 0x12, total);
     wr16(out, 0x14, u32(s.textures.size()));
     wr16(out, 0x16, u32(pieces.size()));
@@ -408,9 +407,7 @@ Bytes write_tex1(const Source& s) {
             }
             frame_tables.push_back({at, a.colours.size()});
             for (size_t f = 0; f < a.colours.size(); ++f) {
-                u32 bits;
-                std::memcpy(&bits, &a.seconds[f], 4);
-                wr32(out, at, bits), wr32(out, at + 4, u32(sources[f]));
+                write_le<float>(out, at, a.seconds[f]), wr32(out, at + 4, u32(sources[f]));
                 at += 8;
             }
         }

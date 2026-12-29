@@ -56,8 +56,6 @@ void CarGetRoulette::start(int count, int won, const std::array<Size, kMaxCars>&
         heading[size_t(i)] = h;
         prev = h;
     }
-    turn = f(kTurnSpeed);
-    spin = f(kCarSpin);
 }
 
 float CarGetRoulette::others_opacity() const {

@@ -63,8 +63,9 @@ u128 from_w(u32 a, u32 b, u32 c, u32 d) {
 
 constexpr u64 sx(u32 v) { return u64(s64(s32(v))); }
 
-// R5900 DIV semantics for one signed 32-bit pair; writes sign-extended lo/hi.
-void div_s(s32 n, s32 d, u64& lo, u64& hi) {
+} // namespace
+
+void Ee::div_s(s32 n, s32 d, u64& lo, u64& hi) {
     if (d == 0) {
         lo = u64(s64(n < 0 ? 1 : -1));
         hi = u64(s64(n));
@@ -76,7 +77,7 @@ void div_s(s32 n, s32 d, u64& lo, u64& hi) {
         hi = u64(s64(n % d));
     }
 }
-void div_u(u32 n, u32 d, u64& lo, u64& hi) {
+void Ee::div_u(u32 n, u32 d, u64& lo, u64& hi) {
     if (d == 0) {
         lo = ~u64(0);
         hi = sx(n);
@@ -85,6 +86,8 @@ void div_u(u32 n, u32 d, u64& lo, u64& hi) {
         hi = sx(n % d);
     }
 }
+
+namespace {
 
 int lzc_word(u32 v) {
     u32 x = (v & 0x80000000u) ? ~v : v;

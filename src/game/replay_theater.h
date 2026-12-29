@@ -1,8 +1,9 @@
 #pragma once
 
 // The Replay Theater's files for the menus (menu::flow::TheaterBackend): the saved replays
-// in <user data>/replays/ and the disc's demonstration runs (demo/<event>), each with the
-// info panel's texts (course, car, power, record, laps, mode, date, size, file name).
+// in the save folder's replays/ (replays/<disc key>/ for discs other than NTSC-U's) and the
+// disc's demonstration runs (demo/<event>), each with the info panel's texts (course, car,
+// power, record, laps, mode, date, size, file name).
 
 #include "menu/flow/theater_page.h"
 

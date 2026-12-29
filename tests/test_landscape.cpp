@@ -377,12 +377,30 @@ TEST(landscape_delete_requires_a_separate_confirmation) {
     CHECK(key(PadButton::Cross) == Result::Wait);
 }
 
-TEST(landscape_press_in_a_split_table) {
+namespace {
+struct LandscapeCanvas {
     SDL_Surface* surface = SDL_CreateSurface(800, 360, SDL_PIXELFORMAT_RGBA32);
     SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
-    CHECK(renderer);
-    if (renderer) {
-        Ui ui(renderer);
+    ~LandscapeCanvas() {
+        if (renderer) SDL_DestroyRenderer(renderer);
+        if (surface) SDL_DestroySurface(surface);
+    }
+};
+
+// `n` example cars: Roadster 100, 101, ...
+std::vector<VehicleRecord> roadsters(size_t n) {
+    std::vector<VehicleRecord> cars;
+    for (size_t i = 0; i < n; ++i)
+        cars.push_back({i, "Example", "Roadster " + std::to_string(100 + i), 2000, 120, 1000, 0, {}});
+    return cars;
+}
+} // namespace
+
+TEST(landscape_press_in_a_split_table) {
+    LandscapeCanvas canvas;
+    CHECK(canvas.renderer);
+    if (canvas.renderer) {
+        Ui ui(canvas.renderer);
         ui.set_layout(800, 360, {15, 5, 760, 340}, true);
         MenuTable table;
         const auto draw = [&] {
@@ -414,16 +432,13 @@ TEST(landscape_press_in_a_split_table) {
         table.cancel();
         CHECK(draw() == -1);
     }
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroySurface(surface);
 }
 
 TEST(landscape_benchmark_keeps_column_labels_above_the_focused_result) {
-    SDL_Surface* surface = SDL_CreateSurface(800, 360, SDL_PIXELFORMAT_RGBA32);
-    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
-    CHECK(renderer);
-    if (renderer) {
-        Ui ui(renderer);
+    LandscapeCanvas canvas;
+    CHECK(canvas.renderer);
+    if (canvas.renderer) {
+        Ui ui(canvas.renderer);
         for (auto device : {MenuDevice::Keyboard, MenuDevice::Controller, MenuDevice::Touch}) {
             ui.landscape_layout(800, 360, 800, 360, {0, 0, 800, 360}, device, 1);
             MenuTable table;
@@ -451,16 +466,13 @@ TEST(landscape_benchmark_keeps_column_labels_above_the_focused_result) {
             draw(13, -1, 104);  // No comparison heading over the following section.
         }
     }
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroySurface(surface);
 }
 
 TEST(landscape_hover_preserves_focus_and_confirm_defaults_to_cancel) {
-    SDL_Surface* surface = SDL_CreateSurface(800, 360, SDL_PIXELFORMAT_RGBA32);
-    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
-    CHECK(renderer);
-    if (renderer) {
-        Ui ui(renderer);
+    LandscapeCanvas canvas;
+    CHECK(canvas.renderer);
+    if (canvas.renderer) {
+        Ui ui(canvas.renderer);
         ui.set_layout(800, 360, {15, 5, 760, 340}, true);
         MenuList list;
         list.focus(2);
@@ -482,20 +494,7 @@ TEST(landscape_hover_preserves_focus_and_confirm_defaults_to_cancel) {
         CHECK(question.update({}, std::span(&yes, 1)));
         CHECK(!question.active());
     }
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroySurface(surface);
 }
-
-namespace {
-struct LandscapeCanvas {
-    SDL_Surface* surface = SDL_CreateSurface(800, 360, SDL_PIXELFORMAT_RGBA32);
-    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
-    ~LandscapeCanvas() {
-        if (renderer) SDL_DestroyRenderer(renderer);
-        if (surface) SDL_DestroySurface(surface);
-    }
-};
-} // namespace
 
 TEST(landscape_startup_skip_requires_an_uninterrupted_tap) {
     LandscapeCanvas canvas;
@@ -684,10 +683,7 @@ TEST(landscape_catalog_follows_selection_across_devices_and_aspect_ratios) {
     CHECK(ui.width() == 860 && !ui.touch());
 
     VehicleCatalog catalog;
-    std::vector<VehicleRecord> cars;
-    for (size_t i = 0; i < 30; ++i)
-        cars.push_back({i, "Example", "Roadster " + std::to_string(100 + i), 2000, 120, 1000, 0, {}});
-    catalog.load(std::move(cars), VehicleCatalog::Edition::Cars, "HP");
+    catalog.load(roadsters(30), VehicleCatalog::Edition::Cars, "HP");
     ui.landscape_layout(1280, 720, 1280, 720, {0, 0, 1280, 720}, MenuDevice::Keyboard, 1);
     catalog.draw(ui, {});
     catalog.update(nullptr, press(PadButton::R1), {}, .016);
@@ -721,10 +717,7 @@ TEST(landscape_catalog_remembers_scroll_when_toggling_index) {
     Ui ui(canvas.renderer, MenuTitle::GT4);
     ui.set_layout(800, 360, {0, 0, 800, 360}, true);
     VehicleCatalog catalog;
-    std::vector<VehicleRecord> cars;
-    for (size_t i = 0; i < 100; ++i)
-        cars.push_back({i, "Example", "Roadster " + std::to_string(100 + i), 2000, 120, 1000, 0, {}});
-    catalog.load(std::move(cars), VehicleCatalog::Edition::Cars, "HP");
+    catalog.load(roadsters(100), VehicleCatalog::Edition::Cars, "HP");
     catalog.draw(ui, {});
     const auto input = [&](MenuAction a) {
         catalog.update(nullptr, {}, {a}, .016);
@@ -758,12 +751,8 @@ TEST(landscape_catalog_independent_panes_and_compact_detail) {
     ui.set_layout(800, 360, {0, 0, 800, 360}, true);
     VehicleCatalog catalog;
     VehicleSheet sheet;
-    std::vector<VehicleRecord> cars;
-    for (size_t i = 0; i < 32; ++i) {
-        cars.push_back({i, "Example", "Roadster " + std::to_string(100 + i), 2000, 120, 1000, 0, {}});
-        sheet.row("Event " + std::to_string(i), "Eligible", VehicleSheet::Kind::Good);
-    }
-    catalog.load(std::move(cars), VehicleCatalog::Edition::Cars, "HP");
+    for (size_t i = 0; i < 32; ++i) sheet.row("Event " + std::to_string(i), "Eligible", VehicleSheet::Kind::Good);
+    catalog.load(roadsters(32), VehicleCatalog::Edition::Cars, "HP");
     const auto input = [&](std::vector<MenuAction> pointer) {
         const auto result = catalog.update(nullptr, {}, pointer, 1.0 / 60);
         catalog.draw(ui, sheet);

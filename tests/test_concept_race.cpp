@@ -100,6 +100,19 @@ TEST(concept_licence_judge) {
     CHECK(c.finished == 0 && result == -2 && ev.empty());
 }
 
+// The race `cfg` made, played back from its record `rec`: the same race to the end.
+static void check_playback(const race::RaceTrack& track, const data::CarDatabase& db, const race::FieldConfig& cfg,
+                           std::shared_ptr<const ex::RaceRecord> rec, std::string& err) {
+    race::FieldConfig pc = cfg;
+    pc.exact.playback = rec;
+    std::unique_ptr<race::RaceField> play = race::RaceField::create(track, db, pc, &err);
+    CHECK(play != nullptr);
+    if (!play) return;
+    for (u32 k = 0; k < rec->frames; ++k) play->player().step({}, 1.0 / 60.0);
+    const std::optional<bool> same = race::exact_playback_matches(*play);
+    CHECK(same && *same);
+}
+
 // A test with the pace car on each Concept disc: the pace car is a computer car one second ahead at the start speed; with
 // the player's car left alone it laps the course, ends its run and nothing else (no result, no failed or finished event
 // for it); the player's car is the one judged; the run's record plays back to the same race.
@@ -190,14 +203,7 @@ TEST(concept_disc_pace_car_run) {
         if (!rec) continue;
         CHECK(rec->kind == ex::Conductor::Training && rec->entries.size() == 2);
         rec = std::make_shared<const ex::RaceRecord>(ex::RaceRecord::parse(rec->serialize()));
-        race::FieldConfig pc = cfg;
-        pc.exact.playback = rec;
-        std::unique_ptr<race::RaceField> play = race::RaceField::create(*track, db, pc, &err);
-        CHECK(play != nullptr);
-        if (!play) continue;
-        for (u32 k = 0; k < rec->frames; ++k) play->player().step({}, 1.0 / 60.0);
-        const std::optional<bool> same = race::exact_playback_matches(*play);
-        CHECK(same && *same);
+        check_playback(*track, db, cfg, rec, err);
     }
 }
 
@@ -298,14 +304,7 @@ TEST(concept_disc_own_core_race_and_replay) {
         rec = std::make_shared<const ex::RaceRecord>(ex::RaceRecord::parse(rec->serialize()));
         CHECK(race::record_program_data(data, rec->program) == data);
         CHECK(race::record_program_data(data, rec->program ^ 0x5Eu) == nullptr); // another program's record
-        race::FieldConfig pc = cfg;
-        pc.exact.playback = rec;
-        std::unique_ptr<race::RaceField> play = race::RaceField::create(*track, db, pc, &err);
-        CHECK(play != nullptr);
-        if (!play) continue;
-        for (u32 k = 0; k < rec->frames; ++k) play->player().step({}, 1.0 / 60.0);
-        const std::optional<bool> same = race::exact_playback_matches(*play);
-        CHECK(same && *same);
+        check_playback(*track, db, cfg, rec, err);
     }
     if (!ran) SKIP("needs a Concept 2001 Tokyo, 2002 Tokyo-Seoul or 2002 Tokyo-Geneva disc in GT3R_DISC_CONCEPT");
 }

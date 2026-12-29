@@ -20,7 +20,8 @@ vec3 prefilter(vec3 col) {
     vec3 hdr = lin;
     if (u.params.w > 0.001) {
         float lum = max(max(lin.r, lin.g), lin.b);
-        // Lifts lights a little below 1 (neon signs, streetlamps, windows); HDR lamps above 1.1 are left alone.
+        // Lifts lights a little below 1 (neon signs, streetlamps, windows); the lift fades out from 1.1 to 2.2, and HDR
+        // lamps above 2.2 are left alone.
         float extra = smoothstep(0.76, 1.0, min(lum, 1.0)) * (1.0 - smoothstep(1.1, 2.2, lum));
         hdr = lin * (1.0 + u.params.w * extra * extra);
     }

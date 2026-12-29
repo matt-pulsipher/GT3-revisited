@@ -371,18 +371,12 @@ options' **Menu SE** off (`[options] menu_se`), menu sounds are not played.
 
 ### §5.3 Race effects
 
-`race::RaceSfx` plays effects in races in two ways:
-
-- **One-shot** (`play`): every region of the effect's range is keyed (so a
-  stereo pair plays both halves). Per region, pan = region pan $+ 63\cdot$pan
-  (pan −1..1, clamped to 0..127); volume = region volume through the pan
-  law, times the requested volume clamped to 0..4, each side capped at
-  0x3FFF; pitch = region pitch times the factor, clamped to 1..16383.
-  Requests at volume 0.01 or below are ignored.
-- **Held loop** (`hold`, by slot name): keyed on when its volume rises above
-  0.01, its volume, pitch and pan updated every frame while it plays, keyed
-  off when the volume drops to 0.01 or below; if its voice was lost (stolen)
-  it is keyed on again.
+`race::RaceSfx` plays effects in races as one-shots (`play`): every region of
+the effect's range is keyed (so a stereo pair plays both halves). Per region,
+pan = region pan $+ 63\cdot$pan (pan −1..1, clamped to 0..127); volume =
+region volume through the pan law, times the requested volume clamped to
+0..4, each side capped at 0x3FFF; pitch = region pitch times the factor,
+clamped to 1..16383. Requests at volume 0.01 or below are ignored.
 
 ### §5.4 Looping effect voice
 
@@ -396,7 +390,7 @@ passes a stealing priority (§2.1), which it re-sends with every update while
 the voice plays. Every car's effect slots (its tire loops, §7.6, and its
 whine, spool and in-car loops, §7.3-§7.5) and the course ambience (§9) use
 it; the slots are placed by §7.6's placement, so a faint loop still plays
-(no 0.01 floor, unlike the held loops of §5.3).
+(no 0.01 floor, unlike the one-shots of §5.3).
 
 ## §6 Engine sound model
 

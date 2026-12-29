@@ -40,12 +40,14 @@ struct ScreenBatch {
         float rgba[4] = {1, 1, 1, 1};
         float u = 0, v = 0; // texture coordinates 0..1 (the haze: in `rect`'s units, see View3D)
         float depth = 1;    // clip depth (reversed: 1 at the near plane, always in front)
+        bool operator==(const Vertex&) const = default;
     };
     struct Draw {
         const SpriteTexture* texture = nullptr; // null: untextured
         u32 first = 0, count = 0;               // indices
         int passes = 1;                         // drawn this many times (GS weights over 1)
         BlendMode blend = BlendMode::Additive;  // Additive (Cs As + Cd) or Alpha ((Cs - Cd) As + Cd)
+        bool operator==(const Draw&) const = default;
     };
     SDL_FRect rect{0, 0, 1, 1};
     std::vector<Vertex> verts;
