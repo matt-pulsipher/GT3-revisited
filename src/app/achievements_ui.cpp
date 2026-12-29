@@ -4,6 +4,8 @@
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_stdinc.h>
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace gt3r::ra {
@@ -41,7 +43,8 @@ void Page::edit(SDL_Window* window, int field, bool touch) {
     field_ = field;
     input_ = field ? "" : username_;
     typed_ = Result::None;
-    if (touch || !Ui::prompts_keyboard()) keys_.open(field ? "Password" : "Username", "Done", false);
+    if (touch || !Ui::prompts_keyboard())
+        keys_.open(field ? "Password" : "Username", "Done", false, field ? TextKeyboard::Layout::Password : TextKeyboard::Layout::Text);
     const SDL_PropertiesID props = SDL_CreateProperties();
     if (field) SDL_SetNumberProperty(props, SDL_PROP_TEXTINPUT_TYPE_NUMBER, SDL_TEXTINPUT_TYPE_TEXT_PASSWORD_HIDDEN);
     SDL_SetBooleanProperty(props, SDL_PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, false);
@@ -57,10 +60,10 @@ void Page::event(const SDL_Event& e) {
             SDL_Event paste{};
             paste.type = SDL_EVENT_TEXT_INPUT;
             paste.text.text = clip;
-            text_field_event(paste, input_, false);
+            text_field_event(paste, input_, false, field_ == 1);
             SDL_free(clip);
         }
-    } else if (Result r = text_field_event(e, input_, false); r != Result::None) {
+    } else if (Result r = text_field_event(e, input_, false, field_ == 1); r != Result::None) {
         typed_ = r;
     }
 }

@@ -3,6 +3,7 @@
 #include "achievements/account.h"
 #include "achievements/client.h"
 #include "achievements/disc_hash.h"
+#include "app/achievements_ui.h"
 #include "base/app_identity.h"
 
 #include <algorithm>
@@ -94,6 +95,10 @@ TEST(achievements_memory) {
     CHECK(rd64(bytes, 0) == 0x0123456789abcdefULL);
     CHECK(!m.read(4092, bytes, 4));
     CHECK(!m.read(0xfffffffe, bytes, 4));
+    m.wide(0xfffffffc, 0x12345678abcdef12ULL);
+    CHECK(!m.read(0, bytes, 4));
+    m.wide(ra::Memory::size - 4, 1);
+    CHECK(!m.read(ra::Memory::size - 4, bytes, 4));
     m.text(0x123, "name", 6);
     m.text(0x123, "x", 6);
     CHECK(m.read(0x123, bytes, 6) == 6);
@@ -190,6 +195,75 @@ TEST(achievements_casual) {
     c.sign_out();
     CHECK(!c.signed_in() && c.list().empty());
     CHECK(!host_path_exists(dir + "retroachievements.login"));
+}
+
+TEST(achievements_password_input) {
+    std::string value;
+    SDL_Event e{};
+    e.type = SDL_EVENT_TEXT_INPUT;
+    const std::string secret = std::string(78, 'x') + "!@#%+\xc3\xa9";
+    e.text.text = secret.c_str();
+    text_field_event(e, value, false, true);
+    CHECK(value == secret);
+    e.type = SDL_EVENT_KEY_DOWN;
+    e.key.key = SDLK_BACKSPACE;
+    text_field_event(e, value, false, true);
+    CHECK(value == secret.substr(0, secret.size() - 2));
+    // A pad can enter symbols without a physical keyboard or clipboard.
+    TextKeyboard keys;
+    keys.open("Password", "Done", false, TextKeyboard::Layout::Password);
+    MenuInput menu;
+    value.clear();
+    auto press = [&](PadButton button) {
+        PadState down;
+        down.buttons = u16(1u << unsigned(button));
+        menu.update({}, 1.0 / 60);
+        menu.update(down, 1.0 / 60);
+        keys.update(menu, {}, value);
+    };
+    press(PadButton::Up); // Done -> Delete
+    press(PadButton::Left);
+    press(PadButton::Left);
+    press(PadButton::Cross); // Symbols
+    press(PadButton::Down);
+    press(PadButton::Down); // wrap to digits
+    press(PadButton::Cross);
+    CHECK(value.size() == 1 && value.find_first_of("!@#$%^&*()") != std::string::npos);
+    press(PadButton::Square);
+    CHECK(value.empty());
+}
+
+TEST(achievements_change_disc) {
+    TestDisc image;
+    Server server;
+    ra::Client c;
+    c.start("", true, std::ref(server));
+    c.sign_in("Player", "temporary", false);
+    settle(c);
+    c.open_disc(image, map);
+    c.idle(0); // the set request can be in flight
+    c.close_disc();
+    c.open_disc(image, map);
+    settle(c);
+    CHECK(c.active());
+    if (!c.active()) return;
+    c.idle(5);
+    c.frame();
+    c.memory()->byte(0x1001, 3);
+    c.frame(); // first hit
+    c.reset_progress();
+    c.memory()->byte(0x1001, 0);
+    c.frame();
+    c.memory()->byte(0x1001, 3);
+    c.frame();
+    CHECK(!c.notice());
+    c.frame();
+    CHECK(c.notice() && c.notice()->detail == "Two hits");
+    c.sign_out();
+    CHECK(!c.active() && !c.signed_in() && !c.notice());
+    CHECK(std::count_if(server.requests.begin(), server.requests.end(), [](const auto& r) {
+        return r.body.starts_with("r=awardachievement&");
+    }) == 1);
 }
 
 TEST(achievements_offline) {

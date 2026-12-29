@@ -38,6 +38,10 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /** Hosts the native engine. SDL is statically linked into libmain.so. */
 public class GT3Activity extends SDLActivity {
+    public String achievementDirectory() {
+        return getNoBackupFilesDir().getAbsolutePath();
+    }
+
     // Called by the RetroAchievements worker. Leave the response in UTF-8 for rcheevos.
     public byte[] achievementRequest(String agent, String body, int[] status) throws java.io.IOException {
         java.net.URL api = new java.net.URL("https://retroachievements.org/dorequest.php");

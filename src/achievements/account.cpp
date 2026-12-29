@@ -2,6 +2,14 @@
 
 #include "base/file.h"
 
+#include <SDL3/SDL_platform.h>
+#if defined(SDL_PLATFORM_ANDROID)
+#include "platform/android_activity.h"
+#elif defined(SDL_PLATFORM_IOS)
+#include <SDL3/SDL_filesystem.h>
+#include <SDL3/SDL_stdinc.h>
+#endif
+
 #ifndef _WIN32
 #include <fcntl.h>
 #include <unistd.h>
@@ -16,6 +24,28 @@ bool valid(std::string_view value) {
 }
 
 } // namespace
+
+std::string Account::path_for(const std::string& directory) {
+    if (directory.empty()) return {};
+    // iOS Documents and Android files are exported by the apps for saves,
+    // mods and screenshots. Keep the login outside both trees.
+#if defined(SDL_PLATFORM_ANDROID)
+    std::string dir = platform::with_activity_method("achievementDirectory", "()Ljava/lang/String;",
+        [](JNIEnv* env, jobject activity, jmethodID method) {
+            return platform::take_java_string(env, static_cast<jstring>(env->CallObjectMethod(activity, method)));
+        });
+    if (dir.empty()) return {};
+    dir += '/';
+#elif defined(SDL_PLATFORM_IOS)
+    char* pref = SDL_GetPrefPath("", "RetroAchievements");
+    if (!pref) return {};
+    std::string dir(pref);
+    SDL_free(pref);
+#else
+    const std::string& dir = directory;
+#endif
+    return dir + "retroachievements.login";
+}
 
 Account Account::read(const std::string& path) {
     if (path.empty()) return {};

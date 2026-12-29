@@ -30,6 +30,7 @@ public:
         write(address, data);
     }
     void wide(u32 address, u64 value) {
+        if (address > size - 8) return;
         word(address, u32(value));
         word(address + 4, u32(value >> 32));
     }
