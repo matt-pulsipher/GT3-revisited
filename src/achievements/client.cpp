@@ -42,6 +42,7 @@ struct Client::Impl {
     std::future<Response> response;
     std::string agent, path, username, saved_user, message;
     bool interactive = false, remember = false, logging_in = false, loading = false, ready = false;
+    bool disconnected = false, unloading = false;
     Reader* disc = nullptr;
     Init initialize;
     std::unique_ptr<Memory> ram;
@@ -106,8 +107,14 @@ struct Client::Impl {
         case RC_CLIENT_EVENT_ACHIEVEMENT_PROGRESS_INDICATOR_UPDATE: s.progress = {a->title, a->measured_progress}; break;
         case RC_CLIENT_EVENT_ACHIEVEMENT_PROGRESS_INDICATOR_HIDE: s.progress = {}; break;
         case RC_CLIENT_EVENT_GAME_COMPLETED: s.notify("RetroAchievements", "All achievements unlocked"); break;
-        case RC_CLIENT_EVENT_DISCONNECTED: s.notify("RetroAchievements offline", "Retrying pending unlocks"); break;
-        case RC_CLIENT_EVENT_RECONNECTED: s.notify("RetroAchievements", "Unlocks synced"); break;
+        case RC_CLIENT_EVENT_DISCONNECTED:
+            s.disconnected = true;
+            s.notify("RetroAchievements offline", "Retrying pending unlocks");
+            break;
+        case RC_CLIENT_EVENT_RECONNECTED:
+            s.disconnected = false;
+            s.notify("RetroAchievements", "Unlocks synced");
+            break;
         case RC_CLIENT_EVENT_SERVER_ERROR: s.notify("RetroAchievements", "The server rejected a request."); break;
         }
     }
@@ -142,7 +149,7 @@ struct Client::Impl {
     }
 
     void load() {
-        if (!disc || username.empty() || loading || ready) return;
+        if (!disc || username.empty() || loading || ready || unloading) return;
         if (!initialize) {
             message = "This disc has no supported memory layout.";
             return;
@@ -202,10 +209,19 @@ struct Client::Impl {
             rc_client_begin_login_with_password(client, account.username.c_str(), password.c_str(), logged_in, nullptr);
     }
 
+    void unload() {
+        // Let rcheevos deliver completion and indicator events while the
+        // set is still current, even if there is no next gameplay frame.
+        if (ready || unloading) rc_client_reset(client);
+        rc_client_unload_game(client);
+        unloading = false;
+    }
+
     void stop() {
         if (client) {
             if (logging_in || loading) rc_client_logout(client);
             pump(true); // deliver in-flight awards before freeing their callback data
+            unload();
             rc_client_destroy(client);
             client = nullptr;
         }
@@ -213,6 +229,7 @@ struct Client::Impl {
         username.clear();
         saved_user.clear();
         logging_in = loading = ready = false;
+        disconnected = unloading = false;
         clear_ui();
     }
 };
@@ -276,13 +293,18 @@ void Client::open_disc(Reader& image, Init init) {
 
 void Client::close_disc() {
     auto& s = *impl_;
-    if (s.client) rc_client_unload_game(s.client);
+    // The last award response can complete the old game's set. Keep its
+    // SDK session alive until outstanding requests and scheduled retries
+    // finish. The old image and live memory are released immediately.
+    s.unloading = (s.ready || s.unloading) && (s.disconnected || !s.calls.empty());
+    if (s.client && !s.unloading) s.unload();
     s.loading = s.ready = false;
     s.disc = nullptr;
     s.initialize = {};
     s.ram.reset();
     s.clear_ui();
-    if (signed_in()) s.message = "Open a supported disc to load achievements.";
+    if (s.unloading) s.message = "Syncing unlocks from the previous disc...";
+    else if (signed_in()) s.message = "Open a supported disc to load achievements.";
 }
 
 void Client::idle(double seconds) {
@@ -290,6 +312,11 @@ void Client::idle(double seconds) {
     if (!s.client) return;
     s.pump();
     rc_client_idle(s.client);
+    if (s.unloading && !s.disconnected && s.calls.empty()) {
+        s.unload();
+        s.message = "Open a supported disc to load achievements.";
+        s.load();
+    }
     if (!s.notices.empty() && (s.remaining -= seconds) <= 0) {
         s.notices.pop_front();
         s.remaining = 4;
@@ -301,6 +328,7 @@ void Client::frame() { if (active()) rc_client_do_frame(impl_->client); }
 void Client::reset_progress() { if (active()) rc_client_reset(impl_->client); }
 bool Client::busy() const { return impl_->loading || impl_->logging_in; }
 bool Client::signed_in() const { return !impl_->username.empty(); }
+bool Client::sync_pending() const { return impl_->disconnected || impl_->unloading; }
 bool Client::active() const { return impl_->ready; }
 const std::string& Client::account() const { return signed_in() ? impl_->username : impl_->saved_user; }
 const std::string& Client::status() const { return impl_->message; }
