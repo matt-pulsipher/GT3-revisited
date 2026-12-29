@@ -135,8 +135,11 @@ default=off
     const auto* a = m.host.find("a");
     CHECK(a && a->settings.size() == 2);
     if (!a || a->settings.size() != 2) return;
-    a->set(m.config, 0, 2);
-    a->set(m.config, 1, 1);
+    auto edit = read_mod_settings(m.root.string(), "a");
+    edit.fields[1].value = "15";
+    edit.fields[2].value = "on";
+    save_mod_settings(m.root.string(), "a", edit, false);
+    m.load();
     m.allow("a");
     m.config = IniDocument::parse(m.config.serialize());
     m.load();
@@ -390,17 +393,80 @@ TEST(overlay_settings_are_separate_and_revalidated) {
     m.allow("two");
     const auto* first = m.host.find("one");
     if (!first) { CHECK(first); return; }
-    first->set(m.config, 0, 3);
+    auto edit = read_mod_settings(m.root.string(), "one");
+    edit.fields[1].value = "7";
+    save_mod_settings(m.root.string(), "one", edit, false);
     m.load();
     auto c = m.host.draw(overlay::Hud{});
     CHECK(c.size() == 2 && c[0].text == "7" && c[1].text == "3");
-    // The stored 6 is no longer on a step, and the new default takes effect.
-    m.config.set(m.host.find("one")->section, "value.n", "6");
+    edit = read_mod_settings(m.root.string(), "one");
+    edit.fields[1].value = "6";
+    bool rejected = false;
+    try { save_mod_settings(m.root.string(), "one", edit, false); }
+    catch (const FormatError&) { rejected = true; }
+    CHECK(rejected);
+    edit.reset();
+    save_mod_settings(m.root.string(), "one", edit, false);
     m.load();
     c = m.host.draw(overlay::Hud{});
     CHECK(c.size() == 2 && c[0].text == "3" && c[1].text == "3");
     m.host.reload(nullptr, m.config);
     CHECK(!m.host.find("one") && !m.host.active(overlay::Hook::Hud));
+}
+
+TEST(overlay_typed_settings_share_values_and_stay_local) {
+    Mods m;
+    m.add("combined", R"(
+        function on_hud(f)
+            assert(settings["show-rpm"] == false and math.type(settings.count) == "integer")
+            assert(settings.requires == nil and settings.priority == nil and settings.approved == nil)
+            assert(type(settings.tint) == "string" and type(settings.amount) == "number")
+            draw.text(1, 2, settings.tint .. settings.amount)
+            settings.tint = "local"
+        end)", std::string(hud_ini) + R"(
+[settings.show-rpm]
+type=toggle
+[settings.count]
+type=slider
+min=1
+max=10
+default=2
+[setting.tint]
+type=choice
+options=Warm,Cool
+default=Warm
+[settings.amount]
+type=slider
+min=0
+max=1
+step=0.25
+default=0.5
+shader=amount
+[settings.requires]
+files/test=tint:Cool
+)");
+    m.load();
+    m.allow("combined");
+    auto draw = [&] {
+        const auto commands = m.host.draw(overlay::Hud{});
+        return commands.empty() ? std::string() : commands.front().text;
+    };
+    CHECK(draw() == "Warm0.5");
+    CHECK(draw() == "local0.5");
+    auto edit = read_mod_settings(m.root.string(), "combined");
+    CHECK(edit.fields.size() == 5);
+    if (edit.fields.size() != 5) return;
+    CHECK(edit.fields[3].value == "Warm");
+    edit.fields[3].value = "Cool";
+    edit.fields[4].value = "0.75";
+    save_mod_settings(m.root.string(), "combined", edit, false);
+    m.load();
+    CHECK(draw() == "Cool0.75");
+    const auto& mod = m.fs.mods().front();
+    CHECK(mod.settings.at("tint") == "Cool" && mod.excluded.empty());
+    CHECK(mod.shader_params.size() == 1 && mod.shader_params.front().second == .75f);
+    CHECK(!overlay::manifest(IniDocument::parse(std::string(hud_ini) +
+        "[settings.x]\ntype=toggle\n[setting.x]\ntype=toggle\n")).error.empty());
 }
 
 TEST(overlay_example_mods) {
@@ -444,6 +510,16 @@ TEST(overlay_example_mods) {
         c = m.host.draw(h);
         CHECK(std::any_of(c.begin(), c.end(), [](const auto& cmd) { return cmd.text == "-0.25"; }));
         for (const auto* id : {"proximity_radar", "shift_gauge", "lap_delta"}) CHECK(m.host.find(id)->active);
+        auto gauge = read_mod_settings(m.root.string(), "shift_gauge");
+        for (auto& field : gauge.fields) {
+            if (field.name == "lights") field.value = "off";
+            if (field.name == "units") field.value = "Percent";
+            if (field.name == "scale") field.value = "1.15";
+        }
+        save_mod_settings(m.root.string(), "shift_gauge", gauge, false);
+        m.load();
+        c = m.host.draw(h);
+        CHECK(std::any_of(c.begin(), c.end(), [](const auto& cmd) { return cmd.text == "79%"; }));
         const auto* e = m.host.find("engine_peaks");
         CHECK(e && e->available());
         if (!e || !e->available()) continue;

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <span>
+#include <optional>
 #include <functional>
 
 namespace gt3r {
@@ -122,6 +123,7 @@ struct MenuField {
     std::string_view label, value, tag{};
     bool enabled = true, bad = false, other = false, steps = false;
     float fraction = 0;
+    std::optional<Color> value_color{};
     struct Place {
         UiRect r, back, forward, track, more, value;
         int row = 0;

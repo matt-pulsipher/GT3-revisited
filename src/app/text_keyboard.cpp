@@ -56,7 +56,7 @@ void TextKeyboard::open(std::string title, std::string done, bool upper, Layout 
         cap(kShift, 0, 4, 0, 2);
         cap(kChar, '[', 4, 2, 1);
         cap(kChar, ']', 4, 3, 1);
-        cap(kSpace, 0, 4, 4, 3);
+        cap(layout == Layout::Setting ? kDefault : kSpace, 0, 4, 4, 3);
         cap(kDelete, 0, 4, 7, 3);
         cap(kPaste, 0, 5, 0, 3);
         cap(kCancel, 0, 5, 3, 3);
@@ -86,6 +86,7 @@ TextKeyboard::Result TextKeyboard::press(int i, std::string& text) {
         break;
     case kCancel: return finish(Result::Cancel);
     case kDone: return finish(Result::Done);
+    case kDefault: return finish(Result::Default);
     }
     return Result::None;
 }
@@ -176,6 +177,7 @@ void TextKeyboard::draw(Ui& ui, const std::string& text) {
         case kPaste: label = "Paste"; break;
         case kCancel: label = "Cancel"; break;
         case kDone: label = done_; break;
+        case kDefault: label = "Default"; break;
         }
         const bool focused = int(i) == focus_;
         menu_button(ui, k.r, label, focused || (k.key == kShift && upper_), k.key == kDone);

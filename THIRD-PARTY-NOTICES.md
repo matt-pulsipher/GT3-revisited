@@ -18,7 +18,7 @@ libchdr and its dependencies are fetched at build time from the pinned tag and
 are not committed to this repository; the texts below are those of the pinned
 versions. glslang and SPIRV-Cross are fetched the same way; their own license files
 ship beside this one as `LICENSE-glslang.txt` and `LICENSE-SPIRV-Cross.txt`. The other third-party components (SDL 3, zlib, Barlow, PromptFont, stb_truetype,
-stb_vorbis, dr_mp3/dr_wav, xxHash, the Khronos headers, ANGLE on Windows, and the OpenXR loader in the
+stb_vorbis, stb_image (public domain), system libcurl on Linux, dr_mp3/dr_wav, xxHash, the Khronos headers, ANGLE on Windows, and the OpenXR loader in the
 VR packages: PC VR and Linux arm64) are credited in `README.md` and ship with their own license files.
 
 ## Lua

@@ -10,6 +10,8 @@
 
 namespace gt3r {
 
+inline constexpr int kGameBananaGame = 26834;
+
 struct AppIdentity {
     std::string name;      // "GT3 Revisited"
     std::string version;   // "0.9.0"

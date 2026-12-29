@@ -181,6 +181,9 @@
       "defaults": { "video/show_fps": "off" }
     }
   ],
+  "mods": {"loader":"folder","stores":{"gamebanana":26834}},
+  "folders": {"mods": [{"path":"{data}/mods"}]},
+  "actions": [{"id":"mods","label":"Open Mods Folder","open":"mods"}],
   "saves": ["{data}/saves", "{data}/replays", "{data}/config.ini"],
   "system": {
     "windows": {

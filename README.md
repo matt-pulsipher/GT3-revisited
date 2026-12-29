@@ -569,7 +569,8 @@ It's off until you turn on **Show what you're playing** under Settings → Gener
 
 ### Mods
 
-The **Mods** screen installs mods from a .zip (**Install from .zip**, or drop
+Use **Browse Mods** to [find and install GameBanana mods](docs/MODDING.md#gamebanana-mods).
+The **Mods** screen also installs mods from a .zip (**Install ZIP**, or drop
 the .zip onto the window on a computer), turns them on and off, and removes
 them. Mods live in `mods/` in the user data folder; **Open folder** opens it
 (on Android and iOS, in the Files app). A mod can replace any file of the game, add
@@ -641,7 +642,7 @@ cmake --build build -j
   fetch and build it. Building SDL needs its window, audio and input
   headers; on Debian / Ubuntu (tested on Ubuntu 24.04):
   ```bash
-  sudo apt install build-essential cmake ninja-build pkg-config zlib1g-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libegl-dev libgl-dev libvulkan-dev libdrm-dev libgbm-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libibus-1.0-dev libusb-1.0-0-dev
+  sudo apt install build-essential cmake ninja-build pkg-config zlib1g-dev libcurl4-openssl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libegl-dev libgl-dev libvulkan-dev libdrm-dev libgbm-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libibus-1.0-dev libusb-1.0-0-dev
   ```
   The 3D renderer uses Vulkan: install your GPU's Vulkan driver (Mesa's
   `mesa-vulkan-drivers` on AMD / Intel).
@@ -756,6 +757,8 @@ original program's code in any form.
   Font License 1.1
   ([third_party/fonts/promptfont/OFL.txt](third_party/fonts/promptfont/OFL.txt)).
   It is compiled into the executable.
+- [stb_image](https://github.com/nothings/stb) v2.34 for JPEG and PNG mod previews (public domain or MIT).
+  Linux uses system [libcurl](https://curl.se/libcurl/) for GameBanana HTTPS requests.
 - [stb_truetype](https://github.com/nothings/stb) v1.26 by Sean Barrett,
   public domain (or MIT), rasterises these fonts.
 - [dr_mp3, dr_flac and dr_wav](https://github.com/mackron/dr_libs) by David
