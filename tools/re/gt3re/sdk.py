@@ -134,9 +134,8 @@ class Sdk:
             if any("eh" in g.tags for g in gap):
                 continue
             for g in gap:
-                if g.lib in (None, "runtime"):
-                    g.lib = None
-                    self.note(g, l1, "between two %s functions (link order)" % l1)
+                g.lib = None
+                self.note(g, l1, "between two %s functions (link order)" % l1)
 
     def summary_lines(self):
         return ["runtime       library region (no .eh_frame) from 0x%08X" % self.runtime_start]

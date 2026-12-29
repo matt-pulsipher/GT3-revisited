@@ -35,7 +35,6 @@ void blend(std::vector<u32>& px, u32 w, u32 h, int x, int y, u32 c) {
     u32& d = px[size_t(y) * w + size_t(x)];
     const u32 a = c >> 24, da = d >> 24;
     const u32 oa = a + da * (255 - a) / 255;
-    if (oa == 0) return;
     u32 v = oa << 24;
     for (int k = 0; k < 3; ++k) {
         const u32 s = (c >> (8 * k)) & 0xFF, t = (d >> (8 * k)) & 0xFF;
@@ -79,15 +78,14 @@ int side_of(const float* n) {
     return n[2] > 0 ? 5 : 4;
 }
 
-// A triangle's corners on a canvas of w x h. glTF textures repeat and a triangle may lie anywhere in UV space: `wrap` moves
-// it by whole repeats so that its middle is on the picture.
-void guide_points(const float (&uv)[3][2], u32 w, u32 h, bool wrap, float (&p)[3][2]) {
-    float off[2] = {0, 0};
-    if (wrap)
-        for (int a = 0; a < 2; ++a) {
-            const float f = std::floor((uv[0][a] + uv[1][a] + uv[2][a]) / 3);
-            off[a] = std::isfinite(f) ? f : 0;
-        }
+// A triangle's corners on a canvas of w x h. glTF textures repeat and a triangle may lie anywhere in UV space: it is moved
+// by whole repeats so that its middle is on the picture.
+void guide_points(const float (&uv)[3][2], u32 w, u32 h, float (&p)[3][2]) {
+    float off[2];
+    for (int a = 0; a < 2; ++a) {
+        const float f = std::floor((uv[0][a] + uv[1][a] + uv[2][a]) / 3);
+        off[a] = std::isfinite(f) ? f : 0;
+    }
     for (int k = 0; k < 3; ++k) {
         p[k][0] = (uv[k][0] - off[0]) * float(w);
         p[k][1] = (uv[k][1] - off[1]) * float(h);
@@ -290,11 +288,11 @@ std::optional<LiveryTemplate> make_glb_livery_template(const std::vector<Bytes>&
         gd.rgba.assign(size_t(w) * h, 0);
         float p[3][2];
         for (const GlbLiveryTexture::Triangle& tri : t.triangles) {
-            guide_points(tri.uv, w, h, true, p);
+            guide_points(tri.uv, w, h, p);
             fill_triangle(gd.rgba, w, h, p, kGuideSide[side_of(tri.normal)]);
         }
         for (const GlbLiveryTexture::Triangle& tri : t.triangles) {
-            guide_points(tri.uv, w, h, true, p);
+            guide_points(tri.uv, w, h, p);
             for (int k = 0; k < 3; ++k) line(gd.rgba, w, h, p[k][0], p[k][1], p[(k + 1) % 3][0], p[(k + 1) % 3][1], 0xE0FFFFFFu);
         }
         out.canvases.push_back(std::move(c));

@@ -79,6 +79,7 @@ constexpr double kPunchEveryMs = 100;
 constexpr double kPunchRetryMs = 30000; // a relayed pair tries again this much later
 constexpr double kAskAgainMs = 1000;    // a joining player's open relay channel silent this long: the host may not know of us
 constexpr size_t kWindow = 32;          // reliable messages in flight per datagram train
+static_assert(kWindow < 256);           // (a datagram's reliable count is one byte)
 constexpr u16 kMaxEarly = 512;          // out-of-order reliable messages kept
 constexpr size_t kMaxUnacked = 2048;    // reliable messages kept for a peer that acknowledges none: then it is dropped
 constexpr size_t kMaxFetches = 256;     // packages a host fetches for its guests at once
@@ -540,10 +541,7 @@ void Session::flush(Conn& c, double now) {
             w.u16_(u16(o.msg.size()));
             w.bytes(o.msg);
             o.sent = now;
-            if (++rel == 255) {
-                ++ri;
-                break;
-            }
+            ++rel;
         }
         w.data[count_at] = rel;
         count_at = w.data.size();
@@ -1714,11 +1712,11 @@ void Session::poll() {
     for (size_t i = 0; i < conns_.size();) {
         Conn& c = *conns_[i];
         if ((c.close_at > 0 && t > c.close_at) || t - c.last_recv > kTimeoutMs) {
-            size_t before = conns_.size();
             drop(c, c.close_at > 0 ? "rejected" : "connection timed out");
             if (!sock_.is_open()) return;
-            if (conns_.size() < before) continue;
-        } else if (c.out.size() > kMaxUnacked) {
+            continue;
+        }
+        if (c.out.size() > kMaxUnacked) {
             drop(c, "does not acknowledge messages");
             if (!sock_.is_open()) return;
             continue;

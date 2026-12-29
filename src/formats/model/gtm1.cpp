@@ -991,7 +991,6 @@ void colour_cut_texels(scene::Texture& t, bool wrap_u, bool wrap_v) {
             for (int k = 0; k < 3; ++k) rgb |= ((sum[k] + n / 2) / n) << (8 * k);
             ring.emplace_back(i, rgb);
         }
-        if (ring.empty()) break; // cut texels no kept one reaches (a clamped corner): left as they are
         for (const auto& [i, rgb] : ring) t.rgba[i] = (t.rgba[i] & 0xFF000000u) | rgb, done[i] = 1;
         todo = std::move(rest);
     }

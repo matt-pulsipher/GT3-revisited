@@ -108,7 +108,6 @@ std::string page_music(const std::string& set, const std::string& p) {
 }
 
 int title_focus_after(std::string_view command) {
-    if (command == "go_arcade_menu") return kTitleArcade;
     if (command == "go_replay_theater") return kTitleReplay;
     if (command == "go_load_game_menu") return kTitleLoad;
     if (command == "go_save_game_menu") return kTitleSave;
@@ -549,9 +548,8 @@ bool GameFlow::show_presentation() {
     presenting_ = true;
     control_.clear(); // force a new controller for the presentation's set
     open_control(p->set, p->page, -1);
-    if (ctl_)
-        for (const std::string& l : p->layers) ctl_->set_layer(l, 1);
-    if (ctl_ && p->take_controls) ctl_->take_control();
+    for (const std::string& l : p->layers) ctl_->set_layer(l, 1);
+    if (p->take_controls) ctl_->take_control();
     return true;
 }
 
@@ -1844,7 +1842,6 @@ bool GameFlow::carousel_strip_window(SDL_FRect& window) const {
 
 void GameFlow::animate_carousel(int move, int prev_index) {
     Carousel& c = carousel_;
-    if (c.entries.empty()) return;
     const std::string& id = c.entries[size_t(c.index)];
     if (move) {
         // The old art slides out with the cross and fades over 16 frames; the new art
@@ -2147,7 +2144,6 @@ std::vector<ElementDraw> GameFlow::draw_list_impl() const {
             std::map<std::string, std::pair<float, float>> place; // name -> (x, y)
             const float top = win->y + win->h;
             for (size_t r = 0; r < rows.size(); ++r) {
-                if (!rows[r].flow) continue;
                 const float y = top - 32.0f - 36.0f * float(r);
                 place[rows[r].flow->name] = {win->x - 16.0f, y}; // the row (544 wide, centred on the window)
                 const auto& kids = rows[r].flow->children;
@@ -2458,7 +2454,6 @@ std::vector<ElementDraw> GameFlow::draw_list_impl() const {
                 const int n = int(lines.size());
                 for (int j = std::max(0, c.age / 60 - 3); n > 0 && j <= c.age / 60; ++j) {
                     int t = c.age - j * 60;
-                    if (t < 0 || t >= 240) continue;
                     float a = t < 30 ? float(t) / 30.0f : t > 210 ? float(240 - t) / 30.0f : 1.0f;
                     float y = spec->y + float(t) * 40.0f / 60.0f;
                     const auto& [label, value] = lines[size_t(j % n)];
@@ -2736,7 +2731,7 @@ void GameFlow::two_player_draw(std::vector<ElementDraw>& out) const {
         const int focus = class_row ? t.cls : t.car;
         if (strip && (class_row || t.state == 4)) {
             auto image = [&](const std::string& id) { return class_row ? id : entry_image(id); };
-            const Element* icon0 = row.empty() ? nullptr : el(image(row.front()) + "_mini");
+            const Element* icon0 = el(image(row.front()) + "_mini");
             float step = icon0 ? icon0->w + 4.0f : 44.0f, total = float(row.size()) * step - 4.0f;
             float left = float(focus) * step, W = strip->w, off;
             if (total <= W) off = (W - total) * 0.5f;
@@ -2772,7 +2767,6 @@ void GameFlow::two_player_draw(std::vector<ElementDraw>& out) const {
             put_scaled(el(classes[size_t(t.cls)] + "_logo"), mx(172.5f), 160.5f, fade);
             continue;
         }
-        if (t.cars.empty()) continue;
         const std::string& id = t.cars[size_t(t.car)];
         put_scaled(el(entry_image(id)), mx(192.0f), 70.0f, 1);
         if (t.state == 4) {
@@ -2882,7 +2876,6 @@ void GameFlow::theater_tick(MenuKeys held) {
         return;
     }
     const TheaterEntry* e = theater_.chosen();
-    if (!e) return;
     if (from_logger) {
         // LOAD A / LOAD B: the track's file and info, back to the Analyzer.
         LoggerTrack& t = logger_tracks_[theater_from_ == TheaterFrom::LoggerA ? 0 : 1];

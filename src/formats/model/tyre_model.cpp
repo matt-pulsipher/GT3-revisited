@@ -79,7 +79,6 @@ private:
 };
 
 void close_primitive(scene::Mesh& m, u32& first, int texture, u32 flags, const scene::Material& mat) {
-    if (m.indices.size() == first) return;
     scene::Primitive p;
     p.first_index = first;
     p.index_count = u32(m.indices.size()) - first;

@@ -36,7 +36,7 @@ void decide_alpha(int f, float& centre, float& edge) {
 }
 
 // Free buttons (FreeButton: the name-entry key rows and its OK row).
-bool is_free_row(const MenuController::ItemState& s) { return s.flow && s.flow->name.rfind("free", 0) == 0; }
+bool is_free_row(const MenuController::ItemState& s) { return s.flow->name.rfind("free", 0) == 0; }
 
 int feedback_frames(u16 fb) { return fb == 0 ? 0 : fb == 0x40 ? 26 : 30; }
 
@@ -122,7 +122,7 @@ const Element* scroller_window(const Page& p) {
 template <class Items>
 float row_layout(const Items& items, float scroll, float window_w, std::vector<float>& x, float& total) {
     std::vector<float> widths;
-    for (const auto& it : items) widths.push_back(it.element ? it.element->w : 0.0f);
+    for (const auto& it : items) widths.push_back(it.element->w);
     return menu::flow::row_layout(widths, scroll, window_w, x, total);
 }
 
@@ -547,7 +547,6 @@ void MenuController::handle_input(MenuKeys pressed, MenuKeys fired) {
 bool MenuController::move_focus(int delta, int dir_code) {
     Level& lv = top();
     int n = int(lv.items.size());
-    if (n == 0) return false;
     int f = lv.focus + delta;
     f = (lv.flags & page_flag::kWrap) ? (f + n) % n : std::clamp(f, 0, n - 1);
     if (f == lv.focus) return false;
@@ -710,7 +709,7 @@ void MenuController::emit(MenuEvent::Kind k, std::string action, std::string ite
 bool MenuController::item_box(int index, SDL_FRect& box, SDL_FRect* clip) const {
     if (levels_.empty() || !top().page) return false;
     const Level& lv = top();
-    if (index < 0 || index >= int(lv.items.size()) || !lv.items[size_t(index)].element) return false;
+    if (index < 0 || index >= int(lv.items.size())) return false;
     const Element* e = lv.items[size_t(index)].element;
     const Element* window = scroller_window(lv.page.layout());
     box = {e->x, e->y, e->w, e->h};

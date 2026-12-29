@@ -952,7 +952,6 @@ bool RaceScreen::build_vehicle(App& app) {
         {
             vehicle_ = &field_->player();
             track_->set_lap_source(exact_lap_source(*field_)); // the exact core times the player's laps itself
-            if (1.0 / step_.step() != field_->tick_hz()) step_ = FixedStep(field_->tick_hz()); // (PAL: 50 a second)
             car2_visual_.reset();
             camera2_car_.reset();
             // Player 2's car as the battle has it (a garage car: its own model and bought wheels).

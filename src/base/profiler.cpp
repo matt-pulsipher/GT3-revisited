@@ -164,8 +164,7 @@ void Profiler::end_frame_at(u64 now) {
         const u64 wall = now >= frame_start_ns_ ? now - frame_start_ns_ : 0;
         frame_ns = std::max(wall, root_children_ns_);
     }
-    const u64 profiled_ns = root_children_ns_;
-    const u64 root_excl_ns = frame_ns >= profiled_ns ? frame_ns - profiled_ns : 0;
+    const u64 root_excl_ns = frame_ns - root_children_ns_;
 
     ++frame_count_;
     last_frame_ns_ = frame_ns;

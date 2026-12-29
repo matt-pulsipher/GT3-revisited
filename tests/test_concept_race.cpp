@@ -183,19 +183,16 @@ TEST(concept_disc_pace_car_run) {
         CHECK(std::fabs(me.speed.host() - pace.speed.host()) < 0.01f && me.speed.host() > 1.0f);
         // The player's car left alone (it rolls to a stop on the road); the pace car laps the course, slowly: the event's rubber
         // band holds it back while it is ahead.
-        bool pace_event = false, any_end = false;
+        bool any_end = false;
         int steps = 0;
         for (; steps < 60 * 900 && pace.finished == 0; ++steps) {
             field->player().step({}, 1.0 / 60.0);
-            for (const ex::RaceEvent& e : r.events()) {
-                any_end = any_end || e.type == 5 || e.type == 9;
-                pace_event = pace_event || ((e.type == 5 || e.type == 9) && e.car == 1);
-            }
+            for (const ex::RaceEvent& e : r.events()) any_end = any_end || e.type == 5 || e.type == 9;
         }
         std::printf("      the pace car's lap: %d steps; the player's car: finished %d, result %d\n", steps, int(me.finished),
                     int(r.flow().result));
         CHECK(pace.finished != 0);         // (its run is over: the judge's finish for a computer car)
-        CHECK(!pace_event && !any_end);    // no finished / failed event
+        CHECK(!any_end);                   // no finished / failed event
         CHECK(me.finished == 0 && r.flow().result == -2); // the player's test goes on, no result yet
         // The record (a replay, not a ghost) plays back to the same race.
         std::shared_ptr<const ex::RaceRecord> rec = race::exact_recording(*field);
@@ -285,17 +282,15 @@ TEST(concept_disc_own_core_race_and_replay) {
         // Full throttle for 20 seconds: the stepless gearbox's ratio word lives (1 with the clutch open, below 1 at speed).
         sim::ControlInputs in;
         in.throttle = 1.0f;
-        bool moved = false;
         float fastest = 0, lowest = 1;
         for (int k = 0; k < 60 * 20; ++k) {
             field->player().step(in, 1.0 / 60.0);
-            moved = moved || (me.later.ratio.bits != 0 && me.later.ratio.bits != 0x3F800000);
             fastest = std::max(fastest, me.speed.host());
             if (me.later.ratio.bits != 0) lowest = std::min(lowest, me.later.ratio.host());
         }
         std::printf("    %s %s: %zu cars, %s up to %.1f km/h, its ratio word down to %.3f\n", disc->info().serial.c_str(), event,
                     size_t(r.size()), mine.c_str(), double(fastest * 3.6f), double(lowest));
-        CHECK(fastest > 10.0f && (!tokyo || (moved && lowest < 0.9f)));
+        CHECK(fastest > 10.0f && (!tokyo || lowest < 0.9f));
         // The record plays back to the same race, the later words in its snapshots and hash.
         std::shared_ptr<const ex::RaceRecord> rec = race::exact_recording(*field);
         CHECK(rec != nullptr);

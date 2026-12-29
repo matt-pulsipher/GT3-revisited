@@ -443,8 +443,7 @@ struct Mpeg2Decoder::Impl {
         }
         reset_dc();
         reset_pmv();
-        int mb_x = -1;
-        bool first = true;
+        int mb_x = -1; // (before the slice's first macroblock)
         const VlcTable& mba = vlc_mb_address_increment();
         for (;;) {
             int inc = 0;
@@ -457,9 +456,8 @@ struct Mpeg2Decoder::Impl {
                 }
                 if (br.exhausted()) throw FormatError("MPEG-2: slice overrun");
             }
-            if (first) {
+            if (mb_x < 0) {
                 mb_x = inc - 1;
-                first = false;
             } else {
                 for (int k = 1; k < inc; ++k)
                     if (mb_x + k < mb_w) skipped_macroblock(mb_x + k, mb_y);

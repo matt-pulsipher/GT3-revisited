@@ -61,6 +61,7 @@ struct Tables {
 constexpr Tables kTables{};
 
 constexpr u32 kBlockMask = 0x3FFF; // 16384 blocks of 256 bytes
+static_assert(kBlockMask + 1 == GsMemory::kBytes / 256); // (every address function's block is in memory)
 
 // Address functions return an offset in units of the format's pixel size; `>> 6` (32-bit), `>> 7`
 // (16-bit), `>> 8` (8-bit) and `>> 9` (4-bit) of it is the block.
@@ -222,7 +223,6 @@ void GsMemory::upload(u32 dbp, u32 dbw, u32 dpsm, u32 w, u32 h, ByteSpan src) {
 void GsMemory::write_texel(u32 bp, u32 bw, u32 psm, u32 x, u32 y, u32 v) {
     u8* m = mem_.get();
     auto touch = [&](u32 block) {
-        if (block >= kBlocks) throw FormatError("texel past GS memory");
         if (!written_[block]) {
             std::memset(m + size_t(block) * 256, 0, 256);
             written_[block] = 1;

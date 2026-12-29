@@ -151,7 +151,7 @@ void stock_arcade_settings(Bytes& a, Part&& part) {
     set16(0x10C, ge.empty() ? 0 : clamp(h(ge, 0x22), h(ge, 0x26), h(ge, 0x24)));
     set(0xF8, rm.empty() ? 0 : clamp(b(rm, 0x13), b(rm, 0x11), b(rm, 0x12)));
     set(0xF9, rm.empty() ? 0 : clamp(b(rm, 0x3C), b(rm, 0x3A), b(rm, 0x3B)));
-    if (!su.empty()) {
+    { // (no suspension record: every byte 0)
         const int f1 = b(su, 0x2B), f2 = b(su, 0x32), r1 = b(su, 0x39), r2 = b(su, 0x40);
         const std::pair<size_t, int> damper[8] = {{0x2E, f1}, {0x31, f1}, {0x35, f2}, {0x38, f2},
                                                   {0x3C, r1}, {0x3F, r1}, {0x43, r2}, {0x46, r2}};
@@ -161,10 +161,6 @@ void stock_arcade_settings(Bytes& a, Part&& part) {
         set(0xFE, clamp(b(su, 0x4A), 1, b(su, 0x47))), set(0xFF, clamp(b(su, 0x4E), 1, b(su, 0x4B)));
         set16(0x100, clamp(h(su, 0x54), h(su, 0x50), h(su, 0x52))), set16(0x102, clamp(h(su, 0x5A), h(su, 0x56), h(su, 0x58)));
         set16(0x104, clamp(b(su, 0x23), b(su, 0x21), b(su, 0x22))), set16(0x106, clamp(b(su, 0x26), b(su, 0x24), b(su, 0x25)));
-    } else {
-        for (size_t o = 0xF0; o < 0x100; ++o)
-            if (o != 0xF8 && o != 0xF9) set(o, 0);
-        for (size_t o : {0x100, 0x102, 0x104, 0x106}) set16(o, 0);
     }
     set(0x108, tc.empty() ? 0 : clamp(b(tc, 0x11), 1, b(tc, 0x12)));
     set(0x109, as.empty() ? 0 : clamp(b(as, 0x12), 1, b(as, 0x11)));

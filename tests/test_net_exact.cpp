@@ -483,8 +483,7 @@ TEST(net_exact_stalled_machine) {
         a.inbox.push_back(machine_step(b, {}, true));
         b_at.push_back(b.race().cars()[0].pos);
         for (const auto& [tick, p] : poses) {
-            if (tick >= b_at.size()) continue;
-            const ex::Vec3& real = b_at[tick];
+            const ex::Vec3& real = b_at.at(tick);
             const double e = std::hypot(double(p.x.host() - real.x.host()), double(p.y.host() - real.y.host()));
             se += e * e, ++n;
             worst = std::max(worst, e);

@@ -1597,7 +1597,6 @@ TEST(gtmode_menu_disc_attract_mode) {
     settle(f);
     CHECK(!f.attract() && f.controller() && f.controller()->page_name() == "root");
     // A button during a demo ends attract mode at once.
-    for (int i = 0; i < 20 * 60 + 120 && !r; ++i) f.tick(0);
     r.reset();
     for (int i = 0; i < 20 * 60 + 200 && !r; ++i) {
         f.tick(0);

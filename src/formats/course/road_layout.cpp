@@ -234,7 +234,6 @@ GlbPlainLayer layout_glb_layer(ByteSpan gtrw, ByteSpan ai, const std::string& na
             const u32 j = u32(i - a), next = i + 1 < b ? j + 1 : 0;
             if (b - a > 1 && !(b - a == 2 && next == 0)) p.indices.insert(p.indices.end(), {j, next});
         }
-        if (p.indices.empty() && b - a == 2) p.indices = {0, 1};
         m.attributes = {std::move(idx), std::move(fl)};
         m.primitives.push_back(std::move(p));
         l.meshes.push_back(std::move(m));

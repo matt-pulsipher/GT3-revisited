@@ -983,7 +983,6 @@ private:
         case Row::Tires: {
             const std::vector<int> ch = setup_tire_choices();
             if (cross) return setup_choice(app, row);
-            if (!h) return;
             if (ch.empty()) {
                 picker_sound(app, "disable");
                 return;
@@ -1499,7 +1498,6 @@ private:
         case CRow::CatchUp: custom_.catch_up = !custom_.catch_up; break;
         case CRow::Order: custom_.fastest_first = !custom_.fastest_first; break;
         case CRow::Tires: { // every car at once, where it has that choice
-            if (!h) return;
             if (dirt_course(custom_.course)) {
                 picker_sound(app, "disable");
                 return;

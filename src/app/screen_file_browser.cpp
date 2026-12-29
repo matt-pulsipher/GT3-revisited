@@ -49,13 +49,11 @@ public:
             sel_ = hit.row;
             if (hit.kind == MenuFields::Kind::Activate) return activate(app);
         }
-        if (n > 0) {
-            const int step = m.vertical() + 10 * m.horizontal();
-            int to = std::clamp(sel_ + step, 0, n - 1);
-            while (step && to > 0 && to < n - 1 && rows_[size_t(to)].kind == Row::Heading) to += step > 0 ? 1 : -1;
-            if (rows_[size_t(to)].kind != Row::Heading) sel_ = to;
-            if (step) reveal_ = true;
-        }
+        const int step = m.vertical() + 10 * m.horizontal();
+        int to = std::clamp(sel_ + step, 0, n - 1);
+        while (step && to > 0 && to < n - 1 && rows_[size_t(to)].kind == Row::Heading) to += step > 0 ? 1 : -1;
+        if (rows_[size_t(to)].kind != Row::Heading) sel_ = to;
+        if (step) reveal_ = true;
         if (m.pressed(PadButton::Cross) || m.pressed(PadButton::Start)) activate(app);
     }
 

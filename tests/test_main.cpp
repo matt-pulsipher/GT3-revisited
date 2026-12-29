@@ -87,7 +87,6 @@ void make_temp_root() {
 
 // Removes the run's folder unless GT3R_KEEP_TEST_TMP is set.
 void remove_temp_root() {
-    if (g_root.empty()) return;
     if (const char* keep = std::getenv("GT3R_KEEP_TEST_TMP"); keep && *keep && std::strcmp(keep, "0") != 0) {
         std::printf("test files kept in %s\n", g_root_text);
         return;

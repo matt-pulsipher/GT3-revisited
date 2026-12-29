@@ -697,7 +697,6 @@ private:
 
     std::string page_title() const {
         switch (page_) {
-        case Page::List: return "Your GT Mode events";
         case Page::Event: return ed_.title.empty() ? "New event" : ed_.title;
         case Page::Race: return ed_.title + "  >  Race " + std::to_string(race_ + 1);
         case Page::Pool: return ed_.title + (pool_race_ < 0 ? "  >  Opponents" : "  >  Race " + std::to_string(pool_race_ + 1) + "  >  Its cars");

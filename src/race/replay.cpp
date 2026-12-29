@@ -292,7 +292,6 @@ Replay read_replay(ByteSpan data, bool header, u32& ticks) {
         return rp;
     }
     rp.exact = std::make_shared<const sim::exact::RaceRecord>(std::move(record));
-    const bool flags2 = true; // the second flags byte (reverse)
     if (size_t(n) * 8 > data.size()) throw FormatError("replay truncated");
     rp.inputs.reserve(n);
     // A tick's inputs, and their flags byte in `f`.
@@ -310,13 +309,13 @@ Replay read_replay(ByteSpan data, bool header, u32& ticks) {
         u8 f = 0;
         rp.inputs.push_back(read_input(f));
         rp.driver_kind.push_back(u8((f & 192) == 192 ? 8 : (f & 64) ? 1 : (f & 128) ? 5 : 0));
-        if (flags2) rp.reverse.push_back(u8(r.get<u8>() & 1));
+        rp.reverse.push_back(u8(r.get<u8>() & 1)); // the second flags byte (reverse)
     }
     if (!rp.car2.empty())
         for (u32 i = 0; i < n; ++i) {
             u8 f = 0;
             rp.inputs2.push_back(read_input(f));
-            if (flags2) rp.reverse2.push_back(u8(r.get<u8>() & 1));
+            rp.reverse2.push_back(u8(r.get<u8>() & 1));
         }
     return rp;
 }

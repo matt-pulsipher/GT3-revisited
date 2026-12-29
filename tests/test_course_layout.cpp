@@ -118,7 +118,7 @@ GlbPlainLayer ring_road(float cx, float y, float cz, float r, float half, int pi
 // Its layout: walls along both outer edges (a loop each), `places` grid places behind the start line on the racing
 // line, a checkpoint every ~15 m (the first at the start line, angle 0), and AI lines 0, 1, 2 and 5: eight arcs round
 // the ring's middle.
-GlbPlainLayer ring_layout(float cx, float y, float cz, float r, float half, int places, bool ai = true) {
+GlbPlainLayer ring_layout(float cx, float y, float cz, float r, float half, int places) {
     GlbPlainLayer l;
     l.name = "layout";
     l.materials = {{"wall", {1, 0, 0}, ""}, {"checkpoint", {0, 0, 1}, ""}, {"ai", {0, 1, 0}, ""}};
@@ -162,25 +162,24 @@ GlbPlainLayer ring_layout(float cx, float y, float cz, float r, float half, int 
         m.primitives = {p};
         l.meshes.push_back(std::move(m));
     }
-    if (ai)
-        for (int li : {0, 1, 2, 5}) {
-            GlbPlainMesh m;
-            m.name = "ai line " + std::to_string(li);
-            GlbPlainAttribute rad{"_GT3R_AI_RADIUS", 1, {}};
-            GlbPlainPrimitive p{2, {}, true};
-            const int n = 8;
-            for (int k = 0; k < n; ++k) {
-                // (half a step past the start line: a point on the line itself would have its race distance at the
-                // lap's end, out of the line's order)
-                const auto q = at(-2 * kPi * (k + 0.5) / n, r);
-                m.positions.insert(m.positions.end(), q.begin(), q.end());
-                rad.values.push_back(r); // (turning left: a positive radius)
-                if (k + 1 < n) p.indices.insert(p.indices.end(), {u32(k), u32(k + 1)});
-            }
-            m.attributes = {rad};
-            m.primitives = {p};
-            l.meshes.push_back(std::move(m));
+    for (int li : {0, 1, 2, 5}) {
+        GlbPlainMesh m;
+        m.name = "ai line " + std::to_string(li);
+        GlbPlainAttribute rad{"_GT3R_AI_RADIUS", 1, {}};
+        GlbPlainPrimitive p{2, {}, true};
+        const int n = 8;
+        for (int k = 0; k < n; ++k) {
+            // (half a step past the start line: a point on the line itself would have its race distance at the
+            // lap's end, out of the line's order)
+            const auto q = at(-2 * kPi * (k + 0.5) / n, r);
+            m.positions.insert(m.positions.end(), q.begin(), q.end());
+            rad.values.push_back(r); // (turning left: a positive radius)
+            if (k + 1 < n) p.indices.insert(p.indices.end(), {u32(k), u32(k + 1)});
         }
+        m.attributes = {rad};
+        m.primitives = {p};
+        l.meshes.push_back(std::move(m));
+    }
     return l;
 }
 

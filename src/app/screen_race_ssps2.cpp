@@ -133,7 +133,6 @@ RaceScreen::PhotoRender RaceScreen::ss_render() {
     using A = render::DrawOptions::Accumulate;
     SuperSampled& s = *ss_;
     const int j = s.index++;
-    if (j >= kSsMaxSamples) return {A::Show, {}};
     const double now = double(SDL_GetTicksNS());
     const double left_ms = (double(s.deadline_ns) - now) / 1e6;
     const bool another = left_ms > 2 * s.render_ms;
