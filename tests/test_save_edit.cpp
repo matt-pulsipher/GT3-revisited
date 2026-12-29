@@ -3,6 +3,7 @@
 // (gtmode_synth.h).
 
 #include "test_framework.h"
+#include "test_env.h"
 
 #include "gtmode_synth.h"
 
@@ -27,26 +28,13 @@ namespace w = gt3r::test::gtsynth::world;
 
 namespace {
 
+using test::set_env;
+using test::unset_env;
+
 std::shared_ptr<GtData> world_data() {
     auto d = std::make_shared<GtData>();
     CHECK(d->load(synth::gtmode_reader()));
     return d;
-}
-
-void set_env(const char* name, const char* value) {
-#ifdef _WIN32
-    _putenv_s(name, value);
-#else
-    setenv(name, value, 1);
-#endif
-}
-
-void unset_env(const char* name) {
-#ifdef _WIN32
-    _putenv_s(name, "");
-#else
-    unsetenv(name);
-#endif
 }
 
 // A GT-mode session on the synthetic world playing the save at `path` (GT3R_GTMODE_SAVE, saving

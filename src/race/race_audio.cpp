@@ -272,8 +272,7 @@ std::optional<std::string> RaceMusic::current_song() const {
 }
 
 std::optional<std::string> RaceMusic::take_song_change() {
-    if (!std::exchange(song_changed_, false) || at_ >= history_.size()) return std::nullopt;
-    return song_text(history_[at_].custom, history_[at_].id);
+    return std::exchange(song_changed_, false) ? current_song() : std::nullopt;
 }
 
 bool RaceMusic::can_play(const Played& song) const {
@@ -421,8 +420,6 @@ bool FinishCue::update(const std::vector<bool>& finished, int followed) {
     last_ = finished;
     return heard_;
 }
-
-float OpponentEngines::attenuation(float d) { return std::min(1.0f, 32.0f / std::max(d, 0.25f)); }
 
 float OpponentEngines::doppler(const sim::Vec3& dir, const sim::Vec3& v_src, const sim::Vec3& v_lis) {
     constexpr float c = 331.45f;

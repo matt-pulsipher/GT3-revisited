@@ -122,6 +122,8 @@ public:
     void request_disc(const std::string& path) { set_dialog_result(path); }
     // The disc library: [game] recent1..N, most recent first (see platform/recent_discs.h).
     std::vector<std::string> recent_discs() const;
+    // A library path's disc is there to open: a URI (which cannot be checked cheaply) or a file that exists.
+    static bool disc_available(const std::string& path);
     void forget_recent_disc(const std::string& path);
     // What a library image is, as of when it was last opened (nullopt: not opened by this version yet).
     std::optional<platform::DiscRecord> disc_record(const std::string& path) const;

@@ -605,19 +605,11 @@ bool xr_hover(const SDL_Event& e, float& x, float& y) {
 
 std::string elide_middle(std::string_view s, size_t max_chars) {
     // Count characters, not bytes (the debug font draws one glyph per code point).
-    auto is_cont = [](char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; };
-    size_t chars = 0;
-    for (char c : s) chars += !is_cont(c);
-    if (chars <= max_chars) return std::string(s);
+    if (count_cps(s) <= max_chars) return std::string(s);
     if (max_chars <= 3) return std::string("...").substr(0, max_chars);
     size_t keep = max_chars - 3, head = keep / 3, tail = keep - head; // file names live at the end
     // Byte offsets of the head end and the tail start.
-    size_t i = 0, n = 0;
-    while (i < s.size() && n < head) {
-        ++i;
-        while (i < s.size() && is_cont(s[i])) ++i;
-        ++n;
-    }
+    const size_t i = prefix_bytes(s, head);
     size_t j = s.size(), m = 0;
     while (j > 0 && m < tail) {
         --j;
@@ -625,6 +617,12 @@ std::string elide_middle(std::string_view s, size_t max_chars) {
         ++m;
     }
     return std::string(s.substr(0, i)) + "..." + std::string(s.substr(j));
+}
+
+std::string ordinal(int n) {
+    const int t = n % 100;
+    const char* suffix = (t >= 11 && t <= 13) ? "th" : n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th";
+    return std::to_string(n) + suffix;
 }
 
 void MenuInput::update(const PadState& pad, double dt) {

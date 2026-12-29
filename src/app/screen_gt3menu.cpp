@@ -68,27 +68,6 @@ using namespace gt3r::menu::flow;
 
 constexpr double kFrame = 1.0 / 60.0;
 
-MenuKeys keys_from_pad(const PadState& pad) {
-    MenuKeys k = 0;
-    auto set = [&](MenuKey key, bool on) {
-        if (on) k |= key_bit(key);
-    };
-    // Left stick doubles the D-pad (threshold +-0x40 around the centre).
-    set(MenuKey::Up, pad.down(PadButton::Up) || pad.axis(PadAxis::LY) < 0x40);
-    set(MenuKey::Down, pad.down(PadButton::Down) || pad.axis(PadAxis::LY) > 0xC0);
-    set(MenuKey::Left, pad.down(PadButton::Left) || pad.axis(PadAxis::LX) < 0x40);
-    set(MenuKey::Right, pad.down(PadButton::Right) || pad.axis(PadAxis::LX) > 0xC0);
-    set(MenuKey::Confirm, pad.down(PadButton::Circle) || pad.down(PadButton::Cross));
-    set(MenuKey::Cancel, pad.down(PadButton::Triangle) || pad.down(PadButton::Square));
-    set(MenuKey::Start, pad.down(PadButton::Start));
-    set(MenuKey::Select, pad.down(PadButton::Select));
-    set(MenuKey::L1, pad.down(PadButton::L1));
-    set(MenuKey::R1, pad.down(PadButton::R1));
-    set(MenuKey::L2, pad.down(PadButton::L2));
-    set(MenuKey::R2, pad.down(PadButton::R2));
-    return k;
-}
-
 MenuKeys key_from_name(const std::string& s) {
     if (s == "up") return key_bit(MenuKey::Up);
     if (s == "down") return key_bit(MenuKey::Down);
@@ -858,6 +837,28 @@ private:
 };
 
 } // namespace
+
+u16 keys_from_pad(const PadState& pad) {
+    using menu::flow::MenuKey;
+    u16 k = 0;
+    auto set = [&](MenuKey key, bool on) {
+        if (on) k |= menu::flow::key_bit(key);
+    };
+    // Left stick doubles the D-pad (threshold +-0x40 around the centre).
+    set(MenuKey::Up, pad.down(PadButton::Up) || pad.axis(PadAxis::LY) < 0x40);
+    set(MenuKey::Down, pad.down(PadButton::Down) || pad.axis(PadAxis::LY) > 0xC0);
+    set(MenuKey::Left, pad.down(PadButton::Left) || pad.axis(PadAxis::LX) < 0x40);
+    set(MenuKey::Right, pad.down(PadButton::Right) || pad.axis(PadAxis::LX) > 0xC0);
+    set(MenuKey::Confirm, pad.down(PadButton::Circle) || pad.down(PadButton::Cross));
+    set(MenuKey::Cancel, pad.down(PadButton::Triangle) || pad.down(PadButton::Square));
+    set(MenuKey::Start, pad.down(PadButton::Start));
+    set(MenuKey::Select, pad.down(PadButton::Select));
+    set(MenuKey::L1, pad.down(PadButton::L1));
+    set(MenuKey::R1, pad.down(PadButton::R1));
+    set(MenuKey::L2, pad.down(PadButton::L2));
+    set(MenuKey::R2, pad.down(PadButton::R2));
+    return k;
+}
 
 std::unique_ptr<Screen> make_suspended_gt3menu_screen(const menu::flow::GameRequest& request) {
     return std::make_unique<Gt3MenuScreen>(false, request);

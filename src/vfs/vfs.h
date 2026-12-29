@@ -281,7 +281,5 @@ std::optional<IniDocument> load_recipe_ini(const std::string& path);
 // `root` (the mod's files: read from there), courses read through `read`. Throws FormatError when it cannot be built.
 Bytes build_mod_course_recipe(const IniDocument& ini, const std::string& label, const std::string& root,
                               const std::function<std::optional<Bytes>(const std::string&)>& read);
-// The names of a host folder's immediate children, sorted (none when it is missing).
-std::vector<std::string> list_host_dir(const std::string& dir);
 
 } // namespace gt3r

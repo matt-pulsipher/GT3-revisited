@@ -187,8 +187,7 @@ void TextKeyboard::draw(Ui& ui, const std::string& text) {
 TextKeyboard::Result text_field_event(const SDL_Event& e, std::string& s, bool pad_typing) {
     using R = TextKeyboard::Result;
     if (e.type == SDL_EVENT_TEXT_INPUT) {
-        for (const char* c = e.text.text; *c; ++c)
-            if (s.size() < TextKeyboard::kMaxLength && u8(*c) >= 32 && u8(*c) < 127) s += *c;
+        add(s, e.text.text);
     } else if (e.type == SDL_EVENT_KEY_DOWN) {
         if (e.key.key == SDLK_BACKSPACE && !s.empty()) s.pop_back();
         else if (e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) return R::Done;

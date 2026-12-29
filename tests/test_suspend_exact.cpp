@@ -2,6 +2,7 @@
 // reconstruction, then continues bit-for-bit under identical post-checkpoint inputs. Disc-backed (GT3R_DISC).
 
 #include "test_framework.h"
+#include "disc_fixtures.h"
 #include "exact_drive.h"
 
 #include "base/file.h"
@@ -29,27 +30,8 @@ namespace ex = gt3r::sim::exact;
 
 namespace {
 
-data::CarDatabase* database() {
-    static data::CarDatabase db;
-    static bool tried = false, ok = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* d = test::any_region_disc()) ok = db.load(d->volume());
-    }
-    return ok ? &db : nullptr;
-}
-
-std::shared_ptr<const ex::ProgramData> program() {
-    static std::shared_ptr<const ex::ProgramData> d;
-    static bool tried = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* disc = test::any_region_disc())
-            if (std::optional<Bytes> core = disc->volume().read_program())
-                d = std::make_shared<const ex::ProgramData>(ex::ProgramData::load(CoreImage::decode(*core)));
-    }
-    return d;
-}
+using test::any_region::database;
+using test::any_region::program;
 
 std::optional<Bytes> course_file(const std::string& label) {
     Disc* d = test::any_region_disc();
@@ -85,15 +67,6 @@ ex::PadFrame line_driver(const ex::Car& c, const ex::RaceCourse& course) {
     if (c.speed * ex::F(3.6f) < ex::F(150.0f) - ex::F(280.0f) * ee::abs(angle)) f.throttle = 4096;
     else f.brake = 2048;
     return f;
-}
-
-sim::ControlInputs inputs_of(const ex::PadFrame& f) {
-    sim::ControlInputs in;
-    in.steer = -float(f.steer) / 4096.0f;
-    in.throttle = float(f.throttle) / 4096.0f;
-    in.brake = float(f.brake) / 4096.0f;
-    in.controller_kind = 2;
-    return in;
 }
 
 struct DirectFixture {
@@ -1814,7 +1787,7 @@ TEST(suspend_live_single_race_production_shape) {
     const ex::ExactRace* lr = race::exact_race_of(*live);
     constexpr u32 kCheckpoint = 360, kSuffix = 180;
     for (u32 k = 0; k < kCheckpoint; ++k)
-        live->player().step(inputs_of(line_driver(lr->cars()[0], lr->course())), 1.0 / 60.0);
+        live->player().step(test::inputs_of(line_driver(lr->cars()[0], lr->course())), 1.0 / 60.0);
     CHECK(race::exact_suspendable(*live));
     std::shared_ptr<const ex::RaceRecord> prefix = race::exact_recording(*live);
     race::suspend::WriteMetadata meta;
@@ -1829,7 +1802,7 @@ TEST(suspend_live_single_race_production_shape) {
     std::vector<sim::ControlInputs> inputs;
     std::vector<u64> hashes;
     for (u32 k = 0; k < kSuffix; ++k) {
-        inputs.push_back(inputs_of(line_driver(lr->cars()[0], lr->course())));
+        inputs.push_back(test::inputs_of(line_driver(lr->cars()[0], lr->course())));
         live->player().step(inputs.back(), 1.0 / 60.0);
         hashes.push_back(ex::race_hash(*lr));
     }
@@ -1919,7 +1892,7 @@ TEST(suspend_live_free_run_recorders_shell_handoff) {
     std::vector<sim::ControlInputs> inputs;
     std::vector<u64> hashes;
     for (u32 t = 0; t < kMaxSteps && (!checkpointed || hashes.size() < kSuffix); ++t) {
-        sim::ControlInputs in = inputs_of(line_driver(lr->cars()[0], lr->course()));
+        sim::ControlInputs in = test::inputs_of(line_driver(lr->cars()[0], lr->course()));
         if (checkpointed) inputs.push_back(in);
         live->player().step(in, 1.0 / 60.0);
         if (checkpointed) hashes.push_back(ex::race_hash(*lr));

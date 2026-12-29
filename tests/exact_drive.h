@@ -65,6 +65,16 @@ inline ee::F heading_angle(const sim::exact::Car& c, ee::F x, ee::F y) {
     return ee::atan2(c.fwd.x * y - c.fwd.y * x, c.fwd.x * x + c.fwd.y * y);
 }
 
+// The ControlInputs whose frame (race::exact_inputs_frame) is f.
+inline sim::ControlInputs inputs_of(const sim::exact::PadFrame& f) {
+    sim::ControlInputs in;
+    in.steer = -float(f.steer) / 4096.0f;
+    in.throttle = float(f.throttle) / 4096.0f;
+    in.brake = float(f.brake) / 4096.0f;
+    in.controller_kind = 2;
+    return in;
+}
+
 // A test driver on the pad path: aim at the AI line ahead, full throttle below a speed that falls with the aim's angle,
 // the brake above it; `weave` adds a slow steering wave (the inputs keep changing, as a player's do).
 inline sim::exact::PadFrame line_driver(const sim::exact::Car& c, const sim::exact::RaceCourse& course, int step, float weave = 0) {

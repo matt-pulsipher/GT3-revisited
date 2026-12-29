@@ -88,15 +88,6 @@ namespace gt3r {
 
 namespace {
 
-// Database and menu text may hold non-ASCII bytes; the UI font is ASCII.
-std::string ascii(const std::string& s) {
-    std::string out;
-    for (unsigned char c : s)
-        if (c < 0x80) out += char(c);
-        else if ((c & 0xC0) == 0xC0) out += '-';
-    return out;
-}
-
 enum class Kind { Race, Arcade, License, Machine, TimeAttack, Pod };
 
 struct QuickEvent {
@@ -418,7 +409,7 @@ private:
         }
         for (const data::Course& c : db_.courses())
             if (c.label.rfind("L_", 0) != 0 && has_course(app, c.label))
-                courses_.push_back({c.label, ascii(c.name.empty() ? c.label : c.name)});
+                courses_.push_back({c.label, ascii_text(c.name.empty() ? c.label : c.name)});
         grid_.attach(cars_, car_picker_.side(app, art_), [this](const std::string& l) { return grid_car(l); });
         grid_.set_tires([this](const std::string& l) { return tire_stages(l); });
         // A Gran Turismo Concept disc: its single-race levels for skills, each car's own race (game::concept_car_race).
@@ -612,7 +603,7 @@ private:
 
     std::string course_name(const std::string& label) const {
         for (const data::Course& c : db_.courses())
-            if (c.label == label && !c.name.empty()) return ascii(c.name);
+            if (c.label == label && !c.name.empty()) return ascii_text(c.name);
         return label;
     }
 
@@ -1233,7 +1224,7 @@ private:
         const IniDocument& cfg = app.config();
         CustomSummary r;
         r.section = section;
-        r.name = ascii(cfg.get(section, "name").value_or(""));
+        r.name = ascii_text(cfg.get(section, "name").value_or(""));
         r.course = cfg.get(section, "course").value_or("");
         r.car = cfg.get(section, "car").value_or("");
         r.laps = std::clamp(std::atoi(cfg.get(section, "laps").value_or("3").c_str()), 1, kMaxLaps);

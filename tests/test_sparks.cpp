@@ -5,6 +5,7 @@
 // that sparks (and replays to the same race).
 
 #include "test_framework.h"
+#include "disc_fixtures.h"
 #include "exact_drive.h"
 
 #include "concept_discs.h"
@@ -364,28 +365,6 @@ TEST(concept_disc_car_spark_points) {
 
 namespace {
 
-data::CarDatabase* database() {
-    static data::CarDatabase db;
-    static bool tried = false, ok = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* d = test::test_disc()) ok = db.load(d->volume());
-    }
-    return ok ? &db : nullptr;
-}
-
-std::shared_ptr<const ex::ProgramData> program() {
-    static std::shared_ptr<const ex::ProgramData> d;
-    static bool tried = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* disc = test::test_disc())
-            if (std::optional<Bytes> core = disc->volume().read_program())
-                d = std::make_shared<const ex::ProgramData>(ex::ProgramData::load(CoreImage::decode(*core)));
-    }
-    return d;
-}
-
 ex::PadFrame flat_out(const ex::Car& c, const ex::RaceCourse& course) {
     ex::PadFrame f;
     f.flags = 0x1F;
@@ -406,8 +385,8 @@ ex::PadFrame flat_out(const ex::Car& c, const ex::RaceCourse& course) {
 // without spark points leaves another register and other flaps), and the run's record replays to the same race.
 TEST(race_sparks_disc) {
     Disc* d = test::test_disc();
-    if (!d || !database() || !program()) SKIP("needs GT3R_DISC");
-    data::CarDatabase& db = *database();
+    if (!d || !test::database() || !test::program()) SKIP("needs GT3R_DISC");
+    data::CarDatabase& db = *test::database();
     Vfs vfs(&d->volume());
     const std::string course = "trialmt";
     std::optional<Bytes> file = vfs.read("courses/US/" + course);
@@ -430,7 +409,7 @@ TEST(race_sparks_disc) {
         Run out;
         race::FieldConfig cfg;
         race::ExactFieldOptions o;
-        o.data = program();
+        o.data = test::program();
         o.course_file = std::make_shared<const Bytes>(*file);
         o.course = course;
         o.kind = ex::Conductor::TimeTrial;
@@ -471,7 +450,7 @@ TEST(race_sparks_disc) {
     if (!with.rec) return;
     const auto rec = std::make_shared<const ex::RaceRecord>(ex::RaceRecord::parse(with.rec->serialize()));
     race::FieldConfig pc;
-    pc.exact.data = program();
+    pc.exact.data = test::program();
     pc.exact.course_file = std::make_shared<const Bytes>(*file);
     pc.exact.course = course;
     pc.exact.kind = ex::Conductor::TimeTrial;

@@ -1,5 +1,6 @@
 #include "formats/model/gltf.h"
 
+#include "base/config.h"
 #include "formats/json.h"
 #include "formats/model/gltf_state.h"
 #include "formats/model/gtm1.h"
@@ -327,15 +328,10 @@ int layer_root_of(const Value& doc, const std::string& layer) {
     return layered ? named : -1;
 }
 
-std::string lower(std::string s) {
-    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
-    return s;
-}
-
 enum class Role { Plain, Paint, Glass, Metal, BrakeLamp, Lamp };
 
 Role role_of(const std::string& name) {
-    std::string n = lower(name);
+    std::string n = to_lower(name);
     auto has = [&](const char* k) { return n.find(k) != std::string::npos; };
     if (has("paint") || has("body")) return Role::Paint;
     if (has("glass") || has("window")) return Role::Glass;
@@ -435,7 +431,7 @@ void apply_livery(scene::Model& m, scene::Mesh& body, const std::vector<LiveryPa
 // Recognises modder-authored LOD parent/mesh node names: "LOD 0", "LOD0", "LOD_1", "lod 2", etc.
 // Returns its number, or -1 if the name is not an LOD tag.
 int parse_lod_node(const std::string& name) {
-    const std::string n = lower(name);
+    const std::string n = to_lower(name);
     if (n.size() < 4 || n.compare(0, 3, "lod") != 0) return -1;
     size_t i = 3;
     while (i < n.size() && (n[i] == ' ' || n[i] == '_' || n[i] == '-')) ++i;
@@ -912,9 +908,9 @@ int parse_glb_material_key(GlbMaterialSettings& s, const std::string& key, const
 
 const GlbMaterialSettings* glb_material_settings(const std::vector<GlbMaterialSettings>& all, const std::string& material) {
     const GlbMaterialSettings* best = nullptr;
-    const std::string name = lower(material);
+    const std::string name = to_lower(material);
     for (const GlbMaterialSettings& s : all)
-        if (!s.name.empty() && name.find(lower(s.name)) != std::string::npos && (!best || s.name.size() > best->name.size()))
+        if (!s.name.empty() && name.find(to_lower(s.name)) != std::string::npos && (!best || s.name.size() > best->name.size()))
             best = &s;
     return best;
 }

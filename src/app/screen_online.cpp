@@ -90,13 +90,12 @@ struct Script {
     int tires = -1;                  // our car's tire type
 };
 
-int index_of(const std::string& v, std::initializer_list<const char*> names) {
+// `names` are lower case.
+int index_of(std::string v, std::initializer_list<const char*> names) {
+    for (char& c : v) c = char(std::tolower(u8(c)));
     int i = 0;
     for (const char* n : names) {
-        std::string a = v, b = n;
-        for (char& c : a) c = char(std::tolower(u8(c)));
-        for (char& c : b) c = char(std::tolower(u8(c)));
-        if (a == b) return i;
+        if (v == n) return i;
         ++i;
     }
     return -1;
@@ -152,15 +151,6 @@ Script read_script() {
         }
     }
     return s;
-}
-
-// Database names may hold non-ASCII bytes (e.g. "V.spec"); the UI font is ASCII.
-std::string ascii(const std::string& s) {
-    std::string out;
-    for (unsigned char c : s)
-        if (c < 0x80) out += char(c);
-        else if ((c & 0xC0) == 0xC0) out += '-';
-    return out;
 }
 
 bool has_course(const Vfs& vfs, const std::string& label) { return !course_file_path(vfs, label).empty(); }
@@ -503,7 +493,7 @@ private:
         courses_.clear();
         for (const data::Course& c : db_.courses())
             if (!c.label.starts_with("L_") && has_course(*app_->vfs(), c.label))
-                courses_.push_back({c.label, ascii(c.name.empty() ? c.label : c.name) + (db_.mod_course(c.label) ? " (mod)" : "")});
+                courses_.push_back({c.label, ascii_text(c.name.empty() ? c.label : c.name) + (db_.mod_course(c.label) ? " (mod)" : "")});
     }
 
     // GT Mode garage cars first (with their parts and settings), then every disc and mod car,

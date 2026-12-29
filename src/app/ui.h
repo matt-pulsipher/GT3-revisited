@@ -364,6 +364,9 @@ private:
 // splits a UTF-8 sequence. Ui::elide() fits a width in UI units instead.
 std::string elide_middle(std::string_view s, size_t max_chars);
 
+// A 1-based place as English text: "1st", "12th", "22nd".
+std::string ordinal(int n);
+
 // Edge-triggered, auto-repeating menu input on top of the virtual pad.
 class MenuInput {
 public:

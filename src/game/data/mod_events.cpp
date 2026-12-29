@@ -1,5 +1,7 @@
 #include "game/data/mod_events.h"
+#include "game/data/record_bytes.h"
 
+#include "base/config.h"
 #include "base/file.h"
 #include "base/log.h"
 #include "formats/db/gt_db.h"
@@ -31,29 +33,6 @@ constexpr u8 kRollingStart = 3;
 constexpr size_t kPoolSize = 32;
 constexpr u8 kDirtTires = 9; // +0x1D2: dirt tyres required
 constexpr u8 kSurfaceDirt = 2; // course +0x08
-
-void put8(Bytes& b, size_t o, u8 v) {
-    if (o < b.size()) b[o] = v;
-}
-void put16(Bytes& b, size_t o, u16 v) {
-    if (o + 2 <= b.size()) std::memcpy(b.data() + o, &v, 2);
-}
-void put32(Bytes& b, size_t o, u32 v) {
-    if (o + 4 <= b.size()) std::memcpy(b.data() + o, &v, 4);
-}
-void put64(Bytes& b, size_t o, u64 v) {
-    if (o + 8 <= b.size()) std::memcpy(b.data() + o, &v, 8);
-}
-
-// Value text without a trailing " ; comment" / " # comment".
-std::string value_text(std::string_view v) {
-    for (size_t i = 1; i < v.size(); ++i)
-        if ((v[i] == ';' || v[i] == '#') && (v[i - 1] == ' ' || v[i - 1] == '\t')) {
-            v = v.substr(0, i);
-            break;
-        }
-    return std::string(trim(v));
-}
 
 std::optional<long> integer(const std::string& s) {
     if (s.empty()) return std::nullopt;
@@ -240,7 +219,7 @@ std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::str
     IniDocument ini = IniDocument::parse(text);
     ModEventDef d;
     d.id = id;
-    auto get = [&](const char* sec, const char* key) { return value_text(ini.get(sec, key).value_or("")); };
+    auto get = [&](const char* sec, const char* key) { return ini_value(ini.get(sec, key).value_or("")); };
     d.game = to_lower(get("event", "game"));
     if (!d.game.empty() && d.game != "gt3" && d.game != "gt4" && d.game != "tt") {
         if (error) *error = "[event] game must be gt3, gt4 or tt";
@@ -253,7 +232,7 @@ std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::str
             const std::string k = to_lower(key);
             const bool title = k.rfind("title.", 0) == 0;
             if (!title && k.rfind("description.", 0) != 0) continue;
-            const std::string v = value_text(raw);
+            const std::string v = ini_value(raw);
             if (v.empty()) continue;
             const std::string code(trim(std::string_view(key).substr(title ? 6 : 12)));
             if (const std::string lang = mod_event_language(code); !lang.empty()) (title ? d.titles : d.descriptions)[lang] = v;

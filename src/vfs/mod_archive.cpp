@@ -3,6 +3,7 @@
 #include "base/config.h"
 #include "base/file.h"
 #include "base/log.h"
+#include "base/utf8.h"
 
 #include <SDL3/SDL_iostream.h>
 #include <zlib.h>
@@ -76,32 +77,6 @@ std::string normalize_entry_name(std::string name) {
 }
 
 std::string mb(u64 bytes) { return std::to_string((bytes + (1u << 20) - 1) >> 20) + " MB"; }
-
-// Well-formed UTF-8: shortest forms, no surrogates, nothing above U+10FFFF.
-bool valid_utf8(std::string_view s) {
-    for (size_t i = 0; i < s.size();) {
-        const u8 c = u8(s[i]);
-        if (c < 0x80) {
-            ++i;
-            continue;
-        }
-        size_t n;
-        u32 cp;
-        if (c >= 0xC2 && c <= 0xDF) n = 1, cp = c & 0x1F;
-        else if (c >= 0xE0 && c <= 0xEF) n = 2, cp = c & 0x0F;
-        else if (c >= 0xF0 && c <= 0xF4) n = 3, cp = c & 0x07;
-        else return false;
-        if (s.size() - i <= n) return false;
-        for (size_t k = 1; k <= n; ++k) {
-            const u8 t = u8(s[i + k]);
-            if ((t & 0xC0) != 0x80) return false;
-            cp = cp << 6 | (t & 0x3F);
-        }
-        if ((n == 2 && cp < 0x800) || (n == 3 && cp < 0x10000) || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return false;
-        i += n + 1;
-    }
-    return true;
-}
 
 void append_utf8(std::string& out, u32 cp) {
     if (cp < 0x80) {
@@ -377,13 +352,13 @@ static std::optional<ModArchivePlan> plan_unguarded(const ZipArchive& zip, std::
     for (const std::string& d : found)
         if (std::none_of(roots.begin(), roots.end(), [&](const std::string& r) { return d.starts_with(r); }))
             roots.push_back(d);
+    std::set<std::string> tops; // the top-level folders
+    for (const Entry* e : files)
+        if (size_t slash = e->name.find('/'); slash != std::string::npos) tops.insert(e->name.substr(0, slash + 1));
     // No mod.ini, a copy of PCSX2's textures folder (at the top or in the only top folder): each
     // textures/<serial>/ that holds a replacements/ folder is a mod, named after the serial. In the only top folder,
     // a <serial>/ holding replacements/ is one too.
     if (roots.empty()) {
-        std::set<std::string> tops;
-        for (const Entry* e : files)
-            if (size_t slash = e->name.find('/'); slash != std::string::npos) tops.insert(e->name.substr(0, slash + 1));
         auto pcsx2_packs = [&](const std::string& prefix) {
             std::set<std::string> found_packs;
             auto add = [&](const std::string& in) { // (in/<serial>/replacements/)
@@ -411,9 +386,6 @@ static std::optional<ModArchivePlan> plan_unguarded(const ZipArchive& zip, std::
                     if (e->name.starts_with(prefix + sub)) return true;
             return false;
         };
-        std::set<std::string> tops;
-        for (const Entry* e : files)
-            if (size_t slash = e->name.find('/'); slash != std::string::npos) tops.insert(e->name.substr(0, slash + 1));
         if (has_mod_folders("")) roots.push_back("");
         else if (tops.size() == 1 && has_mod_folders(*tops.begin())) roots.push_back(*tops.begin());
     }

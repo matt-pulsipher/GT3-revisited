@@ -80,10 +80,7 @@ bool Player::play(AudioEngine& audio, Vfs& vfs, int id, int index, bool loop, fl
     if (!vfs.exists(path)) {
         // A missing stream: the game plays sound effect 4 ("disable") instead.
         LOG_WARN("bgm: %s not found", path.c_str());
-        audio.stop_music();
-        id_ = -1;
-        track_ = nullptr;
-        ++generation_;
+        stop(audio);
         return false;
     }
     if (!audio.play_music(vfs, path, loop, volume, resume)) return false;

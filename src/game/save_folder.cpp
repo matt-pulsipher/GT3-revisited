@@ -3,6 +3,7 @@
 #include "base/file.h"
 #include "base/host_copy.h"
 #include "game/gt_save.h"
+#include "game/save_library.h"
 #include "platform/document_tree.h"
 
 #include <algorithm>
@@ -80,10 +81,7 @@ bool same_save_folder(const std::string& a, const std::string& b) {
     auto path = [](const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); };
     std::error_code ec;
     if (fs::equivalent(path(a), path(b), ec) && !ec) return true;
-    std::string x = with_sep(a), y = with_sep(b);
-    std::replace(x.begin(), x.end(), '\\', '/');
-    std::replace(y.begin(), y.end(), '\\', '/');
-    return x == y; // (neither there yet)
+    return same_save_file(with_sep(a), with_sep(b)); // (neither there yet)
 }
 
 } // namespace gt3r::game

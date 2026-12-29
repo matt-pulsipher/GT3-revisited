@@ -9,16 +9,6 @@
 
 namespace gt3r::race_screen {
 
-namespace {
-
-std::string ordinal(int n) {
-    const int t = n % 100;
-    const char* suffix = (t >= 11 && t <= 13) ? "th" : n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th";
-    return std::to_string(n) + suffix;
-}
-
-} // namespace
-
 std::string RaceScreen::run_label(bool* watching) const {
     const std::string& mode = launch_.request.mode;
     const bool gt = from_menu_ && mode.rfind("go_", 0) == 0;

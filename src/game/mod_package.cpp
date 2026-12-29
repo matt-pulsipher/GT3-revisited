@@ -21,11 +21,14 @@ namespace gt3r::game {
 
 namespace package_file {
 
+std::string lower(std::string s) {
+    for (char& c : s) c = char(std::tolower(u8(c)));
+    return s;
+}
+
 std::string ext_of(const std::string& p) {
     size_t d = p.rfind('.');
-    std::string e = d == std::string::npos ? "" : p.substr(d + 1);
-    for (char& c : e) c = char(std::tolower(u8(c)));
-    return e;
+    return lower(d == std::string::npos ? "" : p.substr(d + 1));
 }
 
 bool fail(std::string* error, const std::string& m) {
@@ -84,9 +87,7 @@ std::optional<ModPackage> parse(ByteSpan blob, const Format& fmt, std::string* e
         u32 size = r.u32_();
         if (!r.ok() || size > r.remaining()) return bad("truncated");
         if (!safe_package_path(f.path)) return bad("unsafe path '" + f.path + "'");
-        std::string lower = f.path;
-        for (char& c : lower) c = char(std::tolower(u8(c)));
-        if (!seen.insert(lower).second) return bad("duplicate path '" + f.path + "'");
+        if (!seen.insert(lower(f.path)).second) return bad("duplicate path '" + f.path + "'");
         std::string e = ext_of(f.path);
         if (e == "ini") {
             if (f.path != definition) return bad("the definition must be " + definition);
@@ -127,11 +128,6 @@ std::string png_problem(ByteSpan data) {
         return e.what();
     }
     return {};
-}
-
-std::string lower(std::string s) {
-    for (char& c : s) c = char(std::tolower(u8(c)));
-    return s;
 }
 
 // A value a downloaded definition may set (unset = the donor's, always fine).

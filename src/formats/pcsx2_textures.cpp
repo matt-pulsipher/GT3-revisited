@@ -2,6 +2,7 @@
 
 #include "base/file.h"
 #include "base/config.h"
+#include "disc/disc.h"
 #include "platform/document_tree.h"
 #include "formats/png_reader.h"
 #include "formats/png_writer.h"
@@ -505,12 +506,7 @@ std::optional<Pcsx2Index::Match> Pcsx2Index::find_name(const std::string& name) 
     return std::nullopt;
 }
 
-std::string pcsx2_serial(const std::string& serial) {
-    std::string out;
-    for (char c : serial)
-        if (c != '.') out += c == '_' ? '-' : c;
-    return out;
-}
+std::string pcsx2_serial(const std::string& serial) { return short_serial(serial); }
 
 std::string dump_folder(const std::string& serial) {
     return "texture-dump/" + (serial.empty() ? std::string("disc") : pcsx2_serial(serial));

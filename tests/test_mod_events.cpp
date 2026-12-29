@@ -3,6 +3,7 @@
 // need $GT3R_DISC (NTSC-U).
 
 #include "test_framework.h"
+#include "text_file.h"
 
 #include "base/file.h"
 #include "base/game_random.h"
@@ -95,10 +96,7 @@ laps = 1
 opponents = r34_gtr_v_99:{R34_1}, no_such_car_here:0
 )";
 
-bool write_text(const std::filesystem::path& p, std::string_view text) {
-    std::filesystem::create_directories(p.parent_path());
-    return write_host_file(p.generic_string(), ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size()));
-}
+using test::write_text;
 
 } // namespace
 

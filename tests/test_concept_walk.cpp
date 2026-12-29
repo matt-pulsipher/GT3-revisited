@@ -4,6 +4,7 @@
 // images separated by ';'; skipped without it).
 
 #include "test_framework.h"
+#include "test_env.h"
 
 #include "concept_discs.h"
 #include "disc/disc.h"
@@ -25,27 +26,14 @@ using namespace gt3r::menu::flow;
 
 namespace {
 
+using test::set_env;
+using test::unset_env;
+
 // A bronze license on the first course, so Single Race opens (with none, the main menu refuses it).
 void give_license_medal() {
     game::GtModeSession* session = game::gt_mode_session();
     CHECK(session != nullptr);
     if (session) session->gt().state().concept_game.record_license(0, 2, 100);
-}
-
-void set_env(const char* name, const char* value) {
-#ifdef _WIN32
-    _putenv_s(name, value);
-#else
-    setenv(name, value, 1);
-#endif
-}
-
-void unset_env(const char* name) {
-#ifdef _WIN32
-    _putenv_s(name, "");
-#else
-    unsetenv(name);
-#endif
 }
 
 void settle(GameFlow& f) {

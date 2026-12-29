@@ -6,6 +6,7 @@
 #include "program_synth.h"
 #include "sim/exact/params_build.h"
 #include "test_framework.h"
+#include "disc_fixtures.h"
 
 #include <random>
 #include <vector>
@@ -56,38 +57,12 @@ TEST(params_build_platform_hash) { CHECK(params_build_hash() == 0xd4cff275d646b6
 #include <map>
 #include <set>
 
-namespace {
-
-data::CarDatabase* disc_database() {
-    static data::CarDatabase db;
-    static bool tried = false, ok = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* d = test::test_disc()) ok = db.load(d->volume());
-    }
-    return ok ? &db : nullptr;
-}
-
-std::shared_ptr<const sim::exact::ProgramData> disc_program() {
-    static std::shared_ptr<const sim::exact::ProgramData> d;
-    static bool tried = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* disc = test::test_disc())
-            if (std::optional<Bytes> core = disc->volume().read_program())
-                d = std::make_shared<const sim::exact::ProgramData>(sim::exact::ProgramData::load(CoreImage::decode(*core)));
-    }
-    return d;
-}
-
-} // namespace
-
 // The tyre records' base grip (P + 0x398 + 0x1B4 r, +0x00: 9.8 x the friction curve D at zero slip; physics §6.5) as the
 // race builds it, for every car on every tyre part it has (stock, then each ft_ / rt_ stage): one value per compound (the
 // tyre class's table 27 record), the same on every car; printed per compound as a multiple of 9.8.
 TEST(params_tire_base_grip_disc) {
-    data::CarDatabase* db = disc_database();
-    std::shared_ptr<const sim::exact::ProgramData> d = disc_program();
+    data::CarDatabase* db = test::database();
+    std::shared_ptr<const sim::exact::ProgramData> d = test::program();
     if (!db || !d) SKIP("needs GT3R_DISC");
     namespace ex = sim::exact;
     std::map<std::string, std::set<u32>> by_compound;

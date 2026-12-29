@@ -102,10 +102,6 @@ float snap(float v, float lo, float hi, float step) {
     return std::clamp(lo + std::round((v - lo) / step) * step, lo, hi);
 }
 
-bool disc_available(const std::string& path) {
-    return path.find("://") != std::string::npos || host_path_exists(path);
-}
-
 class SettingsScreen : public Screen {
 public:
     SettingsScreen(int tab, bool to_game, int focus = 0)
@@ -632,22 +628,25 @@ private:
         });
         scale.enabled = app.gpu() != nullptr;
         if (!scale.enabled) scale.desc = msaa.desc;
+        // A row the 3D renderer draws: unavailable for the same reason without it.
+        auto needs_gpu = [&scale, &msaa](Row& r) {
+            r.enabled = scale.enabled;
+            if (!r.enabled) r.desc = msaa.desc;
+        };
 
         std::string dyn_desc = "Adjusts 3D resolution to keep the frame rate steady. Auto starts at the recommended size "
                                "and can rise to the full screen resolution. A fixed size sets the upper limit.";
         if (const render::DynamicScale* d = app.dynamic_scale()) dyn_desc += " Now " + percent(d->scale()) + ".";
         Row& dyn = toggle("Dynamic resolution", dyn_desc, app.dynamic_resolution(),
                           [a](bool v) { a->set_dynamic_resolution(v); });
-        dyn.enabled = scale.enabled;
-        if (!dyn.enabled) dyn.desc = msaa.desc;
+        needs_gpu(dyn);
 
         Row& detail = automatic_choice(app, "car_detail", "Car detail in races",
                                        "Original: distant cars switch to GT3's simpler models. High: more cars keep their sharpest "
                                        "model and textures while your device holds 60 fps. Full: every car, however far away.",
                                        {"original", "high", "full"}, {"Original", "High", "Full"}, int(app.car_detail()),
                                        int(render::default_car_detail(platform::is_mobile())));
-        detail.enabled = scale.enabled;
-        if (!detail.enabled) detail.desc = msaa.desc;
+        needs_gpu(detail);
 
         Row& glod = toggle("Generate LODs for mod cars",
                            "Generates simplified mid- and far-distance models on load for high-poly mod cars that do not "
@@ -657,8 +656,7 @@ private:
                                a->config().set("video", "generate_mod_lods", v ? "on" : "off");
                                a->save_config();
                            });
-        glod.enabled = scale.enabled;
-        if (!glod.enabled) glod.desc = msaa.desc;
+        needs_gpu(glod);
 
         Row& rims = toggle("Showroom wheels in races",
                            "Cars up close get the detailed rims and tires of the car menus. Off: GT3's race "
@@ -667,15 +665,13 @@ private:
                                a->config().set("video", "showroom_wheels", v ? "on" : "off");
                                a->save_config();
                            });
-        rims.enabled = scale.enabled;
-        if (!rims.enabled) rims.desc = msaa.desc;
+        needs_gpu(rims);
 
         Row& reflections = automatic_choice(app, "car_reflections", "Car reflections",
                                             "Reflect passing scenery on cars in races. Off uses sky and ground colors for better "
                                             "performance. Automatic follows the benchmark.",
                                             {"on", "off"}, {"On", "Off"}, app.car_reflections_on() ? 0 : 1, 0);
-        reflections.enabled = scale.enabled;
-        if (!reflections.enabled) reflections.desc = msaa.desc;
+        needs_gpu(reflections);
 
         // [video] car_reflection_method = auto | pixel | triangle (App::car_reflections; render/car_reflections.h)
         {
@@ -693,8 +689,7 @@ private:
                                                    render::car_reflections_word(render::CarReflections(i)));
                                    a->save_config();
                                });
-            refl.enabled = scale.enabled;
-            if (!refl.enabled) refl.desc = msaa.desc;
+            needs_gpu(refl);
         }
 
         // [video] scenery_sort = auto | on | off (App::scenery_sort; GpuContext::scenery_sort)
@@ -707,8 +702,7 @@ private:
                                 {platform::is_mobile() ? "Automatic (grouped)" : "Automatic (game's order)", "Grouped", "Game's order"},
                                 int(app.scenery_sort()),
                                 [a](int i) { a->set_scenery_sort(render::ScenerySort(i)); });
-            order.enabled = scale.enabled;
-            if (!order.enabled) order.desc = msaa.desc;
+            needs_gpu(order);
         }
 
         Row& sharp = toggle("Sharp cars and prizes in menus",
@@ -721,8 +715,7 @@ private:
                                 a->config().set("video", "sharp_menu_models", v ? "on" : "off");
                                 a->save_config();
                             });
-        sharp.enabled = scale.enabled;
-        if (!sharp.enabled) sharp.desc = msaa.desc;
+        needs_gpu(sharp);
 
         // [video] heat_haze = on | off (default off; RaceScreen::add_screen_passes)
         Row& haze = toggle("Heat haze in replays",
@@ -731,8 +724,7 @@ private:
                                a->config().set("video", "heat_haze", v ? "on" : "off");
                                a->save_config();
                            });
-        haze.enabled = scale.enabled;
-        if (!haze.enabled) haze.desc = msaa.desc;
+        needs_gpu(haze);
 
         // [video] replay_vignette = on | off (default on; RaceScreen::add_screen_passes)
         Row& vig = toggle("Vignette in replays", "GT3's darker picture corners in replays and demos, on some courses.",
@@ -740,8 +732,7 @@ private:
                               a->config().set("video", "replay_vignette", v ? "on" : "off");
                               a->save_config();
                           });
-        vig.enabled = scale.enabled;
-        if (!vig.enabled) vig.desc = msaa.desc;
+        needs_gpu(vig);
 
         // [video] replay_trail = on | off (default on; RaceScreen's DrawOptions::trail)
         Row& trail = toggle("Motion trail in replays",
@@ -750,8 +741,7 @@ private:
                                 a->config().set("video", "replay_trail", v ? "on" : "off");
                                 a->save_config();
                             });
-        trail.enabled = scale.enabled;
-        if (!trail.enabled) trail.desc = msaa.desc;
+        needs_gpu(trail);
 
         // [video] depth_of_field = off | standard | high (App::depth_of_field)
         static const char* const kDof[] = {"off", "standard", "high"};
@@ -763,8 +753,7 @@ private:
                                 a->config().set("video", "depth_of_field", kDof[i]);
                                 a->save_config();
                             });
-        focus.enabled = scale.enabled;
-        if (!focus.enabled) focus.desc = msaa.desc;
+        needs_gpu(focus);
 
         // [video] weather_effects = auto | full | reduced | off (race/weather.h): mod courses' weather, from the next race
         {
@@ -779,8 +768,7 @@ private:
                                       a->config().set("video", "weather_effects", kWeather[i]);
                                       a->save_config();
                                   });
-            weather.enabled = scale.enabled;
-            if (!weather.enabled) weather.desc = msaa.desc;
+            needs_gpu(weather);
         }
 
         // [video] lighting_shading = original | hdr | full, tire_spray = original | volumetric (race/cinema_scene.h):
@@ -910,31 +898,25 @@ private:
         if (!x->runtime_name().empty()) info("Running in", x->runtime_name());
         const xr::Settings s = x->settings();
         auto apply = [a](const xr::Settings& n) { a->set_xr_settings(n); };
+        // A row's callback: `s` with `field` set to the row's value, applied.
+        auto setter = [apply, s]<class T>(T xr::Settings::*field) {
+            return [apply, s, field](T v) {
+                xr::Settings n = s;
+                n.*field = v;
+                apply(n);
+            };
+        };
         toggle("Races in 3D", "Drive in stereo from the car's seat or behind it. Off: races on the screen, like menus.",
-               s.stereo, [apply, s](bool v) {
-                   xr::Settings n = s;
-                   n.stereo = v;
-                   apply(n);
-               });
+               s.stereo, setter(&xr::Settings::stereo));
         toggle("Level horizon", "In-car view: follow the car's heading only, not its pitch and roll (gentler).",
-               s.level_horizon, [apply, s](bool v) {
-                   xr::Settings n = s;
-                   n.level_horizon = v;
-                   apply(n);
-               });
+               s.level_horizon, setter(&xr::Settings::level_horizon));
         slider("Body roll", "In-car views: how much of the car's body roll you roll with. 0%: level side to side, "
                "still pitching with the car.",
-               s.body_roll, 0, 1, 0.1f, std::to_string(int(std::lround(s.body_roll * 100))) + "%", [apply, s](float v) {
-                   xr::Settings n = s;
-                   n.body_roll = v;
-                   apply(n);
-               }).enabled = !s.level_horizon;
+               s.body_roll, 0, 1, 0.1f, std::to_string(int(std::lround(s.body_roll * 100))) + "%",
+               setter(&xr::Settings::body_roll))
+            .enabled = !s.level_horizon;
         toggle("Car body in the in-car view", "See your car's bonnet and body around you. Off: GT3's camera alone.",
-               s.show_car, [apply, s](bool v) {
-                   xr::Settings n = s;
-                   n.show_car = v;
-                   apply(n);
-               });
+               s.show_car, setter(&xr::Settings::show_car));
         choice("Windows from inside", "In-car views with the car's body: GT3's dark-tinted glass, or none.",
                {"Clear", "Tinted"}, s.clear_windows ? 0 : 1, [apply, s](int i) {
                    xr::Settings n = s;
@@ -963,29 +945,13 @@ private:
             return std::string(b);
         };
         slider("Screen size", "Width of the virtual screen for menus and replays.", s.screen_width, 1.2f, 6.0f, 0.2f,
-               metres(s.screen_width), [apply, s](float v) {
-                   xr::Settings n = s;
-                   n.screen_width = v;
-                   apply(n);
-               });
+               metres(s.screen_width), setter(&xr::Settings::screen_width));
         slider("Screen distance", "How far away the virtual screen is.", s.screen_distance, 1.0f, 6.0f, 0.2f,
-               metres(s.screen_distance), [apply, s](float v) {
-                   xr::Settings n = s;
-                   n.screen_distance = v;
-                   apply(n);
-               });
+               metres(s.screen_distance), setter(&xr::Settings::screen_distance));
         slider("HUD size", "Width of the race display panel in front of the car.", s.hud_width, 0.6f, 3.0f, 0.1f,
-               metres(s.hud_width), [apply, s](float v) {
-                   xr::Settings n = s;
-                   n.hud_width = v;
-                   apply(n);
-               });
+               metres(s.hud_width), setter(&xr::Settings::hud_width));
         slider("HUD distance", "How far ahead the race display panel floats.", s.hud_distance, 0.6f, 3.0f, 0.1f,
-               metres(s.hud_distance), [apply, s](float v) {
-                   xr::Settings n = s;
-                   n.hud_distance = v;
-                   apply(n);
-               });
+               metres(s.hud_distance), setter(&xr::Settings::hud_distance));
         auto seat = [](float v) {
             char b[16];
             std::snprintf(b, sizeof(b), "%+.2f m", double(v));
@@ -1005,23 +971,12 @@ private:
                    apply(n);
                });
         slider("Seat side distance", "How far a left or right seat is from the middle of the car.", s.seat_offset, 0.1f, 0.6f,
-               0.02f, metres2(s.seat_offset), [apply, s](float v) {
-                   xr::Settings n = s;
-                   n.seat_offset = v;
-                   apply(n);
-               }).enabled = s.seat_side != xr::SeatSide::Center;
+               0.02f, metres2(s.seat_offset), setter(&xr::Settings::seat_offset))
+            .enabled = s.seat_side != xr::SeatSide::Center;
         slider("Seat height", "In-car views: your eyes above or below the car's camera.", s.seat_height, -0.6f, 0.6f, 0.02f,
-               seat(s.seat_height), [apply, s](float v) {
-                   xr::Settings n = s;
-                   n.seat_height = v;
-                   apply(n);
-               });
+               seat(s.seat_height), setter(&xr::Settings::seat_height));
         slider("Seat forward", "In-car views: your eyes ahead of or behind the car's camera.", s.seat_forward, -0.6f, 0.6f,
-               0.02f, seat(s.seat_forward), [apply, s](float v) {
-                   xr::Settings n = s;
-                   n.seat_forward = v;
-                   apply(n);
-               });
+               0.02f, seat(s.seat_forward), setter(&xr::Settings::seat_forward));
         const std::vector<float>& rates = x->refresh_rates();
         if (!rates.empty()) {
             std::vector<std::string> names;
@@ -1051,11 +1006,7 @@ private:
             toggle("Window view centered",
                    "The computer's window shows a race from the left eye. On: centered where your head looks. Off: "
                    "the eye's whole picture, whose middle points a little to the left.",
-                   s.window_crop, [apply, s](bool v) {
-                       xr::Settings n = s;
-                       n.window_crop = v;
-                       apply(n);
-                   });
+                   s.window_crop, setter(&xr::Settings::window_crop));
         action("Recenter view",
                "Puts the seat and the screen where you are looking now. F9 does it too, and so do the inputs you "
                "give it in Controls.",
@@ -1164,7 +1115,8 @@ private:
         while (shown.size() > 1 && (shown.back() == '/' || shown.back() == '\\')) shown.pop_back();
         if (mobile) shown = shown.substr(shown.find_last_of("/\\") + 1);
         action("Music folder", std::string("Choose a folder. Music plays directly from it. ") + formats,
-               chosen ? shown : mobile ? "GT3 Revisited > music" : "Default", [this, a] { choose_music_folder(*a); });
+               chosen ? shown : mobile ? "GT3 Revisited > music" : "Default",
+               [this, a] { choose_folder(*a, platform::FolderUse::Music); });
         if (chosen)
             action("Use default music folder", "Use the music folder in the app data directory.", "",
                    [a] { a->set_music_folder(""); });
@@ -1233,7 +1185,7 @@ private:
                         to_game_ ? "Return to the main menu to change your save folder."
                                  : "Choose a folder for GT Mode saves and replays. The game uses any existing saves in that "
                                    "folder. If it has none, the game copies your saves there.",
-                        saves_view_.shown, [this, a] { choose_save_folder(*a); });
+                        saves_view_.shown, [this, a] { choose_folder(*a, platform::FolderUse::Saves); });
         r.enabled = !to_game_;
         if (chosen && !saves_view_.reachable)
             info("Folder access", "Unavailable");
@@ -1265,16 +1217,19 @@ private:
                });
     }
 
-    void choose_save_folder(App& app) {
-        if (folder_picking_ || to_game_) return;
-        if (!platform::start_folder_pick(app.window(), app.save_folder_chosen() ? app.save_folder() : std::string(),
-                                         platform::FolderUse::Saves)) {
+    void choose_folder(App& app, platform::FolderUse use) {
+        const bool saves = use == platform::FolderUse::Saves;
+        if (folder_picking_ || (saves && to_game_)) return;
+        const std::string start = !saves                     ? app.music_folder()
+                                  : app.save_folder_chosen() ? app.save_folder()
+                                                             : std::string();
+        if (!platform::start_folder_pick(app.window(), start, use)) {
             note_ = "Could not open the folder picker";
             note_left_ = 4;
             return;
         }
         folder_picking_ = true;
-        folder_use_ = platform::FolderUse::Saves;
+        folder_use_ = use;
         app.input().hold_background(true); // macOS: the dialog's sheet takes the window's focus
     }
 
@@ -1295,18 +1250,6 @@ private:
         if (platform::open_user_folder(app.music_folder(), app.data_dir())) return;
         note_ = "Could not open " + app.music_folder();
         note_left_ = 4;
-    }
-
-    void choose_music_folder(App& app) {
-        if (folder_picking_) return;
-        if (!platform::start_folder_pick(app.window(), app.music_folder())) {
-            note_ = "Could not open the folder picker";
-            note_left_ = 4;
-            return;
-        }
-        folder_picking_ = true;
-        folder_use_ = platform::FolderUse::Music;
-        app.input().hold_background(true); // macOS: the dialog's sheet takes the window's focus
     }
 
     void poll_folder_pick(App& app) {
@@ -1860,8 +1803,8 @@ private:
         const std::vector<race::CustomCamera> cams = race::load_custom_cameras(app.config());
         if (new_camera_ && race::find_custom_camera(cams, new_camera_)) // a new camera saved: its page
             camera_page_ = std::exchange(new_camera_, 0), select_first_ = true;
-        if (camera_page_ && race::find_custom_camera(cams, camera_page_)) {
-            build_camera_page(app, cams);
+        if (const race::CustomCamera* c = camera_page_ ? race::find_custom_camera(cams, camera_page_) : nullptr) {
+            build_camera_page(app, cams, size_t(c - cams.data()));
             return;
         }
         camera_page_ = 0;
@@ -1956,10 +1899,8 @@ private:
         if (added > 0) select_camera_ = cams[cams.size() - size_t(added)].id, camera_page_ = 0;
     }
 
-    void build_camera_page(App& app, const std::vector<race::CustomCamera>& cams) {
+    void build_camera_page(App& app, const std::vector<race::CustomCamera>& cams, size_t i) {
         App* a = &app;
-        const size_t i = size_t(std::find_if(cams.begin(), cams.end(), [&](const race::CustomCamera& c) { return c.id == camera_page_; }) -
-                                cams.begin());
         const race::CustomCamera c = cams[i];
         auto store = [a](const std::vector<race::CustomCamera>& v) {
             race::save_custom_cameras(a->config(), v);
@@ -2284,36 +2225,25 @@ private:
             a->input().set_ffb_config(n);
             a->save_config();
         };
-        toggle("Force feedback", "Master switch for trigger effects and wheel forces.", c.enabled, [apply, c](bool v) {
-            ForceFeedbackConfig n = c;
-            n.enabled = v;
-            apply(n);
-        });
+        // A row's callback: `c` with `field` set to the row's value, applied.
+        auto setter = [apply, c]<class T>(T ForceFeedbackConfig::*field) {
+            return [apply, c, field](T v) {
+                ForceFeedbackConfig n = c;
+                n.*field = v;
+                apply(n);
+            };
+        };
+        toggle("Force feedback", "Master switch for trigger effects and wheel forces.", c.enabled,
+               setter(&ForceFeedbackConfig::enabled));
         size_t base = rows_.size();
         toggle("Trigger effects", "DualSense brake resistance, ABS pulse and edge-of-grip buzz; Xbox impulse triggers.", c.triggers,
-                          [apply, c](bool v) {
-                              ForceFeedbackConfig n = c;
-                              n.triggers = v;
-                              apply(n);
-                          });
+               setter(&ForceFeedbackConfig::triggers));
         slider("Trigger resistance", "The brake trigger: how hard a DualSense's pushes back, how strongly an Xbox pad's throbs.",
-                          c.trigger_force, 0, 1, 0.05f, percent(c.trigger_force), [apply, c](float v) {
-                              ForceFeedbackConfig n = c;
-                              n.trigger_force = v;
-                              apply(n);
-                          });
+               c.trigger_force, 0, 1, 0.05f, percent(c.trigger_force), setter(&ForceFeedbackConfig::trigger_force));
         slider("Throttle buzz", "How strongly the throttle trigger buzzes at the edge of grip (0: not at all).",
-                          c.throttle_buzz, 0, 1, 0.05f, percent(c.throttle_buzz), [apply, c](float v) {
-                              ForceFeedbackConfig n = c;
-                              n.throttle_buzz = v;
-                              apply(n);
-                          });
+               c.throttle_buzz, 0, 1, 0.05f, percent(c.throttle_buzz), setter(&ForceFeedbackConfig::throttle_buzz));
         toggle("Wheel force feedback", "Steering force and centring spring on force-feedback wheels.", c.wheel,
-                          [apply, c](bool v) {
-                              ForceFeedbackConfig n = c;
-                              n.wheel = v;
-                              apply(n);
-                          });
+               setter(&ForceFeedbackConfig::wheel));
         static const char* const kWheelModes[] = {"auto", "modern", "gt3"};
         const int wheel_mode = c.wheel_mode == "gt3" ? 2 : c.wheel_mode == "modern" ? 1 : 0;
         choice("Wheel force",
@@ -2325,37 +2255,17 @@ private:
                    apply(n);
                });
         slider("Wheel strength", "Overall wheel force (100% = default, up to 200%).", c.strength, 0, 2, 0.05f,
-                          percent(c.strength), [apply, c](float v) {
-                              ForceFeedbackConfig n = c;
-                              n.strength = v;
-                              apply(n);
-                          });
+               percent(c.strength), setter(&ForceFeedbackConfig::strength));
         slider("Steering force", "The force from the road and the tyres, 0% for the spring alone.", c.steering, 0, 1,
-                          0.05f, percent(c.steering), [apply, c](float v) {
-                              ForceFeedbackConfig n = c;
-                              n.steering = v;
-                              apply(n);
-                          });
+               0.05f, percent(c.steering), setter(&ForceFeedbackConfig::steering));
         slider("Centring spring",
                c.gt3_wheel() ? "A plain spring at every speed, as a wheel's own (GT3 sends none), 0% for the force alone."
                              : "Self-centring spring of the wheel at speed, 0% for the force alone.",
-               c.spring, 0, 1, 0.05f, percent(c.spring), [apply, c](float v) {
-                   ForceFeedbackConfig n = c;
-                   n.spring = v;
-                   apply(n);
-               });
+               c.spring, 0, 1, 0.05f, percent(c.spring), setter(&ForceFeedbackConfig::spring));
         slider("Understeer lightening", "How much lighter the wheel goes when the front tyres stop turning the car.",
-                          c.understeer, 0, 1, 0.05f, percent(c.understeer), [apply, c](float v) {
-                              ForceFeedbackConfig n = c;
-                              n.understeer = v;
-                              apply(n);
-                          });
+               c.understeer, 0, 1, 0.05f, percent(c.understeer), setter(&ForceFeedbackConfig::understeer));
         toggle("Invert wheel force", "Flip the steering force if your wheel pulls the wrong way.", c.invert,
-                          [apply, c](bool v) {
-                              ForceFeedbackConfig n = c;
-                              n.invert = v;
-                              apply(n);
-                          });
+               setter(&ForceFeedbackConfig::invert));
         // base+0 triggers, +1 resistance, +2 throttle buzz, +3 wheel, +4 mode, +5 strength, +6 steering, +7 spring,
         // +8 understeer, +9 invert.
         for (size_t i = base; i < base + 10; ++i) rows_[i].enabled = c.enabled;
@@ -2372,6 +2282,14 @@ private:
         auto apply = [a](const TouchConfig& n) {
             a->touch().controls().configure(n);
             a->save_config();
+        };
+        // A row's callback: `c` with `field` set to the row's value, applied.
+        auto setter = [apply, c]<class T>(T TouchConfig::*field) {
+            return [apply, c, field](T v) {
+                TouchConfig n = c;
+                n.*field = v;
+                apply(n);
+            };
         };
         bool desktop = !platform::is_mobile();
         if (desktop) info("On this computer", "Only used with a touchscreen");
@@ -2399,54 +2317,22 @@ private:
                    apply(n);
                });
         slider("Pedal minimum", "Pressure at the bottom of a pedal (position mode).", c.pedal_min, 0, 1, 0.05f,
-               percent(c.pedal_min), [apply, c](float v) {
-                   TouchConfig n = c;
-                   n.pedal_min = v;
-                   apply(n);
-               });
+               percent(c.pedal_min), setter(&TouchConfig::pedal_min));
         slider("Steering range", "Drag distance for full lock, as a share of the screen width.", c.steer_range, 0.03f,
-               0.5f, 0.01f, percent(c.steer_range), [apply, c](float v) {
-                   TouchConfig n = c;
-                   n.steer_range = v;
-                   apply(n);
-               });
+               0.5f, 0.01f, percent(c.steer_range), setter(&TouchConfig::steer_range));
         toggle("Look around", "Drag sideways on the open screen, away from the controls, to turn the camera; "
                               "drag farther to look behind. Let go and it turns back.",
-               c.look, [apply, c](bool v) {
-                   TouchConfig n = c;
-                   n.look = v;
-                   apply(n);
-               });
+               c.look, setter(&TouchConfig::look));
         slider("Tilt range", "Tilt steering: roll the device this far for full lock.", c.tilt_range, 10, 90,
-               1.0f, std::to_string(int(std::lround(c.tilt_range))) + " deg", [apply, c](float v) {
-                   TouchConfig n = c;
-                   n.tilt_range = v;
-                   apply(n);
-               });
+               1.0f, std::to_string(int(std::lround(c.tilt_range))) + " deg", setter(&TouchConfig::tilt_range));
         slider("Tilt deadzone", "Tilt steering ignores this much turn around the centre.", c.tilt_deadzone, 0, 0.5f,
-               0.01f, percent(c.tilt_deadzone), [apply, c](float v) {
-                   TouchConfig n = c;
-                   n.tilt_deadzone = v;
-                   apply(n);
-               });
+               0.01f, percent(c.tilt_deadzone), setter(&TouchConfig::tilt_deadzone));
         slider("Opacity", "How solid the on-screen controls are drawn.", c.opacity, 0.05f, 1, 0.05f, percent(c.opacity),
-               [apply, c](float v) {
-                   TouchConfig n = c;
-                   n.opacity = v;
-                   apply(n);
-               });
+               setter(&TouchConfig::opacity));
         slider("Size", "Size of the on-screen controls.", c.size, 0.6f, 1.6f, 0.05f, percent(c.size),
-               [apply, c](float v) {
-                   TouchConfig n = c;
-                   n.size = v;
-                   apply(n);
-               });
+               setter(&TouchConfig::size));
         toggle("Left-handed", "Mirror the layout: pedals on the left, steering on the right.", c.left_handed,
-               [apply, c](bool v) {
-                   TouchConfig n = c;
-                   n.left_handed = v;
-                   apply(n);
-               });
+               setter(&TouchConfig::left_handed));
     }
 
     // The Disc & saves page's slow answers, found once per disc and visit: its rows are built on every
@@ -2469,7 +2355,7 @@ private:
         v.disc = app.disc();
         v.library = std::move(library);
         v.there.clear(), v.records.clear();
-        for (const std::string& p : v.library) v.there.push_back(disc_available(p)), v.records.push_back(app.disc_record(p));
+        for (const std::string& p : v.library) v.there.push_back(App::disc_available(p)), v.records.push_back(app.disc_record(p));
         v.physics.clear();
         if (!app.disc()) return;
         // The race physics (race_physics: the disc's own, or GT3's standing in for a program it does not know).

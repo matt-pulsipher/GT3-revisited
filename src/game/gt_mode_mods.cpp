@@ -50,11 +50,6 @@ using menu::Page;
 
 bool starts(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }
 
-std::string lower(std::string s) {
-    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
-    return s;
-}
-
 // Region item names on cd/cd -> region page suffixes.
 const char* region_page(const std::string& region) {
     static const std::map<std::string, const char*> k = {{"jp", "jpn"}, {"us", "usa"}, {"gr", "ger"}, {"fr", "frc"},

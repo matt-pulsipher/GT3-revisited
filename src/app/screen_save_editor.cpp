@@ -77,12 +77,6 @@ struct Row {
 
 std::string credits(s64 v) { return game::format_credits(v) + " Cr."; }
 
-std::string ordinal(int place) { // 0-based
-    const int n = place + 1;
-    const char* suf = n % 100 >= 11 && n % 100 <= 13 ? "th" : n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th";
-    return std::to_string(n) + suf;
-}
-
 class SaveEditorScreen : public Screen {
 public:
     explicit SaveEditorScreen(bool library = false) : library_(library) {}
@@ -682,10 +676,10 @@ private:
         }
         const int cars = f->second;
         std::vector<std::string> names{"Not raced"};
-        for (int p = 0; p < cars; ++p) names.push_back(ordinal(p));
+        for (int p = 0; p < cars; ++p) names.push_back(ordinal(p + 1));
         const int best = gt_->state().best_position(code);
         const int idx = best >= 0 && best < cars ? best + 1 : 0;
-        if (best >= cars && best < game::kNoPosition) names[0] = ordinal(best); // (a place this field cannot have)
+        if (best >= cars && best < game::kNoPosition) names[0] = ordinal(best + 1); // (a place this field cannot have)
         choice(name, "The best place in this race (1st: won).", names, idx, [this, code](int k) {
             game::set_race_best(gt_->state(), code, k == 0 ? game::kNoPosition : k - 1);
         });

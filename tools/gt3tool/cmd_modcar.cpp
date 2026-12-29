@@ -24,8 +24,6 @@
 #include "sim/exact/race.h"
 #include "vfs/vfs.h"
 
-#include <SDL3/SDL_filesystem.h>
-
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -38,19 +36,6 @@ namespace {
 
 namespace ex = sim::exact;
 
-std::vector<std::string> list_dir(const std::string& dir) {
-    std::vector<std::string> out;
-    SDL_EnumerateDirectory(
-        dir.c_str(),
-        [](void* user, const char*, const char* name) {
-            static_cast<std::vector<std::string>*>(user)->push_back(name);
-            return SDL_ENUM_CONTINUE;
-        },
-        &out);
-    std::sort(out.begin(), out.end());
-    return out;
-}
-
 bool is_ini(const std::string& n) { return n.size() > 4 && to_lower(n.substr(n.size() - 4)) == ".ini"; }
 
 // A .ini file, a mod (has cars/), or a mods folder (holds mods).
@@ -60,11 +45,11 @@ void collect(const std::string& path, std::vector<std::string>& out) {
         return;
     }
     if (host_is_directory(path + "/cars")) {
-        for (const std::string& n : list_dir(path + "/cars"))
+        for (const std::string& n : list_host_dir(path + "/cars"))
             if (is_ini(n)) out.push_back(path + "/cars/" + n);
         return;
     }
-    for (const std::string& n : list_dir(path)) {
+    for (const std::string& n : list_host_dir(path)) {
         if (is_ini(n)) out.push_back(path + "/" + n);
         else if (host_is_directory(path + "/" + n + "/cars")) collect(path + "/" + n, out);
     }

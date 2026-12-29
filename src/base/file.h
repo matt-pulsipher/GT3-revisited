@@ -51,6 +51,8 @@ SDL_IOStream* host_open_read_write(const std::string& path);
 std::optional<s64> host_file_mtime(const std::string& path);
 bool host_path_exists(const std::string& path);
 bool host_is_directory(const std::string& path);
+// The names of a host folder's immediate children, sorted (none when it is missing).
+std::vector<std::string> list_host_dir(const std::string& dir);
 
 // What the system keeps about a file (or the file a link leads to), read without opening it for its
 // contents: when any of it differs, the contents may differ too.

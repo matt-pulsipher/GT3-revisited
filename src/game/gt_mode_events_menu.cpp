@@ -19,6 +19,7 @@
 #include "game/data/mod_events.h"
 #include "game/gt_mode_mods.h"
 
+#include "base/config.h"
 #include "base/log.h"
 #include "formats/text/charset.h"
 
@@ -193,7 +194,7 @@ void patch_event_flow(const menu::flow::FileReader& read, MblFile& mbl) {
         }
         a.tmpl = t->name;
         a.own_league_header = best.first == 0 && a.league == a.league_from;
-        a.page = dir_of(a.league) + "/" + lower(ev.series);
+        a.page = dir_of(a.league) + "/" + to_lower(ev.series);
         a.entry = a.page + "_entry";
         if (mbl.find_page(a.page) >= 0) continue; // (two mods with the same codes: the first stays)
 

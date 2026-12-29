@@ -686,6 +686,10 @@ std::vector<std::string> App::recent_discs() const {
     return list;
 }
 
+bool App::disc_available(const std::string& path) {
+    return path.find("://") != std::string::npos || host_path_exists(path);
+}
+
 std::optional<platform::DiscRecord> App::disc_record(const std::string& path) const {
     return platform::load_disc_record(config_, path);
 }

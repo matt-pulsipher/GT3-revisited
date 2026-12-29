@@ -3,6 +3,7 @@
 // the disc (GT3R_DISC).
 
 #include "test_framework.h"
+#include "disc_fixtures.h"
 #include "exact_drive.h"
 
 #include "disc/core_image.h"
@@ -26,35 +27,6 @@ using namespace gt3r;
 namespace ex = gt3r::sim::exact;
 
 namespace {
-
-data::CarDatabase* database() {
-    static data::CarDatabase db;
-    static bool tried = false, ok = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* d = test::test_disc()) ok = db.load(d->volume());
-    }
-    return ok ? &db : nullptr;
-}
-
-std::shared_ptr<const ex::ProgramData> program() {
-    static std::shared_ptr<const ex::ProgramData> d;
-    static bool tried = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* disc = test::test_disc())
-            if (std::optional<Bytes> core = disc->volume().read_program())
-                d = std::make_shared<const ex::ProgramData>(ex::ProgramData::load(CoreImage::decode(*core)));
-    }
-    return d;
-}
-
-std::optional<Bytes> course_file(const std::string& label) {
-    Disc* d = test::test_disc();
-    const Volume::Entry* e = d ? d->volume().find("courses/US/" + label) : nullptr;
-    if (!e) return std::nullopt;
-    return d->volume().read(*e);
-}
 
 PadState neutral_pad() {
     PadState p;
@@ -80,16 +52,6 @@ ex::PadFrame line_driver(const ex::Car& c, const ex::RaceCourse& course) {
     return f;
 }
 
-// The ControlInputs whose frame (race::exact_inputs_frame) is f.
-sim::ControlInputs inputs_of(const ex::PadFrame& f) {
-    sim::ControlInputs in;
-    in.steer = -float(f.steer) / 4096.0f;
-    in.throttle = float(f.throttle) / 4096.0f;
-    in.brake = float(f.brake) / 4096.0f;
-    in.controller_kind = 2;
-    return in;
-}
-
 bool same_record(const ex::Car& a, const ex::Car& b) {
     ex::Record ia{}, ib{};
     ex::store_image(a, ia.data());
@@ -108,12 +70,12 @@ struct LockstepRun {
 // frames: every record, the race order and clock compared after every step; the field's outputs against the race's.
 LockstepRun lockstep(const std::string& event, std::string car, ex::Conductor kind, int max_steps, bool second_pad) {
     LockstepRun out;
-    data::CarDatabase& db = *database();
+    data::CarDatabase& db = *test::database();
     const data::Event* ev = db.event(event);
     CHECK(ev != nullptr);
     if (!ev) return out;
     if (car.empty() && !ev->entries.empty()) car = ev->entries[0]; // the event's own car
-    std::optional<Bytes> file = course_file(ev->course);
+    std::optional<Bytes> file = test::course_file(ev->course);
     CHECK(file.has_value());
     if (!file) return out;
     Disc* disc = test::test_disc();
@@ -125,7 +87,7 @@ LockstepRun lockstep(const std::string& event, std::string car, ex::Conductor ki
     cfg.event = event;
     cfg.max_opponents = battle ? 0 : std::max(0, std::min(int(ev->cars_in_race) - 1, 5));
     race::ExactFieldOptions o;
-    o.data = program();
+    o.data = test::program();
     o.course_file = std::make_shared<const Bytes>(*file);
     o.course = ev->course;
     o.kind = kind;
@@ -199,9 +161,9 @@ LockstepRun lockstep(const std::string& event, std::string car, ex::Conductor ki
             r.channel[11] = want.brake ? 128 : 0;
             frames[1] = second_pad ? ex::pad_read(r, *o.data) : want;
             if (second_pad) field->set_second_pad(&pad2);
-            else field->set_second_inputs(inputs_of(want));
+            else field->set_second_inputs(test::inputs_of(want));
         }
-        field->player().step(inputs_of(frames[0]), 1.0 / 60.0);
+        field->player().step(test::inputs_of(frames[0]), 1.0 / 60.0);
         direct.step(frames);
         ++out.steps;
         bool same = fr->order() == direct.order() && fr->flow().clock == direct.flow().clock &&
@@ -235,7 +197,7 @@ LockstepRun lockstep(const std::string& event, std::string car, ex::Conductor ki
 } // namespace
 
 TEST(exact_game_pad_read) {
-    std::shared_ptr<const ex::ProgramData> d = program();
+    std::shared_ptr<const ex::ProgramData> d = test::program();
     if (!d) SKIP("needs GT3R_DISC");
     ex::PadReading r;
     ex::type_a_channels(r);
@@ -326,12 +288,12 @@ TEST(exact_game_wheel_steering_resolution) {
 // A run on the race pad (the pad read) and its replay: the recorded inputs, made from the frames the pad read gave as the
 // race screen records them, give the same race when stepped as inputs (race::exact_inputs_frame).
 TEST(exact_game_pad_replay) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
-    data::CarDatabase& db = *database();
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
+    data::CarDatabase& db = *test::database();
     const data::Event* ev = db.event("Gsunday_e_0002");
     CHECK(ev != nullptr);
     if (!ev) return;
-    std::optional<Bytes> file = course_file(ev->course);
+    std::optional<Bytes> file = test::course_file(ev->course);
     CHECK(file.has_value());
     if (!file) return;
     Vfs vfs(&test::test_disc()->volume());
@@ -340,7 +302,7 @@ TEST(exact_game_pad_replay) {
     const std::string cfg_player = "r34_gtr_v_99";
     cfg.event = ev->label;
     race::ExactFieldOptions o;
-    o.data = program();
+    o.data = test::program();
     o.course_file = std::make_shared<const Bytes>(*file);
     o.course = ev->course;
     o.laps = ev->laps;
@@ -388,7 +350,7 @@ TEST(exact_game_pad_replay) {
 }
 
 TEST(exact_game_race_lockstep) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     // A GT-mode race (Sunday Cup, 6 cars), a rally (the Tahiti Maze, dirt), a split-screen battle with player 2 on the pad.
     LockstepRun a = lockstep("Gsunday_e_0001", "r34_gtr_v_99", ex::Conductor::SinglePlayer, 30000, false);
     CHECK(a.steps > 0 && a.differing == 0);
@@ -400,14 +362,14 @@ TEST(exact_game_race_lockstep) {
 }
 
 TEST(exact_game_rules) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     // Whose rules a race follows: the disc's (unset), NTSC-U's on every disc (online, the game's demos); another release's
     // rules than NTSC-U's or the disc's are refused. Every race steps 60 times a second.
-    data::CarDatabase& db = *database();
+    data::CarDatabase& db = *test::database();
     const data::Event* ev = db.event("Gsunday_e_0001");
     CHECK(ev != nullptr);
     if (!ev) return;
-    std::optional<Bytes> file = course_file(ev->course);
+    std::optional<Bytes> file = test::course_file(ev->course);
     CHECK(file.has_value());
     if (!file) return;
     Disc* disc = test::test_disc();
@@ -419,7 +381,7 @@ TEST(exact_game_rules) {
         cfg.event = ev->label;
         cfg.max_opponents = 1;
         race::ExactFieldOptions o;
-        o.data = program();
+        o.data = test::program();
         o.rules = rules;
         o.course_file = std::make_shared<const Bytes>(*file);
         o.course = ev->course;
@@ -429,7 +391,7 @@ TEST(exact_game_rules) {
         cfg.exact = o;
         return race::RaceField::create(*track, db, cfg, err);
     };
-    const sim::Program disc_rules = program()->program();
+    const sim::Program disc_rules = test::program()->program();
     const std::optional<sim::Program> kept[] = {std::nullopt, sim::Program::NtscU, disc_rules};
     for (const std::optional<sim::Program>& r : kept) {
         std::string err;

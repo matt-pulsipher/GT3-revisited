@@ -3,6 +3,8 @@
 // disc. Never writes a save (GT3R_GTMODE_NOSAVE) and leaves no module state behind.
 
 #include "test_framework.h"
+#include "menu_steps.h"
+#include "test_env.h"
 
 #include "gtmode_synth.h"
 
@@ -37,26 +39,13 @@ namespace w = gt3r::test::gtsynth::world;
 
 namespace {
 
+using test::set_env;
+using test::unset_env;
+
 // The flow's music list preview as a track index (-1 stop), or -99 when none was asked for.
 int preview_track(GameFlow& f) {
     const std::optional<GameFlow::MusicPreview> p = f.take_preview();
     return p ? p->track : -99;
-}
-
-void set_env(const char* name, const char* value) {
-#ifdef _WIN32
-    _putenv_s(name, value);
-#else
-    setenv(name, value, 1);
-#endif
-}
-
-void unset_env(const char* name) {
-#ifdef _WIN32
-    _putenv_s(name, "");
-#else
-    unsetenv(name);
-#endif
 }
 
 // Each test starts from a fresh GT-mode module (no data, no session, nothing queued) on
@@ -102,19 +91,8 @@ private:
     std::vector<std::optional<std::string>> saved_;
 };
 
-void settle(GameFlow& f) {
-    for (int i = 0; i < 300; ++i) {
-        if (!f.switching() && f.controller() && !f.controller()->busy()) break;
-        f.tick(0);
-    }
-    f.tick(0);
-}
-
-void press(GameFlow& f, MenuKey k) {
-    f.tick(key_bit(k));
-    f.tick(0);
-    settle(f);
-}
+using test::settle;
+using test::press;
 
 void choose(GameFlow& f, const std::string& item) {
     CHECK(f.controller() && f.controller()->set_focus(item));

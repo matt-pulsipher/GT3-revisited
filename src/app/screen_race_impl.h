@@ -121,8 +121,7 @@ namespace gt3r::race_screen {
 
 using namespace race;
 
-// The menus' logical keys from a pad (menus §2): confirm = Circle or Cross,
-// cancel = Triangle or Square, the left stick doubles the D-pad.
+// The menus' logical keys from a pad (keys_from_pad), without L2 and R2.
 u16 menu_keys(const PadState& pad);
 
 struct CourseEntry {

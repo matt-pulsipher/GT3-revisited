@@ -308,7 +308,6 @@ void Session::update_input(double dt, bool pointer_allowed) {
         const float tilt = -std::atan2(drop, dist);
         const render::Vec3 c{0, -drop, -dist}, ex{1, 0, 0}, ey{0, std::cos(tilt), std::sin(tilt)},
             n{0, -std::sin(tilt), std::cos(tilt)};
-        auto dot = [](const render::Vec3& a, const render::Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
         const float dn = dot(dir, n);
         if (dn < -1e-3f) {
             const float t = dot(c - p.pos, n) / dn;

@@ -17,11 +17,6 @@ bool string_at(ByteSpan d, u32 off, std::string& out) {
     return false;
 }
 
-bool ends_with(const std::string& s, const char* suffix) {
-    size_t n = std::strlen(suffix);
-    return s.size() >= n && s.compare(s.size() - n, n, suffix) == 0;
-}
-
 } // namespace
 
 std::vector<BgmTrack> parse_bgm_index(ByteSpan d) {
@@ -30,7 +25,7 @@ std::vector<BgmTrack> parse_bgm_index(ByteSpan d) {
     std::set<std::string> seen;
     for (size_t o = 8; o + 20 <= d.size(); o += 4) {
         BgmTrack t;
-        if (!string_at(d, rd32(d, o + 4), t.file) || !ends_with(t.file, ".ads")) continue;
+        if (!string_at(d, rd32(d, o + 4), t.file) || !t.file.ends_with(".ads")) continue;
         if (!string_at(d, rd32(d, o), t.name) || t.file.compare(0, t.name.size(), t.name) != 0) continue;
         string_at(d, rd32(d, o + 8), t.title);
         string_at(d, rd32(d, o + 12), t.artist);

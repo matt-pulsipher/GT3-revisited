@@ -1283,18 +1283,17 @@ void Hud::draw_split(SDL_Renderer* r, const HudData& d, const SDL_FRect& half, b
     }
     // Position: "1st".."12th" at 80 % (the rows' size), the pen on the baseline, shadow first.
     if (d.cars > 1 && d.position >= 1 && d.position <= 12) {
-        static const char* const kRank[] = {"1st", "2nd", "3rd", "4th", "5th", "6th",
-                                            "7th", "8th", "9th", "10th", "11th", "12th"};
         if (fonts_ok_)
             if (text::GameFont* f = fonts_.get("rank")) {
+                const std::string rank = rank_ordinal(d.position);
                 text::TextStyle st;
                 fonts_.resolve("rank#1", st);
                 st.scale = 1.0f, st.scale_x *= kw * 0.8f, st.scale_y *= kh * 0.8f, st.spacing = 3;
                 st.valign = text::VAlign::Baseline;
                 st.color = SDL_Color{0, 0, 0, 192};
-                f->draw(X(L.rank_x + 4, Left), Y(L.rank_y + 4), kRank[d.position - 1], st);
+                f->draw(X(L.rank_x + 4, Left), Y(L.rank_y + 4), rank, st);
                 st.color = kAmber;
-                f->draw(X(L.rank_x, Left), Y(L.rank_y), kRank[d.position - 1], st);
+                f->draw(X(L.rank_x, Left), Y(L.rank_y), rank, st);
             }
     }
     if (horizontal) { // the dark panel behind gear, AT/MT and the bar tachometer

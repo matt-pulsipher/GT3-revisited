@@ -3,6 +3,7 @@
 // acceptance/rejection matrix before any menu or exact-race integration is trusted.
 
 #include "test_framework.h"
+#include "test_env.h"
 
 #include "gtmode_synth.h"
 
@@ -26,19 +27,13 @@ namespace w = gt3r::test::gtsynth::world;
 
 namespace {
 
+using test::unset_env;
+
 void set_env(const char* name, const std::string& value) {
 #ifdef _WIN32
     _putenv_s(name, value.c_str());
 #else
     setenv(name, value.c_str(), 1);
-#endif
-}
-
-void unset_env(const char* name) {
-#ifdef _WIN32
-    _putenv_s(name, "");
-#else
-    unsetenv(name);
 #endif
 }
 
@@ -266,7 +261,6 @@ TEST(suspend_gtmode_no_save_capture_is_explicitly_ineligible) {
     CHECK(!race::suspend::fill_career_capture(launch, free_run_request(), &err));
     CHECK(!host_path_exists(world.save_path));
 }
-
 
 namespace {
 

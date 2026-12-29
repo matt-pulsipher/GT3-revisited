@@ -72,15 +72,10 @@ struct Source {
         if (len == 0) return 0;
         if (mem) {
             std::memcpy(out, mem->data() + pos, len);
-        } else if (reader) {
-            try {
-                reader(pos, out, len);
-            } catch (const std::exception&) {
-                return 0;
-            }
         } else {
             try {
-                file->read_at(pos, out, len);
+                if (reader) reader(pos, out, len);
+                else file->read_at(pos, out, len);
             } catch (const std::exception&) {
                 return 0;
             }
@@ -100,10 +95,13 @@ struct Source {
 
 size_t on_read(void* user, void* out, size_t len) { return static_cast<Source*>(user)->read(out, len); }
 
+bool key_is(std::string_view comment, std::string_view key) {
+    return comment.size() > key.size() && comment[key.size()] == '=' && to_lower(comment.substr(0, key.size())) == key;
+}
+
 // A Vorbis comment's value as a frame count ("LOOPSTART=44100"), if it is `key` (any case).
 std::optional<u64> loop_tag(std::string_view comment, std::string_view key) {
-    if (comment.size() <= key.size() || comment[key.size()] != '=' || to_lower(comment.substr(0, key.size())) != key)
-        return std::nullopt;
+    if (!key_is(comment, key)) return std::nullopt;
     const std::string_view v = comment.substr(key.size() + 1);
     if (v.empty() || v.size() > 18) return std::nullopt;
     u64 n = 0;
@@ -456,10 +454,6 @@ void parse_id3v1(ByteSpan d, MusicTags& t) {
     if (t.artist.empty()) t.artist = trim(latin1(d.subspan(33, 30)));
 }
 
-bool key_is(std::string_view comment, std::string_view key) {
-    return comment.size() > key.size() && comment[key.size()] == '=' && to_lower(comment.substr(0, key.size())) == key;
-}
-
 // A Vorbis comment block (FLAC block type 4): vendor string, then "KEY=value" comments.
 void parse_vorbis_comments(ByteSpan d, MusicTags& t) {
     if (d.size() < 8) return;
@@ -580,32 +574,15 @@ bool playable(const MusicStream& s) {
 }
 
 std::unique_ptr<MusicStream> open_source(Source src, MusicFileType type, bool loop) {
-    std::unique_ptr<MusicStream> s = [&]() -> std::unique_ptr<MusicStream> {
-        switch (type) {
-        case MusicFileType::Mp3: {
-            auto m = std::make_unique<Mp3Stream>();
-            if (m->open(std::move(src), loop)) return m;
-            break;
-        }
-        case MusicFileType::Flac: {
-            auto f = std::make_unique<FlacStream>();
-            if (f->open(std::move(src), loop)) return f;
-            break;
-        }
-        case MusicFileType::Wav: {
-            auto w = std::make_unique<WavStream>();
-            if (w->open(std::move(src), loop)) return w;
-            break;
-        }
-        case MusicFileType::Ogg: {
-            auto o = std::make_unique<OggStream>();
-            if (o->open(std::move(src), loop)) return o;
-            break;
-        }
-        case MusicFileType::None: break;
-        }
-        return nullptr;
-    }();
+    auto opened = [&](auto m) -> std::unique_ptr<MusicStream> { return m->open(std::move(src), loop) ? std::move(m) : nullptr; };
+    std::unique_ptr<MusicStream> s;
+    switch (type) {
+    case MusicFileType::Mp3: s = opened(std::make_unique<Mp3Stream>()); break;
+    case MusicFileType::Flac: s = opened(std::make_unique<FlacStream>()); break;
+    case MusicFileType::Wav: s = opened(std::make_unique<WavStream>()); break;
+    case MusicFileType::Ogg: s = opened(std::make_unique<OggStream>()); break;
+    case MusicFileType::None: break;
+    }
     return s && playable(*s) ? std::move(s) : nullptr;
 }
 

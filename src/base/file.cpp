@@ -95,21 +95,21 @@ bool write_host_file(const std::string& path, ByteSpan data) {
     return SDL_SaveFile(open.c_str(), data.data(), data.size());
 }
 
-SDL_IOStream* host_open_write(const std::string& path) {
+namespace {
+
+SDL_IOStream* open_new(const std::string& path, const char* mode) {
     std::string open = path;
 #if defined(SDL_PLATFORM_ANDROID)
     if (in_tree(path) && (open = platform::document_create(path, false)).empty()) return nullptr;
 #endif
-    return SDL_IOFromFile(open.c_str(), "wb");
+    return SDL_IOFromFile(open.c_str(), mode);
 }
 
-SDL_IOStream* host_open_read_write(const std::string& path) {
-    std::string open = path;
-#if defined(SDL_PLATFORM_ANDROID)
-    if (in_tree(path) && (open = platform::document_create(path, false)).empty()) return nullptr;
-#endif
-    return SDL_IOFromFile(open.c_str(), "w+b");
-}
+} // namespace
+
+SDL_IOStream* host_open_write(const std::string& path) { return open_new(path, "wb"); }
+
+SDL_IOStream* host_open_read_write(const std::string& path) { return open_new(path, "w+b"); }
 
 bool host_path_exists(const std::string& path) {
 #if defined(SDL_PLATFORM_ANDROID)
@@ -127,6 +127,19 @@ bool host_is_directory(const std::string& path) {
 #endif
     SDL_PathInfo info;
     return SDL_GetPathInfo(path.c_str(), &info) && info.type == SDL_PATHTYPE_DIRECTORY;
+}
+
+std::vector<std::string> list_host_dir(const std::string& dir) {
+    std::vector<std::string> out;
+    SDL_EnumerateDirectory(
+        dir.c_str(),
+        [](void* user, const char*, const char* name) {
+            static_cast<std::vector<std::string>*>(user)->push_back(name);
+            return SDL_ENUM_CONTINUE;
+        },
+        &out);
+    std::sort(out.begin(), out.end());
+    return out;
 }
 
 std::optional<HostFileState> host_file_state(const std::string& path) {
