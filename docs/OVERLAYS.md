@@ -20,9 +20,9 @@ Copy a folder from [examples/mods](../examples/mods) into the game's `mods` dire
 **Only turn on mods from authors you trust.** These mods run code. Installing a ZIP leaves that code off.
 
 - In GT3R, select the mod in **Mods** and choose **Settings**. Press Cross for a standalone display mod, or Right then Cross for a pack with other content.
-- In GT4R or TT, open **Settings → Mods** and select the mod.
+- In GT4R or TT, open **Settings → Mods**, select the mod and choose **Mod settings**.
 
-Set the first switch to **On**. Its name tells you what the mod can do.
+Turn on the named permission switch and choose **Save changes**. You can also open this editor from Browse Mods. Resetting options leaves permissions alone.
 
 | Example | Switch |
 | --- | --- |
@@ -96,7 +96,21 @@ end
 
 A mod has one entry script, a UTF-8 Lua source file in the same folder as `mod.ini`. The filename before `.lua` and each setting key use 1–48 ASCII letters, digits, underscores or hyphens. The filename defaults to `main.lua`. Use Lua bracket syntax for keys that are not Lua identifiers. Set `discs` in `[mod]` to limit a mod to particular releases as in the [modding guide](MODDING.md#layout).
 
-Up to 16 `[settings.key]` sections produce controls in file order. Labels are at most 64 bytes. A `toggle` uses `on` or `off` and yields a boolean. A `slider` uses whole numbers in the range −100000 to 100000. Supply `min`, `max`, `default` and optionally `step` (default 1). Both the default and maximum must lie on the steps. There can be at most 201 values. Saved values that no longer fit revert to the default.
+Both API versions use the same [mod settings](MODDING.md#author-defined-settings)
+as shaders and content rules. Up to 32 `[settings.key]` sections produce
+controls in file order. Use a boolean for a toggle, a number for a slider and
+the selected name for a single choice. For example, [Shift Gauge](../examples/mods/shift_gauge)
+uses `settings.lights`, `settings.scale` and `settings.units == "Percent"`.
+An omitted slider step is 1. Whole values are Lua integers. Use the bracket
+form for keys such as `settings["show-rpm"]`. `[settings.requires]` holds
+content rules and never appears in Lua.
+
+Only the mod's declared options reach its Lua state. Writing to the table
+has no effect on disk, other mods or permissions. The editor saves `value`
+in the same section of `mod.ini`, shared across discs in the active profile.
+A missing value means the author's default. The earlier experimental
+per-disc `value.*` entries in the game configuration are ignored. Script
+approval stays in the per-disc configuration.
 
 Use [API 2](#api-2-for-race-broadcasts) for timing towers, race events, images, offline directors, cameras, contact effects or reports. Existing API 1 HUDs keep their original driving-only callback.
 

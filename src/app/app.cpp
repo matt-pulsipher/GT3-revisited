@@ -604,10 +604,11 @@ void App::apply_mod_effects() {
     if (gpu_) gpu_->set_mod_shaders(vfs_ ? vfs_->shader_passes() : std::vector<render::ModShaderPass>{});
 }
 
-void App::rescan_mods() {
+void App::rescan_mods(std::vector<gt3r::ModInfo>* scanned) {
     if (!vfs_) return;
     race::forget_course_ahead(); // its thread reads the mods' files, and what it built is of the mods before
-    vfs_->scan_mods(mods_dir(), &config_);
+    if (scanned) vfs_->apply_mods(std::move(*scanned));
+    else vfs_->scan_mods(mods_dir(), &config_);
     reload_mods();
 }
 

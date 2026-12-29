@@ -8,11 +8,15 @@ function on_hud(frame)
     end
     local ratio = frame.rpm / frame.redline
     local shift = ratio >= settings.warning/100
-    draw.rect(x-47, y-11, 94, 24, "#06101ed8")
-    for i = 1, 12 do
-        local color = i < 8 and "#76e2c0" or "#ffce67"
-        if shift then color = "#ff5649" elseif ratio*12 < i-.5 then color = "#485260" end
-        draw.rect(x-41+(i-1)*7, y-8, 5, 4, color)
+    local scale = settings.scale
+    draw.rect(x-47*scale, y-11*scale, 94*scale, 24*scale, "#06101ed8")
+    if settings.lights then
+        for i = 1, 12 do
+            local color = i < 8 and "#76e2c0" or "#ffce67"
+            if shift then color = "#ff5649" elseif ratio*12 < i-.5 then color = "#485260" end
+            draw.rect(x+(-41+(i-1)*7)*scale, y-8*scale, 5*scale, 4*scale, color)
+        end
     end
-    draw.text(x, y+4, math.floor(frame.rpm+.5) .. " RPM", "#ffffff", 12)
+    local text = settings.units == "Percent" and math.floor(ratio*100+.5) .. "%" or math.floor(frame.rpm+.5) .. " RPM"
+    draw.text(x, y+(settings.lights and 4*scale or 0), text, "#ffffff", 12*scale)
 end

@@ -312,7 +312,7 @@ TEST(achievements_password_input) {
         down.buttons = u16(1u << unsigned(button));
         menu.update({}, 1.0 / 60);
         menu.update(down, 1.0 / 60);
-        keys.update(menu, {}, value);
+        return keys.update(menu, {}, value);
     };
     press(PadButton::Up); // Done -> Delete
     press(PadButton::Left);
@@ -324,6 +324,23 @@ TEST(achievements_password_input) {
     CHECK(value.size() == 1 && value.find_first_of("!@#$%^&*()") != std::string::npos);
     press(PadButton::Square);
     CHECK(value.empty());
+
+    // The same key is Default for a mod value and Space for a password.
+    // Reopening the keyboard must also clear the symbol shift.
+    keys.open("Intensity", "Done", false, TextKeyboard::Layout::Setting);
+    press(PadButton::Up);
+    press(PadButton::Left);
+    CHECK(press(PadButton::Cross) == TextKeyboard::Result::Default);
+    CHECK(value.empty() && !keys.is_open());
+    keys.open("Password", "Done", false, TextKeyboard::Layout::Password);
+    press(PadButton::Up);
+    press(PadButton::Left);
+    CHECK(press(PadButton::Cross) == TextKeyboard::Result::None);
+    CHECK(value == " " && keys.is_open());
+    press(PadButton::Down);
+    press(PadButton::Down);
+    press(PadButton::Cross);
+    CHECK(value.size() == 2 && value[1] >= '0' && value[1] <= '9');
 }
 
 TEST(achievements_change_disc) {

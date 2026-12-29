@@ -355,7 +355,7 @@ public:
     // Scans the mods folder again (after an install, a removal or a visit to the file manager),
     // or turns a mod on or off and keeps that in the config; the game's next start (title menu,
     // GT Mode, arcade) has the mods as they are now.
-    void rescan_mods();
+    void rescan_mods(std::vector<gt3r::ModInfo>* scanned = nullptr);
     // Refresh shader passes and Lua overlays when the disc or its mods change.
     void apply_mod_effects();
     void set_mod_enabled(const std::string& id, bool enabled);

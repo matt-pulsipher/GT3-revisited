@@ -3,6 +3,7 @@
 // The host owns the only connection between a mod and the game. The interpreter receives
 // copies of these values and returns a list of drawing commands, never game objects.
 #include "base/bytes.h"
+#include "vfs/mod_settings.h"
 #include "overlay/race_feed.h"
 #include "render/math3d.h"
 
@@ -23,21 +24,12 @@ namespace overlay {
 
 enum class Hook { Hud, EngineCurve };
 
-struct Setting {
-    std::string key, label;
-    bool toggle = false;
-    int min = 0, max = 1, step = 1, value = 0;
-    bool operator==(const Setting&) const = default;
-    int count() const { return (max - min) / step + 1; }
-    std::string text(int i) const { return toggle ? (i ? "On" : "Off") : std::to_string(min + step * i); }
-};
-
 struct Manifest {
     bool broadcast = false, director = false, results = false, camera = false, effects = false;
     std::map<std::string, std::string> images;
     Hook hook = Hook::Hud;
     std::string script, error;
-    std::vector<Setting> settings;
+    std::vector<ModSetting> settings;
 };
 Manifest manifest(const IniDocument& ini);
 
@@ -137,11 +129,10 @@ struct Extension {
     bool broadcast = false, director = false, results = false, camera = false, effects = false;
     std::map<std::string, std::shared_ptr<const PngImage>, std::less<>> images;
     const char* permissions() const;
-    std::vector<Setting> settings;
+    std::vector<ModSetting> settings;
     Bytes source;
     bool available() const { return !digest.empty(); }
     void allow(IniDocument& config, bool on) const;
-    void set(IniDocument& config, size_t index, int choice) const;
 };
 
 class Host {

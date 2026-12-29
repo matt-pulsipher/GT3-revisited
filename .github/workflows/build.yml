@@ -194,6 +194,12 @@ jobs:
         with:
           path: .ccache
           key: ${{ steps.ccache.outputs.cache-primary-key }}
+      - name: Validate launcher profile and game ID
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m venv build/manifest-env
+          build/manifest-env/bin/python -m pip install jsonschema==4.25.1
+          build/manifest-env/bin/python tools/check_launcher.py GT3
       - name: Unit tests (no disc image)
         run: ctest --test-dir build -C Release --output-on-failure
 
@@ -496,9 +502,13 @@ jobs:
         run: cmake --install build --config Release --prefix "dist/${{ env.PKG }}"
       # recomplauncher.json (a launcher that installs releases from GitHub reads it to start the game):
       # at the top of every desktop package, beside gt3r.exe / gt3r.app (Linux: bin/gt3r below it).
-      - name: Launcher manifest
+      - name: Validate packaged launcher manifest
         shell: bash
-        run: cp recomplauncher.json "dist/$PKG/"
+        run: |
+          python3 -m venv build/profile-check
+          if [ "$RUNNER_OS" = Windows ]; then checker=build/profile-check/Scripts/python.exe; else checker=build/profile-check/bin/python; fi
+          "$checker" -m pip install jsonschema==4.25.1
+          "$checker" tools/check_launcher.py GT3 --package "dist/$PKG"
       - name: Archive (macOS)
         if: runner.os == 'macOS'
         run: ditto -c -k --keepParent "dist/$PKG" "$PKG.zip"

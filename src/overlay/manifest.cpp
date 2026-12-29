@@ -2,7 +2,6 @@
 
 #include "base/config.h"
 
-#include <charconv>
 #include <set>
 
 namespace gt3r::overlay {
@@ -12,13 +11,6 @@ bool identifier(std::string_view s) {
     return !s.empty() && s.size() <= 48 &&
            s.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == s.npos;
 }
-bool number(const IniDocument& ini, std::string_view section, const char* key, int& out) {
-    const auto s = ini.get(section, key);
-    if (!s) return false;
-    const auto end = s->data() + s->size();
-    const auto [p, ec] = std::from_chars(s->data(), end, out);
-    return ec == std::errc{} && p == end && out >= -100000 && out <= 100000;
-}
 } // namespace
 
 Manifest manifest(const IniDocument& ini) {
@@ -26,7 +18,7 @@ Manifest manifest(const IniDocument& ini) {
     auto fail = [&](std::string why) { m.error = std::move(why); return m; };
     // The INI reader combines repeated sections and retains duplicate keys.
     for (const auto& section : ini.sections()) {
-        if (section.name != "extension" && section.name != "images" && !section.name.starts_with("settings.")) continue;
+        if (section.name != "extension" && section.name != "images" && !option_id(section.name)) continue;
         std::set<std::string_view> seen;
         for (const auto& entry : section.entries)
             if (!seen.insert(entry.first).second) return fail("Repeated key in " + section.name);
@@ -62,29 +54,10 @@ Manifest manifest(const IniDocument& ini) {
     m.script = ini.get("extension", "script").value_or("main.lua");
     if (!m.script.ends_with(".lua") || !identifier(std::string_view(m.script).substr(0, m.script.size() - 4)))
         return fail("Use a .lua filename in the mod folder.");
-    for (const auto& section : ini.sections()) {
-        if (!section.name.starts_with("settings.")) continue;
-        Setting s;
-        s.key = section.name.substr(9);
-        if (m.settings.size() >= 16) return fail("At most 16 overlay settings are supported.");
-        if (!identifier(s.key)) return fail("Invalid setting name.");
-        s.label = ini.get(section.name, "label").value_or(s.key);
-        if (s.label.empty() || s.label.size() > 64) return fail("Invalid label for " + s.key);
-        const auto kind = ini.get(section.name, "type");
-        if (kind == "toggle") {
-            s.toggle = true;
-            auto def = ini.get(section.name, "default").value_or("off");
-            if (def != "on" && def != "off") return fail("Use on or off for " + s.key);
-            s.value = def == "on";
-        } else if (kind == "slider") {
-            if (!number(ini, section.name, "min", s.min) || !number(ini, section.name, "max", s.max) ||
-                !number(ini, section.name, "default", s.value) ||
-                (ini.get(section.name, "step") && !number(ini, section.name, "step", s.step)) ||
-                s.min >= s.max || s.step < 1 || (s.max - s.min) % s.step || s.count() > 201 ||
-                s.value < s.min || s.value > s.max || (s.value - s.min) % s.step)
-                return fail("Invalid range, step or default for " + s.key);
-        } else return fail("Use toggle or slider for " + s.key);
-        m.settings.push_back(std::move(s));
+    try {
+        m.settings = mod_options(ini);
+    } catch (const FormatError& e) {
+        return fail(e.what());
     }
     return m;
 }
@@ -110,12 +83,6 @@ const char* Extension::permissions() const {
 void Extension::allow(IniDocument& config, bool on) const {
     if (on && available()) config.set(section, "approved", digest);
     else config.remove(section, "approved");
-}
-
-void Extension::set(IniDocument& config, size_t index, int choice) const {
-    if (index >= settings.size()) return;
-    const auto& s = settings[index];
-    if (choice >= 0 && choice < s.count()) config.set(section, "value." + s.key, std::to_string(s.min + choice * s.step));
 }
 
 } // namespace gt3r::overlay

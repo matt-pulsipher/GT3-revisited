@@ -608,9 +608,18 @@ struct Vm {
         lua_setglobal(l, "draw");
         lua_newtable(l);
         for (const auto& s : mod.settings) {
-            if (s.toggle) lua_pushboolean(l, s.value);
-            else lua_pushinteger(l, s.value);
-            lua_setfield(l, -2, s.key.c_str());
+            // Only validated, declared values cross the sandbox boundary. Keep
+            // integral values as Lua integers for existing HUDs (including text).
+            if (s.kind == ModSetting::Kind::Toggle)
+                lua_pushboolean(l, s.value == "on");
+            else if (s.kind == ModSetting::Kind::Choice)
+                lua_pushlstring(l, s.value.data(), s.value.size());
+            else {
+                const double number = std::strtod(s.value.c_str(), nullptr);
+                if (std::trunc(number) == number) lua_pushinteger(l, lua_Integer(number));
+                else lua_pushnumber(l, number);
+            }
+            lua_setfield(l, -2, s.name.c_str());
         }
         lua_setglobal(l, "settings");
         lua_pushstring(l, app_identity().file_stem.c_str());
@@ -787,15 +796,6 @@ void Host::reload(const Vfs* vfs, const IniDocument& config, std::string_view di
         e.section = section_for(key, m.id);
         e.approved = config.get(e.section, "approved") == e.digest;
         e.settings = m.overlay->settings;
-        for (auto& s : e.settings) {
-            if (const auto saved = config.get(e.section, "value." + s.key)) {
-                int value;
-                const char* end = saved->data() + saved->size();
-                const auto [p, ec] = std::from_chars(saved->data(), end, value);
-                if (ec == std::errc{} && p == end && value >= s.min && value <= s.max && !((value - s.min) % s.step))
-                    s.value = value;
-            }
-        }
         if (e.approved && m.enabled) {
             if (active++ >= kMaxExtensions) e.error = "Too many overlays enabled (maximum 8).";
             else {

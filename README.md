@@ -601,7 +601,8 @@ It's off until you turn on **Show what you're playing** under Settings → Gener
 
 ### Mods
 
-The **Mods** screen installs mods from a .zip (**Install from .zip**, or drop
+Use **Browse Mods** to [find and install GameBanana mods](docs/MODDING.md#gamebanana-mods).
+The **Mods** screen also installs mods from a .zip (**Install ZIP**, or drop
 the .zip onto the window on a computer), turns them on and off, and removes
 them. Mods live in `mods/` in the user data folder; **Open folder** opens it
 (on Android and iOS, in the Files app). A mod can replace any file of the game, add
@@ -788,6 +789,8 @@ original program's code in any form.
   Font License 1.1
   ([third_party/fonts/promptfont/OFL.txt](third_party/fonts/promptfont/OFL.txt)).
   It is compiled into the executable.
+- [stb_image](https://github.com/nothings/stb) v2.34 for JPEG and PNG mod previews (public domain or MIT).
+  Linux uses system [libcurl](https://curl.se/libcurl/) for GameBanana HTTPS requests.
 - [stb_truetype](https://github.com/nothings/stb) v1.26 by Sean Barrett,
   public domain (or MIT), rasterises these fonts.
 - [dr_mp3, dr_flac and dr_wav](https://github.com/mackron/dr_libs) by David

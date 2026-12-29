@@ -477,6 +477,7 @@ static bool install_unguarded(const ZipArchive& zip, const ModArchivePlan& plan,
             const bool ok = zip.read(
                 *e,
                 [&](const u8* p, size_t n) {
+                    if (progress && progress->cancel && *progress->cancel) return false;
                     if (SDL_WriteIO(io, p, n) != n) {
                         write_failed = true;
                         return false;

@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -72,6 +73,12 @@ struct ModInfo {
     // every shaders/*.glsl by name), and their parameters ([shader.parameters]: name = number, at most 16).
     std::vector<std::string> shaders;
     std::vector<std::pair<std::string, float>> shader_params;
+    // Validated [setting.id] values, scoped to this mod. Conditions only filter discovered content.
+    std::map<std::string, std::string> settings;
+    std::set<std::string> excluded;
+    bool excludes(const std::string& path) const {
+        return !excluded.empty() && path.starts_with(root + "/") && excluded.contains(path.substr(root.size() + 1));
+    }
 };
 
 // The host files something was made from, each with a hash of the bytes read then (nullopt: it could not be read): it
@@ -140,6 +147,11 @@ public:
     // Scans `mods_dir` for mods; the player's choices come from `config`: [mods.<disc key>] for
     // this disc, else [mods] (the choices before discs had their own).
     void scan_mods(const std::string& mods_dir, const IniDocument* config);
+    // Discover folders on a worker from a snapshot of the disc and config.
+    // Only the main thread replaces the active index.
+    static std::vector<ModInfo> discover_mods(const std::string& mods_dir, const IniDocument* config,
+                                              const std::string& key, const std::string& serial, bool all_textures);
+    void apply_mods(std::vector<ModInfo> mods);
     const std::vector<ModInfo>& mods() const { return mods_; }
     // The active mods' shader passes, in the order drawn: the mods from the lowest priority up, each mod's in its own order.
     std::vector<render::ModShaderPass> shader_passes() const;
