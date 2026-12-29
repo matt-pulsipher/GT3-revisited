@@ -641,7 +641,7 @@ cmake --build build -j
   fetch and build it. Building SDL needs its window, audio and input
   headers; on Debian / Ubuntu (tested on Ubuntu 24.04):
   ```bash
-  sudo apt install build-essential cmake ninja-build pkg-config zlib1g-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libegl-dev libgl-dev libvulkan-dev libdrm-dev libgbm-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libibus-1.0-dev libusb-1.0-0-dev
+  sudo apt install build-essential cmake ninja-build pkg-config zlib1g-dev libcurl4-openssl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libegl-dev libgl-dev libvulkan-dev libdrm-dev libgbm-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libibus-1.0-dev libusb-1.0-0-dev
   ```
   The 3D renderer uses Vulkan: install your GPU's Vulkan driver (Mesa's
   `mesa-vulkan-drivers` on AMD / Intel).

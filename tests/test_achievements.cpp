@@ -1,0 +1,202 @@
+#include "test_framework.h"
+
+#include "achievements/account.h"
+#include "achievements/client.h"
+#include "achievements/disc_hash.h"
+#include "base/app_identity.h"
+
+#include <algorithm>
+#include <chrono>
+#include <thread>
+
+using namespace gt3r;
+
+namespace {
+
+// Smallest sector layout needed by rcheevos' PS2 reader. No game data.
+struct TestDisc : Reader {
+    std::string name = "test.chd";
+    Bytes bytes = Bytes(20 * kSectorSize);
+    TestDisc() {
+        bytes[16 * kSectorSize + 158] = 17;
+        auto entry = [&](size_t offset, std::string_view name, u8 sector, u8 length) {
+            auto* p = bytes.data() + 17 * kSectorSize + offset;
+            p[0] = 64;
+            p[2] = sector;
+            p[10] = length;
+            p[32] = u8(name.size());
+            std::memcpy(p + 33, name.data(), name.size());
+        };
+        entry(0, "SYSTEM.CNF", 18, 32);
+        entry(64, "TEST.ELF", 19, 3);
+        constexpr char boot[] = "BOOT2 = cdrom0:\\TEST.ELF;1\n";
+        std::memcpy(bytes.data() + 18 * kSectorSize, boot, sizeof boot);
+        std::memcpy(bytes.data() + 19 * kSectorSize, "abc", 3);
+    }
+    u64 size() const override { return bytes.size(); }
+    const std::string& path() const override { return name; }
+    void read_at(u64 pos, void* dest, size_t length) override {
+        if (pos + length > size()) throw FormatError("truncated");
+        std::memcpy(dest, bytes.data() + pos, length);
+    }
+};
+
+// Synthetic server set. Exercise the actual rcheevos parser, indirect reads,
+// prior unlocks, validation and award queue without connecting to an account.
+constexpr auto kSet = R"({
+ "Success":true,"GameId":42,"Title":"Test","ConsoleId":21,"ImageIconUrl":"https://example.org/icon.png",
+ "RichPresenceGameId":42,"RichPresencePatch":"","Sets":[{
+ "AchievementSetId":7,"GameId":42,"Title":null,"Type":"core","ImageIconUrl":"https://example.org/icon.png",
+ "Achievements":[
+ {"ID":1,"Title":"Prior","Description":"Previously earned","Flags":3,"Points":1,"MemAddr":"0xH0100=1","Author":"Test","BadgeName":"00001","Created":1,"Modified":2},
+ {"ID":2,"Title":"Two hits","Description":"Read a byte twice","Flags":3,"Points":2,"MemAddr":"I:0xX0104_0xH0001=3.2.","Author":"Test","BadgeName":"00002","Created":1,"Modified":2},
+ {"ID":3,"Title":"Missing","Description":"Unknown address","Flags":3,"Points":3,"MemAddr":"0xH9999=0","Author":"Test","BadgeName":"00003","Created":1,"Modified":2}],
+ "Leaderboards":[{"ID":4,"Title":"Ignored","Description":"Leaderboard","Mem":"STA:0xH0100=1::CAN:0xH0100=2::SUB:0xH0100=3::VAL:0xH0100","Format":"SCORE"}]
+ }]})";
+
+struct Server {
+    std::vector<ra::Request> requests;
+    ra::Response operator()(const ra::Request& r) {
+        requests.push_back(r);
+        if (r.body.starts_with("r=login2&")) return {200, R"({"Success":true,"User":"Player","Token":"sessiontoken","Score":0,"Messages":0})"};
+        if (r.body.starts_with("r=achievementsets&")) return {200, kSet};
+        if (r.body.starts_with("r=startsession&"))
+            return {200, R"({"Success":true,"HardcoreUnlocks":[{"ID":1,"When":1234567890}],"Unlocks":[]})"};
+        if (r.body.starts_with("r=awardachievement&"))
+            return {200, R"({"Success":true,"Score":1,"SoftcoreScore":2,"AchievementID":2,"AchievementsRemaining":1})"};
+        return {400, R"({"Success":false,"Error":"Unexpected call"})"};
+    }
+};
+
+void settle(ra::Client& client) {
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (client.busy() && std::chrono::steady_clock::now() < limit) {
+        client.idle(0);
+        std::this_thread::yield();
+    }
+    CHECK(!client.busy());
+}
+
+void map(ra::Memory& ram) {
+    ram.byte(0x100, 0);
+    ram.word(0x104, 0x1000);
+    ram.byte(0x1001, 0);
+}
+
+} // namespace
+
+TEST(achievements_memory) {
+    ra::Memory m;
+    u8 bytes[8]{};
+    CHECK(!m.read(0, bytes, 1));
+    m.wide(4093, 0x0123456789abcdefULL);
+    CHECK(m.read(4093, bytes, 8) == 8);
+    CHECK(rd64(bytes, 0) == 0x0123456789abcdefULL);
+    CHECK(!m.read(4092, bytes, 4));
+    CHECK(!m.read(0xfffffffe, bytes, 4));
+    m.text(0x123, "name", 6);
+    m.text(0x123, "x", 6);
+    CHECK(m.read(0x123, bytes, 6) == 6);
+    CHECK(rd32(bytes, 0) == 'x');
+    m.clear();
+    CHECK(!m.read(4093, bytes, 1));
+}
+
+TEST(achievements_hash) {
+    TestDisc disc;
+    CHECK(ra::disc_hash(disc) == "5080209c42d00655cae6995d4dd7b400");
+    disc.bytes.resize(19 * kSectorSize);
+    CHECK(ra::disc_hash(disc).empty());
+}
+
+TEST(achievements_disc) {
+    auto* disc = test::any_region_disc();
+    if (!disc) SKIP("needs GT3R_DISC");
+    const auto hash = ra::disc_hash(disc->iso().sectors());
+    CHECK(hash.size() == 32);
+    const auto& info = disc->info();
+    if (info.modified || info.data.game != GameKind::Gt3) return;
+    if (info.serial == "PBPX_955.03") CHECK(hash == "e045f70c83ffb018dc0d2e417abb84d2");
+    if (info.serial == "SCUS_971.02") CHECK(hash == "13da89de8380b93a7f92ff27a7f37e4e");
+    if (info.serial == "SCES_502.94" && info.version != "2.00") CHECK(hash == "9158cb82999d6045b59f23f83cfe63e1");
+    if (info.serial == "SCPS_150.09") CHECK(hash == "e6cc513c75a85af58802bd2eb40833aa");
+}
+
+TEST(achievements_casual) {
+    TestDisc disc;
+    Server server;
+    ra::Client c;
+    const std::string dir = test::temp_dir("ra").string() + "/";
+    c.start(dir, true, std::ref(server));
+    c.open_disc(disc, map);
+    c.idle(1);
+    CHECK(server.requests.empty());
+    CHECK(!c.memory());
+    c.sign_in("Player", "temporary", true);
+    settle(c);
+    CHECK(c.signed_in());
+    CHECK(c.active());
+    if (!c.active()) return;
+    CHECK(c.account() == "Player");
+    const auto items = c.list();
+    CHECK(items.size() == 3);
+    CHECK(std::ranges::any_of(items, [](auto& a) { return a.id == 1 && a.unlocked; }));
+    CHECK(std::ranges::any_of(items, [](auto& a) { return a.id == 3 && a.unsupported; }));
+    c.idle(5);
+    c.frame();
+    c.memory()->byte(0x100, 1);
+    c.memory()->byte(0x1001, 3);
+    c.frame();
+    CHECK(!c.notice());
+    c.idle(0.01); // a paused frame must not count
+    CHECK(!c.notice());
+    c.frame();
+    CHECK(c.notice() && c.notice()->detail == "Two hits");
+    c.memory()->byte(0x100, 3);
+    c.frame();
+    c.frame();
+    c.shutdown();
+    CHECK(!c.memory());
+    CHECK(server.requests.size() == 4);
+    for (const auto& request : server.requests) {
+        CHECK(request.url == "https://retroachievements.org/dorequest.php");
+        CHECK(request.agent.starts_with("GT3Revisited/"));
+        CHECK(request.agent.find(") rcheevos/") != std::string::npos);
+        CHECK(request.body.find("&h=1") == std::string::npos);
+        CHECK(request.body.find("submitlbentry") == std::string::npos);
+    }
+    if (server.requests.size() == 4) {
+        CHECK(server.requests[1].body.find("&m=5080209c42d00655cae6995d4dd7b400") != std::string::npos);
+        CHECK(server.requests[2].body.find("&h=0&") != std::string::npos);
+        CHECK(server.requests[3].body.find("&a=2&h=0&") != std::string::npos);
+    }
+    auto file = read_host_file(dir + "retroachievements.login");
+    CHECK(file && std::string(file->begin(), file->end()) == "Player\nsessiontoken");
+    server.requests.clear();
+    c.start(dir, false, std::ref(server));
+    c.open_disc(disc, map);
+    c.sign_in("Player", "ignored", false);
+    c.idle(1);
+    c.shutdown();
+    CHECK(server.requests.empty());
+    c.start(dir, true, std::ref(server));
+    settle(c);
+    CHECK(c.signed_in() && !c.active());
+    CHECK(server.requests.size() == 1 && server.requests[0].body.find("&t=sessiontoken") != std::string::npos);
+    c.open_disc(disc, {});
+    CHECK(!c.active() && !c.busy());
+    c.open_disc(disc, map);
+    c.close_disc();
+    c.sign_out();
+    CHECK(!c.signed_in() && c.list().empty());
+    CHECK(!host_path_exists(dir + "retroachievements.login"));
+}
+
+TEST(achievements_offline) {
+    ra::Client c;
+    c.start("", true, [](const ra::Request&) { return ra::Response{}; });
+    c.sign_in("Player", "dummy", false);
+    settle(c);
+    CHECK(!c.signed_in() && !c.active());
+    CHECK(c.status().find("dummy") == std::string::npos);
+}
