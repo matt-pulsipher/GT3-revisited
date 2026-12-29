@@ -414,12 +414,8 @@ void GameFlow::open_save_page(SavePage::Mode m, Target back, Target ok, bool tra
 }
 
 void GameFlow::switch_control_now(const Target& t) {
-    if (const Target title = title_target(); t.set == title.set && t.page == title.page) {
-        switch_control(t.set, t.page, t.focus);
-        return;
-    }
     open_control(t.set, t.page, t.focus);
-    if (const GtModeHooks& h = gt_mode_hooks(); h.take_popup && ctl_ && t.set == "setting")
+    if (const GtModeHooks& h = gt_mode_hooks(); h.take_popup)
         if (std::string p = h.take_popup(); !p.empty()) ctl_->popup(p);
 }
 
@@ -1836,7 +1832,6 @@ const Element* GameFlow::first_strip_icon(const Layer* hidden) const {
 
 bool GameFlow::carousel_strip_window(SDL_FRect& window) const {
     const Carousel& c = carousel_;
-    if (c.entries.empty() || !ctl_ || !ctl_->page()) return false;
     const Layer* hidden = find_layer(ctl_->page().layout(), "hidden");
     const Element* strip = find_element(hidden, strip_name(c.page));
     const Element* icon = first_strip_icon(hidden);

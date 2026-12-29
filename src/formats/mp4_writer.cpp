@@ -239,7 +239,6 @@ struct Mp4Writer::Encoder {
     }
 
     std::string write_audio(const std::vector<s16>& pcm, u64 first) {
-        if (!audio || pcm.empty()) return {};
         const u64 n = pcm.size() / 2;
         const LONGLONG t0 = LONGLONG(first * 10'000'000ull / kAudioRate), t1 = LONGLONG((first + n) * 10'000'000ull / kAudioRate);
         return write_sample(audio_stream, reinterpret_cast<const u8*>(pcm.data()), pcm.size() * sizeof(s16), t0, t1);
@@ -755,7 +754,6 @@ struct Mp4Writer::Encoder {
     }
 
     std::string write_audio(const std::vector<s16>& pcm, u64 first) {
-        if (!audio || !sound || pcm.empty()) return {};
         Pool pool;
         const size_t bytes = pcm.size() * sizeof(s16), frames = pcm.size() / 2;
         CMBlockBufferRef block = nullptr;
@@ -818,7 +816,6 @@ struct Mp4Writer::Encoder {
         } else if (writer && msg<long>(writer, "status") == kWriterWriting) {
             msg<void>(writer, "cancelWriting");
         }
-        drop_lines();
         if (session) SDL_Log("MP4: at most %zu frames waited for the encoder", most_waiting);
         session = false;
         if (pcm_format) CFRelease(pcm_format), pcm_format = nullptr;

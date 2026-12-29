@@ -62,8 +62,6 @@ std::string RaceScreen::ss_item() const {
 // Select's choice (in replays): Standard (off) or a size, kept as [video] super_sampled_ps2 for
 // the next replay. Another size: the targets made again at it (the old ones freed).
 void RaceScreen::set_super_sampled(App& app, int size) {
-    if (size >= kSsSizeCount) size = -1;
-    if (size == ss_size()) return;
     app.config().set("video", "super_sampled_ps2", size < 0 ? "off" : kSsSizes[size].name);
     app.save_config();
     if (size < 0) {

@@ -168,15 +168,15 @@ void patch_event_flow(const menu::flow::FileReader& read, MblFile& mbl) {
         if (!on_disc) add_custom_league();
         a.league = on_disc ? ev.def.league : std::string(kCustomLeague);
         a.league_from = on_disc ? ev.def.league : plan.custom_from;
-        if (mbl.find_page(a.league) < 0 || mbl.find_page(a.league_from) < 0) continue;
+        const MblPage* lf = page_of(mbl, a.league_from);
+        if (mbl.find_page(a.league) < 0 || !lf) continue;
 
         // The template: a disc series of the same kind with room for every race, the league's
         // own first, then the one with the fewest races to drop.
         const int n = int(ev.races.size());
         const bool champ = !ev.champ.empty();
         std::set<std::string> own;
-        if (const MblPage* lp = page_of(mbl, a.league_from))
-            for (const MblItem& it : lp->items) own.insert(it.link);
+        for (const MblItem& it : lf->items) own.insert(it.link);
         const MblPage* t = nullptr;
         std::pair<int, int> best{2, 1000};
         for (const std::string& name : series) {
@@ -228,8 +228,7 @@ void patch_event_flow(const menu::flow::FileReader& read, MblFile& mbl) {
         ep.back = a.page;
 
         // Its item on the league page: the page's first series item, renamed.
-        const MblPage* lf = page_of(mbl, a.league_from);
-        if (!lf || lf->items.empty()) continue;
+        if (lf->items.empty()) continue;
         MblItem li = lf->items.front();
         li.name = ev.item();
         li.link = a.page;

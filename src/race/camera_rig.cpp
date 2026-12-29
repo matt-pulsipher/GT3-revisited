@@ -372,30 +372,28 @@ void CameraRig::place(const sim::VehicleState& s, const sim::VehicleSetup& setup
         break;
     }
     case CameraMode::ChaseFar: {
-        bool far = mode_ == CameraMode::ChaseFar;
-        float dist = (far ? 7.5f : 4.6f) + setup.length * 0.5f;
-        float height = far ? 2.4f : 1.55f;
+        float dist = 7.5f + setup.length * 0.5f;
+        float height = 2.4f;
         // Look back and the look around turn it round the car.
         const float turn = chase_yaw_ + (look_back_ ? kPi : -look_);
         render::Vec3 back{std::sin(turn), 0, std::cos(turn)};
         render::Vec3 base{pos.x, chase_height_, pos.z};
         eye_ = base + back * dist + render::Vec3{0, height, 0};
-        render::Vec3 target = base + render::Vec3{0, far ? 1.0f : 0.85f, 0} - back * 2.5f;
+        render::Vec3 target = base + render::Vec3{0, 1.0f, 0} - back * 2.5f;
         view_ = render::look_at(eye_, target, {0, 1, 0});
-        fovy_ = far ? 0.72f : 0.78f;
+        fovy_ = 0.72f;
         break;
     }
     case CameraMode::Roof: {
-        bool roof = true;
-        sim::Vec3 local = roof ? sim::Vec3{0, setup.height + 0.2f, 0.2f} : sim::Vec3{0, 0.62f, -setup.length * 0.5f + 0.15f};
+        sim::Vec3 local{0, setup.height + 0.2f, 0.2f};
         eye_ = rv(s.position + rotate(s.orientation, local));
         // Look back and the look around turn it about the car's up axis, as in-car.
         const float turn = look_back_ ? kPi : look_;
         render::Vec3 f = fwd;
         if (turn != 0) f = fwd * std::cos(turn) + render::normalize(render::cross(fwd, up)) * std::sin(turn);
-        render::Vec3 target = eye_ + f * 10.0f - up * (roof ? 0.9f : 0.25f);
+        render::Vec3 target = eye_ + f * 10.0f - up * 0.9f;
         view_ = render::look_at(eye_, target, up);
-        fovy_ = roof ? 0.85f : 0.9f;
+        fovy_ = 0.85f;
         break;
     }
     case CameraMode::Custom: {

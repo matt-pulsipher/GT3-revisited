@@ -345,18 +345,9 @@ SDL_GPUTexture* make_tex(SDL_GPUDevice* dev, SDL_GPUTextureFormat fmt, SDL_GPUTe
 }
 
 SDL_GPUGraphicsPipeline* make_quad_pipe(SDL_GPUDevice* dev, SDL_GPUShader* vs, SDL_GPUShader* fs,
-                                        SDL_GPUTextureFormat fmt, bool additive = false) {
+                                        SDL_GPUTextureFormat fmt) {
     SDL_GPUColorTargetDescription ct{};
     ct.format = fmt;
-    if (additive) {
-        ct.blend_state.enable_blend = true;
-        ct.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-        ct.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-        ct.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-        ct.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-        ct.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-        ct.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-    }
     auto pi = triangle_pipeline_info(vs, fs);
     pi.target_info.color_target_descriptions = &ct;
     pi.target_info.num_color_targets = 1;
@@ -839,7 +830,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     pipe_mblur_tile_ = make_quad_pipe(dev, vs_quad_, fs_mblur_tile_, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT);
     pipe_mblur_ = make_quad_pipe(dev, vs_quad_, fs_mblur_, kHdrRgb);
     pipe_bloom_down_ = make_quad_pipe(dev, vs_quad_, fs_bloom_down_, kHdrRgb);
-    pipe_bloom_up_ = make_quad_pipe(dev, vs_quad_, fs_bloom_up_, kHdrRgb, false); // no blend: the shader mixes the mips
+    pipe_bloom_up_ = make_quad_pipe(dev, vs_quad_, fs_bloom_up_, kHdrRgb); // no blend: the shader mixes the mips
     pipe_composite_ = make_quad_pipe(dev, vs_quad_, fs_composite_, kCol);
 
     if (stop || !pipe_aux_back_ || !pipe_aux_none_ || !pipe_aux_front_ || !pipe_aux_opaque_back_ || !pipe_aux_opaque_none_ ||
@@ -1813,7 +1804,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
 
         // The half-resolution G-buffer in one pass: half_dn_, half_depth_ and the decoded velocity half_vel_. The
         // bilateral blurs, GTAO, shadow evaluation, SSGI, light culling and motion blur read these.
-        if (pipe_half_prep_ && half_dn_ && half_depth_ && half_vel_) {
+        if (half_dn_ && half_depth_ && half_vel_) {
             const SDL_GPUColorTargetInfo hcts[3]{
                 targets.color(half_dn_), targets.color(half_depth_), targets.color(half_vel_)};
             SDL_GPURenderPass* hp = SDL_BeginGPURenderPass(cmd, hcts, 3, nullptr);
@@ -1912,7 +1903,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
     // Light culling: per 32x32-pixel tile, a bitmask (RG32_UINT) of the up to kMaxLights (48) lights that reach it.
     // Runs before ray-traced shadows so cinema_rt_shadow only traces lights that actually touch each tile.
     SDL_GPUTexture* light_mask_b = dummy_u32_;
-    if (do_dyn_lights && light_mask_ && pipe_light_cull_ && half_depth_) {
+    if (do_dyn_lights && light_mask_ && half_depth_) {
         const Uint32 ltw = Uint32(std::max((pw + 31) / 32, 1));
         const Uint32 lth = Uint32(std::max((ph + 31) / 32, 1));
         const auto rw = targets.storage(light_mask_);
@@ -2124,7 +2115,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
             rt_light_vis_b = rt_light_vis_;
 
             // Phase 3: RT Glossy Car Paint, Glass, and Wet Road Reflections (Standard & Full).
-            if (rt_mode >= 2 && pipe_rt_reflect_ && pipe_bilat_rgba16f_ && rt_refl_raw_ && rt_refl_tmp_ && rt_refl_blur_) {
+            if (rt_mode >= 2 && rt_refl_raw_ && rt_refl_tmp_ && rt_refl_blur_) {
                 const auto rw = targets.storage(rt_refl_raw_);
                 SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
                 SDL_BindGPUComputePipeline(cp, pipe_rt_reflect_);
@@ -2145,7 +2136,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
                     // Wet asphalt's rays vary per frame (a small disk around the mirror ray): temporally accumulate
                     // wet road pixels (leaving car paint/glass mirror rays untouched), then a light bilateral polish.
                     SDL_GPUTexture* refl_src = rt_refl_raw_;
-                    if (pipe_rt_temporal_ && rt_refl_hist_[0] && rt_refl_hist_[1] && rt_prev_dn_) {
+                    if (rt_refl_hist_[0] && rt_refl_hist_[1] && rt_prev_dn_) {
                         const bool hist_ok = use_prev_vp && rt_refl_hist_valid_;
                         run_rt_temporal(rt_refl_raw_, dummy_black_, rt_refl_hist_[rt_read_idx], dummy_black_,
                                         rt_refl_hist_[rt_write_idx], rt_refl_tmp_, rt_w_, rt_h_,
@@ -2303,7 +2294,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
 
     // Phase 4 (Full tier): half-res 2-spp stratified 1-bounce RTGI + RTAO with temporal accumulation,
     // replacing both GTAO and SSGI.
-    const bool do_rt_gi = rt_active && rt_mode >= 3 && (do_ao || do_ssgi) && pipe_rt_gi_ && rt_ao_raw_ && rt_gi_raw_;
+    const bool do_rt_gi = rt_active && rt_mode >= 3 && (do_ao || do_ssgi) && rt_ao_raw_ && rt_gi_raw_;
     SDL_GPUTexture* rt_ao_denoise_in = rt_ao_raw_;
     SDL_GPUTexture* rt_gi_denoise_in = rt_gi_raw_;
     if (do_rt_gi) {
@@ -2325,7 +2316,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         SDL_DispatchGPUCompute(cp, Uint32((rt_gi_w_ + 7) / 8), Uint32((rt_gi_h_ + 7) / 8), 1);
         SDL_EndGPUComputePass(cp);
 
-        if (pipe_rt_temporal_ && rt_ao_hist_[0] && rt_ao_hist_[1] && rt_gi_hist_[0] && rt_gi_hist_[1] && rt_prev_dn_) {
+        if (rt_ao_hist_[0] && rt_ao_hist_[1] && rt_gi_hist_[0] && rt_gi_hist_[1] && rt_prev_dn_) {
             const bool hist_ok = use_prev_vp && rt_gi_hist_valid_;
             run_rt_temporal(rt_ao_raw_, rt_gi_raw_, rt_ao_hist_[rt_read_idx], rt_gi_hist_[rt_read_idx],
                             rt_ao_hist_[rt_write_idx], rt_gi_hist_[rt_write_idx], rt_gi_w_, rt_gi_h_,
@@ -2388,7 +2379,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
                 break;
             }
         }
-        if (has_veil && pipe_veil_) {
+        if (has_veil) {
             SDL_GPUColorTargetInfo vct{};
             vct.texture = ao_blur_;
             vct.load_op = SDL_GPU_LOADOP_LOAD;
@@ -2446,7 +2437,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
             gi_src = rt_gi_denoise_in;
         } else {
             SDL_GPUTexture* ssgi_hdr = hdr_a_;
-            if (pipe_half_hdr_ && half_hdr_) {
+            if (half_hdr_) {
                 const auto hct = targets.color(half_hdr_);
                 SDL_GPURenderPass* hp = SDL_BeginGPURenderPass(cmd, &hct, 1, nullptr);
                 set_vp(hp, hw, hh);
@@ -2494,10 +2485,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
     // particles, spray drops and fine mist, move with the grid's velocity. The mist draws at half resolution with
     // weighted blended OIT; the drops, gravel and snowflakes draw at full resolution.
     SDL_GPUTexture* spray_T_tex = ctx_.white_texture();
-    const bool do_fluid_spray = do_tier4 && ci.fluid &&
-                                pipe_fluid_advect_ && pipe_fluid_curl_ && pipe_fluid_vort_ && pipe_fluid_div_ &&
-                                pipe_fluid_jacobi_ && pipe_fluid_project_ && pipe_part_spawn_ && pipe_part_step_ &&
-                                pipe_spray_ && pipe_spray_comp_ && spray_accum_ && spray_reveal_;
+    const bool do_fluid_spray = do_tier4 && ci.fluid && spray_accum_ && spray_reveal_;
     if (do_fluid_spray) {
         const CinemaFluidFrame& ff = *ci.fluid;
         constexpr float kDx = 0.50f;
@@ -2703,7 +2691,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
 
             // Spawn new particles first; each carries a just-spawned flag (+256 in phys.w), so the step pass lists it
             // without moving it this frame.
-            if (spawn_count > 0 && !do_reset) {
+            if (spawn_count > 0) {
                 SDL_GPUStorageBufferReadWriteBinding rwb{part_buf_, false, 0, 0, 0};
                 SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, nullptr, 0, &rwb, 1);
                 SDL_BindGPUComputePipeline(cp, pipe_part_spawn_);
@@ -2820,28 +2808,26 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
             SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
 
             // The drops, gravel and snowflakes, in the same render pass.
-            if (pipe_spray_drops_) {
-                SDL_BindGPUGraphicsPipeline(p, pipe_spray_drops_);
-                SDL_GPUBuffer* vbufs[2] = {part_buf_, part_alive_buf_};
-                SDL_BindGPUVertexStorageBuffers(p, 0, vbufs, 2);
-                SDL_GPUTextureSamplerBinding tb{depth_b, nearest_clamp_};
-                SDL_BindGPUFragmentSamplers(p, 0, &tb, 1);
+            SDL_BindGPUGraphicsPipeline(p, pipe_spray_drops_);
+            SDL_GPUBuffer* vbufs[2] = {part_buf_, part_alive_buf_};
+            SDL_BindGPUVertexStorageBuffers(p, 0, vbufs, 2);
+            SDL_GPUTextureSamplerBinding tb{depth_b, nearest_clamp_};
+            SDL_BindGPUFragmentSamplers(p, 0, &tb, 1);
 
-                ru.cam_right[3] = 1.0f / float(pw);
-                ru.cam_up[3] = 1.0f / float(ph);
-                ru.sky_color[3] = 1.0f; // pass mode 1: drops, gravel and snowflakes
-                SDL_PushGPUVertexUniformData(cmd, 0, &ru, sizeof(ru));
+            ru.cam_right[3] = 1.0f / float(pw);
+            ru.cam_up[3] = 1.0f / float(ph);
+            ru.sky_color[3] = 1.0f; // pass mode 1: drops, gravel and snowflakes
+            SDL_PushGPUVertexUniformData(cmd, 0, &ru, sizeof(ru));
 
-                SprayFragUBO fu{};
-                fu.inv_res[0] = 1.0f / float(pw);
-                fu.inv_res[1] = 1.0f / float(ph);
-                fu.inv_res[2] = 0.1f;
-                fu.proj_info[0] = p22;
-                fu.proj_info[1] = p23;
-                SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof(fu));
+            SprayFragUBO fu{};
+            fu.inv_res[0] = 1.0f / float(pw);
+            fu.inv_res[1] = 1.0f / float(ph);
+            fu.inv_res[2] = 0.1f;
+            fu.proj_info[0] = p22;
+            fu.proj_info[1] = p23;
+            SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof(fu));
 
-                SDL_DrawGPUPrimitivesIndirect(p, part_ind_buf_, 16, 1);
-            }
+            SDL_DrawGPUPrimitivesIndirect(p, part_ind_buf_, 16, 1);
             SDL_EndGPURenderPass(p);
         }
         spray_T_tex = spray_reveal_;
@@ -2851,7 +2837,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
     // tier2's depth of field: five passes, four at half resolution and the composite at full size, with a signed circle
     // of confusion (CoC), each a mode of cinema_dof.frag (size_info.w): 0 prefilter and CoC, 3 and 4 the near CoC's
     // separable dilation, 1 the bokeh gather with a slight color fringe, 2 the composite onto cur_hdr.
-    if (do_dof && dof_src_ && dof_coc_tmp_ && dof_coc_ && dof_out_ && pipe_dof_coc_) {
+    if (do_dof && dof_src_ && dof_coc_tmp_ && dof_coc_ && dof_out_) {
         const float dof_focal_mm = opt.dof.on ? opt.dof.focal_mm : 36.0f;
         const float dof_fnum = opt.dof.on ? opt.dof.f_number : ci.auto_dof_fnumber;
         const float dof_focus = opt.dof.on ? opt.dof.focus : ci.auto_dof_focus;
@@ -2917,7 +2903,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
 
     // tier2's motion blur: the largest velocity per 16x16 tile (horizontal, then vertical), the largest among each
     // tile's neighbors, then the gather. On-board cameras use a shorter shutter than replay cameras.
-    if (do_mblur && alt_hdr && mblur_tile_h_ && mblur_tile_ && mblur_neigh_ && pipe_mblur_tile_) {
+    if (do_mblur && alt_hdr && mblur_tile_h_ && mblur_tile_ && mblur_neigh_) {
         const int tw = std::max((pw + 15) / 16, 1);
         const int th = std::max((ph + 15) / 16, 1);
         const float shutter_scale = mblur_shutter_scale;
@@ -3054,7 +3040,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
     // the scene with a reference EV from the course's sun, ambient and sky light, so night stays dark and day stays
     // bright while tunnels adapt.
     SDL_GPUTexture* autoexp_bind = ctx_.white_texture();
-    const bool do_autoexp = do_tonemap && ci.auto_exposure && pipe_autoexp_ && autoexp_tex_;
+    const bool do_autoexp = do_tonemap && ci.auto_exposure && autoexp_tex_;
     if (do_autoexp) {
         const float sky_lum = 0.2126f * s2l(opt.env_sky[0]) + 0.7152f * s2l(opt.env_sky[1]) +
                               0.0722f * s2l(opt.env_sky[2]);

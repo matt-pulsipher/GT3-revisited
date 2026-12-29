@@ -677,11 +677,10 @@ void CameraEditor::draw(Ui& ui, const Scene& s) {
     const int focused = bar_sel_ >= 0 && bar_sel_ < int(order.size()) ? order[size_t(bar_sel_)] : -1;
     for (int i = 0; i < int(buttons_.size()); ++i) {
         const Button& b = buttons_[size_t(i)];
-        const bool tab = b.id == kTabCamera || b.id == kTabMirror;
         const bool active = (b.id == kTabCamera && page_ == Page::Camera) || (b.id == kTabMirror && page_ == Page::Mirror);
         const bool down = pressing && press_hit_ == b.id && b.r.contains(ptrs_[0].x, ptrs_[0].y);
         menu_button(ui, b.r, b.label, i == focused || down, active);
-        if (tab && active) ui.fill(b.r.x + 4, b.r.bottom() - 3, b.r.w - 8, 2, p.edge);
+        if (active) ui.fill(b.r.x + 4, b.r.bottom() - 3, b.r.w - 8, 2, p.edge);
         if (i == focused) ui.frame(b.r.x, b.r.y, b.r.w, b.r.h, p.ink);
     }
     if (hidden_) return;

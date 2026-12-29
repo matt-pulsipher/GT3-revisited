@@ -83,9 +83,8 @@ float box_visibility(float px, float py, float z, const SDL_FRect& rect, const r
 // A color channel as the stand-in sprite's byte (truncated), over 255.
 float c8(float v) { return float(u8(std::clamp(v, 0.0f, 1.0f) * 255.0f)) / 255.0f; }
 
-// d^n for the directional factors, as the original: n = 0 gives 1, n <= 1 gives d itself.
+// d^n for the directional factors, as the original: n <= 1 gives d itself (the callers take n = 0 as no factor).
 float directional_power(float d, int n) {
-    if (n == 0) return 1;
     float D = d;
     for (int i = 1; i < n; ++i) D *= d;
     return D;

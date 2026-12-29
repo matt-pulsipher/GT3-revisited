@@ -1197,7 +1197,6 @@ public:
         };
         if (!race) return fail("suspended race missing");
         if (!structural_suspend_shell()) return fail("the field is not a live single-player exact race at a tick boundary");
-        if (step_depth_ != 0) return fail("cannot install a suspended race during a race step");
         if (!pending_changes_.empty() || continuation_active_) return fail("the target field has unapplied race changes");
         if (prefix.frames == 0) return fail("suspended record has no frames");
         if (int(prefix.entries.size()) != race->size() || race->size() != int(cars_.size())) return fail("suspended race car count differs");

@@ -296,10 +296,7 @@ public:
             return;
         }
         if (confirm_) {
-            if (!was_asking) {
-                question_ = {};
-                return; // the file picker response or previous press cannot confirm
-            }
+            if (!was_asking) return; // the file picker response or previous press cannot confirm
             question_.tick(dt);
             if (m.vertical()) question_.jump(question_.offset() + float(m.vertical()) * 38);
             if (m.horizontal()) confirm_.focus_yes = m.horizontal() > 0;

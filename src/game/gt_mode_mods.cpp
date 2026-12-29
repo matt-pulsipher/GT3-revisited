@@ -306,11 +306,9 @@ void patch_gt_flow(const menu::flow::FileReader& read, MblFile& mbl) {
             it.str40 = "m_mod_" + mk->id;
             it.str80 = "s_mod_" + mk->id;
             rp.items.push_back(it);
-            const DealerAdd* d = nullptr;
-            for (const DealerAdd& x : p.dealers)
-                if (x.page == page) d = &x;
-            int tp = d ? mbl.find_page(d->template_page) : -1;
-            int tc = d ? mbl.find_page(d->template_page + "_car") : -1;
+            const DealerAdd& d = dealer_for(page);
+            int tp = mbl.find_page(d.template_page);
+            int tc = mbl.find_page(d.template_page + "_car");
             if (tp < 0 || tc < 0) continue;
             MblPage dealer = mbl.pages[size_t(tp)];
             dealer.name = page;

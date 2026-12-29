@@ -1394,7 +1394,6 @@ bool View3D::add_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph, bool sho
 
 // The running mean into color_ (to the colour format), for the composite.
 bool View3D::show_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph) {
-    if (!accum_ || !ensure_quad()) return false;
     const float W = float(width_), H = float(height_);
     Resample r = Resample::corner(float(pw), float(ph), W, H);
     r.transfer = accum_linear() ? 2 : 0;
@@ -1436,7 +1435,6 @@ void View3D::copy_picture(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* from, SDL_G
 void View3D::encode_post(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, SDL_GPUTexture* picture, int picture_w,
                          int picture_h, float alpha, const DrawOptions::PostGrade* grade, SDL_GPUTexture* table,
                          bool single) {
-    if (picture_w <= 0 || picture_h <= 0) return;
     // The quad's texture coordinates span the whole texture: a viewport that many target-sizes
     // across puts the picture's corner over this frame's (the whole target when the sizes match);
     // the scissor keeps to this frame's.
@@ -1696,7 +1694,6 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
 
 void View3D::encode_screen(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const ScreenBatch& b, u32 first_index,
                            bool frame, bool single) {
-    if (b.empty() || !screen_.vb || !screen_.ib) return;
     const SDL_GPUViewport vp{0, 0, float(used_w_), float(used_h_), 0, 1};
     const SDL_Rect sc{0, 0, used_w_, used_h_};
     SDL_SetGPUViewport(pass, &vp);

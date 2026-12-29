@@ -257,7 +257,7 @@ void concept_on_result(const GameResult& r) {
     const ConceptRules& rules = rules_of(d);
     ConceptState& st = state();
     const ConceptRun run = concept_run(rules, r.race_code, r.course);
-    if (run.mode < 0 || (!run.license() && r.mode != "single_race")) noticed().clear();
+    noticed().clear();
     // The pod races, 2 player races and free runs record nothing and grant nothing (concept §8, §9.4).
     if (run.mode < 0 || (!run.license() && r.mode != "single_race")) {
         if (r.records_done && saving_enabled()) save_progress(s);
@@ -265,7 +265,6 @@ void concept_on_result(const GameResult& r) {
     }
     LOG_INFO("concept: %s on course %d: place %d, medal %d", r.race_code.c_str(), run.course, r.position, r.license_medal);
     record_result(st, run, r);
-    noticed().clear();
     // The prize pass (§8 steps 2 to 4): its grants are queued for presentation, then flagged and saved at once.
     const std::vector<ConceptGrant> grants = concept_prize_pass(rules, st, run);
     for (const ConceptGrant& g : grants) LOG_INFO("concept: %s granted", g.name.c_str());

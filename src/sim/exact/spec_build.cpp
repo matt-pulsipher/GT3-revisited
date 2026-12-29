@@ -387,8 +387,7 @@ bool course_tires(const data::CarDatabase& db, Equipment& eq, u8 category) {
     if (category == 2) { // 0x2366D8, unless both are dirt tyres already (0x2345A8)
         if (front != 12 || rear != 12) want = 12;
     } else if (category == 1) { // 0x236798, unless both are wet tyres already (0x236600): the front's stage + 13
-        auto wet = [](s32 s) { return u32(s - 13) < 12; };
-        if (!(wet(front) && wet(rear)) && front < 12) want = front + 13;
+        if (front < 12) want = front + 13; // (a wet front, 13 to 24, fails this already)
     }
     if (want < 0) return false;
     return force_tire_stage(db, eq, want); // 0x236668: both tyres or neither

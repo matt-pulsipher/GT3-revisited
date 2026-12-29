@@ -482,10 +482,9 @@ LayoutFromGlb layout_from_glb(const GlbDocument& glb, ByteSpan gtrw, ByteSpan ai
                         mv = true;
                     }
                     radius_given.push_back(given);
-                    if (!has || mv) {
+                    if (mv) {
                         int seg = segment_under(after, x, z);
                         if (seg < 0) seg = nearest_road_segment(after, {x, road_y(after, x, z), z});
-                        if (has && !mv) seg = r[4];
                         r[4] = seg;
                     }
                     line.push_back(r);
@@ -532,11 +531,9 @@ LayoutFromGlb layout_from_glb(const GlbDocument& glb, ByteSpan gtrw, ByteSpan ai
                             const double h0 = heading_angle(line[pi][9]);
                             const double tx = std::sin(h0), tz = std::cos(h0), ux = cx / cl, uz = cz / cl;
                             const double dot = tx * ux + tz * uz;
-                            if (moved[pi] || moved[i]) {
-                                const double sn = ux * tz - uz * tx; // (> 0: turning left)
-                                if (std::fabs(sn) < 1e-6) line[pi][0] &= ~1, line[pi][6] = 0;
-                                else line[pi][6] = s32(std::lround(cl / (2 * sn) * 4096.0));
-                            }
+                            const double sn = ux * tz - uz * tx; // (> 0: turning left)
+                            if (std::fabs(sn) < 1e-6) line[pi][0] &= ~1, line[pi][6] = 0;
+                            else line[pi][6] = s32(std::lround(cl / (2 * sn) * 4096.0));
                             if (line[pi][0] & 1) {
                                 line[i][9] = heading_near(2 * dot * ux - tx, 2 * dot * uz - tz, near);
                                 continue;
@@ -545,7 +542,7 @@ LayoutFromGlb layout_from_glb(const GlbDocument& glb, ByteSpan gtrw, ByteSpan ai
                         line[i][9] = heading_near(cx, cz, near);
                     }
                 for (size_t i = 0; i < n; ++i)
-                    if (changed[i] || moved[i]) line[i][9] = s32(s16(u16(line[i][9]))); // (the word holds the heading sign-extended)
+                    if (changed[i]) line[i][9] = s32(s16(u16(line[i][9]))); // (the word holds the heading sign-extended)
             }
             bool same = line.size() == old.size();
             for (size_t k = 0; same && k < line.size(); ++k) same = line[k] == old[k];
