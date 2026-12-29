@@ -361,6 +361,49 @@ TEST(online_lobby_host_shortcuts) {
     ns.close();
 }
 
+TEST(online_lobby_overview_panels) {
+    class Host : public TestSide {
+    public:
+        bool open_host(u16, std::string* error) override { return OnlineLobby::open_host(0, error); }
+        bool has_overview() const override { return true; }
+        void update_overview(MenuInput& m, int) override {
+            if (m.pressed(PadButton::Cross)) show_panel(RoomPanel::Race);
+            if (m.pressed(PadButton::Square)) show_panel(RoomPanel::Vehicle);
+        }
+        void row_action(int id, int, bool cross) override { if (cross) row = id; }
+        bool everyone_ready() const override { return true; }
+        void start() override { ++starts; }
+        int row = -1, starts = 0;
+    } host;
+    MenuInput m;
+    auto& ns = net::online();
+    ns.close();
+    request_launch_session({LaunchSession::Kind::Host, {}, {}});
+    lobby_frame(host, m);
+    CHECK(ns.is_host());
+    const auto press = [&](PadButton b) { lobby_frame(host, m, b); };
+    press(PadButton::Cross);
+    press(PadButton::Right);
+    CHECK(host.cfg.get("online", "laps") == "3");
+    press(PadButton::Up); // Wrap to the side's last rule.
+    press(PadButton::Cross);
+    CHECK(host.row == 1);
+    press(PadButton::Triangle);
+    press(PadButton::Square);
+    press(PadButton::Cross);
+    CHECK(host.row == 2);
+    press(PadButton::Down);
+    press(PadButton::Cross);
+    CHECK(host.row == 3);
+    press(PadButton::Triangle);
+    CHECK(host.page() == OnlineLobby::kPageLobby);
+    press(PadButton::Start);
+    CHECK(host.starts == 0);
+    press(PadButton::Cross);
+    CHECK(host.starts == 1);
+    ns.close();
+}
+
 TEST(online_lobby_host_controls_hud_overlays) {
     using net::HudPolicy;
     class Host : public TestSide {
