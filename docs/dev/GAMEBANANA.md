@@ -43,7 +43,11 @@ editor, updater and discovery. Native loaders can read the validated strings
 in the selected `ModInfo::settings` map. VFS filtering compares paths already
 discovered in that mod against `[settings.requires]`. The rules never open
 files, evaluate expressions or grant script access. Shader bindings share the
-existing parameter budget. Test with `gt3r_tests gamebanana mod_settings mod_shader`.
+existing parameter budget. The overlay host builds a fresh Lua table from
+the same validated options. The shared editor keeps script access separate
+from resettable fields. Only the host can approve the displayed digest for
+the current folder and disc. A changed script or permission set needs new
+approval. Test with `gt3r_tests gamebanana mod_settings mod_shader overlay`.
 
 For author-defined options, only a section's `value` is mutable. The receipt
 fingerprint protects its schema, defaults, rules and bindings. Check the new

@@ -510,6 +510,16 @@ TEST(overlay_example_mods) {
         c = m.host.draw(h);
         CHECK(std::any_of(c.begin(), c.end(), [](const auto& cmd) { return cmd.text == "-0.25"; }));
         for (const auto* id : {"proximity_radar", "shift_gauge", "lap_delta"}) CHECK(m.host.find(id)->active);
+        auto gauge = read_mod_settings(m.root.string(), "shift_gauge");
+        for (auto& field : gauge.fields) {
+            if (field.name == "lights") field.value = "off";
+            if (field.name == "units") field.value = "Percent";
+            if (field.name == "scale") field.value = "1.15";
+        }
+        save_mod_settings(m.root.string(), "shift_gauge", gauge, false);
+        m.load();
+        c = m.host.draw(h);
+        CHECK(std::any_of(c.begin(), c.end(), [](const auto& cmd) { return cmd.text == "79%"; }));
         const auto* e = m.host.find("engine_peaks");
         CHECK(e && e->available());
         if (!e || !e->available()) continue;

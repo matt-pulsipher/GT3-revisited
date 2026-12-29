@@ -563,6 +563,89 @@ TEST(mod_settings_offline_editor_for_external_folders) {
     CHECK(selected().settings.at("bloom") == "1");
 }
 
+TEST(gamebanana_lua_settings_do_not_grant_permissions) {
+    Store s;
+    const std::string manifest = "[extension]\napi=1\ntype=hud\n[settings.style]\ntype=choice\noptions=Warm,Cool\ndefault=Warm\n";
+    const std::string script = "function on_hud(f) draw.text(1,2,settings.style) end";
+    auto package = [&](const std::string& source) {
+        s.zip = write_zip({{"mod.ini", blob(manifest)}, {"main.lua", blob(source)}, {"files/data", blob("pack")}});
+        s.install();
+    };
+    package(script);
+    IniDocument cfg;
+    Vfs vfs(nullptr);
+    overlay::Host lua;
+    auto load = [&] {
+        vfs.scan_mods(s.mods.string(), &cfg);
+        lua.reload(&vfs, cfg);
+    };
+    load();
+    const std::string id = "blue-sky";
+    auto active = [&] { return lua.active(overlay::Hook::Hud); };
+    CHECK(lua.find(id) && !active());
+    if (!lua.find(id)) return;
+    const auto mod = s.mod();
+    const auto record = inventory(s.job, s.data, 26834, {mod}).at(1);
+    ModSettingsEditor editor;
+    ModSettingsEditor::Host host{
+        [&](auto* mods) {
+            vfs.apply_mods(std::move(*mods));
+            lua.reload(&vfs, cfg);
+        },
+        [&](const auto&, bool) { CHECK(false); }, &lua,
+        [&](const auto& ext, bool on) { ext.allow(cfg, on); }};
+    auto settle = [&] {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (editor.busy() && std::chrono::steady_clock::now() < deadline) {
+            editor.update({}, {}, .016);
+            std::this_thread::yield();
+        }
+        CHECK(!editor.busy());
+    };
+    auto open = [&] {
+        editor.open(nullptr, s.mods.string(), vfs, cfg, vfs.mods().front(), host,
+                    {[&] { return read_settings(s.job, s.data, 26834, mod, record, id); },
+                     [&](const auto& edit) { save_settings(s.job, s.data, 26834, mod, record, id, edit); }, [] {}});
+        settle();
+    };
+    auto press = [&](PadButton button) {
+        MenuInput m;
+        PadState p{};
+        p.connected = true;
+        p.buttons = u16(1u << unsigned(button));
+        m.update(p, .016);
+        editor.update(m, {}, .016);
+        settle();
+    };
+    open();
+    press(PadButton::Down); // Script access is separate from mixed pack status.
+    press(PadButton::Cross);
+    press(PadButton::Triangle);
+    CHECK(!active());
+    open();
+    for (int i = 0; i < 3; ++i) press(PadButton::Down);
+    press(PadButton::Right);
+    press(PadButton::Start);
+    CHECK(!active() && vfs.mods().front().settings.at("style") == "Cool");
+    open();
+    press(PadButton::Down);
+    press(PadButton::Cross);
+    press(PadButton::Start);
+    auto commands = lua.draw(overlay::Hud{});
+    CHECK(active() && commands.size() == 1 && commands.front().text == "Cool");
+    open();
+    press(PadButton::Square);
+    press(PadButton::Right);
+    press(PadButton::Cross);
+    press(PadButton::Start);
+    commands = lua.draw(overlay::Hud{});
+    CHECK(active() && commands.size() == 1 && commands.front().text == "Warm");
+    s.id = 6;
+    package(script + " -- changed");
+    load();
+    CHECK(lua.find(id) && !lua.find(id)->approved && !active());
+}
+
 TEST(mod_settings_defaults_follow_manifest_and_profile) {
     Store a;
     const auto other = a.root / "other" / "mods";

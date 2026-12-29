@@ -51,7 +51,7 @@ To share a mod, zip its folder (`my_mod/` with its `mod.ini` inside).
 ## Lua overlays
 
 In **Mods**, select the mod and open **Settings**. Turn on the feature you want, such as
-**Show during races** for TV Timing. Installation alone leaves it off. Only turn on code
+**Show during races** for TV Timing. Choose **Save changes**. Installation alone leaves it off. Only turn on code
 from authors you trust. The [overlay guide](OVERLAYS.md) covers the settings, race data,
 offline cameras and results, and examples. Online, the host's **Race display mods** rule defaults to **Off**.
 Choose **Player only** for instruments and lap timing or **Full** to allow radar, standings and race events as well.
@@ -63,7 +63,7 @@ With a compatible mod highlighted, **L2** (keyboard **Z**) opens the same editor
 directly. This works offline for local ZIPs, copied folders and RecompLauncher
 installs. It does not require a GameBanana listing or change launcher records.
 
-Status applies to this disc. Priority and mod options apply to all discs in
+Status and script approval apply to this disc. Priority and mod options apply to all discs in
 this profile. Use left/right to adjust the selected value. Open a dropdown
 to choose one option. Switches are independent. Tap or drag a slider, use
 minus and plus, or select the number to enter an exact value.
@@ -75,7 +75,7 @@ in the dropdown, or flip the switch back.
 
 **Reset all to defaults** (Square or **S**) asks for confirmation with **Cancel**
 selected. Cancel or Back keeps your edits. Confirming resets priority and all
-options for this mod in the draft. Status stays as selected. **Save changes**
+options for this mod in the draft. Status and script approval stay as selected. **Save changes**
 (Start) applies the draft. **Cancel** in the editor discards it. Both return
 to the previous page. The game writes priority and option values to the mod's
 `mod.ini`. An external installer may replace this file.
@@ -88,23 +88,23 @@ that file starts a new baseline. Earlier values cannot be recovered this way.
 ## Author-defined settings
 
 Any mod can declare controls in `mod.ini`. A setting takes effect when a
-content rule, shader or native loader uses it. For a working shader example,
+content rule, shader, Lua script or native loader uses it. For a working shader example,
 see [Film Finish](../examples/mods/film_finish). Install its whole folder to try it.
 
 ```ini
-[setting.badges]
+[settings.badges]
 type = toggle
 label = Door badges
 description = Show sponsor badges on the doors.
 default = on
 
-[setting.style]
+[settings.style]
 type = choice
 label = Paint style
 options = Classic, Modern, Race
 default = Classic
 
-[setting.glow]
+[settings.glow]
 type = slider
 label = Glow intensity
 min = 0
@@ -120,8 +120,8 @@ cars/modern.ini = style:Modern
 cars/race.ini = style:Race
 ```
 
-- Use a stable section ID after `setting.` with 1–48 letters (A–Z, a–z),
-  digits or underscores. Each mod can have up to 32 settings. Give each a
+- Use a stable section ID after `settings.` with 1–48 letters (A–Z, a–z),
+  digits, hyphens or underscores. Reserve `requires` for content rules. Each mod can have up to 32 settings. Give each a
   `type` and a `default`. Optional `label` and `description` allow 80 and
   320 UTF-8 bytes respectively. Keep them on one line. Semicolons and hash
   signs start comments.
@@ -149,6 +149,31 @@ cars/race.ini = style:Race
   supply 0 or 1, choices supply their zero-based index and sliders supply their
   number. Keep the option order aligned with the shader. The limit of 16
   parameters includes existing `[shader.parameters]` entries. Use unique names.
+  Existing shader packages can keep their parameters, values and comments.
+- The earlier `[setting.id]` spelling remains readable. Declare each ID only
+  once. Use `[settings.id]` in new packages. An omitted toggle default means
+  off and an omitted slider step means 1.
+
+### Reading settings in Lua
+
+An approved script receives its own table named `settings`. Toggles are Lua
+booleans, sliders are numbers (integers for whole values) and choices are
+strings containing the selected name. Use the stable key, even if the label
+changes. For the declarations above, the script reads three values.
+
+```lua
+local show_badges = settings.badges
+local race_paint = settings.style == "Race"
+local glow = settings.glow
+```
+
+Use `settings["show-rpm"]` for a key containing a hyphen. Writing to the
+table changes only that script's copy. Save through Mod settings to change
+the profile. The game reloads the overlay when its settings change.
+Priority, raw shader parameters, approval and other mods' values stay private.
+An option with a `shader` binding can feed both Lua and the shader.
+See [Shift Gauge](../examples/mods/shift_gauge) and the
+[Lua overlay guide](../docs/OVERLAYS.md).
 
 ## GameBanana mods
 
@@ -181,7 +206,8 @@ After installation, select **Mod settings** on the submission. For a single
 mod, you can also use **Settings** on the card or press **L2** (keyboard **Z**).
 For a bundle, open the submission and choose a folder. Opening settings keeps
 the current status. **R2** (keyboard **C**) on the card or settings row switches
-the mod on or off immediately.
+the mod on or off immediately. For a standalone Lua mod, R2 opens settings
+so you can review its permissions. A pack's status switch never grants script access.
 
 This opens the [installed mod editor](#installed-mod-settings). The browser
 also checks that the installation still matches its record. Manage external

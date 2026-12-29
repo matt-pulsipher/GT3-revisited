@@ -117,12 +117,21 @@ struct ModBrowser::State {
         auto* mod = local(it->second.paths.begin()->first);
         return mod && mod->for_disc ? mod : nullptr;
     }
+    const char* localStatus(const ModInfo& mod) const {
+        if (!mod.for_disc) return "Other disc";
+        if (overlay::standalone(mod)) {
+            const auto* ext = host.overlays ? host.overlays->find(mod.id) : nullptr;
+            if (ext && !ext->error.empty()) return "Script error";
+            return ext && ext->active ? "Enabled" : "Disabled";
+        }
+        return mod.enabled ? "Enabled" : "Disabled";
+    }
     std::string status(int id) const {
         auto i = installed.find(id);
         if (i == installed.end()) return {};
         if (!i->second.conflict.empty()) return i->second.file ? "Conflict" : "Possible external install";
         std::string state = "Installed";
-        if (auto* mod = shortcut(id)) state = mod->enabled ? "Enabled" : "Disabled";
+        if (auto* mod = shortcut(id)) state = localStatus(*mod);
         if (updates.count(id)) return state + "   Update available";
         return i->second.version.empty() ? state : state + " v" + i->second.version;
     }
@@ -162,11 +171,7 @@ struct ModBrowser::State {
             if (it != installed.end() && it->second.file && it->second.conflict.empty()) {
                 for (const auto& [folder, hash] : it->second.paths) {
                     auto* mod = local(folder);
-                    if (mod)
-                        rows.push_back({Configure, folder,
-                                        !mod->for_disc ? "Other disc"
-                                        : mod->enabled ? "Enabled"
-                                                       : "Disabled"});
+                    if (mod) rows.push_back({Configure, folder, localStatus(*mod)});
                 }
             }
             rows.push_back({Link, "Open on GameBanana", "Submission"});
@@ -402,7 +407,8 @@ struct ModBrowser::State {
                 message = "This mod is for another disc.";
                 return;
             }
-            if (row.action == Configure) return configure(row, *mod);
+            // Standalone scripts need an explicit permission decision in the editor.
+            if (row.action == Configure || overlay::standalone(*mod)) return configure(row, *mod);
             break;
         }
         case Search:
@@ -829,7 +835,9 @@ struct ModBrowser::State {
         std::string hint = "{Cross} Select   {Square} Search   ";
         if (!sidebar && list.selected >= firstCard)
             if (auto* mod = shortcut(results[rows[list.selected].index].id))
-                hint += mod->enabled ? "{L2} Settings   {R2} Disable   " : "{L2} Settings   {R2} Enable   ";
+                hint += overlay::standalone(*mod) ? "{L2} Settings   "
+                        : mod->enabled            ? "{L2} Settings   {R2} Disable   "
+                                                  : "{L2} Settings   {R2} Enable   ";
         hint += results.size() > per_page ? "{L1} {R1} Page   " : "{Left} Categories   ";
         ui.footer(hint + "{Triangle} Back");
     }
@@ -932,7 +940,8 @@ struct ModBrowser::State {
         const auto& focused = rows[list.selected];
         auto* target = focused.action == Configure ? local(focused.label) : nullptr;
         if (!reading && target && target->for_disc)
-            ui.footer("{Cross} Settings   {R2} Toggle   {Right} Details   {Triangle} Back");
+            ui.footer(overlay::standalone(*target) ? "{Cross} Settings   {Right} Details   {Triangle} Back"
+                                                   : "{Cross} Settings   {R2} Toggle   {Right} Details   {Triangle} Back");
         else
             ui.footer(reading ? "{Up/Down} Scroll   {Left} List   {Triangle} Back"
                               : "{Cross} Select   {Right} Details   {L1} {R1} Jump   {Triangle} Back");

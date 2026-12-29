@@ -107,6 +107,7 @@ struct ModSettingsEditor::State {
                 original.push_back(field.display(field.value));
             return Result::Editing;
         }
+        bool changedScript = false;
         if (approved != was_approved) {
             // Never approve a different script or permission set after a rescan.
             const auto* ext = host.overlays->find(folder);
@@ -114,7 +115,7 @@ struct ModSettingsEditor::State {
                 host.allow(*ext, approved);
                 if (permission == 0) enabled = approved;
             } else {
-                t->error = "Script changed. Review its permissions again.";
+                changedScript = true;
             }
         }
         for (const auto& m : vfs->mods()) {
@@ -127,6 +128,7 @@ struct ModSettingsEditor::State {
             if (m.id == folder) m.enabled = enabled;
         if (host.rescan && !t->scanned.empty()) host.rescan(&t->scanned);
         message = t->error.empty() ? "Settings saved." : "Settings saved. Reopen Mods to refresh the list.";
+        if (changedScript) message = "Settings saved. Script changed. Review its permissions again.";
         return Result::Saved;
     }
     void restoreValue() {
@@ -414,7 +416,7 @@ struct ModSettingsEditor::State {
         else if (chosen == permission)
             help = notice;
         else if (!chosen)
-            help = "Status applies to this disc. Other settings apply to all discs in this profile.";
+            help = "Status and script approval apply to this disc. Other settings apply to all discs in this profile.";
         else if (chosen == firstField())
             help = "Higher priority wins when two mods replace the same file.";
         else {
