@@ -269,7 +269,7 @@ public:
     // A new shot of modes 0, 2, 3 since the last call: the aim's move is over.
     bool take_aim_cut() { return std::exchange(aim_cut_, false); }
     // Mode 2's on-board cut on the partner's car, in its first 3 s (180 frames).
-    bool onboard_cut() const { return onboard_ && on_partner_ && onboard_time_ < kOnboardCutSeconds - 1e-6; }
+    bool onboard_cut() const { return on_partner() && camera_fresh(); }
     // The course camera's shot (or turn on board) is under 3 s (180 frames) old: mode 2's
     // TOP / AUTO waits (presentation §G3).
     bool camera_fresh() const { return armed_time_ < kOnboardCutSeconds - 1e-6; }
@@ -436,7 +436,6 @@ private:
     int k0_ = 0;               // the car's lap variant at the cut
     bool onboard_ = false, on_partner_ = false; // turned on board (the in-car view, or mode 2's cut)
     bool turned_ = false;      // turned on board since the set-up (a later turn has no dissolve)
-    double onboard_time_ = 0;
     bool run_out_ = false;     // the shot ran out at its last evaluation
     float last_t_ = 0, last_D_ = 0;
     bool backwards_ = false;

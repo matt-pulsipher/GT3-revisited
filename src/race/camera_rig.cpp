@@ -90,8 +90,6 @@ void CameraRig::next_mode() {
         size_t i = 0;
         while (i < customs_.size() && customs_[i].id != custom_id_) ++i;
         custom_from(i < customs_.size() ? i + 1 : customs_.size());
-    } else if (mode_ == CameraMode::Bumper) {
-        set_mode(CameraMode::Chase);
     } else if (mode_ == CameraMode::Chase && !gt3_views_) {
         set_mode(CameraMode::ChaseFar);
     } else if (mode_ == CameraMode::Chase || mode_ == CameraMode::ChaseFar) {
@@ -557,8 +555,7 @@ void CameraRig::place(const sim::VehicleState& s, const sim::VehicleSetup& setup
         view_ = render::look_at(eye_, target, {0, 1, 0});
         focus_ = render::length(target - eye_);
         // Zoom so the car keeps a similar size on screen.
-        float dist = render::length(target - eye_);
-        fovy_ = std::clamp(2.0f * std::atan(6.0f / std::max(dist, 1.0f)) / tv_[size_t(best)].zoom, 0.08f, 0.9f);
+        fovy_ = std::clamp(2.0f * std::atan(6.0f / std::max(focus_, 1.0f)) / tv_[size_t(best)].zoom, 0.08f, 0.9f);
         break;
     }
     default: break;

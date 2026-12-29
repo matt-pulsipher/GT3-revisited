@@ -3,6 +3,7 @@
 #include "base/log.h"
 #include "formats/course/course_file.h"
 #include "formats/model/gtm1.h"
+#include "race/interp.h"
 #include "render/gpu_context.h"
 #include "render/gpu_model.h"
 #include "track/track.h"
@@ -36,6 +37,14 @@ void matmul(const float* a, const float* b, float* out) {
     for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 3; ++j) r[i * 3 + j] = a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j];
     std::memcpy(out, r, sizeof r);
+}
+// The body -> world matrix of rotation m at `pos`.
+render::Mat4 body_matrix(const float* m, const Vec3& pos) {
+    render::Mat4 out;
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c) out.at(r, c) = m[r * 3 + c];
+    out.at(0, 3) = pos.x, out.at(1, 3) = pos.y, out.at(2, 3) = pos.z;
+    return out;
 }
 // Rotation by angle |w| about w (Rodrigues).
 void axis_angle(const Vec3& w, float* out) {
@@ -194,15 +203,13 @@ void Pylons::reset(const sim::TrackQuery& ground) {
             float s = axis.length(), c = n.y;
             axis_angle(s > 1e-6f ? axis * (std::atan2(s, c) / s) : Vec3{}, tilt);
             matmul(tilt, rot, rot);
-            std::memcpy(b.rot, rot, sizeof rot);
             if (!t.hull.empty()) {
-                Vec3 p0 = b.pos + mul(b.rot, t.hull[0]);
+                Vec3 p0 = b.pos + mul(rot, t.hull[0]);
                 float off = n.dot(p0) + d; // signed distance of point 0 from the plane
                 if (std::fabs(n.y) > 1e-3f) b.pos.y -= off / n.y;
             }
-        } else {
-            std::memcpy(b.rot, rot, sizeof rot);
         }
+        std::memcpy(b.rot, rot, sizeof rot);
         b.contact[0] = b.contact[1] = b.contact[2] = 2; // asleep
         bodies_.push_back(b);
     }
@@ -316,13 +323,7 @@ unsigned Pylons::step(const sim::TrackQuery& ground, const std::vector<Car>& car
             Vec3 dc = b.pos - car.pos;
             if (dc.dot(dc) > (t.radius + car.front + car.rear + car.half_width + 2) * (t.radius + car.front + car.rear + car.half_width + 2))
                 continue;
-            const sim::Quat& q = car.orientation;
-            auto rot = [&](const Vec3& v) { // car frame -> world
-                Vec3 u{q.x, q.y, q.z};
-                Vec3 tt = u.cross(v) * 2.0f;
-                return v + tt * q.w + u.cross(tt);
-            };
-            Vec3 fwd = rot({0, 0, -1});
+            Vec3 fwd = rotate(car.orientation, {0, 0, -1}); // car frame -> world
             fwd.y = 0;
             float fl = fwd.length();
             if (fl < 1e-6f) continue;
@@ -423,11 +424,7 @@ bool Pylons::shadow_matrix(const Body& b, const render::Vec3& light, render::Mat
     for (int r = 0; r < 3; ++r)
         for (int c = 0; c < 4; ++c)
             proj.at(r, c) = (r == c ? 1.0f : 0.0f) - L[r] * P[c] / nl + 1e-3f * N[r] * P[c];
-    render::Mat4 body;
-    for (int r = 0; r < 3; ++r)
-        for (int c = 0; c < 3; ++c) body.at(r, c) = b.rot[r * 3 + c];
-    body.at(0, 3) = b.pos.x, body.at(1, 3) = b.pos.y, body.at(2, 3) = b.pos.z;
-    out = proj * body;
+    out = proj * body_matrix(b.rot, b.pos);
     return true;
 }
 
@@ -448,11 +445,7 @@ void Pylons::add_items(std::vector<render::DrawItem>& items, const render::Vec3&
         if (!b.active) continue;
         const Type& t = types_[size_t(b.type)];
         if (!t.model) continue;
-        render::Mat4 m;
-        for (int r = 0; r < 3; ++r)
-            for (int c = 0; c < 3; ++c) m.at(r, c) = b.rot[r * 3 + c];
-        m.at(0, 3) = b.pos.x, m.at(1, 3) = b.pos.y, m.at(2, 3) = b.pos.z;
-        items.push_back({t.model.get(), m, 0});
+        items.push_back({t.model.get(), body_matrix(b.rot, b.pos), 0});
     }
 }
 

@@ -65,12 +65,10 @@ public:
                size_t near_bytes = 0) {
         entries_.clear();
         near_.clear();
-        bytes_ = near_bytes_ = state_bytes_ = 0;
+        near_bytes_ = state_bytes_ = 0;
         near_grid_ = near_run_ = 0;
         max_near_bytes_ = near_bytes;
-        stride_ = std::max<u32>(1, stride);
-        max_entries_ = std::max<size_t>(2, max_entries);
-        max_bytes_ = max_bytes;
+        configure(stride, max_entries, max_bytes);
     }
 
     // A new cadence and caps for the store as it is (its entries thinned to fit; frame 0 stays).
