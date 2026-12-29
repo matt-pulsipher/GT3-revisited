@@ -368,13 +368,30 @@ TEST(mod_settings_offline_editor_for_external_folders) {
     CHECK(selected().priority == 4 && selected().shader_params.front().second == 1.05f);
     auto saved = read(dir / "mod.ini");
     open(selected());
+    press(PadButton::Down);
+    press(PadButton::L2); // Discard a single reset.
+    press(PadButton::Triangle);
+    CHECK(read(dir / "mod.ini") == saved && scans == 1);
+    open(selected());
+    press(PadButton::L2); // Status has no numeric default.
+    press(PadButton::Down);
+    press(PadButton::L2); // Reset priority only, then adjust another field.
+    press(PadButton::Down);
+    press(PadButton::Right);
+    press(PadButton::Down);
+    press(PadButton::L2); // Save is not a field.
+    press(PadButton::Start);
+    CHECK(!editor.active() && !selected().enabled && writes == 1 && scans == 2);
+    CHECK(selected().priority == 5 && selected().shader_params.front().second == 1.1f);
+    saved = read(dir / "mod.ini");
+    open(selected());
     press(PadButton::Square);
     press(PadButton::Triangle);
-    CHECK(!editor.active() && read(dir / "mod.ini") == saved && scans == 1);
+    CHECK(!editor.active() && read(dir / "mod.ini") == saved && scans == 2);
     open(selected());
     press(PadButton::Square);
     press(PadButton::Start);
-    CHECK(!editor.active() && !selected().enabled && writes == 1 && scans == 2);
+    CHECK(!editor.active() && !selected().enabled && writes == 1 && scans == 3);
     CHECK(read(dir / "mod.ini") == ini && selected().priority == 5 && selected().shader_params.front().second == 1);
     CHECK(read(s.mods / "Other/mod.ini") == ini);
     CHECK(!fs::exists(s.root / "gamebanana"));
@@ -382,7 +399,7 @@ TEST(mod_settings_offline_editor_for_external_folders) {
     press(PadButton::Cross);
     std::ofstream(dir / "mod.ini", std::ios::binary) << saved;
     press(PadButton::Start);
-    CHECK(editor.active() && writes == 1 && scans == 2 && read(dir / "mod.ini") == saved);
+    CHECK(editor.active() && writes == 1 && scans == 3 && read(dir / "mod.ini") == saved);
     press(PadButton::Triangle);
     CHECK(!fs::exists(s.root / "gamebanana"));
 }
@@ -604,6 +621,24 @@ TEST(gamebanana_menu_touch_pad_cancel_confirm_and_offline) {
     CHECK(!cfg.get("mods", "blue-sky"));
     press(PadButton::Triangle);
     press(PadButton::L2); // Shortcut opens the editor, Back stays on the selected card.
+    {
+        Ui ui(renderer, MenuTitle::TT);
+        ui.set_layout(1024, 768, {0, 0, 1024, 768}, true);
+        press(PadButton::Down);
+        press(PadButton::Right); // A second, unsaved priority change.
+        browser.draw(ui);
+        MenuAction tap{MenuAction::Kind::Click};
+        tap.finger = true;
+        tap.x = 545;
+        tap.y = 180; // Reset strength directly while priority is selected.
+        CHECK(browser.clickable(tap.x, tap.y));
+        browser.update({}, {tap}, .016);
+        CHECK(vfs.mods().front().shader_params.front().second == 1.05f);
+        press(PadButton::Start);
+        CHECK(vfs.mods().front().priority == 7 && vfs.mods().front().shader_params.front().second == 1);
+        CHECK(!vfs.mods().front().enabled && toggles == 1);
+    }
+    press(PadButton::L2);
     press(PadButton::Square);
     press(PadButton::Start);
     CHECK(!vfs.mods().front().enabled && read(s.mods / "blue-sky/mod.ini") == ini);

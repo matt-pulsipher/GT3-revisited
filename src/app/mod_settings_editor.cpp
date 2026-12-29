@@ -50,7 +50,7 @@ struct ModSettingsEditor::State {
     TextKeyboard::Result typed = TextKeyboard::Result::None;
     MenuList list;
     UiRect save, reset, back;
-    bool restored = false;
+    std::string restored;
     std::vector<MenuField::Place> places;
     int count() const { return int(settings.fields.size()) + 1; }
     ~State() {
@@ -62,7 +62,7 @@ struct ModSettingsEditor::State {
         auto t = task = std::make_shared<Task>();
         t->saving = saving;
         if (saving) {
-            restored = false;
+            restored.clear();
             t->settings = settings;
         }
         std::thread([t, storage = storage, mods = mods, config = config, key = key, serial = serial] {
@@ -141,26 +141,45 @@ struct ModSettingsEditor::State {
         auto apply = [&] { run(true); };
         auto restore = [&] {
             settings.reset();
-            restored = true;
+            restored = "Priority and shader values reset. Save changes to apply.";
             message.clear();
         };
         if (m.pressed(PadButton::Start)) return apply();
         if (m.pressed(PadButton::Square)) return restore();
+        auto restoreValue = [&] {
+            const int i = list.selected;
+            if (i <= 0 || i >= count()) return;
+            auto& field = settings.fields[i - 1];
+            const auto label = setting_label(field.name);
+            if (field.value == field.default_value)
+                restored = label + " is already at its default.";
+            else {
+                field.value = field.default_value;
+                restored = label + " reset to " + field.value + ". Save changes to apply.";
+            }
+            message.clear();
+        };
+        if (m.pressed(PadButton::L2)) return restoreValue();
         int step = m.horizontal();
+        int resetRow = -1;
         for (const auto& a : actions) {
             if (a.kind != MenuAction::Kind::Click) continue;
             if (save.contains(a.x, a.y)) return apply();
             if (reset.contains(a.x, a.y)) return restore();
             for (const auto& p : places) {
                 if (list.at(a.x, a.y) != p.row) continue;
+                if (p.more.contains(a.x, a.y)) resetRow = p.row;
                 if (p.back.contains(a.x, a.y)) step = -1;
                 if (p.forward.contains(a.x, a.y)) step = 1;
             }
         }
+        const int previous = list.selected;
         int click = list.update(m, actions, dt, count() + 2);
+        if (click >= 0 && click == resetRow) return restoreValue();
+        if (previous != list.selected) restored.clear();
         if (click < 0 && !m.horizontal()) return;
         message.clear();
-        restored = false;
+        restored.clear();
         int i = list.selected;
         if (i == count() + 1) {
             if (click >= 0) restore();
@@ -217,7 +236,7 @@ struct ModSettingsEditor::State {
         save = {reset.right() + 7, reset.y, reset.w, h};
         left.h -= h;
         int chosen = list.selected;
-        menu_button(ui, reset, "Reset to defaults", chosen == count() + 1);
+        menu_button(ui, reset, "Reset all to defaults", chosen == count() + 1);
         menu_button(ui, save, "Save changes", chosen == count());
         places.clear();
         list.draw(
@@ -234,7 +253,16 @@ struct ModSettingsEditor::State {
                     auto label = setting_label(field.name);
                     MenuField item{Style::Choice, label, field.value};
                     item.steps = true;
-                    places.push_back(item.draw(ui, box, selected, pressed, i, false));
+                    // Reserve a stable column so +/- never move as the value changes.
+                    const float width = ui.touch() ? 84 : 72;
+                    box.w -= width;
+                    auto hit = item.draw(ui, box, selected, pressed, i, false);
+                    hit.more = {box.right(), box.y, width - 5, box.h};
+                    if (field.value != field.default_value)
+                        menu_button(ui, hit.more, "Reset", false);
+                    else
+                        ui.label(hit.more, "Reset", 16, p.muted, .5f);
+                    places.push_back(hit);
                 }
             },
             false, h);
@@ -262,8 +290,8 @@ struct ModSettingsEditor::State {
             }
         }
         std::string help;
-        if (restored)
-            help = "Priority and shader values reset. Save changes to apply.";
+        if (!restored.empty())
+            help = restored;
         else if (chosen == count() + 1)
             help = "Restore priority and shader values. Status stays as selected. Save changes to apply.";
         else if (chosen == count())
@@ -279,7 +307,7 @@ struct ModSettingsEditor::State {
         }
         for (auto& line : Ui::wrap(help, box.w * Ui::kBodyEm / 16)) {
             if (y + 21 > box.bottom()) break;
-            ui.label({box.x, y, box.w, 21}, line, 16, restored ? p.edge : p.ink);
+            ui.label({box.x, y, box.w, 21}, line, 16, restored.empty() ? p.ink : p.edge);
             y += 21;
         }
         if (!pic && !description.empty() && box.bottom() - y > 83) {
@@ -292,7 +320,10 @@ struct ModSettingsEditor::State {
                 y += 21;
             }
         }
-        ui.footer("{Left} {Right} Adjust   {Cross} Select   {Square} Reset   {Start} Save   {Triangle} Cancel");
+        if (chosen > 0 && chosen < count())
+            ui.footer("{Left} {Right} Adjust   {Cross} Edit   {L2} Reset value   {Square} Reset all   {Start} Save   {Triangle} Cancel");
+        else
+            ui.footer("{Cross} Select   {Square} Reset all   {Start} Save   {Triangle} Cancel");
     }
 };
 ModSettingsEditor::ModSettingsEditor() = default;
