@@ -1044,24 +1044,18 @@ TEST(input_auto_prefers_a_wheel) {
 // player splits by input type: pad inputs to the pad's set, raw joystick inputs to the wheel's,
 // keys, mouse buttons and tilt to the keyboard's; a part that is just the layout's isn't kept.
 TEST(input_old_preset_migration) {
-    struct Case {
-        const char* preset;
-        const char* controller;
-        const char* base; // where the pad inputs go
-    };
-    for (const Case& c : {Case{"racing", "auto", "player1"}, Case{"classic", "auto", "player1"},
-                          Case{"wheel", "auto", "player1"}, Case{"keyboard", "auto", "player1"}}) {
+    for (const char* preset : {"racing", "classic", "wheel", "keyboard"}) {
         InputManager input;
-        input.load(IniDocument::parse(std::string("[player1]\npreset = ") + c.preset +
+        input.load(IniDocument::parse(std::string("[player1]\npreset = ") + preset +
                                       "\n[player1.bindings]\nCircle = pad.north | key.K\n"
                                       "[player1.race]\nR1 = pad.west | key.V\n"));
-        CHECK(input.device_filter(0) == c.controller);
+        CHECK(input.device_filter(0) == "auto");
         CHECK(input.is_custom(0) && input.is_race_custom(0)); // no device here: the keyboard's set
         IniDocument out;
         input.save(out);
-        CHECK(out.get("player1", "controller") == c.controller);
-        CHECK(out.get(std::string(c.base) + ".bindings", "Circle") == "pad.north");
-        CHECK(out.get(std::string(c.base) + ".race", "R1") == "pad.west");
+        CHECK(out.get("player1", "controller") == "auto");
+        CHECK(out.get("player1.bindings", "Circle") == "pad.north");
+        CHECK(out.get("player1.race", "R1") == "pad.west");
         CHECK(out.get("player1.keyboard.bindings", "Circle") == "key.K");
         CHECK(out.get("player1.keyboard.race", "R1") == "key.V");
         InputManager again; // read back as a new config: the same

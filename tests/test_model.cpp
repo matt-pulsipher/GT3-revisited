@@ -1000,16 +1000,14 @@ TEST(inside_uvs_clamp_their_axis) {
     CHECK(flags(tiled_v) == scene::kClampU);
     CHECK(flags(untextured) == 0 && flags(env) == 0);
     // A float step past the edge is on it (the Astra Touring Car's grille, issue 409); a texel is not.
-    scene::Mesh near;
-    std::swap(mesh, near);
+    mesh = {};
     const size_t float_step = prim({{-5.96e-8f, 0}, {0.99999988f, 0}, {0, 1.0000001f}});
     const size_t texel_out = prim({{-1.0f / 64, 0}, {1, 0}, {1, 1}});
     gtm1::mark_inside_uvs(mesh);
     CHECK(flags(float_step) == (scene::kClampU | scene::kClampV));
     CHECK(flags(texel_out) == scene::kClampV);
     // A morph's second key frame counts too: its parts blend between the two.
-    scene::Mesh morph;
-    std::swap(mesh, morph);
+    mesh = {};
     const size_t morphed = prim({{0, 0}, {1, 0}, {1, 1}});
     std::vector<scene::Vertex> key1 = mesh.vertices;
     key1[1].uv[0] = 1.5f;
@@ -1018,8 +1016,7 @@ TEST(inside_uvs_clamp_their_axis) {
     // With the textures: a face that stops on a texel edge beside different texels (a picture packed
     // beside another) gets its region; one that stops inside a continuous picture, or off a texel
     // edge, does not.
-    scene::Mesh packed;
-    std::swap(mesh, packed);
+    mesh = {};
     scene::Texture t;
     t.width = 8, t.height = 2;
     for (u32 y = 0; y < 2; ++y)
@@ -1038,8 +1035,7 @@ TEST(inside_uvs_clamp_their_axis) {
     CHECK((region(whole) == std::array<float, 4>{0, 0, 0, 0}));
     // An edge within a float step of the texture's border is stored exactly on it (0 or 1), where
     // region_uv never insets: 5e-5 inside the left edge, 5e-5 past or inside the bottom one.
-    scene::Mesh slack;
-    std::swap(mesh, slack);
+    mesh = {};
     const size_t near_border = prim({{5e-5f, 0}, {0.75f, 0}, {0.75f, 1.00005f}});
     const size_t near_inside = prim({{5e-5f, 0.5f}, {0.75f, 0.5f}, {0.75f, 0.99995f}}); // lower half
     gtm1::mark_inside_uvs(mesh, nullptr, &textures);
@@ -1812,7 +1808,6 @@ TEST(mod_car_rim_per_axle) {
             CHECK(hub_rim(fell, "wheel_rl", 1) == hub_rim(donor_rear, "wheel_rl", 1));
             CHECK(hub_rim(fell, "wheel_rr", 1) == hub_rim(donor_rear, "wheel_rr", 1));
         }
-        opt.body_mod.wheel_rear.clear(), opt.body_mod.rear_rim.reset();
 
         // A fitted wheel: on all four.
         files = {};

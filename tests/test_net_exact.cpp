@@ -224,8 +224,7 @@ Duel duel(const std::string& course, const std::string& car_a, const std::string
         const ex::PadFrame fb = b.field->race_time() < ram_s ? ram_driver(b.race().cars()[0], b.race().cars()[1])
                                                              : line_driver(b.race().cars()[0], b.race().course(), k, weave_b);
         // (`b_ahead`: B runs each step first and its state reaches A before A's step: one step ahead of A's race clock)
-        std::optional<net::CarSnapshot> sb_first;
-        if (b_ahead) a.inbox.push_back(*(sb_first = machine_step(b, fb, physics)));
+        if (b_ahead) a.inbox.push_back(machine_step(b, fb, physics));
         // A's view of B: the state arrives and is checked as the screen does.
         for (const net::CarSnapshot& s0 : a.inbox) {
             net::CarSnapshot s = s0;
@@ -237,11 +236,11 @@ Duel duel(const std::string& course, const std::string& car_a, const std::string
             check.on_prediction_error(a.remote.last_error(), a.remote.last_error_horizon(),
                                       a.field->last_contact_with(0) > a.field->race_time() - 1.0))
             ++out.flags;
-        net::CarSnapshot sb = sb_first ? *sb_first : machine_step(b, fb, physics);
         // (`jitter`: each state up to that many steps later still, out of order)
         u32 rnd = u32(k) * 2654435761u;
         to_b.push_back({k + 1 + latency + (jitter ? int((rnd >> 7) % u32(jitter + 1)) : 0), sa});
-        if (!b_ahead) to_a.push_back({k + 1 + latency + (jitter ? int((rnd >> 17) % u32(jitter + 1)) : 0), sb});
+        if (!b_ahead)
+            to_a.push_back({k + 1 + latency + (jitter ? int((rnd >> 17) % u32(jitter + 1)) : 0), machine_step(b, fb, physics)});
         std::stable_sort(to_a.begin(), to_a.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
         std::stable_sort(to_b.begin(), to_b.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
         for (const race::RaceField::RemoteHit& h : a.field->take_remote_hits()) {
@@ -488,12 +487,9 @@ TEST(net_exact_stalled_machine) {
     CHECK(make_machine(b, "trialmt", "supra_rz_97", 1, "r34_gtr_v_99", 0, 1, 3));
     if (!a.field || !b.field) return;
     std::vector<ex::Vec3> b_at(1, ex::Vec3{}); // B's car after each of its steps (index: its tick)
-    std::deque<net::CarSnapshot> to_a;
     double se = 0, worst = 0;
     int n = 0, owed = 0;
     for (int k = 0; k < 60 * 40; ++k) {
-        for (const net::CarSnapshot& s : to_a) a.inbox.push_back(s);
-        to_a.clear();
         ++owed;
         std::vector<std::pair<u32, ex::Vec3>> poses; // A's pose of B after each of its steps (its tick)
         if (k % 20 < 3 || k % 20 > 5) // A stalls these frames; it runs its owed steps on the next
@@ -501,7 +497,7 @@ TEST(net_exact_stalled_machine) {
                 machine_step(a, {}, true);
                 if (a.field->race_time() > 1) poses.push_back({a.tick, a.race().cars()[1].pos});
             }
-        to_a.push_back(machine_step(b, {}, true));
+        a.inbox.push_back(machine_step(b, {}, true));
         b_at.push_back(b.race().cars()[0].pos);
         for (const auto& [tick, p] : poses) {
             if (tick >= b_at.size()) continue;

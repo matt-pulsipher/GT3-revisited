@@ -189,7 +189,6 @@ TEST(custom_cameras_moves) {
     const render::Vec3 pivot{0, 0.5f, 0};
     c = CustomCamera{};
     c.offset = {0, 0.5f, 6};
-    c.yaw = c.pitch = 0;
     for (auto [az, el] : {std::pair{0.7f, 0.0f}, std::pair{-1.2f, 0.4f}, std::pair{2.0f, -0.3f}}) {
         orbit_camera(c, pivot, az, el);
         CHECK(near(render::length(c.offset - pivot), 6.0f));

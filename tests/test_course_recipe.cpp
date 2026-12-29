@@ -44,8 +44,7 @@ Bytes small_course(const std::map<int, std::string>& slots, u8 fill) {
     return write_course_file(s);
 }
 
-Bytes build(std::string_view ini, const std::map<std::string, Bytes>& courses, const std::map<std::string, Bytes>& files = {},
-            const std::string& label = "mine") {
+Bytes build(std::string_view ini, const std::map<std::string, Bytes>& courses, const std::map<std::string, Bytes>& files = {}) {
     RecipeSources src;
     src.course = [&](const std::string& l) -> std::optional<Bytes> {
         auto it = courses.find(l);
@@ -55,7 +54,7 @@ Bytes build(std::string_view ini, const std::map<std::string, Bytes>& courses, c
         auto it = files.find(p);
         return it == files.end() ? std::nullopt : std::optional<Bytes>(it->second);
     };
-    return build_course_recipe(IniDocument::parse(ini), label, src);
+    return build_course_recipe(IniDocument::parse(ini), "mine", src);
 }
 
 bool throws(std::string_view ini, const std::map<std::string, Bytes>& courses, const std::map<std::string, Bytes>& files = {}) {

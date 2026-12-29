@@ -684,19 +684,17 @@ Bytes synthetic_record_bytes(const DirectFixture& fx, u32 frames) {
     r.add_change({0, ex::RaceChange::StartCountdown});
     std::vector<ex::PadFrame> pads(fx.setup.entries.size());
     for (u32 t = 0; t < frames; ++t) {
-        for (size_t i = 0; i < pads.size(); ++i) {
-            pads[i] = ex::PadFrame{};
-            if (i != 0) continue; // ordinary exact-race records carry external input for the player's car
-            const u32 phase = (t + u32(37 * i)) % 240;
-            u32 noise = t + 0x9E3779B9u * u32(i + 1);
-            noise ^= noise << 13, noise ^= noise >> 17, noise ^= noise << 5;
-            const int jitter = int(noise % 65) - 32;
-            pads[i] = neutral_frame();
-            pads[i].steer = s16(std::clamp((int(phase) - 120) * 21 + jitter, -4096, 4095));
-            const int throttle = 2400 + (phase < 120 ? int(phase) * 10 : (240 - int(phase)) * 10) + jitter / 2;
-            pads[i].throttle = u16(std::clamp(throttle, 0, 4095));
-            if ((t + u32(11 * i)) % 600 > 540) pads[i].brake = u16(1600 + (noise >> 8) % 700), pads[i].throttle = 0;
-        }
+        // Ordinary exact-race records carry external input for the player's car only.
+        const u32 phase = t % 240;
+        u32 noise = t + 0x9E3779B9u;
+        noise ^= noise << 13, noise ^= noise >> 17, noise ^= noise << 5;
+        const int jitter = int(noise % 65) - 32;
+        ex::PadFrame& p = pads.at(0);
+        p = neutral_frame();
+        p.steer = s16(std::clamp((int(phase) - 120) * 21 + jitter, -4096, 4095));
+        const int throttle = 2400 + (phase < 120 ? int(phase) * 10 : (240 - int(phase)) * 10) + jitter / 2;
+        p.throttle = u16(std::clamp(throttle, 0, 4095));
+        if (t % 600 > 540) p.brake = u16(1600 + (noise >> 8) % 700), p.throttle = 0;
         r.add_frame(pads);
     }
     return r.serialize();

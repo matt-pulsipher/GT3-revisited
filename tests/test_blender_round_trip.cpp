@@ -131,13 +131,12 @@ Triangles course_triangles(const Bytes& course, int slot) {
 }
 
 // What differs between two course files' triangles of a model slot (empty: nothing): triangles of one not in the
-// other, colors more than `tolerance` GS steps apart (`max_color`: the largest difference of the matched ones) and normals
-// more than 0.02. `overlays`: the triangles kCoplanarOverlay marks in one and not the other (packets' layout).
-std::string course_model_triangles_diff(const Bytes& a, const Bytes& b, int slot, int tolerance, int& max_color, long& overlays) {
+// other, colors more than `tolerance` GS steps apart and normals more than 0.02. `overlays`: the triangles
+// kCoplanarOverlay marks in one and not the other (packets' layout).
+std::string course_model_triangles_diff(const Bytes& a, const Bytes& b, int slot, int tolerance, long& overlays) {
     Triangles x = course_triangles(a, slot), y = course_triangles(b, slot);
     long only_a = 0, only_b = 0, total = 0, colors = 0, normals = 0;
     overlays = 0;
-    max_color = 0;
     for (auto& [t, cx] : x) {
         total += long(cx.size());
         auto it = y.find(t);
@@ -152,7 +151,6 @@ std::string course_model_triangles_diff(const Bytes& a, const Bytes& b, int slot
             int d = 0, n = 0;
             for (size_t k = 0; k < 12; ++k) d = std::max(d, std::abs(cx[i][k] - cy[i][k]));
             for (size_t k = 12; k < 21; ++k) n = std::max(n, std::abs(cx[i][k] - cy[i][k]));
-            max_color = std::max(max_color, d);
             colors += d > tolerance;
             normals += n > 20; // (0.02)
             overlays += cx[i][21] != cy[i][21];
@@ -234,9 +232,8 @@ TEST(blender_course_round_trip_disc) {
             // A model: the bytes the import of the exported file has; when not, what differs in what it draws.
             CHECK(want[s] == got[s]);
             if (want[s] == got[s] || want[s].empty() || got[s].empty()) continue;
-            int max_color = 0;
             long overlays = 0;
-            const std::string d = course_model_triangles_diff(a, b, int(s), 0, max_color, overlays);
+            const std::string d = course_model_triangles_diff(a, b, int(s), 0, overlays);
             std::printf("  %s: section %zu differs: %s; %ld triangles with the coplanar bias in one and not the other\n",
                         label.c_str(), s, d.empty() ? "the same triangles" : d.c_str(), overlays);
         }

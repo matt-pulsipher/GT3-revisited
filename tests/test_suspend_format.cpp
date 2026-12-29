@@ -344,8 +344,6 @@ TEST(suspend_glch_round_trip_and_strict_mode) {
     v.event = v.race_code;
     v.course = "trialmt";
     v.car = "r34_gtr_v_99";
-    v.resume_set = "gt_mode";
-    v.resume_page = "race/syn";
     v.page = "race/entry";
     v.resume_set = "gt_mode";
     v.resume_page = "root";

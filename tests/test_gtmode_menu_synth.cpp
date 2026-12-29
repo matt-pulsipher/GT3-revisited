@@ -1511,9 +1511,8 @@ TEST(gtmode_synth_game_complete_prize) {
         // A licence all-gold check counts as a GT-mode result too.
         game::GtMode gt(data);
         for (const std::string& c : data->race_codes) gt.state().race_best[c] = 0;
-        std::vector<int> got = gt.award_prizes("L0B0000");
+        gt.award_prizes("L0B0000");
         CHECK(origin_count(gt) == 1);
-        (void)got;
     }
     // Through the menus: the last race won, then the car_get page names the reason.
     GameFlow f(world.read, "US");
@@ -1885,14 +1884,13 @@ TEST(gtmode_synth_prize_counter_timeline) {
     CHECK(game::presentation_model("consolation_prize") == "race/consolation.prm");
     std::vector<std::string> counts;
     std::vector<std::string> left;
-    int sounds = 0;
     std::vector<int> beep_frames;
     for (int i = 0; i < 400; ++i) {
         f.tick(0);
         counts.push_back(text_of(f, "count"));
         left.push_back(text_of(f, "get_money_disp"));
         for (const std::string& se : f.take_sounds())
-            if (se == "cursor") ++sounds, beep_frames.push_back(i);
+            if (se == "cursor") beep_frames.push_back(i);
     }
     CHECK(text_of(f, "rank_disp") == "4th");
     auto first = [&](const std::string& v) {
@@ -1905,7 +1903,7 @@ TEST(gtmode_synth_prize_counter_timeline) {
     // every frame (its first step is the page's frame 122) and finishes on its 99th step, the
     // page's frame 220; as in the original game, a beep plays on the frame of a step and never
     // holds the count.
-    CHECK(first("Cr. 50,001") == 135 && first("Cr. 50,500") == 229 && sounds == 20);
+    CHECK(first("Cr. 50,001") == 135 && first("Cr. 50,500") == 229 && beep_frames.size() == 20);
     CHECK(beep_frames.front() == 135 && beep_frames[1] == 140 && beep_frames.back() == 226); // steps 5, 10, 96
     CHECK(counts[220] == "Cr. 50,021" && left[220] == "Prize Cr. 479");
     for (size_t i = 1; i < counts.size(); ++i) CHECK(counts[i] >= counts[i - 1]); // (same width: text order)
@@ -3090,8 +3088,6 @@ TEST(gtmode_synth_result_rules) {
     game::GtMode& gt = s->gt();
     const GtModeHooks& h = gt_mode_hooks();
     CHECK(gt.buy_car(w::kCoupe) == 0);
-    while (!h.take_movie().empty()) {
-    }
     auto drain = [&] {
         while (h.presentation()) {
         }

@@ -986,8 +986,6 @@ TEST(glb_material_settings) {
     CHECK(env_of(trim) && (env_of(trim)->vertices[0].color & 0xFF) == 128);
 
     // Rows for the passes no settings give rows (GlbOptions::reflection_rows); a material's own stay.
-    o.materials = {GlbMaterialSettings{"trim", {}, {}, {}, {}, {}, {}, {}, {}}};
-    o.materials[0].reflection = 0.5f;
     o.reflection_rows = std::array<float, 2>{1, 0};
     CHECK(env_of(load_glb(tiny_glb(), o, "tiny"))->primitives[0].env_c1[0] == 0);
     o.materials[0].reflection_c1 = std::array<float, 3>{0.3f, 0.3f, 0.3f};
@@ -1065,7 +1063,6 @@ TEST(glb_import_accessor_types) {
 // Loads it the way the game does, checks its body and drives it, so the example that
 // docs/MODDING.md points modders to can't silently stop working.
 
-#include "base/file.h"
 #include "formats/model/wheel_spec.h"
 
 TEST(example_mod_car) {

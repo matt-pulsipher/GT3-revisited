@@ -122,7 +122,6 @@ TEST(gtmode_menu_disc_buy_and_race) {
     CHECK(f.controller()->page_name() == "cd/cd");
     choose(f, "jp");
     choose(f, f.controller()->items()[0].flow->name.c_str()); // first maker
-    std::string maker = f.controller()->page_name();
     choose(f, f.controller()->items()[0].flow->name.c_str()); // first car (set_car_code)
     const std::string car = s->focus_car;
     CHECK(!car.empty());
@@ -235,7 +234,6 @@ TEST(gtmode_menu_disc_buy_and_race) {
     press(f, MenuKey::Confirm);
     settle(f);
     CHECK(f.control() == "gt_mode" && f.controller()->page_name() == "r/beginner/gsunday_e");
-    (void)maker;
 }
 
 TEST(gtmode_menu_disc_championship_resume) {
@@ -1748,7 +1746,6 @@ TEST(gtmode_menu_disc_record_name_entry) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
     const std::string path = test::temp_path("record_name.sav").string();
-    std::remove(path.c_str());
     set_env("GT3R_GTMODE_SAVE", path.c_str());
     set_env("GT3R_GTMODE_NOSAVE", "0");
     game::install_gt_mode_menu();
@@ -2800,7 +2797,6 @@ TEST(gtmode_menu_disc_license_b_progress) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
     const std::string path = test::temp_path("license_b.sav").string();
-    std::remove(path.c_str());
     set_env("GT3R_GTMODE_SAVE", path.c_str());
     set_env("GT3R_GTMODE_NOSAVE", "0");
     game::install_gt_mode_menu();

@@ -211,7 +211,6 @@ Result round_trip(const Scenario& sc) {
     // The replay's race: its own pads and inputs are not used.
     race::FieldConfig pcfg = cfg;
     pcfg.exact.playback = q.exact;
-    pcfg.exact.player.car = {car};
     std::unique_ptr<race::RaceField> play = race::RaceField::create(*track, db, pcfg, &err);
     if (!play) std::printf("  %s playback: %s\n", sc.name.c_str(), err.c_str());
     CHECK(play != nullptr);
@@ -574,7 +573,6 @@ TEST(exact_traction_level_recorded_laps) {
     if (!disc) SKIP("needs an NTSC-U GT3R_DISC");
     if (!database() || !program()) SKIP("needs GT3R_DISC");
     data::CarDatabase& db = *database();
-    Vfs vfs(&disc->volume());
     const data::Event* ev = db.event("AT010001");
     const Volume::Entry* de = disc->volume().find("demo/AT010001");
     CHECK(ev != nullptr && de != nullptr);
