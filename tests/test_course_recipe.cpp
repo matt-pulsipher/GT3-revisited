@@ -77,7 +77,10 @@ TEST(course_recipe_small) {
             CHECK(s > 0 && s < int(kSlotCount));
             CHECK(seen.insert(s).second);
         }
-    CHECK(course_part_role("sky") && !course_part_role("weather"));
+    // Every slot the parts name (docs/MODDING.md); 8, 11, 12 and 15-20 belong to none.
+    std::set<int> named = {1, 2, 3, 4, 5, 6, 7, 9, 10, 13, 14};
+    for (int s = 21; s <= 40; ++s) named.insert(s);
+    CHECK(seen == named && course_part_role("sky") && !course_part_role("weather"));
 
     const Bytes a = small_course({{21, "sky A"}, {22, "backdrop A"}, {23, "small sky A"}, {24, "low sky A"}, {30, "BLBd A"}}, 0x11);
     const Bytes b = small_course({{21, "sky B"}, {22, "backdrop B"}, {23, "small sky B"}}, 0x22);

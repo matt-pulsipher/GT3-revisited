@@ -257,4 +257,4 @@ repeatable disc-gated validation path. It runs a positive canonical benchmark,
 repeats it to check fixed music and exact-state determinism, verifies that the
 profile files did not change, and runs malformed, incompatible, frame-count and
 final-state-corruption variants as negative cases. Use `--workdir <dir>` to keep
-logs and results.
+logs and results (each validation's in a new `results-*` folder there).

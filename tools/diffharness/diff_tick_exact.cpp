@@ -3245,7 +3245,8 @@ private:
         f.events = &events, f.pit_events = &pit_events;
         size_t ghost_next = 0;
         f.ghost_step = [&] {
-            if (ghost_next < g_ghost_steps.size()) apply_ghost_step(g_ghost_steps[ghost_next++], ours, &events, &pit_events);
+            const size_t i = ghost_next++;
+            if (i < g_ghost_steps.size()) apply_ghost_step(g_ghost_steps[i], ours, &events, &pit_events);
         };
         std::string extra;
         pit_in_->check_lap(extra);
@@ -3933,7 +3934,8 @@ private:
         hooks.stop_drive = [&](ex::Car& c, int) { apply(c, Group::stop); };
         size_t ghost_next = ghost0_;
         hooks.ghost_step = [&] {
-            if (ghost_next < g_ghost_steps.size()) apply_ghost_step(g_ghost_steps[ghost_next++], cars_, &events, nullptr);
+            const size_t i = ghost_next++;
+            if (i < g_ghost_steps.size()) apply_ghost_step(g_ghost_steps[i], cars_, &events, nullptr);
         };
         try {
             run(cars_, flow, events, hooks);
@@ -4111,15 +4113,21 @@ DIFF_TEST_ALL(race_tick_exact, "Vehicle tick phases of the race step 0x1F39D8 (t
             }
         return true;
     };
+    // A port named by GT3R_TICK_ONLY (any port, so a name absent from this disc's program still counts as named).
+    bool named = !filter;
+    auto selected = [&](const char* name) {
+        if (filter && std::string(name).find(filter) == std::string::npos) return false;
+        return named = true;
+    };
     std::vector<const Port*> ports;
     for (const Port& p : kPorts) {
-        if (filter && std::string(p.name).find(filter) == std::string::npos) continue;
+        if (!selected(p.name)) continue;
         if (later_key(p.fn.ntsc_u) && !sim::concept_program(program())) continue; // (a later build's own routine)
         if (in_program(p.name, {p.fn, p.site, p.taps[0], p.taps[1]})) ports.push_back(&p);
     }
     std::vector<const RacePort*> race_ports;
     for (const RacePort& p : kRacePorts)
-        if ((!filter || std::string(p.name).find(filter) != std::string::npos) && in_program(p.name, {p.fn, p.site}))
+        if (selected(p.name) && in_program(p.name, {p.fn, p.site}))
             race_ports.push_back(&p);
     if (!absent.empty()) ctx.note("ports not in the disc's program (" + std::string(sim::exact::program_name(program())) + "): " + absent);
     std::vector<Stats> stats(ports.size()), race_stats(race_ports.size());
@@ -4203,6 +4211,8 @@ DIFF_TEST_ALL(race_tick_exact, "Vehicle tick phases of the race step 0x1F39D8 (t
     step.query = &query_ptr; // (the "#sparks" races' emission: the road under the car)
     const bool check_flow = !filter || std::string("race flow").find(filter) != std::string::npos;
     const bool check_course_out = !filter || std::string("phase 12 course_out").find(filter) != std::string::npos;
+    if (!named && !check_step && !check_flow && !check_course_out)
+        ctx.check(false, std::string("GT3R_TICK_ONLY=") + filter + ": no port or check of that name");
     Stats course_out_direct, gaps_direct, rank_direct;
     rh::g_install = [&](Ee& e) {
         // The free run ghost's extra step: the depth up first (every probe after sees it), down last (end of g_install).
@@ -5322,7 +5332,7 @@ public:
         if (stopped) ctx.note(rh::fmt("%ld races stopped at an unported path: ", stopped) + stops);
         if (missed_ground) ctx.note(rh::fmt("%ld wheels started off the road (a grid slot past the course's table)", missed_ground));
         ctx.check(bad == 0, "race lockstep: " + first);
-        ctx.check(races > 0, "race lockstep: no race ran");
+        ctx.check(races > 0 && steps > 0, "race lockstep: no race step compared");
     }
 
 private:
@@ -6048,6 +6058,7 @@ DIFF_TEST(race_ghost_exact, "The solo modes' ghosts on the original's own record
                      "extra steps); %ld differing",
                      runs, recordings, ghost_steps, ghost_reads, restarts, extra, bad));
     ctx.check(bad == 0, first);
+    ctx.check(lock.bad == 0, lock.first);
     ctx.check(runs > 0, "no run");
 }
 
@@ -6314,6 +6325,7 @@ DIFF_TEST(analyzer_replay_exact, "GT3's Analyzer race (tracks A and B in one rac
                      passes, pass_steps, jumps, jump_steps, drifted, bad));
     if (!drift_note.empty()) ctx.note("after the jumps, the motion against the pass's at the same frame: " + drift_note);
     ctx.check(bad == 0, first);
+    ctx.check(lock.bad == 0, lock.first);
     ctx.check(passes > 0, "no pass");
 }
 

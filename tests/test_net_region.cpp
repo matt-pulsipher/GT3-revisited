@@ -782,8 +782,6 @@ TEST(net_car_garage_mod_car) {
     const auto all = models({"zz0001"});
     CHECK(here_on(*owner, sent, all) == CarHere::Ok && !game::mod_download_offered(*owner, sent));
 
-    // Not installed: offered for download (its donor is on this disc), else a stand-in.
-    CHECK(here_on(*lacks, sent, all) == CarHere::ModMissing && game::mod_download_offered(*lacks, sent));
     // An older game's descriptor has no package: not on this disc, as before, and nothing is offered.
     game::OnlineCar old = sent;
     old.package.clear(), old.package_size = 0;

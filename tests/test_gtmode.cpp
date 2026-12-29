@@ -1209,7 +1209,7 @@ TEST(gtmode_disc_ps2_new_game_layout) {
     // A new game's options (all sound on, the race songs in the music list): a zeroed
     // block turned the original's sound off and emptied its music list (PCSX2 check).
     const size_t opt = p.size() - 0x888;
-    CHECK(rd32(p, opt) == 0 && rd32(p, opt + 4) == 1 && rd32(p, opt + 0x18) == 1);
+    CHECK(rd32(p, opt) == 0 && rd32(p, opt + 0x18) == 1);
     // The sound switches: menu BGM / SE +0x04 / +0x08, race BGM / SE +0x0C / +0x10, replay
     // BGM / SE +0x54 / +0x58.
     for (size_t o : {0x04, 0x08, 0x0C, 0x10, 0x54, 0x58}) CHECK(rd32(p, opt + o) == 1);

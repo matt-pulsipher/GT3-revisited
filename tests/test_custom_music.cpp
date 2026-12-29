@@ -1459,7 +1459,8 @@ TEST(race_music_next_race_song) {
             make(music, race::MusicSource::Custom);
             const std::string first = run(music);
             music.stop(audio);
-            CHECK(first != "-" && run(music) != first);
+            const std::string second = run(music);
+            CHECK(first != "-" && second != "-" && second != first);
             music.stop(audio);
         }
         {

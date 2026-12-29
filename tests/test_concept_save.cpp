@@ -216,7 +216,11 @@ TEST(concept_disc_ps2_save) {
             if (at >= 0x24 && at < 0x28) return true;
             return at >= 0x130 && at < 0x130 + 0x204 * entries.size() && (at - 0x130) % 0x204 >= 0x200;
         };
-        for (size_t i = 0; i < entries.size(); ++i) CHECK(rd32(rp, 0x130 + 0x204 * i + 0x200) == first_serial + i);
+        // Ours start at 0.
+        for (size_t i = 0; i < entries.size(); ++i) {
+            CHECK(rd32(rp, 0x130 + 0x204 * i + 0x200) == first_serial + i);
+            if (mp.size() == rp.size()) CHECK(rd32(mp, 0x130 + 0x204 * i + 0x200) == i);
+        }
         int shown = 0, diffs = 0, spare = 0;
         for (size_t i = 0; i < std::min(mp.size(), rp.size()); ++i)
             if (mp[i] != rp[i] && !serial_word(i)) {

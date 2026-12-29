@@ -176,12 +176,13 @@ TEST(blender_course_round_trip_disc) {
     std::vector<std::string> courses;
     {
         const char* list = std::getenv("GT3R_BLENDER_COURSES");
-        std::string s = list && *list ? list : "trialmt";
+        const std::string s = list ? list : "";
         for (size_t at = 0; at <= s.size();) {
             const size_t comma = std::min(s.find(',', at), s.size());
             if (comma > at) courses.push_back(s.substr(at, comma - at));
             at = comma + 1;
         }
+        if (courses.empty()) courses.push_back("trialmt"); // (no course named)
     }
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / "gt3r-blender-round-trip";
     std::filesystem::create_directories(dir);

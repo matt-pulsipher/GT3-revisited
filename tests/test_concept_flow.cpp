@@ -346,9 +346,12 @@ TEST(concept_disc_flow) {
                 thumbs += has;
                 if (has && ch.status_reached(k.name)) ++reached, images.push_back(image);
             }
-            // (The 2001 Tokyo release's buttons carry their pictures themselves.)
+            // (The 2001 Tokyo release's buttons carry their pictures themselves; Tokyo-Geneva's programs and Tokyo-Seoul's
+            // have them in the hidden art.)
+            const std::string gcf = disc->info().data.program_gcf.value_or(std::string());
+            const bool hidden_art = gcf == "gameconf/concept_eu.gcf" || gcf == "gameconf/concept_tw.gcf" || gcf == "gameconf/concept_kr.gcf";
             std::printf("    status: %d keys, %d thumbnails, %d reached\n", keys, thumbs, reached);
-            CHECK(keys == 40 && (thumbs == keys || thumbs == 0));
+            CHECK(keys == 40 && (thumbs == keys || (!hidden_art && thumbs == 0)));
             CHECK(ch.license_medal(2) == 2 && !ch.course_won(2, false) && ch.status_reached("C02L0") && !ch.status_reached("C02L1"));
             std::vector<ElementDraw> draws = f.draw_list();
             int medals = 0, cars = 0, have = 0;

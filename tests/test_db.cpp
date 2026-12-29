@@ -104,7 +104,7 @@ TEST(db_disc_tables) {
         auto str = vol.read(*vol.find(std::string("database/.id_db_str") + sfx + ".db"));
         db::IdIndex ix = db::IdIndex::parse(idx);
         db::StringTable st = db::StringTable::parse(str);
-        CHECK(ix.size() == st.size());
+        CHECK(st.size() > 0 && ix.size() == st.size());
         size_t ok = 0;
         for (size_t i = 0; i < st.size(); ++i) {
             auto j = ix.find(db::id_hash(st.at(i)));

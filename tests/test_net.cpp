@@ -3845,9 +3845,9 @@ TEST(net_relay_versions_reload) {
     net::RelayServer::Versions base = versions("0.4.0", "0.4.0", kUrl), w = base;
     CHECK(net::parse_relay_versions("latest = 0.5.0\n", w)); // a key left out keeps its value (the flags)
     CHECK(w.latest.number() == "0.5.0" && w.min_online.number() == "0.4.0" && w.release_url == kUrl);
-    std::string err;
     for (const char* bad : {"latest = 0.3\n", "lates = 0.3.0\n", "latest 0.3.0\n", "latest = 0.2.0\nmin_online = 0.3.0\n",
                             "release_url = ftp://x\n", "release_url = https://a b\n", "latest = 0.3.0-dev\n"}) {
+        std::string err;
         w = base;
         CHECK(!net::parse_relay_versions(bad, w, &err) && !err.empty());
         CHECK(w.latest.number() == "0.4.0"); // unchanged

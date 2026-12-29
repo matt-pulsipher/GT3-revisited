@@ -199,7 +199,8 @@ functions load whose values differ (where a port needs a version branch).
 Each test prints `PASS`/`FAIL`, samples, mismatches, `max_abs`/`max_rel`
 error, up to 8 mismatching inputs and the input with the worst error. A trap
 (unimplemented opcode, bad address, disallowed call, instruction budget)
-fails the test and prints the PC. Exit status is non-zero on any failure.
+fails the test and prints the PC. Exit status is non-zero on any failure, and 2
+when a test name filter matches no test.
 `--seed` changes the generator seed (default fixed, so runs are repeatable).
 
 ## Design

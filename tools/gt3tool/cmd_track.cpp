@@ -131,7 +131,7 @@ int track_survey(Disc& disc, const Args& a) {
             track::TrackPosition tp = t->locate(p.position);
             min_fwd = std::min(min_fwd, p.forward.x * tp.direction.x + p.forward.z * tp.direction.z);
         }
-        bool grid_ok = on == slots && min_fwd > 0.7f;
+        bool grid_ok = slots > 0 && on == slots && min_fwd > 0.7f; // (no grid: not ok)
         ok_grid += grid_ok;
         LapCheck lc = drive_ai_line(*t);
         int resp = 0, resp_on = 0, resp_wall = 0;

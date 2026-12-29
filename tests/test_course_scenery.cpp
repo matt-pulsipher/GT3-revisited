@@ -213,7 +213,7 @@ TEST(course_scenery_textures) {
     } catch (const FormatError& e) {
         why = e.what();
     }
-    CHECK(why.find("\"grass\" is a JPEG") != std::string::npos);
+    CHECK(why.find("\"grass\" is a JPEG") != std::string::npos && why.find("export with PNG pictures") != std::string::npos);
 }
 
 // The sets hold the game's largest at most: pictures go into as many sets as they need, each drawn with its own.

@@ -23,6 +23,7 @@
 #define XXH_INLINE_ALL
 #include "../third_party/xxhash/xxhash.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cinttypes>
@@ -1056,8 +1057,8 @@ TEST(texture_pack_pcsx2_registration_and_priority) {
     // A pack keeps its picture count while it is off.
     vfs.scan_mods(mods.string(), nullptr);
     vfs.set_mod_enabled(id, false);
-    for (const ModInfo& m : vfs.mods())
-        if (m.id == id) CHECK(m.texture_count() == 1);
+    const auto off = std::find_if(vfs.mods().begin(), vfs.mods().end(), [&](const ModInfo& m) { return m.id == id; });
+    CHECK(off != vfs.mods().end() && off->texture_count() == 1);
 }
 
 TEST(texture_pack_pcsx2_saved_listing) {

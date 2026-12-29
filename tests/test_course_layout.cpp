@@ -334,7 +334,7 @@ TEST(course_layout_ring) {
         const std::vector<Vec3> arc = l.sample_arcs(2.0f, true);
         size_t on = 0;
         for (const Vec3& v : arc) on += std::fabs(std::hypot(v.x, v.z) - R) < 0.05f;
-        CHECK(on == arc.size());
+        CHECK(arc.size() > 150 && on == arc.size()); // (the ring, 2 pi R = 377 m, a point every 2 m)
     }
     CHECK(lines.lines[3].points.empty() && rd32(ai, 0x0C + 12) == 0);
 
@@ -603,7 +603,13 @@ TEST(course_layout_disc_edits) {
     const CourseQuery q0(road), q1(r);
     const auto s1 = q1.slot(0, 0), s0 = q0.slot(0, 0);
     CHECK(std::fabs(s1.x.host() - (s0.x.host() + 2 * std::sin(g0.yaw))) < 1e-3f && std::fabs(s1.z.host() - (s0.z.host() + 2 * std::cos(g0.yaw))) < 1e-3f);
-    CHECK(s1.yaw.host() == s0.yaw.host() && bits(q1.slot(1, 0).x.host()) == bits(q0.slot(1, 0).x.host()));
+    CHECK(s1.yaw.host() == s0.yaw.host());
+    CHECK(q1.grid().size() == q0.grid().size());
+    for (int i = 1; i < int(std::min<size_t>(q0.grid().size(), 8)); ++i) {
+        const auto a = q0.slot(i, 0), b = q1.slot(i, 0);
+        CHECK(bits(b.x.host()) == bits(a.x.host()) && bits(b.y.host()) == bits(a.y.host()) && bits(b.z.host()) == bits(a.z.host()) &&
+              bits(b.yaw.host()) == bits(a.yaw.host()));
+    }
     // (2 m further along the lap)
     const float d0 = progress(q0, s0.x.host(), s0.z.host()), d1 = progress(q1, s1.x.host(), s1.z.host());
     CHECK(std::fabs(std::remainder(d1 - d0, r.length) - 2) < 0.3f);
