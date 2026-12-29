@@ -12,6 +12,7 @@ Copy a folder from [examples/mods](../examples/mods) into the game's `mods` dire
 - [Race Director](../examples/mods/race_director) follows close battles in offline TV views.
 - [Sense of Speed](../examples/mods/sense_of_speed) widens the driving views as the car speeds up. The design is Akbarlosers'.
 - [Car Framing](../examples/mods/car_framing) widens trackside replay shots just enough to keep the whole car in view. The design is Alexun78's.
+- [Collision Sparks](../examples/mods/collision_sparks) adds sparks when GT4 cars hit hard or scrape against other cars or walls.
 - [Race Report](../examples/mods/race_report) exports the last offline result.
 - [Lap Delta](../examples/mods/lap_delta) estimates a live gap from sampled lap progress. It needs a full uninterrupted lap in this run before it can compare times.
 - [Engine Curve Peaks](../examples/mods/engine_peaks) labels the highest plotted power and torque samples in each vehicle database and on GT4's enlarged Engine Curve graph. The catalog may quote a different RPM.
@@ -29,11 +30,12 @@ Set the first switch to **On**. Its name tells you what the mod can do.
 | Engine Curve Peaks | Show on Engine Curve |
 | Race Director, Sense of Speed, Car Framing | Allow camera changes |
 | Race Report | Save race results |
-| A mod that requests both permissions | Allow camera changes and save results |
+| Collision Sparks (GT4) | Allow particle effects |
+| A mod that requests camera changes and reports | Allow camera changes and save results |
 
 A mod with other content, such as cars or events, has a separate **Enable** or **Status** control. You can use that content while leaving the optional feature off. Turning off the whole pack stops both.
 
-Approval belongs to this disc, folder and script contents. Changing the script, moving to API 2 or changing the director, camera or results permissions requires fresh approval. Reopen the game after editing files.
+Approval belongs to this disc, folder and script contents. Changing the script, moving to API 2 or changing the director, camera, effects or results permissions requires fresh approval. Reopen the game after editing files.
 
 If a script fails, the game discards its drawing for that frame, stops that script and reports the error on the mod's page and in the log. Other overlays can keep drawing. The error stays visible when the game rescans your mods. Toggle the script off and on to retry it, or restart the game. For a display issue, first try disabling the mod. Report issues with a specific script to its author. For an engine issue include the game version, disc, log and a minimal example.
 
@@ -47,7 +49,7 @@ The host sets **Race display mods** under **Race rules** in the lobby. Everyone 
 | **Player only** | The player's instruments, race position, timing and lap progress. Shift Gauge and Lap Delta work. The opponents table is empty. API 2 returns only the local entry with ID 1, without gaps, passing events or other entry IDs. |
 | **Full** | Opponent data, running order, telemetry and events. Proximity Radar and TV Timing can use the full field. |
 
-A room grants access to data. It never distributes or enables scripts. Each player still installs and approves their own mods. The policy applies to all Lua HUD scripts, independent of car or bike rules. It stays fixed for the race and access ends if the connection is lost. The game keeps menu overlays off while connected. Even Full keeps camera direction, camera lens changes, results export and event rules disabled online.
+A room grants access to data. It never distributes or enables scripts. Each player still installs and approves their own mods. The policy applies to all Lua HUD scripts, independent of car or bike rules. It stays fixed for the race and access ends if the connection is lost. The game keeps menu overlays off while connected. Even Full keeps camera direction, camera lens changes, contact effects, results export and event rules disabled online.
 
 This rule governs the shared overlay API. It cannot control a separate radar built into a custom game client.
 
@@ -96,7 +98,7 @@ A mod has one entry script, a UTF-8 Lua source file in the same folder as `mod.i
 
 Up to 16 `[settings.key]` sections produce controls in file order. Labels are at most 64 bytes. A `toggle` uses `on` or `off` and yields a boolean. A `slider` uses whole numbers in the range −100000 to 100000. Supply `min`, `max`, `default` and optionally `step` (default 1). Both the default and maximum must lie on the steps. There can be at most 201 values. Saved values that no longer fit revert to the default.
 
-Use [API 2](#api-2-for-race-broadcasts) for timing towers, race events, images, offline directors or reports. Existing API 1 HUDs keep their original driving-only callback.
+Use [API 2](#api-2-for-race-broadcasts) for timing towers, race events, images, offline directors, cameras, contact effects or reports. Existing API 1 HUDs keep their original driving-only callback.
 
 ## API 1
 
@@ -293,8 +295,34 @@ Return nil, or leave out a field, to keep the original value. Values outside the
 
 For event settings that change the simulation, see [Offline event rules](EVENT_RULES.md).
 
+### Offline contact effects (GT4)
+
+Use API 2, `type = hud` and `effects = on` in `[extension]`. Define `on_contact(c)`. The HUD callback is optional.
+GT4 calls the function for each impact or continuing scrape in a single-view offline race or a replay with a running
+simulation. The callback follows race steps even with the HUD hidden. A replay with only recorded poses has no contact geometry.
+
+- `entry` is the one-based car number. For `kind = "vehicle"`, `other` identifies the second car. For `"scenery"` it is nil.
+- `position` (metres), `normal` (toward the first car) and `velocity` (first car at the contact, m/s) are world-space
+  tables with `x`, `y` (up) and `z`. The collision outline is horizontal, so the height is estimated.
+- `impulse` is the impact impulse in N s. Continuing contact has `held = true` and zero impulse.
+  `sliding_speed` measures relative speed along the surface in m/s. Two cars traveling together can have zero slip at high speed.
+
+```lua
+function on_contact(c)
+    if c.sliding_speed > 8 then
+        effects.emit("sparks", {count = 2})
+    end
+end
+```
+
+Only `on_contact` can call `effects.emit`. The supported effect is `"sparks"`. Its options are `count` (default 1, rounded down),
+`position` and `velocity` (default to the contact's). Explicit vector components must be finite, within ±1,000,000 m and
+±500 m/s respectively. Each step offers up to 64 contacts and accepts up to 32 particles per mod. A script error discards
+that mod's requests for the step. Extra sparks share a separate 128-particle pool. When it fills up, new sparks are skipped. Stock sparks,
+leaves, physics and photo film data are unchanged.
+
 ## Runtime limits
 
 The engine builds [Lua 5.5.1](https://www.lua.org/ftp/) from the pinned source archive. The available library functions are `assert`, `error`, `ipairs`, `next`, `pairs`, `select`, `tonumber`, `tostring`, `type` and `math`. Use Lua operators for concatenation and arithmetic. No file, network, OS, module, bytecode loading, coroutine, debug, input or simulation APIs are exposed.
 
-At most eight approved overlays can run at once. The highest-priority ones get the slots. Each gets 64 KiB of source, a 2 MiB Lua heap, up to 1 MiB of allocation growth per callback, and 256 drawing commands with up to 1 KiB of text per draw. Every 1,000 instructions during initialization and each draw, the interpreter checks a limit of 100,000 instructions and, where available, 20 ms of thread CPU time. Keep per-frame work small and avoid retaining frame tables.
+At most eight approved overlays can run at once. The highest-priority ones get the slots. Each gets 64 KiB of source, a 2 MiB Lua heap, up to 1 MiB of allocation growth per callback, and 256 drawing commands with up to 1 KiB of text per draw. Every 1,000 instructions during initialization, each draw and each batch of contacts, the interpreter checks a limit of 100,000 instructions and, where available, 20 ms of thread CPU time. Keep per-frame work small and avoid retaining frame tables.

@@ -17,8 +17,7 @@ namespace {
 
 std::string popup_for(Check c, int license = -1) {
     if (c == Check::NoLicense && license >= 0) return std::string("lc/no_license_") + license_menu_id(License(license));
-    if (c == Check::AlreadyHave) return "ts/already_you_have";
-    return c == Check::Ok || c == Check::Unknown ? std::string() : std::string(check_name(c));
+    return c == Check::Unknown ? std::string() : std::string(check_name(c));
 }
 
 } // namespace

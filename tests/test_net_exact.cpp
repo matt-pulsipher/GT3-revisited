@@ -63,23 +63,7 @@ std::optional<Bytes> course_file(const std::string& label) {
     return d->volume().read(*e);
 }
 
-// A test driver on the pad path: aim at the AI line ahead, full throttle below a speed that falls with the aim's angle,
-// the brake above it; `weave` adds a slow steering wave (the inputs keep changing, as a player's do).
-ex::PadFrame line_driver(const ex::Car& c, const ex::RaceCourse& course, int step, float weave = 0) {
-    ex::PadFrame f;
-    f.flags = 0x1F;
-    f.kind = 2;
-    ex::F dx, dy;
-    const int line = c.ai.line ? c.ai.line : 6;
-    ex::ai_target(c, course.ai, line, c.ai.next, ex::F(12.0f) + ex::F(0.6f) * c.speed, dx, dy);
-    // (EE floats: the same frames on every platform)
-    const ex::F angle = test::heading_angle(c, dx, dy) + ex::F(weave) * ee::sin(ex::F(float(step) * 0.05f));
-    f.steer = s16(std::lround(std::clamp(angle.host() * 2.5f, -1.0f, 1.0f) * 4096.0f));
-    // (never below 10 km/h: a car stopped across its line drives on)
-    if (c.speed * ex::F(3.6f) < ee::max(ex::F(200.0f) - ex::F(260.0f) * ee::abs(angle), ex::F(10.0f))) f.throttle = 4096;
-    else f.brake = 2048;
-    return f;
-}
+using test::line_driver;
 
 sim::ControlInputs inputs_of(const ex::PadFrame& f) {
     sim::ControlInputs in;
@@ -224,8 +208,7 @@ Duel duel(const std::string& course, const std::string& car_a, const std::string
         const ex::PadFrame fb = b.field->race_time() < ram_s ? ram_driver(b.race().cars()[0], b.race().cars()[1])
                                                              : line_driver(b.race().cars()[0], b.race().course(), k, weave_b);
         // (`b_ahead`: B runs each step first and its state reaches A before A's step: one step ahead of A's race clock)
-        std::optional<net::CarSnapshot> sb_first;
-        if (b_ahead) a.inbox.push_back(*(sb_first = machine_step(b, fb, physics)));
+        if (b_ahead) a.inbox.push_back(machine_step(b, fb, physics));
         // A's view of B: the state arrives and is checked as the screen does.
         for (const net::CarSnapshot& s0 : a.inbox) {
             net::CarSnapshot s = s0;
@@ -237,23 +220,22 @@ Duel duel(const std::string& course, const std::string& car_a, const std::string
             check.on_prediction_error(a.remote.last_error(), a.remote.last_error_horizon(),
                                       a.field->last_contact_with(0) > a.field->race_time() - 1.0))
             ++out.flags;
-        net::CarSnapshot sb = sb_first ? *sb_first : machine_step(b, fb, physics);
         // (`jitter`: each state up to that many steps later still, out of order)
         u32 rnd = u32(k) * 2654435761u;
         to_b.push_back({k + 1 + latency + (jitter ? int((rnd >> 7) % u32(jitter + 1)) : 0), sa});
-        if (!b_ahead) to_a.push_back({k + 1 + latency + (jitter ? int((rnd >> 17) % u32(jitter + 1)) : 0), sb});
+        if (!b_ahead)
+            to_a.push_back({k + 1 + latency + (jitter ? int((rnd >> 17) % u32(jitter + 1)) : 0), machine_step(b, fb, physics)});
         std::stable_sort(to_a.begin(), to_a.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
         std::stable_sort(to_b.begin(), to_b.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
-        for (const race::RaceField::RemoteHit& h : a.field->take_remote_hits()) {
-            hits_to_b.push_back({k + 1 + latency, {u32(k), h.point_x, h.point_z, h.jx, h.jz}}), ++out.hits_sent, ++out.contacts_a;
-            out.max_hit = std::max(out.max_hit, double(std::hypot(h.jx, h.jz)));
-            if (std::getenv("GT3R_DUEL_DEBUG")) std::printf("  t %.2f: A saw a hit, %.0f N s\n", a.field->race_time(), std::hypot(h.jx, h.jz));
-        }
-        for (const race::RaceField::RemoteHit& h : b.field->take_remote_hits()) {
-            hits_to_a.push_back({k + 1 + latency, {u32(k), h.point_x, h.point_z, h.jx, h.jz}}), ++out.hits_sent, ++out.contacts_b;
-            out.max_hit = std::max(out.max_hit, double(std::hypot(h.jx, h.jz)));
-            if (std::getenv("GT3R_DUEL_DEBUG")) std::printf("  t %.2f: B saw a hit, %.0f N s\n", b.field->race_time(), std::hypot(h.jx, h.jz));
-        }
+        // The contacts each machine saw go to the other as hits.
+        auto send_hits = [&](Machine& m, std::deque<std::pair<int, net::Event::Hit>>& q, int& contacts, char who) {
+            for (const race::RaceField::RemoteHit& h : m.field->take_remote_hits()) {
+                q.push_back({k + 1 + latency, {u32(k), h.point_x, h.point_z, h.jx, h.jz}}), ++out.hits_sent, ++contacts;
+                out.max_hit = std::max(out.max_hit, double(std::hypot(h.jx, h.jz)));
+                if (std::getenv("GT3R_DUEL_DEBUG")) std::printf("  t %.2f: %c saw a hit, %.0f N s\n", m.field->race_time(), who, std::hypot(h.jx, h.jz));
+            }
+        };
+        send_hits(a, hits_to_b, out.contacts_a, 'A'), send_hits(b, hits_to_a, out.contacts_b, 'B');
         ++out.steps;
         if (std::getenv("GT3R_DUEL_DEBUG") && k % 60 == 0) {
             const ex::Car &ca = a.race().cars()[0], &cb = b.race().cars()[0];
@@ -488,12 +470,9 @@ TEST(net_exact_stalled_machine) {
     CHECK(make_machine(b, "trialmt", "supra_rz_97", 1, "r34_gtr_v_99", 0, 1, 3));
     if (!a.field || !b.field) return;
     std::vector<ex::Vec3> b_at(1, ex::Vec3{}); // B's car after each of its steps (index: its tick)
-    std::deque<net::CarSnapshot> to_a;
     double se = 0, worst = 0;
     int n = 0, owed = 0;
     for (int k = 0; k < 60 * 40; ++k) {
-        for (const net::CarSnapshot& s : to_a) a.inbox.push_back(s);
-        to_a.clear();
         ++owed;
         std::vector<std::pair<u32, ex::Vec3>> poses; // A's pose of B after each of its steps (its tick)
         if (k % 20 < 3 || k % 20 > 5) // A stalls these frames; it runs its owed steps on the next
@@ -501,7 +480,7 @@ TEST(net_exact_stalled_machine) {
                 machine_step(a, {}, true);
                 if (a.field->race_time() > 1) poses.push_back({a.tick, a.race().cars()[1].pos});
             }
-        to_a.push_back(machine_step(b, {}, true));
+        a.inbox.push_back(machine_step(b, {}, true));
         b_at.push_back(b.race().cars()[0].pos);
         for (const auto& [tick, p] : poses) {
             if (tick >= b_at.size()) continue;

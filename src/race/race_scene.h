@@ -229,7 +229,6 @@ public:
                           const sim::VehicleSetup& setup, const render::Vec3& eye, const CarLook& look) const;
     // Reflection about the road plane under the car (I - 2 n n^T, through the contacts' centre).
     static bool road_mirror(const sim::VehicleState& s, render::Mat4& out);
-    int lod_count() const { return lods_; }
     // GT3's LOD for the car: look.lod, or by its size in look.wheels' view (car_lod; none, a headset's: by the distance from
     // `eye` at the chase camera's lens), without look.nearest; and about how many triangles a LOD has, a showroom rim
     // `copies` times (automatic car detail: render/detail_plan.h).

@@ -195,6 +195,16 @@ std::string exact_base_car(const data::CarDatabase& db, const std::string& label
     return {};
 }
 
+std::string menu_base_car(const data::CarDatabase& db, const std::string& id) {
+    for (const std::string& l : {id, "_" + id}) {
+        if (db.car(l)) return l;
+        if (const data::CarVariant* v = db.variant(l)) return v->car;
+        for (const data::CarVariant& v : db.arcade_cars())
+            if (v.label == l && db.car(v.car)) return v.car;
+    }
+    return {};
+}
+
 std::optional<ex::Equipment> exact_equipment(const data::CarDatabase& db, const ExactCarSource& src, std::string* error) {
     const std::string& label = src.label;
     if (src.parts) { // a garage car / a recorded car: its own parts and settings

@@ -102,12 +102,9 @@ void validate_recorder_manager(const ex::ControlManager& m, bool later, const ch
 }
 
 void validate_recorders(const ex::SoloRecorders& r) {
-    validate_recorder_manager(r.player, r.later, "player");
-    validate_recorder_manager(r.ghost, r.later, "ghost");
-    validate_recorder_manager(r.lap, r.later, "lap");
-    validate_recorder_manager(r.best, r.later, "best");
     const ex::ControlManager* managers[] = {&r.player, &r.ghost, &r.lap, &r.best};
     const char* names[] = {"player", "ghost", "lap", "best"};
+    for (size_t a = 0; a < 4; ++a) validate_recorder_manager(*managers[a], r.later, names[a]);
     for (size_t a = 0; a < 4; ++a)
         for (size_t b = a + 1; b < 4; ++b) {
             const ex::ControlManager& x = *managers[a];

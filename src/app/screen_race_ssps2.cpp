@@ -170,14 +170,6 @@ void RaceScreen::begin_ss_render(const race::PhotoSample& sample) {
     apply_replay_lens(sample);
 }
 
-void RaceScreen::end_ss_render() {
-    SuperSampled& s = *ss_;
-    camera_.set_pose(s.pose);
-    render_state_ = s.state;
-    photo_time_.reset(), alpha_at_.reset();
-    photo_shear_ = {};
-}
-
 bool RaceScreen::ss_env_cube() {
     SuperSampled& s = *ss_;
     const int j = s.index - 1; // (ss_render's)

@@ -10,16 +10,6 @@
 namespace gt3r {
 
 namespace {
-
-u64 part_id(const data::Car& car, data::TableId table) {
-    for (size_t i = 0; i < data::kCarPartTables.size(); ++i)
-        if (data::kCarPartTables[i] == int(table)) return car.parts[i];
-    return 0;
-}
-
-} // namespace
-
-namespace {
 std::optional<WheelSpec> wheel_spec_of(const data::CarDatabase& db, const data::Car* car);
 }
 
@@ -55,8 +45,6 @@ CarBodyMod body_mod_for_car(const data::CarDatabase& db, const std::string& car_
             if (auto b = read_host_file(file)) slot = std::make_shared<const Bytes>(std::move(*b));
         out.glb = slot;
         if (!out.glb) LOG_WARN("Mod car %s: cannot read %s; using the donor's body", car_label.c_str(), file.c_str());
-        else if (f.active()) out.fit = BodyFit{fit.from_length, fit.from_wheelbase, fit.from_width, fit.from_height,
-                                               fit.to_length, fit.to_wheelbase, fit.to_width, fit.to_height}; // shadows
         // A custom colour or livery (paint indices past its own, race/custom_paints.h) over one of its paints.
         const std::optional<ResolvedPaint> custom = resolve_paint(out.paint_key, paint);
         const int own = std::max(custom ? custom->paint : paint, 0);
@@ -70,7 +58,7 @@ CarBodyMod body_mod_for_car(const data::CarDatabase& db, const std::string& car_
         out.lamps = m->lamps;
         out.materials = m->materials;
     }
-    if (!out.glb && f.active()) out.fit = fit;
+    if (f.active()) out.fit = fit; // (with a model of its own, for its shadows)
     out.wheel = m->wheel;
     out.wheel_rear = m->wheel_rear;
     out.tire = db.mod_car_tire(*m);

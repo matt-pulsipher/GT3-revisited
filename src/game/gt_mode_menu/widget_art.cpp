@@ -23,19 +23,13 @@ namespace gt_menu {
 
 // Image widgets filled from the page's hidden-layer art (they have no parts of
 // their own): license cups, league result marks, required-license marks, car logos.
-void widget_draws(const MenuController& ctl, const Element& w, std::vector<menu::ElementDraw>& out) {
+// `layer_index`: the page layer holding widget `w` (the fade-in clock of what it draws).
+void widget_draws(const MenuController& ctl, const Element& w, int layer_index, std::vector<menu::ElementDraw>& out) {
     GtModeSession* s = S();
     if (!s || !w.widget_class) return;
     const std::string& cls = *w.widget_class;
     menu::flow::MenuSet::PageRef ref = ctl.page();
     const GtMode& gt = s->gt();
-    // The page layer holding widget `w` (the fade-in clock of what it draws).
-    auto layer_of = [&](const Element& e) {
-        for (size_t li = 0; li < ref.layout().layers.size(); ++li)
-            for (const Element& x : ref.layout().layers[li].widgets)
-                if (&x == &e) return int(li);
-        return -1;
-    };
     auto put = [&](const Element* e) {
         if (!e) return;
         menu::ElementDraw d;
@@ -114,7 +108,7 @@ void widget_draws(const MenuController& ctl, const Element& w, std::vector<menu:
             d.has_clip = true;
             d.clip = clip;
             d.brightness = n == ctl.focus() ? 1.0f : 0.5f;
-            d.alpha = ctl.layer_fade_alpha(layer_of(w), *e);
+            d.alpha = ctl.layer_fade_alpha(layer_index, *e);
             d.z = w.z;
             out.push_back(d);
         };
@@ -144,7 +138,7 @@ void widget_draws(const MenuController& ctl, const Element& w, std::vector<menu:
             d.element = e;
             d.has_box = true;
             d.box = {x - e->w * 0.5f, cy - e->h * 0.5f, e->w, e->h};
-            d.alpha = ctl.layer_fade_alpha(layer_of(w), *e);
+            d.alpha = ctl.layer_fade_alpha(layer_index, *e);
             d.z = w.z + dz;
             out.push_back(d);
         };

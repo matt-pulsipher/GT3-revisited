@@ -246,7 +246,7 @@ TEST(sound_effect_banks) {
     CHECK(std::string(sound::se_bank_path(3)) == "sound/gt3pod.ins" && sound::se_bank_path(4) == nullptr);
 }
 
-// The discs' own files: every course-folder file is a course or told apart from one, the rider
+// The discs' own files: the small course-folder files are told apart from courses, the rider
 // models decode, the string table's Korean and Chinese pools are what their fonts draw, and
 // every named effect resolves to audible data.
 TEST(concept_assets_disc) {

@@ -492,31 +492,8 @@ void Ee::exec_special(u32 op) {
         set64(rd, lo.lo);
         break;
     }
-    case 0x1A: { // div
-        s32 n = s32(g32(rs)), d = s32(g32(rt));
-        if (d == 0) {
-            lo.lo = u64(s64(n < 0 ? 1 : -1));
-            hi.lo = u64(s64(n));
-        } else if (n == INT32_MIN && d == -1) {
-            lo.lo = u64(s64(INT32_MIN));
-            hi.lo = 0;
-        } else {
-            lo.lo = u64(s64(n / d));
-            hi.lo = u64(s64(n % d));
-        }
-        break;
-    }
-    case 0x1B: { // divu
-        u32 n = g32(rs), d = g32(rt);
-        if (d == 0) {
-            lo.lo = ~u64(0);
-            hi.lo = u64(s64(s32(n)));
-        } else {
-            lo.lo = u64(s64(s32(n / d)));
-            hi.lo = u64(s64(s32(n % d)));
-        }
-        break;
-    }
+    case 0x1A: div_s(s32(g32(rs)), s32(g32(rt)), lo.lo, hi.lo); break; // div
+    case 0x1B: div_u(g32(rs), g32(rt), lo.lo, hi.lo); break;           // divu
     case 0x20: // add (overflow trap not modelled)
     case 0x21: set32(rd, g32(rs) + g32(rt)); break;
     case 0x22: // sub

@@ -6,7 +6,7 @@
 //   s.open(47630);                         // host: bind the port (0 = any free port)
 //   net::Address a; net::resolve("10.0.0.20", 47630, a);
 //   s.send_to(a, bytes);
-//   while (auto n = s.recv_from(from, buf)) ...  // returns 0 when nothing is waiting
+//   while (auto n = s.recv_from(from, buf, sizeof buf)) ...  // returns 0 when nothing is waiting
 //
 // A host socket is dual-stack IPv6 (IPv4 peers arrive as ::ffff:a.b.c.d) when the
 // platform allows it, IPv4 otherwise; a client socket takes the family of the
@@ -33,6 +33,9 @@ struct Address {
     bool operator==(const Address& o) const;
     bool operator!=(const Address& o) const { return !(*this == o); }
 };
+
+// The first 12 bytes of an IPv4 address in IPv6 form (::ffff:a.b.c.d, as Address::ip16 gives it).
+inline constexpr u8 kV4Mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
 
 // "host", "host:port", "[v6]:port", "1.2.3.4". Blocking DNS lookup (net/lookup.h: on a thread).
 bool resolve(const std::string& text, u16 default_port, Address& out, std::string* error = nullptr);

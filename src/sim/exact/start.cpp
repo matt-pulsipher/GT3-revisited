@@ -385,7 +385,7 @@ bool road_across(const StartRace& race, F dist, u8 road, Across& o) {
         }
         (side < 0 ? o.lo : o.hi) = reach;
     }
-    // The pit lane line (3), where it has left the line: 4 m or more across from it.
+    // The pit lane line (3), where it has left the line: more than 4 m across from it.
     const AiCourse& k = *race.ai;
     F px = k0, py = k0, pz = k0, ph = k0;
     s32 pseg = -1;

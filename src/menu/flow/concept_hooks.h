@@ -19,7 +19,7 @@ namespace gt3r::menu::flow {
 constexpr int kConceptTitleIdleFrames = 20 * 60;
 
 struct ConceptHooks {
-    // The attract sequence of the release (concept §3.3), run when the title was left alone for kConceptTitleIdle:
+    // The attract sequence of the release (concept §3.3), run when the title was left alone for kConceptTitleIdleFrames:
     // "" for a demo race, else a movie's path, in order.
     std::function<std::vector<std::string>()> attract_steps;
     // The category page (concept §5.6): how many cars of category `category` (the page's item index: C, B, A, S,

@@ -121,7 +121,8 @@ public:
     }
     bool drawable(u16 jis) const { return index_of(jis) >= 0; }
     int missing_glyph() const { return missing_; }
-    // Draws a cell as RGBA8 (cell_width * cell_height). Returns false if missing.
+    // Draws a cell as RGBA8 (cell_width * cell_height). Returns false when the code has no cell
+    // (drawable() false).
     bool render(u16 jis, FontVariant v, u32* out) const;
     // Every JIS code that has a glyph, ascending.
     std::vector<u16> codes() const;

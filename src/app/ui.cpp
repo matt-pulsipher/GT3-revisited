@@ -439,34 +439,6 @@ int Ui::list_window(int count, int selected, int rows) {
     return first;
 }
 
-std::vector<std::string> wrap_text(std::string_view s, size_t max_chars) {
-    std::vector<std::string> out;
-    max_chars = std::max<size_t>(max_chars, 1);
-    std::string line;
-    size_t i = 0;
-    while (i < s.size()) {
-        while (i < s.size() && s[i] == ' ') ++i;
-        size_t j = s.find(' ', i);
-        if (j == std::string_view::npos) j = s.size();
-        std::string_view word = s.substr(i, j - i);
-        i = j;
-        if (word.empty()) break;
-        if (!line.empty() && line.size() + 1 + word.size() > max_chars) {
-            out.push_back(std::move(line));
-            line.clear();
-        }
-        while (word.size() > max_chars) { // a word longer than a line
-            if (!line.empty()) out.push_back(std::move(line)), line.clear();
-            out.emplace_back(word.substr(0, max_chars));
-            word.remove_prefix(max_chars);
-        }
-        if (!line.empty()) line += ' ';
-        line += word;
-    }
-    if (!line.empty()) out.push_back(std::move(line));
-    return out;
-}
-
 PointerEvent pointer_event(const SDL_Event& e) {
     PointerEvent p;
     switch (e.type) {
@@ -607,17 +579,10 @@ void PointerInput::event(const SDL_Event& e, bool presses) {
 }
 
 bool pointer_down(const SDL_Event& e, float& x, float& y) {
-    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT && e.button.which != SDL_TOUCH_MOUSEID) {
-        x = e.button.x;
-        y = e.button.y;
-        return true;
-    }
-    if (e.type == SDL_EVENT_FINGER_DOWN && e.tfinger.touchID != SDL_MOUSE_TOUCHID) {
-        x = e.tfinger.x;
-        y = e.tfinger.y;
-        return true;
-    }
-    return false;
+    const PointerEvent p = pointer_event(e);
+    if (p.kind != PointerEvent::Kind::Down) return false;
+    x = p.x, y = p.y;
+    return true;
 }
 
 bool ui_to_menu(const Ui& ui, SDL_FPoint p, float& x, float& y) {

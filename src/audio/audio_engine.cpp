@@ -451,7 +451,7 @@ void AudioEngine::start_stream(std::unique_ptr<MusicStream> stream, std::shared_
 
 void AudioEngine::stop_stream() {
     replaced_sequence_ = -1;
-    // Same lock order as play_stream(): stream, then mutex_, and the device call unlocked.
+    // Same lock order as start_stream(): stream, then mutex_, and the device call unlocked.
     if (music_stream_) SDL_LockAudioStream(music_stream_);
     {
         std::lock_guard lock(mutex_);

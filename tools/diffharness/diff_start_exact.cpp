@@ -47,11 +47,8 @@ namespace ex = sim::exact;
 namespace rs = race_setup;
 namespace ss = start_setup;
 
-std::string fmt(const char* f, auto... a) {
-    char b[512];
-    std::snprintf(b, sizeof b, f, a...);
-    return b;
-}
+using report::Count;
+using report::fmt;
 
 // The field table's name of each record byte ("" outside the table).
 const std::vector<std::string>& field_names() {
@@ -81,18 +78,6 @@ std::string record_diff(const u8* ours, const u8* theirs) {
         }
     return {};
 }
-
-struct Count {
-    long n = 0, bad = 0;
-    std::string first;
-    void add(const std::string& what, const std::string& d) {
-        ++n;
-        if (!d.empty() && ++bad == 1) first = what + ": " + d;
-    }
-    std::string line(const char* what) const {
-        return fmt("%s: %ld of %ld differ", what, bad, n) + (first.empty() ? std::string() : "; first: " + first);
-    }
-};
 
 // The original's AI course object (conductor + 0xBBA8) against ours: the line slots and every point's fields.
 std::string ai_course_diff(Ee& ee, u32 k, const ex::AiCourse& ours) {
@@ -178,16 +163,8 @@ DIFF_TEST_ALL(race_start_exact, "The race start (0x1F3628 per car) vs sim::exact
         data::CarDatabase db;
     } hs;
     Volume& vol = ctx.disc->volume();
-    if (!hs.db.load(vol)) {
-        ctx.check(false, "database load: " + hs.db.error());
-        return;
-    }
-    const Volume::Entry* dbe = vol.find(db_path(vol));
-    if (!dbe) {
-        ctx.check(false, db_path(ctx.disc->volume()) + " not found");
-        return;
-    }
-    const Bytes gtar = vol.read(*dbe);
+    Bytes gtar;
+    if (!rs::load_database(ctx, hs.db, gtar)) return;
     std::string err;
     const ex::ProgramData* tables = ss::program_data(ctx, err);
     if (!tables) {

@@ -191,12 +191,14 @@ class ExactRace {
     friend ExactRaceSnapshot capture_exact_snapshot(const ExactRace&);
     friend void install_exact_snapshot(ExactRace&, const ExactRaceSnapshot&);
 public:
-    // Throws std::runtime_error for a setup the port does not cover (no entries, more than 8, a course file without a road
-    // block or with too short an Env0 block, a start the start port refuses: free practice on a course whose stop line has
-    // no pit box for the car, a grid slot outside 0 .. 7). Nothing a step does throws.
+    // Throws std::runtime_error for a setup the port does not cover (no entries, more than kMaxCars, a course file without a
+    // road block or with too short an Env0 block, a start the start port refuses: free practice on a course whose stop line
+    // has no pit box for the car, a grid slot outside the grid: 0 .. 7, or up to kMaxCars - 1 with made slots). Nothing a
+    // step does throws.
     explicit ExactRace(const RaceSetup& setup);
 
-    // One race frame (60 Hz): the start countdown, the race step, then the sparks' bursts and update (RaceSetup::sparks).
+    // One race frame (at the race's rate, 60 or 50 Hz: steps_per_second): the start countdown, the race step, then the
+    // sparks' bursts and update (RaceSetup::sparks).
     // pads[i] is car i's frame (the pad read and the conductor's pad hook; a car without an input device has an empty one);
     // missing entries read as empty frames.
     void step(std::span<const PadFrame> pads);
@@ -205,7 +207,7 @@ public:
     void race_step(std::span<const PadFrame> pads);
 
     // ---- the race information's start countdown (race info + 0x50 .. + 0x68) ----
-    // 0x179FE8: the countdown starts at the next frame (by the start type: +0x5C = 60 x its seconds).
+    // 0x179FE8: the countdown starts at the next frame (by the start type: +0x5C = the race's steps a second x its seconds).
     void start_countdown();
     // Race info + 0x5C directly (the frames the cars are still held).
     void set_start_count(s32 n);

@@ -439,7 +439,7 @@ private:
         std::string title, yes;
         std::vector<std::string> lines;
         std::string mod_id; // Remove
-        bool focus_yes = false;
+        bool focus_yes = false; // Remove, Replace: Cross on its own does not confirm
         explicit operator bool() const { return kind != None; }
     };
 
@@ -568,7 +568,6 @@ private:
             confirm_.lines = std::move(replaced);
             confirm_.lines.insert(confirm_.lines.begin(), "Replacing these mods deletes all local changes.");
             confirm_.yes = "Replace";
-            confirm_.focus_yes = false;
             return;
         }
         case InstallJob::Stage::Done: {
@@ -602,7 +601,6 @@ private:
         confirm_.lines = {"This deletes mods/" + mod.id + " and all its files."};
         confirm_.yes = "Remove";
         confirm_.mod_id = mod.id;
-        confirm_.focus_yes = false; // Cross on its own does not delete
     }
 
     void answer(App& app, bool yes) {

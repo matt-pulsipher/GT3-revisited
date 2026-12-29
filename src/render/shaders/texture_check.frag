@@ -2,7 +2,7 @@
 // The check of a block-compressed texture format (GpuContext::check_block_format), drawn with
 // gamma.vert: a column of 64 x 64 tiles, one per mip level of a square picture from the full size
 // down, each pixel one texel's middle. Levels over 64 a side are covered evenly, with every
-// place in a 4 x 4 block; smaller ones repeat. render/block_compress.cpp check_texel is the same.
+// place in a 4 x 4 block; smaller ones repeat. render/block_compress.h check_texel is the same.
 // SDL_GPU binding rules: sampled textures in set 2, uniform buffers in set 3.
 
 layout(location = 0) in vec4 v_color;

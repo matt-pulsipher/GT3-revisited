@@ -90,8 +90,6 @@ void CameraRig::next_mode() {
         size_t i = 0;
         while (i < customs_.size() && customs_[i].id != custom_id_) ++i;
         custom_from(i < customs_.size() ? i + 1 : customs_.size());
-    } else if (mode_ == CameraMode::Bumper) {
-        set_mode(CameraMode::Chase);
     } else if (mode_ == CameraMode::Chase && !gt3_views_) {
         set_mode(CameraMode::ChaseFar);
     } else if (mode_ == CameraMode::Chase || mode_ == CameraMode::ChaseFar) {
@@ -420,7 +418,7 @@ void CameraRig::place(const sim::VehicleState& s, const sim::VehicleSetup& setup
         const render::Vec3 r = render::normalize(render::cross(f, u));
         // Look back and the look around turn the camera round the car's up axis through the
         // driver's eye: a chase-like camera goes round the car, a hood camera looks behind (its
-        // car is left out then: CameraRig::hides_car).
+        // car fades out when the body blocks the view: CameraRig::body_blocks_view).
         const render::Mat4 turn = render::rotate_y(-(look_back_ ? kPi : look_));
         render::Vec3 d, du;
         c->axes(d, du);
@@ -497,7 +495,6 @@ void CameraRig::place(const sim::VehicleState& s, const sim::VehicleSetup& setup
                 eye_ = rv(o.position + rotate(o.orientation, {0, 0.62f, -length * 0.5f + 0.15f}));
                 view_ = render::look_at(eye_, eye_ + of * 10.0f - ou * 0.25f, ou);
                 fovy_ = 0.9f;
-                focus_ = 100.0f;
                 replay_car_mount_ = true;
                 // An on-board mount: GT3's passes skip the car the camera rides (the eye is inside its nose).
                 replay_on_board_ = true;
@@ -556,8 +553,7 @@ void CameraRig::place(const sim::VehicleState& s, const sim::VehicleSetup& setup
         view_ = render::look_at(eye_, target, {0, 1, 0});
         focus_ = render::length(target - eye_);
         // Zoom so the car keeps a similar size on screen.
-        float dist = render::length(target - eye_);
-        fovy_ = std::clamp(2.0f * std::atan(6.0f / std::max(dist, 1.0f)) / tv_[size_t(best)].zoom, 0.08f, 0.9f);
+        fovy_ = std::clamp(2.0f * std::atan(6.0f / std::max(focus_, 1.0f)) / tv_[size_t(best)].zoom, 0.08f, 0.9f);
         break;
     }
     default: break;

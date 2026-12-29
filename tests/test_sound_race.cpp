@@ -110,34 +110,6 @@ TEST(sound_course_ambience_gates) {
     CHECK(a.tunnel() == 1 && a.tunnel2() == 0);
 }
 
-TEST(sound_loop_effect) {
-    auto bank = std::make_shared<sound::InstBank>();
-    Bytes adpcm;
-    for (int f = 0; f < 2; ++f) {
-        adpcm.push_back(0);
-        adpcm.push_back(f ? 0x03 : 0x06);
-        for (int i = 0; i < 14; ++i) adpcm.push_back(0x11);
-    }
-    bank->adpcm = std::make_shared<const Bytes>(adpcm);
-    sound::InstRegion r;
-    r.volume = 0x4000;
-    r.center = 60 << 8;
-    r.key_lo = r.key_hi = 60;
-    r.adsr1 = 0x000F;
-    bank->regions.push_back(r);
-    LoopEffect fx;
-    fx.set(bank, 0);
-    VoiceMixer m;
-    fx.update(m, 0.5f, 0.25f, 2.0f);
-    CHECK(fx.playing(m));
-    std::vector<s16> out(2 * 512);
-    m.mix(out.data(), 512);
-    CHECK(out[2 * 500] > 0 && std::abs(out[2 * 500] - 2 * out[2 * 500 + 1]) < 8);
-    fx.update(m, 0, 0);
-    m.mix(out.data(), 512);
-    CHECK(!fx.playing(m));
-}
-
 namespace {
 
 // An invented bank: one looping region (two ADPCM frames, the second repeating to the first)
@@ -169,6 +141,21 @@ std::vector<sound::SoundEffect> tyre_index() {
 bool close(float a, float b, float eps = 1e-5f) { return std::abs(a - b) <= eps; }
 
 } // namespace
+
+TEST(sound_loop_effect) {
+    auto bank = loop_bank(0x4000);
+    LoopEffect fx;
+    fx.set(bank, 0);
+    VoiceMixer m;
+    fx.update(m, 0.5f, 0.25f, 2.0f);
+    CHECK(fx.playing(m));
+    std::vector<s16> out(2 * 512);
+    m.mix(out.data(), 512);
+    CHECK(out[2 * 500] > 0 && std::abs(out[2 * 500] - 2 * out[2 * 500 + 1]) < 8);
+    fx.update(m, 0, 0);
+    m.mix(out.data(), 512);
+    CHECK(!fx.playing(m));
+}
 
 TEST(sound_loop_effect_levels_and_priority) {
     // Side volume = int(gain x 16384) x region volume >> 14, then the 14-bit cap: a gain above 1

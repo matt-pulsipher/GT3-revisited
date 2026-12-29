@@ -1,5 +1,7 @@
 #include "race/volumetric_spray.h"
 
+#include "race/surface_class.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -10,21 +12,7 @@ namespace gt3r::race {
 
 namespace {
 
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f = 0.0f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
-
-int class_of(int s) {
-    if (s == 2) return 1;
-    if (s == 3) return 2;
-    if (s == 4) return 3;
-    if (s == 5) return 4;
-    if (s == 6 || s >= 12) return 5;
-    return 0;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
 } // namespace
 
@@ -44,12 +32,8 @@ bool VolumetricSpray::load(ByteSpan e) {
 }
 
 void VolumetricSpray::clear() {
-    for (CarSlot& c : cars_) {
-        c.active = false;
-        c.prev_valid.fill(false);
-        for (WheelSlot& w : c.wheels) w.active = false;
-        c.left_load = c.right_load = c.max_int = 0.0f;
-    }
+    begin_step();
+    for (CarSlot& c : cars_) c.prev_valid.fill(false);
     pending_dt_ = 0.0f;
     reset_pending_ = true;
 }
@@ -84,7 +68,7 @@ void VolumetricSpray::set_car(size_t car_idx, const render::Vec3& center, const 
 }
 
 bool VolumetricSpray::throws_spray(int surface_index) const {
-    const int cls = class_of(surface_index);
+    const int cls = surface_class(surface_index);
     return loaded_ && cls != 0 && classes_[size_t(cls)].opacity >= 0.01f;
 }
 
@@ -94,7 +78,7 @@ void VolumetricSpray::set_wheel(size_t car_idx, int wheel_idx, const render::Vec
                                 int surface_index, float intensity, float road_light) {
     if (!loaded_ || car_idx >= kMaxCars || wheel_idx < 0 || wheel_idx >= 4) return;
     CarSlot& c = cars_[car_idx];
-    const int cls = class_of(surface_index);
+    const int cls = surface_class(surface_index);
     const Class& k = classes_[size_t(cls)];
     // Snow: a white kind (every channel above 0.95 on the snow courses); dirt kinds are darker or tinted, even the
     // pale ones (0.80 0.79 0.78, 0.90 0.85 0.73). The last kind is water, or snow where the course makes it white.

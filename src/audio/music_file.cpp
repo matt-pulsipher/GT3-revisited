@@ -141,8 +141,6 @@ public:
         frame_ += got;
         return got;
     }
-    u64 loop_start() const { return loop_start_; }
-    u64 loop_end() const { return loop_end_; }
 
 protected:
     virtual size_t decode(s16* out, size_t frames) = 0;
@@ -290,7 +288,6 @@ public:
             data_ = src.mem;
         } else {
             auto bytes = std::make_shared<Bytes>(size_t(size));
-            src.pos = 0;
             if (src.read(bytes->data(), bytes->size()) != bytes->size()) return false;
             data_ = std::move(bytes);
         }

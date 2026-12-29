@@ -173,7 +173,7 @@ TEST(discord_socket_paths) {
 namespace {
 
 // A stand-in for the Discord app: accepts one connection, answers the handshake with READY, sends
-// `events` once the subscription arrives, and keeps the frames it gets.
+// `events` once the ACTIVITY_JOIN subscription arrived, and keeps the frames it gets.
 struct FakeDiscord {
     int listen_fd = -1;
     std::vector<std::pair<u32, std::string>> got;
@@ -275,7 +275,7 @@ TEST(discord_presence_talks_to_the_app) {
 
     FakeDiscord fake;
     CHECK(fake.listen(sock));
-    // The subscriptions, two activities 5 s apart (the rate limit), then the clear at stop().
+    // The subscription, two activities 5 s apart (the rate limit), then the clear at stop().
     std::thread server([&] { fake.serve(4); });
     {
         DiscordPresence p;

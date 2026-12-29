@@ -220,7 +220,6 @@ void ModShaders::set(std::vector<ModShaderPass> passes) {
         return;
     }
     total_ = int(passes.size());
-    done_ = 0;
     const bool on_thread = !ctx_.gles(); // (OpenGL ES: its objects on the main thread, in ready())
     thread_ = std::thread([this, passes = std::move(passes), on_thread] {
         const u64 t0 = SDL_GetTicksNS();

@@ -4,7 +4,6 @@
 
 #include "base/ee_math.h"
 
-#include <cstdio>
 #include <iterator>
 
 namespace gt3r::diff::sparks_probe {
@@ -13,13 +12,6 @@ namespace {
 
 namespace ex = sim::exact;
 using ee::F;
-
-// (the arguments passed as they are: integers to %d / %X, doubles to %f)
-template <class... A> std::string fmt(const char* f, A... a) {
-    char s[256];
-    std::snprintf(s, sizeof s, f, a...);
-    return s;
-}
 
 } // namespace
 
@@ -69,13 +61,8 @@ void install_micro(Ee& e, std::string& micro_err) {
 }
 
 Manager make_manager(Ee& e, std::string& err) {
+    if (sim::concept_program(program())) return adopt_manager(e, leaves_probe::make_manager(e, err));
     Manager m;
-    if (sim::concept_program(program())) {
-        m.later = leaves_probe::make_manager(e, err);
-        m.pm = m.later.pm, m.pool = m.later.pool;
-        e.call(kPBuild, {Arg::ptr(kPBlock)});
-        return m;
-    }
     m.pm = e.alloc(0x20, 16), m.pool = e.alloc(ex::Sparks::kPool * kParticle, 16);
     e.w32(m.pm, m.pool);
     e.call(kPBuild, {Arg::ptr(kPBlock)});

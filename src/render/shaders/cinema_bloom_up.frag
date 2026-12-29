@@ -1,6 +1,6 @@
 #version 450
 // Bloom upsample: a 9-tap tent over the coarser mip, weighted per channel per mip (rgb_weight) so the outer mips
-// spread warmer and the inner ones stay neutral.
+// spread warmer and the inner ones cooler.
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_color;
 

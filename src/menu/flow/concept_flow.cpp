@@ -7,6 +7,7 @@
 #include "menu/flow/concept_hooks.h"
 #include "menu/flow/game_flow.h"
 #include "menu/flow/gt_mode_hooks.h"
+#include "menu/flow/page_lookup.h"
 
 #include <algorithm>
 #include <cmath>
@@ -22,19 +23,6 @@ ConceptHooks& stored_hooks() {
 
 constexpr const char* kTitlePage = "ar/push_start";
 
-const Layer* layer_named(const Page& p, std::string_view name) {
-    for (const Layer& l : p.layers)
-        if (l.name == name) return &l;
-    return nullptr;
-}
-
-const Element* element_named(const Layer* l, const std::string& name) {
-    if (!l) return nullptr;
-    for (const Element& e : l->elements)
-        if (e.name == name) return &e;
-    return nullptr;
-}
-
 const Element* widget_named(const Page& p, std::string_view name) {
     for (const Layer& l : p.layers)
         for (const Element& w : l.widgets)
@@ -43,14 +31,6 @@ const Element* widget_named(const Page& p, std::string_view name) {
 }
 
 bool category_page(const std::string& p) { return p == "ar/select_category" || p == "ar/select_category2"; }
-
-// The category page's items in the order of the categories (the page lists them C, B, A, S, D).
-int category_of(const MenuSet::PageRef& ref, std::string_view item) {
-    if (ref.flow)
-        for (size_t i = 0; i < ref.flow->items.size(); ++i)
-            if (ref.flow->items[i].name == item) return int(i);
-    return -1;
-}
 
 } // namespace
 
@@ -128,26 +108,8 @@ MenuKeys GameFlow::concept_map_input(MenuKeys held) {
     const std::vector<MenuController::ItemState>& items = ctl_->items();
     const int from = ctl_->focus();
     if ((dx != 0 || dy != 0) && !ctl_->busy() && from >= 0 && from < int(items.size()) && items[size_t(from)].element) {
-        auto centre = [&](int i, float& x, float& y) {
-            const Element& e = *items[size_t(i)].element;
-            x = e.x + e.w * 0.5f, y = e.y + e.h * 0.5f;
-        };
-        float cx, cy, best = 0;
-        centre(from, cx, cy);
-        const float dl = std::sqrt(dx * dx + dy * dy);
-        int pick = -1;
-        for (int i = 0; i < int(items.size()); ++i) {
-            if (i == from || !items[size_t(i)].element) continue;
-            float bx, by;
-            centre(i, bx, by);
-            const float vx = bx - cx, vy = by - cy, dist = std::sqrt(vx * vx + vy * vy);
-            if (dist < 1e-3f) continue;
-            const float cosv = (vx * dx + vy * dy) / (dist * dl);
-            if (cosv <= 0) continue;
-            const float score = cosv * cosv / dist;
-            if (score > best) best = score, pick = i;
-        }
-        if (pick >= 0) {
+        const Element& e = *items[size_t(from)].element;
+        if (const int pick = map_pick(*ctl_, from, e.x + e.w * 0.5f, e.y + e.h * 0.5f, dx, dy); pick >= 0) {
             ctl_->set_focus(pick);
             sounds_.push_back("cursor");
         }
@@ -251,12 +213,12 @@ void GameFlow::handle_concept(const MenuEvent& e) {
                 std::string title;
                 if (const MenuSet::PageRef tr = load_set("memorycard").page("transfer_money"); tr) {
                     auto text_of = [](const Element* el) { return el && el->text ? el->text->text : std::string(); };
-                    const Layer* hidden = layer_named(tr.layout(), "hidden");
-                    texts.confirm = text_of(element_named(hidden, "confirm_text_default"));
-                    texts.no_file = text_of(element_named(hidden, "confirm_text_nofile"));
-                    texts.complete = text_of(element_named(hidden, "working_text_complete"));
+                    const Layer* hidden = find_layer(tr.layout(), "hidden");
+                    texts.confirm = text_of(find_element(hidden, "confirm_text_default"));
+                    texts.no_file = text_of(find_element(hidden, "confirm_text_nofile"));
+                    texts.complete = text_of(find_element(hidden, "working_text_complete"));
                     auto first_text = [&](const char* layer) {
-                        if (const Layer* l = layer_named(tr.layout(), layer))
+                        if (const Layer* l = find_layer(tr.layout(), layer))
                             for (const Element& el : l->elements)
                                 if (el.text && !el.text->text.empty()) return el.text->text;
                         return std::string();
@@ -390,16 +352,7 @@ void GameFlow::concept_choose_game(const MenuEvent& e) {
     else if (a == "license") arcade_steps_ = {"ar/select_license"};
     else if (a == "status") arcade_steps_ = {"ar/status"};
     else if (a == "i_link_battle") {
-        // i.LINK Battle over IP: the online lobby (docs/dev/ONLINE.md), as on a GT3 disc; the main menu resumes
-        // when it closes.
-        GameRequest m;
-        m.kind = GameRequest::Kind::StartRace;
-        m.mode = "online_battle";
-        resume_set_ = "concept";
-        resume_page_ = "ar/top";
-        resume_focus_ = -1;
-        arcade_pos_ = -1;
-        request_race(std::move(m));
+        request_online_lobby("concept"); // (as on a GT3 disc)
         return;
     } else {
         // (compulsory, goodies, load_guest_garage: actions without an item on the page.)
@@ -444,24 +397,12 @@ void GameFlow::concept_start_race() {
     } else if (a == "two_player_battle") {
         const TwoPlayer& p1 = two_[0];
         const TwoPlayer& p2 = two_[1];
-        auto car_of = [](const TwoPlayer& t) {
-            std::string c = t.car >= 0 && t.car < int(t.cars.size()) ? t.cars[size_t(t.car)] : std::string();
-            if (!c.empty() && c[0] == '_') c.erase(0, 1);
-            return c;
-        };
         const ConceptHooks& h = concept_hooks();
         r.mode = "two_player_battle";
         r.race_code = concept_pod_ ? "APO20001" : "A2P0001"; // (program constants, concept §4.4)
-        r.car = car_of(p1);
+        fill_two_player_cars(r);
         r.car_class = h.category_class ? h.category_class(p1.cls) : std::string();
-        r.car_color = p1.paint;
-        r.transmission = p1.transmission;
-        r.tire_mode = p1.tire_mode;
-        r.car2 = car_of(p2);
         r.car2_class = h.category_class ? h.category_class(p2.cls) : std::string();
-        r.car2_color = p2.paint;
-        r.transmission2 = p2.transmission;
-        r.tire_mode2 = p2.tire_mode;
         r.assist = p1.assist;
         r.assist2 = p2.assist;
         if (concept_pod_) r.car_class = r.car2_class = car_class_;
@@ -502,7 +443,8 @@ void GameFlow::concept_draws(std::vector<ElementDraw>& out) const {
         // The earlier releases' count under each button (widgets available_car_num_<category>).
         for (ElementDraw& d : out) {
             if (!d.element || !d.element->widget_class || d.element->widget_class->rfind("available_car_num_", 0) != 0) continue;
-            const int cat = category_of(ref, d.element->widget_class->substr(18));
+            // (The page's items are in the order of the categories: C, B, A, S, D.)
+            const int cat = item_index(ref.flow, d.element->widget_class->substr(18));
             if (cat >= 0 && h.category_cars) d.text = std::make_shared<const std::string>(std::to_string(h.category_cars(cat, course_)));
         }
         // A category without a car for this course shows the "question" art (it cannot be chosen).
@@ -540,11 +482,11 @@ void GameFlow::concept_draws(std::vector<ElementDraw>& out) const {
                 if (const ConceptHooks::Test* t = test_of(d.element->name, 5)) d.text = std::make_shared<const std::string>(t->car);
             }
         }
-        const Layer* hidden = layer_named(ref.layout(), "hidden");
+        const Layer* hidden = find_layer(ref.layout(), "hidden");
         static const char* const kMedal[3] = {"item_gold", "item_silver", "item_bronze"};
         for (int i = 0; i < int(ctl_->items().size()) && i < int(tests.size()) && ctl_->depth() == 0; ++i) {
             const int m = tests[size_t(i)].medal;
-            const Element* art = m >= 0 && m <= 2 ? element_named(hidden, kMedal[m]) : nullptr;
+            const Element* art = m >= 0 && m <= 2 ? find_element(hidden, kMedal[m]) : nullptr;
             SDL_FRect box, clip;
             if (!art || !ctl_->item_box(i, box, &clip)) continue;
             ElementDraw d;
@@ -561,17 +503,17 @@ void GameFlow::concept_draws(std::vector<ElementDraw>& out) const {
     if (page == "ar/show_room") {
         // The show room's description line: the car's own text, kept with the page's hidden art ("<car>_doc"); a car
         // without one has no line.
-        const Layer* hidden = layer_named(ref.layout(), "hidden");
+        const Layer* hidden = find_layer(ref.layout(), "hidden");
         const std::string image = h.key_image ? h.key_image(concept_show_key_) : std::string();
         for (ElementDraw& d : out) {
             if (!d.element || !d.element->widget_class || *d.element->widget_class != "car_description") continue;
-            const Element* doc = element_named(hidden, image + "_doc");
-            if (!doc) doc = element_named(hidden, "_" + image + "_doc");
+            const Element* doc = find_element(hidden, image + "_doc");
+            if (!doc) doc = find_element(hidden, "_" + image + "_doc");
             d.text = std::make_shared<const std::string>(doc && doc->text ? doc->text->text : std::string());
         }
     }
     if (page == "ar/status") {
-        const Layer* hidden = layer_named(ref.layout(), "hidden");
+        const Layer* hidden = find_layer(ref.layout(), "hidden");
         // The map under the window: everything on the page moves with the scroll (not a page over it: the pod race's
         // page, its own layout).
         const float tx = -concept_map_x_, ty = -concept_map_y_;
@@ -606,9 +548,9 @@ void GameFlow::concept_draws(std::vector<ElementDraw>& out) const {
                 if (kind == 'L') {
                     static const char* const kMedal[3] = {"license_gold", "license_silver", "license_bronze"};
                     const int m = h.license_medal ? h.license_medal(course) : -1;
-                    if (m >= 0 && m <= 2) art = element_named(hidden, kMedal[m]);
+                    if (m >= 0 && m <= 2) art = find_element(hidden, kMedal[m]);
                 } else if ((kind == 'N' || kind == 'H') && h.course_won && h.course_won(course, kind == 'H')) {
-                    art = element_named(hidden, "rank_1");
+                    art = find_element(hidden, "rank_1");
                 }
                 put(art, w, w.z, 1.0f);
             }
@@ -633,15 +575,15 @@ void GameFlow::concept_draws(std::vector<ElementDraw>& out) const {
             const MenuController::ItemState& it = items[size_t(i)];
             if (!it.flow || !it.element || it.flow->action != "set_concept_car" || !h.key_image) continue;
             const std::string image = h.key_image(it.flow->name);
-            const Element* art = element_named(hidden, image);
-            if (!art) art = element_named(hidden, "_" + image);
+            const Element* art = find_element(hidden, image);
+            if (!art) art = find_element(hidden, "_" + image);
             const float pulse = 0.75f + 0.25f * std::cos(float(concept_status_frames_) * 0.1f);
             put(art, *it.element, it.element->z + 20.0f, i == focus ? pulse : 1.0f);
             if (art && !reached(it.flow->name)) out.back().brightness = 0;
         }
         // The pointer on the focused button (the list's cursor: hidden art "pointer"), its tip at the button's centre.
         if (const MenuController::ItemState* f = ctl_->depth() == 0 ? ctl_->focused() : nullptr; f && f->element)
-            if (const Element* ptr = element_named(hidden, "pointer")) {
+            if (const Element* ptr = find_element(hidden, "pointer")) {
                 ElementDraw d;
                 d.scene = ref.scene;
                 d.element = ptr;
@@ -654,14 +596,14 @@ void GameFlow::concept_draws(std::vector<ElementDraw>& out) const {
     }
     if (page == "ar/select_course" && !carousel_.entries.empty() && arcade_action_ == "single_race" && h.course_place) {
         // The strip's place badges (MiniCourseCursor): the best place at the chosen level on each course's icon.
-        const Layer* hidden = layer_named(ref.layout(), "hidden");
-        const Element* strip = element_named(hidden, "mini_courses");
+        const Layer* hidden = find_layer(ref.layout(), "hidden");
+        const Element* strip = find_element(hidden, "mini_courses");
         static const char* const kBadge[6] = {"item_1st", "item_2nd", "item_3rd", "item_4th", "item_5th", "item_6th"};
         for (size_t k = 0; strip && k < carousel_.entries.size(); ++k) {
-            const Element* icon = element_named(hidden, carousel_.entries[k] + "_mini");
+            const Element* icon = find_element(hidden, carousel_.entries[k] + "_mini");
             const int place = h.course_place(difficulty_, carousel_.entries[k]);
             if (!icon || place < 0 || place >= 6) continue;
-            const Element* badge = element_named(hidden, kBadge[place]);
+            const Element* badge = find_element(hidden, kBadge[place]);
             if (!badge) continue;
             const float x = carousel_.scroll + float(k) * (icon->w + 4.0f), cy = strip->y + strip->h * 0.5f;
             if (x > 640 || x + icon->w < 0) continue;

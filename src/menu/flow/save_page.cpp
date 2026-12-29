@@ -1,5 +1,7 @@
 #include "menu/flow/save_page.h"
 
+#include "menu/flow/page_lookup.h"
+
 #include <algorithm>
 #include <limits>
 
@@ -20,16 +22,6 @@ constexpr size_t kDoneNameMax = 40;
 FileDialogs& dialogs_ref() {
     static FileDialogs d;
     return d;
-}
-
-const Element* find_any(const Page& p, const std::string& name) {
-    for (const Layer& l : p.layers) {
-        for (const Element& e : l.elements)
-            if (e.name == name) return &e;
-        for (const Element& e : l.widgets)
-            if (e.name == name) return &e;
-    }
-    return nullptr;
 }
 
 bool game_mode(SavePage::Mode m) {
@@ -105,7 +97,6 @@ void SavePage::open(Mode m, Backend b, std::string title) {
     for (size_t i = 0; i < files_.size(); ++i)
         if (files_[i].current && (m == Mode::LoadGame || m == Mode::SaveGame)) cursor_ = int(i);
     top_ = std::max(0, cursor_ / kCols - (kRows - 1));
-    if (files_.empty() && !extra_.empty()) panel_ = 1;
     prev_ = std::numeric_limits<MenuKeys>::max(); // keys held when the page opens do not count
 }
 
@@ -129,11 +120,7 @@ void SavePage::reload(bool to_first) {
     const int n = int(files(panel_).size());
     cursor_ = std::clamp(cursor_, 0, std::max(0, n - 1));
     const int rows = (int(files_.size()) + kCols - 1) / kCols;
-    if (panel_ == 0) {
-        const int r = cursor_ / kCols;
-        if (r < top_) top_ = r;
-        if (r >= top_ + kRows) top_ = r - kRows + 1;
-    }
+    if (panel_ == 0) top_ = grid_top(cursor_, kCols, kRows, top_);
     top_ = std::clamp(top_, 0, std::max(0, rows - kRows));
 }
 
@@ -239,25 +226,24 @@ void SavePage::move(int dc, int dr, std::vector<std::string>& sounds) {
     panel_ = panel;
     cursor_ = c;
     sounds.push_back("cursor");
-    if (panel_ == 0) {
-        const int r = cursor_ / kCols;
-        if (r < top_) top_ = r;
-        if (r >= top_ + kRows) top_ = r - kRows + 1;
-    }
+    if (panel_ == 0) top_ = grid_top(cursor_, kCols, kRows, top_);
 }
 
 int SavePage::tick(MenuKeys held, std::vector<std::string>& sounds) {
-    const MenuKeys pressed = held & MenuKeys(~prev_);
-    // Directions repeat like the menus (the press, 31 frames later, then every 4 frames).
-    const MenuKeys dirs = key_bit(MenuKey::Up) | key_bit(MenuKey::Down) | key_bit(MenuKey::Left) | key_bit(MenuKey::Right);
-    MenuKeys fired = pressed;
-    if (held & dirs) {
-        if (pressed & dirs) repeat_ = 0;
-        else if (++repeat_ >= 31 && (repeat_ - 31) % 4 == 0) fired |= held & dirs;
-    }
-    prev_ = held;
+    const MenuKeys fired = grid_keys(held, prev_, repeat_);
     ++frames_;
     auto key = [&](MenuKey k) { return (fired & key_bit(k)) != 0; };
+    // Up / Down on a column of `n` buttons: selection `i` moves, with the cursor sound when it moved; true for a direction
+    // (also against an end).
+    auto select = [&](int& i, int n) {
+        const int d = key(MenuKey::Down) ? 1 : key(MenuKey::Up) ? -1 : 0;
+        if (!d) return false;
+        if (const int next = std::clamp(i + d, 0, n - 1); next != i) {
+            i = next;
+            sounds.push_back("cursor");
+        }
+        return true;
+    };
     if (result_ == -100) return 1; // ended by name_done()
     switch (phase_) {
     case Phase::List: {
@@ -301,14 +287,8 @@ int SavePage::tick(MenuKeys held, std::vector<std::string>& sounds) {
     }
     case Phase::Operation: {
         const std::vector<Op> o = ops();
-        int d = key(MenuKey::Down) ? 1 : key(MenuKey::Up) ? -1 : 0;
-        if (d) {
-            int n = std::clamp(op_ + d, 0, int(o.size()) - 1);
-            if (n != op_) {
-                op_ = n;
-                sounds.push_back("cursor");
-            }
-        } else if (key(MenuKey::Confirm) && op_ < int(o.size())) {
+        if (select(op_, int(o.size()))) break;
+        if (key(MenuKey::Confirm) && op_ < int(o.size())) {
             sounds.push_back("ok");
             chosen_ = o[size_t(op_)];
             const File* f = focused();
@@ -334,14 +314,8 @@ int SavePage::tick(MenuKeys held, std::vector<std::string>& sounds) {
     case Phase::Format: {
         // Export to PS2: the format, then the save dialog for the place (starting on the
         // file's name with the format's extension).
-        int d = key(MenuKey::Down) ? 1 : key(MenuKey::Up) ? -1 : 0;
-        if (d) {
-            int n = std::clamp(format_ + d, 0, kExportFormatCount - 1);
-            if (n != format_) {
-                format_ = n;
-                sounds.push_back("cursor");
-            }
-        } else if (key(MenuKey::Confirm)) {
+        if (select(format_, kExportFormatCount)) break;
+        if (key(MenuKey::Confirm)) {
             sounds.push_back("ok");
             const ExportFormat& e = kExportFormats[format_];
             const File* f = focused();

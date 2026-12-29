@@ -642,7 +642,7 @@ void reset_hit(Body& b) {
 }
 
 // 0x1FD720: the body's walls: the candidates of the box of its start and end points, then its earliest point or
-// corner crossing (a point first on a tie).
+// corner crossing (on a tie the lower index, point k before edge k).
 bool wall_sweep(Body& b) {
     F xmin = b.p[0].sx, xmax = xmin, ymin = b.p[0].sy, ymax = ymin;
     for (size_t k = 0; k < 8; ++k) {
@@ -964,7 +964,6 @@ void effects(Body& b) {
         b.sound_steps = n < 0 ? 0 : n;
         b.sound_level = b.sound_level * sim::exact::folded(b.behaviour, kSoundDecay.bits, 0x3F7AE147); // (Europe 0x1FB2C0's)
     }
-    s = b.strength;
     if (kOne < s) b.strength = s = kOne;
     if (b.rumble_steps > 0) {
         if (b.rumble_level < s) {

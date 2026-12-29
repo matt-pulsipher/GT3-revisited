@@ -50,20 +50,19 @@ std::vector<ReplayEntry> list_replay_entries(const std::string& dir) {
     for (const ReplayFile& f : list_replays(dir)) {
         std::optional<Bytes> b = read_host_file(f.path);
         if (!b) continue;
+        ReplayEntry e;
+        e.path = f.path, e.name = f.name, e.size = b->size();
         try {
-            ReplayEntry e;
-            e.header = Replay::parse_header(*b, e.ticks);
-            e.path = f.path;
-            e.name = f.name;
-            e.size = b->size();
-            out.push_back(std::move(e));
+            u32 ticks = 0; // (kept only when the file reads: an old one lists 0)
+            e.header = Replay::parse_header(*b, ticks);
+            e.ticks = ticks;
         } catch (const ReplayTooOld&) {
-            ReplayEntry e;
-            e.path = f.path, e.name = f.name, e.size = b->size(), e.too_old = true;
-            out.push_back(std::move(e));
+            e.too_old = true; // (its header as a default one)
         } catch (const std::exception& ex) {
             LOG_WARN("Replays: %s: %s", f.name.c_str(), ex.what());
+            continue;
         }
+        out.push_back(std::move(e));
     }
     // Newest first: the saved time, else the file name's stamp (list_replays' order).
     std::stable_sort(out.begin(), out.end(), [](const ReplayEntry& a, const ReplayEntry& b) {

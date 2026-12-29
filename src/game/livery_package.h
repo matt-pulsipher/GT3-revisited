@@ -59,7 +59,7 @@ constexpr size_t kMaxLiveryFiles = 64;
 inline constexpr const char* kDownloadedLiveriesMod = "downloaded_liveries";
 
 // The package of an installed livery (`p` with pictures), from this disc's car (a mod car's: from `db`); nullopt with
-// *error when the car or a picture cannot be read, or nothing is painted.
+// *error when the car cannot be read or nothing is painted (a picture that cannot be read is left out, as the game does).
 std::optional<Bytes> build_livery_package(const race::CustomPaint& p, const Vfs& vfs, std::string* error = nullptr,
                                           const data::CarDatabase* db = nullptr);
 
