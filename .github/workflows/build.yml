@@ -42,7 +42,9 @@ concurrency:
 # .ccache in the workspace, kept by actions/cache per job and platform. Master's push runs save it; every run
 # restores master's newest, so a pull request recompiles only what it changed. The release packages and the nightly
 # build from scratch, without it.
-# Desktop, Android and iOS run on pull requests and master. The unsigned iOS build is advisory.
+# Linux, Windows and Android run on pull requests and master. macOS and the unsigned iOS build run on master and on
+# a private repository's pull requests: a public repository's pull requests skip them (GitHub's hosted Mac runners
+# are few), and its macOS build is the one master's push run makes. The iOS build is advisory.
 # The tag waits for Linux, Windows and Android on the same commit. A pending macOS
 # test can finish separately once this tag's Mac package succeeds. Only a confirmed
 # GitHub capacity failure can defer the package itself (tools/release/release_gate.py).
@@ -132,7 +134,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022, macos-15]
+        # (a public repository's pull requests: no macOS row; master's push runs build it)
+        os: ${{ fromJSON(github.event_name == 'pull_request' && !github.event.repository.private && '["ubuntu-24.04", "windows-2022"]' || '["ubuntu-24.04", "windows-2022", "macos-15"]') }}
     runs-on: ${{ github.event.repository.private && fromJSON(format('["self-hosted", "{0}"]', matrix.os == 'macos-15' && 'gt3r-macos' || matrix.os == 'windows-2022' && 'gt3r-windows' || 'gt3r-linux')) || matrix.os }}
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
@@ -281,7 +284,7 @@ jobs:
   # players do.
   ios:
     needs: changes
-    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && needs.changes.outputs.ios == 'true' # (the nightly's and a tag's commit passed them in its push run)
+    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && needs.changes.outputs.ios == 'true' && !(github.event_name == 'pull_request' && !github.event.repository.private) # (the nightly's and a tag's commit passed them in its push run)
     # The self-hosted macOS image has Xcode 27.1.
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "gt3r-macos"]') || 'macos-15' }}
     env:
