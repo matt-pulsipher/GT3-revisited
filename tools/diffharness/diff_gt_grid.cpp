@@ -42,28 +42,17 @@ namespace rs = race_setup;
 
 constexpr Pa kShowroom = 0x001D93C0, kPowerText = 0x001D9680, kUnits = 0x002F59D8;
 constexpr Pa kRaceGrid = 0x0012E670, kChampGrid = 0x0018E190;
-constexpr Pa kNewArray = 0x0027C2D8, kDelete = 0x0027C0C0;
 constexpr u32 kShowSize = 0x3000, kPeak = 0x1294;
 constexpr u32 kChampStride = 0x1F8, kChampSize = 0x1000;
 // The championship's places (0x18DF70: +0x484 a stride per entry); from 2002 Tokyo-Seoul v2.00 on 8 higher, as its database
 // holder's record (holder_off).
 u32 champ_places() { return holder_off(0x484); }
 
-std::string fmt(const char* f, auto... a) {
-    char b[512];
-    std::snprintf(b, sizeof b, f, a...);
-    return b;
-}
+using report::fmt;
 
-// A fresh machine with the C runtime, the class check and the grids' heap (operator new[] 0x27C2D8, delete 0x27C0C0).
+// rs::fresh_machine with the air density set.
 void fresh(Ee& ee) {
-    ee.reset();
-    ee.clear_hle();
-    ee.clear_probes();
-    ee.hle_libc_defaults();
-    ee.hle(rs::kClassCheck, [](Ee& e) { e.set_v0(1); }, "class check");
-    ee.hle(kNewArray, [](Ee& e) { e.set_v0(e.alloc(std::max<u32>(u32(e.a(0)), 16))); }, "operator new[]");
-    ee.hle(kDelete, [](Ee&) {}, "operator delete");
+    rs::fresh_machine(ee);
     ee.wf(rs::kAirDensityGlobal, 1.2f);
 }
 
@@ -162,16 +151,8 @@ DIFF_TEST_ALL(gt_grid_exact, "GT Mode's grid: showroom 0x1D93C0 (mass, peak 0x1E
                              "sim::exact::showroom_build, race::gt_grid_places") {
     data::CarDatabase db;
     Volume& vol = ctx.disc->volume();
-    if (!db.load(vol)) {
-        ctx.check(false, "database load: " + db.error());
-        return;
-    }
-    const Volume::Entry* dbe = vol.find(db_path(vol));
-    if (!dbe) {
-        ctx.check(false, db_path(vol) + " not found");
-        return;
-    }
-    const Bytes gtar = vol.read(*dbe);
+    Bytes gtar;
+    if (!rs::load_database(ctx, db, gtar)) return;
     std::string err;
     const ex::ProgramData* tables = start_setup::program_data(ctx, err);
     if (!tables) {

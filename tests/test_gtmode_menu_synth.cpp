@@ -88,6 +88,13 @@ public:
     World& operator=(const World&) = delete;
 
     FileReader read;
+    // `read` with the language file holding `lang` (two letters).
+    FileReader reader_for(const char* lang) const {
+        return [this, lang](const std::string& p) -> std::optional<Bytes> {
+            if (p == Vfs::kLanguageFile) return Bytes(lang, lang + 2);
+            return read(p);
+        };
+    }
 
 private:
     static constexpr const char* kVars[] = {"GT3R_GTMODE_SAVE", "GT3R_GTMODE_NOSAVE", "GT3R_GTMODE_FAKE_RACE",
@@ -290,10 +297,7 @@ TEST(gtmode_synth_game_config_sums) {
         game::GtData d;
         CHECK(!d.load(read) && d.error().find(std::string("'") + name + "'") != std::string::npos);
     }
-    FileReader japanese = [&world](const std::string& p) -> std::optional<Bytes> {
-        if (p == Vfs::kLanguageFile) return Bytes{'J', 'P'};
-        return world.read(p);
-    };
+    FileReader japanese = world.reader_for("JP");
     game::GtData jp;
     CHECK(jp.load(japanese) && jp.money_scale == 100);
     CHECK(jp.starting_credits() == 100 * u32(w::kStartCredits) && jp.car_wash_price() == 6000 &&
@@ -307,10 +311,7 @@ TEST(gtmode_synth_game_config_sums) {
 TEST(gtmode_synth_dealer_buttons_by_language) {
     for (const char* lang : {"US", "BR", "GR"}) {
         World world;
-        FileReader read = [&world, lang](const std::string& p) -> std::optional<Bytes> {
-            if (p == Vfs::kLanguageFile) return Bytes(lang, lang + 2);
-            return world.read(p);
-        };
+        FileReader read = world.reader_for(lang);
         GameFlow f(read, "US");
         CHECK(start_title(f) != nullptr);
         const GtModeHooks& h = gt_mode_hooks();
@@ -670,10 +671,7 @@ TEST(gtmode_synth_dealer) {
 TEST(gtmode_synth_dealer_list_not_for_sale) {
     for (const char* lang : {"US", "JP"}) {
         World world;
-        FileReader read = [&world, lang](const std::string& p) -> std::optional<Bytes> {
-            if (p == Vfs::kLanguageFile) return Bytes(lang, lang + 2);
-            return world.read(p);
-        };
+        FileReader read = world.reader_for(lang);
         GameFlow f(read, "US");
         game::GtModeSession* s = start_title(f);
         CHECK(s != nullptr);
@@ -706,10 +704,7 @@ TEST(gtmode_synth_dealer_list_not_for_sale) {
 TEST(gtmode_synth_wheel_inventory_full) {
     for (const char* lang : {"US", "JP"}) {
         World world;
-        FileReader read = [&world, lang](const std::string& p) -> std::optional<Bytes> {
-            if (p == Vfs::kLanguageFile) return Bytes(lang, lang + 2);
-            return world.read(p);
-        };
+        FileReader read = world.reader_for(lang);
         GameFlow f(read, "US");
         game::GtModeSession* s = start_title(f);
         CHECK(s != nullptr);
@@ -1097,8 +1092,8 @@ TEST(gtmode_synth_garage_list_scroll) {
     for (int i = 0; i < 8; ++i) press(f, MenuKey::Down);
     settle_list();
     CHECK(at(19, -176) && near(cursor_y(), 100));
-    // A hovering pointer: over row 15 (its top at 400 + 176 - 360) the cursor moves there and the
-    // list holds still; a key lets it ease again.
+    // A hovering pointer: over another row the cursor moves there and the list holds still; a key
+    // lets it ease again.
     s->garage_cursor = 10;
     settle_list();
     CHECK(f.hover(100, 400 + 100 - 24 * 12 - 10)); // row 12, 10 units into it
@@ -1511,9 +1506,8 @@ TEST(gtmode_synth_game_complete_prize) {
         // A licence all-gold check counts as a GT-mode result too.
         game::GtMode gt(data);
         for (const std::string& c : data->race_codes) gt.state().race_best[c] = 0;
-        std::vector<int> got = gt.award_prizes("L0B0000");
+        gt.award_prizes("L0B0000");
         CHECK(origin_count(gt) == 1);
-        (void)got;
     }
     // Through the menus: the last race won, then the car_get page names the reason.
     GameFlow f(world.read, "US");
@@ -1530,7 +1524,6 @@ TEST(gtmode_synth_game_complete_prize) {
     choose(f, "r_r");
     choose(f, "beginner");
     choose(f, "Gsyn_e_0001");
-    CHECK(f.controller()->set_focus("Gsyn_e_0001"));
     choose(f, "Gsyn_e_0001");
     choose(f, "menu1");
     std::optional<GameRequest> r = wait_request(f);
@@ -1885,14 +1878,13 @@ TEST(gtmode_synth_prize_counter_timeline) {
     CHECK(game::presentation_model("consolation_prize") == "race/consolation.prm");
     std::vector<std::string> counts;
     std::vector<std::string> left;
-    int sounds = 0;
     std::vector<int> beep_frames;
     for (int i = 0; i < 400; ++i) {
         f.tick(0);
         counts.push_back(text_of(f, "count"));
         left.push_back(text_of(f, "get_money_disp"));
         for (const std::string& se : f.take_sounds())
-            if (se == "cursor") ++sounds, beep_frames.push_back(i);
+            if (se == "cursor") beep_frames.push_back(i);
     }
     CHECK(text_of(f, "rank_disp") == "4th");
     auto first = [&](const std::string& v) {
@@ -1905,7 +1897,7 @@ TEST(gtmode_synth_prize_counter_timeline) {
     // every frame (its first step is the page's frame 122) and finishes on its 99th step, the
     // page's frame 220; as in the original game, a beep plays on the frame of a step and never
     // holds the count.
-    CHECK(first("Cr. 50,001") == 135 && first("Cr. 50,500") == 229 && sounds == 20);
+    CHECK(first("Cr. 50,001") == 135 && first("Cr. 50,500") == 229 && beep_frames.size() == 20);
     CHECK(beep_frames.front() == 135 && beep_frames[1] == 140 && beep_frames.back() == 226); // steps 5, 10, 96
     CHECK(counts[220] == "Cr. 50,021" && left[220] == "Prize Cr. 479");
     for (size_t i = 1; i < counts.size(); ++i) CHECK(counts[i] >= counts[i - 1]); // (same width: text order)
@@ -2195,8 +2187,7 @@ TEST(gtmode_synth_settings_and_setting_files) {
     // OK (commit_slider, kind 3) commits and goes back like Cancel: its back action
     // (retrieve_slider) then copies the committed car back into the working copy, which
     // changes nothing; the suspension page again.
-    CHECK(f.controller()->set_focus("ok"));
-    press(f, MenuKey::Confirm);
+    choose(f, "ok");
     // (Every set/adjast_ page build takes new opening values and clears the commit mark.)
     CHECK(real.settings.spring[0] == 9 && s->setting_work->settings.spring[0] == 9);
     CHECK(!s->setting_committed && page(f) == "set/adjast_sus");
@@ -2320,8 +2311,7 @@ TEST(gtmode_synth_save_page_games) {
 namespace {
 
 void enter_arcade(GameFlow& f) {
-    CHECK(f.controller()->set_focus("arcade"));
-    press(f, MenuKey::Confirm);
+    choose(f, "arcade");
     CHECK(f.take_transition() == TransitionType::Fadeout);
     settle(f);
 }
@@ -2730,8 +2720,7 @@ TEST(gtmode_synth_attract_mode) {
     GameFlow f(world.read, "US");
     CHECK(start_title(f) != nullptr);
     // (Back from Options first: the title on Options.)
-    CHECK(f.controller()->set_focus("option"));
-    press(f, MenuKey::Confirm);
+    choose(f, "option");
     settle(f);
     press(f, MenuKey::Cancel);
     settle(f);
@@ -2942,7 +2931,7 @@ TEST(gtmode_synth_hook_branches) {
         CHECK(pv.race_code == "Gsyn_e_0001" && pv.event == "Gsyn_e_0001");
     }
     // Results: a retirement (a race counted, nothing paid), a licence test judged by GT mode
-    // (31 s: silver), a top speed record, the dirt the race left.
+    // (31 s: silver), a top speed run that records nothing, the dirt the race left.
     GameResult res;
     res.mode = "go_race";
     res.race_code = res.event = "Gsyn_e_0001";
@@ -3070,12 +3059,6 @@ TEST(gtmode_synth_hook_branches) {
     CHECK(gt.state().rankings["at:AT010001"].size() == 1 && !h.presentation());
 }
 
-// The car wash and the oil change (gt_mode §13.2), and touch on the garage list (gt_mode §5; garage_tap /
-// garage_hover: a row moves the cursor, the cursor row opens the car). Each runs under a
-// progress popup that takes the controls away until it is over: no input and no "Complete"
-// button until then. The car is washed spinning (its turntable pushed round, car_wash_spin) and
-// shown as dirty as it came in until the wash is over; the oil gauge (drawn by code) drains and
-// refills.
 // GT3's result rules (gt_mode §3.4, §22.2, §10): a race left from its pre-race menu is not
 // one; a championship round that was run counts even when the player then retires; a round
 // left by pause EXIT scores the others by their places and the player nothing; a championship
@@ -3090,8 +3073,6 @@ TEST(gtmode_synth_result_rules) {
     game::GtMode& gt = s->gt();
     const GtModeHooks& h = gt_mode_hooks();
     CHECK(gt.buy_car(w::kCoupe) == 0);
-    while (!h.take_movie().empty()) {
-    }
     auto drain = [&] {
         while (h.presentation()) {
         }
@@ -3156,6 +3137,12 @@ TEST(gtmode_synth_result_rules) {
     CHECK(game::GtMode::code_league("D_tahiti_0001") == "dirt" && game::GtMode::code_league("L0B0001").empty());
 }
 
+// The car wash and the oil change (gt_mode §13.2), and touch on the garage list (gt_mode §5; garage_tap /
+// garage_hover: a row moves the cursor, the cursor row opens the car). Each runs under a
+// progress popup that takes the controls away until it is over: no input and no "Complete"
+// button until then. The car is washed spinning (its turntable pushed round, car_wash_spin) and
+// shown as dirty as it came in until the wash is over; the oil gauge (drawn by code) drains and
+// refills.
 TEST(gtmode_synth_car_wash_and_touch) {
     World world;
     GameFlow f(world.read, "US");
@@ -3299,7 +3286,7 @@ TEST(gtmode_synth_car_wash_and_touch) {
     choose(f, "hm_hm");
     choose(f, "hm_gr");
     CHECK(page(f) == "hm/hm_gr" && s->garage_cursor == 0);
-    // Rows: 378..398 (row 0), 356..376 (row 1) in the window 40..460.
+    // Rows: 380..400 (row 0), 356..376 (row 1) in the window 40..460.
     CHECK(!f.tap(500, 360)); // outside the window
     CHECK(f.tap(100, 360) && s->garage_cursor == 1 && page(f) == "hm/hm_gr");
     f.take_sounds();

@@ -11,7 +11,7 @@ REG = ["zero", "at", "v0", "v1", "a0", "a1", "a2", "a3",
        "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7",
        "t8", "t9", "k0", "k1", "gp", "sp", "fp", "ra"]
 
-# Primary opcodes for loads and stores: name -> access size (bytes).
+# Loads and stores: primary opcode -> (mnemonic, access size in bytes).
 LOADS = {0x20: ("lb", 1), 0x24: ("lbu", 1), 0x21: ("lh", 2), 0x25: ("lhu", 2), 0x23: ("lw", 4),
          0x27: ("lwu", 4), 0x37: ("ld", 8), 0x1E: ("lq", 16), 0x31: ("lwc1", 4), 0x36: ("lqc2", 16),
          0x22: ("lwl", 4), 0x26: ("lwr", 4), 0x1A: ("ldl", 8), 0x1B: ("ldr", 8)}
@@ -158,5 +158,4 @@ class TextDisassembler:
         if self.backend == "capstone":
             for i in self._cap.disasm(word.to_bytes(4, "little"), addr):
                 return ("%s %s" % (i.mnemonic, i.op_str)).strip()
-            return ".word 0x%08X" % word
         return ".word 0x%08X" % word

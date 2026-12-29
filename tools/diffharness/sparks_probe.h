@@ -10,6 +10,7 @@
 
 #include "sim/exact/sparks.h"
 
+#include <cstdio>
 #include <string>
 
 namespace gt3r::diff::sparks_probe {
@@ -17,6 +18,14 @@ namespace gt3r::diff::sparks_probe {
 constexpr Pa kPBlock = 0x002C03B0, kPBuild = 0x0019F898, kReset = 0x0019EFF8, kBurst = 0x0019F450, kUpdate = 0x0019F698,
              kEmit = 0x001AADD0, kVcallSin = 0x00257B24, kMicro = 0x00349600;
 constexpr u32 kParticle = 0x54, kMicroSize = 0x398;
+
+// (the arguments passed as they are: integers to %d / %X, doubles to %f)
+template <class... A> std::string fmt(const char* f, A... a) {
+    char s[256];
+    std::snprintf(s, sizeof s, f, a...);
+    return s;
+}
+
 // The car record of the model holder the emission is given (its +0x6AC; the later builds' holder is 0x1C bytes longer).
 u32 model_car();
 

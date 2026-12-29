@@ -4,7 +4,7 @@
 // endings). Other screens use it like this:
 //
 //   #include "app/screen_movies.h"
-//   play_movie(app, "stream/opening.pss", [](App& app) { app.push(make_title_screen()); });
+//   play_movie(app, "stream/opening.pss", [](App& app) { app.push(make_boot_screen()); });
 //
 // The movie screen is pushed on top of the current screen and pops itself
 // when the movie ends (or the player skips it), then calls `on_done`. If the

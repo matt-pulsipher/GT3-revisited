@@ -72,7 +72,7 @@ public:
     bool set_current(const std::string& path);
     bool tracked() const { return tracked_; }
 
-    // A name no save in the library has: `base` (cut to `max` characters) or
+    // A name no save in the library has: `base` (cut to `max` UTF-8 bytes, no character split) or
     // "<base> 2", "<base> 3"... `except` (a path) does not count.
     std::string unique_name(const std::string& base, size_t max = 16, const std::string& except = {}) const;
     // The same among `saves`, a list() already read (list() reads and parses every save).

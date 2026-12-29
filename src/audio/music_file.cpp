@@ -141,8 +141,6 @@ public:
         frame_ += got;
         return got;
     }
-    u64 loop_start() const { return loop_start_; }
-    u64 loop_end() const { return loop_end_; }
 
 protected:
     virtual size_t decode(s16* out, size_t frames) = 0;

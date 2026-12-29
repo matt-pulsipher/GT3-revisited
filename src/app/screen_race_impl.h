@@ -182,7 +182,7 @@ struct DebugPreset {
     int hud_mode = -1;       // screenshots: draw the HUD in this layout (race::HudMode number)
     int ritems = -1;         // replays (screenshots): these REPLAY OPTIONS ITEM bits (not stored)
     int rcam = -1;           // replays (screenshots): this camera mode instead of the replay cameras (2: in-car)
-    float lcursor = -1;      // the Analyzer (screenshots): its cursor at this distance (m); lpanel=1: EXPRESSION open
+    float lcursor = -1;      // the Analyzer (screenshots): its cursor at this distance (m)
     float oyaw = 0.6f, opitch = 0.25f, odist = 7.0f;
     // The device test's scene (section=1, app/device_test.cpp): after warp= the race runs on, its section measured and
     // played again and again (RaceScreen::note_section_step).
@@ -554,9 +554,9 @@ private:
     // (the video export's setup, where it picks the recording's song).
     void draw_song(Ui& ui, bool controls, float min_top = 0, bool always = false);
     void update_course_ambience(App& app);
-    // Every car's tyre loops and the followed cars' collision one-shots, each physics step (sound §7.6).
     // One race step of every car's look that runs with the race (CarVisual::step_look: the pod's face animations).
     void step_car_looks(float seconds);
+    // Every car's tire loops and the followed cars' collision one-shots, each physics step (sound §7.6).
     void update_tyre_sounds(App& app, const sim::VehicleState& s);
     // The race sounds' listener on camera_ (sound §6-§8): its eye and axes, the eye's velocity (the
     // listener's motion for the Doppler), the camera's sound kind and its target, the car it
@@ -803,7 +803,6 @@ private:
     void render_pause(Ui& ui);
 
     // Results (screen_race_results.cpp)
-    static std::string ascii(const std::string& s);
     std::string car_display_name(const std::string& label, bool full = false) const;
     std::vector<ResultRow> result_rows(bool full_names = false) const;
     std::vector<ResultRow> result_menu_rows() const;
@@ -875,7 +874,6 @@ private:
     std::shared_ptr<const ScrubState> scrub_state() const;
     void set_scrub_state(const ScrubState& s);
     u32 replay_frame() const;
-    void request_seek(u32 target_tick);
     void land_seek(App& app);
     void scrub_quiet(App& app);
     // Returns true when the frame belongs to the scrubbing (paused, or a seek running): the race does not advance.

@@ -18,7 +18,7 @@ Replay RaceScreen::finished_recording() const {
     if (run_replay_) return *run_replay_;
     Replay r = recorder_.replay();
     r.final_position = vehicle_->state().position;
-    // What the theater's info panels show, and the car itself (replay format v6).
+    // What the theater's info panels show, and the car itself (replay format v7).
     r.kind = replay_kind();
     r.laps = int(lap_times_.size());
     double sum = 0;
@@ -896,12 +896,6 @@ void RaceScreen::back_to_section_start() {
     render_state_ = s.render_state;
     step_.reset();
     section_place_ = render::device_test::Runner::kLeadSteps;
-}
-
-void RaceScreen::request_seek(u32 target_tick) {
-    const RaceField* f = exact_field();
-    if (!f) return;
-    scrubber_.request(target_tick, exact_playback_frames(*f));
 }
 
 // A seek has reached its frame: the views, the camera and the effects start from it.

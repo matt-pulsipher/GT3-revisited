@@ -3,7 +3,7 @@
 // The device test (docs/dev/RENDERING.md "Device test"): a short run on one section of a heavy race, in a process of its
 // own, that measures this device and picks what each Automatic graphics setting means on it. The engine owns the search,
 // the timing and the result file; each game owns its scene and its list of settings (a Plan). The target is 60 frames a
-// second, the only frame rate the games run at.
+// second.
 //
 // The search (Search) measures each comparison at one 3D resolution. A frame's cost is the larger
 // of its CPU and GPU times plus a fixed allowance for handing it to the display.

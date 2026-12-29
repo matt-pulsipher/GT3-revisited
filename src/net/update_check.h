@@ -36,8 +36,9 @@ bool show_startup_prompt(const GameVersion& ours, const GameVersion& latest, con
 // the newest. The relay's release_url may hold an {asset} placeholder for that name.
 enum class CpuArch : u8 { X64, Arm64, Other };
 CpuArch this_arch();
-// The stable package name for a platform ("": no package for it, e.g. Linux arm64, Intel macOS).
-// `vr`: the VR build (GT3R_XR), whose packages are the Meta Quest APK and a Windows zip of its own.
+// The stable package name for a platform ("": no package for it, e.g. Intel macOS, or Linux arm64
+// outside the VR build). `vr`: the VR build (GT3R_XR), whose packages are the Meta Quest APK, a
+// Windows zip and a Linux arm64 AppImage of its own.
 std::string release_asset(RvPlatform platform, CpuArch arch, bool vr = false);
 std::string this_release_asset(); // this build's
 struct UpdateLinks {

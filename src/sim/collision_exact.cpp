@@ -642,7 +642,7 @@ void reset_hit(Body& b) {
 }
 
 // 0x1FD720: the body's walls: the candidates of the box of its start and end points, then its earliest point or
-// corner crossing (a point first on a tie).
+// corner crossing (on a tie the lower index, point k before edge k).
 bool wall_sweep(Body& b) {
     F xmin = b.p[0].sx, xmax = xmin, ymin = b.p[0].sy, ymax = ymin;
     for (size_t k = 0; k < 8; ++k) {

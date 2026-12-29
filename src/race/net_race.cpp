@@ -121,8 +121,7 @@ void complete_snapshot(net::CarSnapshot& s) {
     st.speed_kmh = st.velocity.length() * 3.6f;
     // The heading's rotation (about the course's up axis; the car's nose, -Z, along the forward axis (cos h, sin h) of the
     // physics frame).
-    const float a = h(m.heading) - 1.5707963f;
-    st.orientation = {std::cos(a * 0.5f), 0, std::sin(a * 0.5f), 0};
+    st.orientation = quat_from_yaw(h(m.heading) - 1.5707963f);
     st.angular_velocity = {0, h(m.yaw_rate), 0};
     st.gear = m.gear == 0 ? -1 : int(m.gear);
     st.rev_limiter = s.rev_limiter;

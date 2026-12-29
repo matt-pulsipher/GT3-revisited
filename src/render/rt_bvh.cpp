@@ -1225,8 +1225,9 @@ bool RtScene::update(SDL_GPUCommandBuffer* cmd, std::span<const DrawItem> items,
 
         // Build dedicated compact SAH BVH2 sub-TLASes inside the same GPU buffers:
         //   1. car_tlas_root_:    car bodies/wheels/accessories only (road sun, brake-lamp, streetlamp rays).
-        //   2. shadow_tlas_root_: built separately only when shadow pruning dropped >= 25% of scenery instances
-        //                         (night city tracks); otherwise reuse full_tlas (root 0) with zero extra CPU cost.
+        //   2. shadow_tlas_root_: the car tree when the casters are as many as the cars; else built separately
+        //                         when shadow pruning dropped over 25% of all instances (over 10% without sun
+        //                         shadows; night city tracks); otherwise reuse full_tlas (root 0), no extra CPU cost.
         car_tlas_root_ = append_sub_tlas(cpu_car_insts_, cpu_car_bounds_, cpu_insts_, cpu_tlas_nodes_);
         const bool worth_shadow_tlas = do_sun_shadows
             ? (cpu_shadow_insts_.size() * 4u < full_inst_count * 3u)

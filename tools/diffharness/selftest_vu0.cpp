@@ -46,8 +46,8 @@ u32 F(float v) { return ps2f::from_host(v); }
 
 void setv(Ee& ee, int r, float x, float y, float z, float w) { ee.vf[size_t(r)] = {F(x), F(y), F(z), F(w)}; }
 
-void expect_v(DiffContext& ctx, const char* what, int r, float x, float y, float z, float w) {
-    const std::array<u32, 4> want{F(x), F(y), F(z), F(w)};
+void expect_bits(DiffContext& ctx, const char* what, int r, u32 x, u32 y, u32 z, u32 w) {
+    const std::array<u32, 4> want{x, y, z, w};
     const auto& got = ctx.ee.vf[size_t(r)];
     bool ok = got == want;
     std::string msg = std::string(what) + " vf" + std::to_string(r);
@@ -60,16 +60,8 @@ void expect_v(DiffContext& ctx, const char* what, int r, float x, float y, float
     ctx.check(ok, msg);
 }
 
-void expect_bits(DiffContext& ctx, const char* what, int r, u32 x, u32 y, u32 z, u32 w) {
-    const std::array<u32, 4> want{x, y, z, w};
-    const auto& got = ctx.ee.vf[size_t(r)];
-    bool ok = got == want;
-    std::string msg = std::string(what) + " vf" + std::to_string(r);
-    if (!ok) {
-        msg += ": got";
-        for (u32 g : got) msg += " " + hex32(g);
-    }
-    ctx.check(ok, msg);
+void expect_v(DiffContext& ctx, const char* what, int r, float x, float y, float z, float w) {
+    expect_bits(ctx, what, r, F(x), F(y), F(z), F(w));
 }
 
 void expect_u(DiffContext& ctx, const char* what, u64 got, u64 want) {
@@ -98,7 +90,7 @@ SELF_TEST(vu0_matrix_vector, "VMULAx/VMADDAy/VMADDAz/VMADDw 4x4 matrix * vector"
     setv(ee, 5, 1, 2, 3, 1);
     run_code(ee, {vmulax(5, 1), vmadday(5, 2), vmaddaz(5, 3), vmaddw(XYZW, 6, 4, 5)});
     expect_v(ctx, "mat*vec", 6, 11, 24, 39, 1);
-    expect_v(ctx, "acc via vf0 w", 5, 1, 2, 3, 1);
+    expect_v(ctx, "source vector kept", 5, 1, 2, 3, 1);
 }
 
 SELF_TEST(vu0_dest_mask, "only dest-enabled lanes are written") {

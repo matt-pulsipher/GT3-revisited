@@ -457,6 +457,8 @@ bool GpuContext::create_samplers() {
 }
 
 void GpuContext::release_samplers() {
+    ++sampler_generation_;
+    note_gpu_change();
     for (SDL_GPUSampler*& s : samplers_) {
         if (s) SDL_ReleaseGPUSampler(device_, s);
         s = nullptr;
@@ -1260,6 +1262,13 @@ void note_gpu_submits(SDL_GPUDevice* device, u32 submits, u64 bytes) {
     if (pending_gpu_work().add(submits, bytes)) SDL_WaitForGPUIdle(device);
 }
 
+namespace {
+std::atomic<u64> g_gpu_changes{1}; // (uploads may be sent from a worker thread)
+} // namespace
+
+void note_gpu_change() { g_gpu_changes.fetch_add(1, std::memory_order_relaxed); }
+u64 gpu_changes() { return g_gpu_changes.load(std::memory_order_relaxed); }
+
 void GpuContext::release_unpresented_memory() {
     const char* driver = gles() ? nullptr : driver_name();
     if (!driver || std::strcmp(driver, "vulkan") != 0) return;
@@ -1276,9 +1285,23 @@ void GpuContext::release_unpresented_memory() {
     }
 }
 
+void GpuContext::set_scene_still(u64 now_ns) {
+#if GT3R_XR
+    if (xr_) return;
+#endif
+    if (gles_ || mod_shaders_ || still_asked_) return;
+    still_asked_ = true;
+    if (still_drawn_ns_ && now_ns - still_drawn_ns_ < kStillNs) scene_still_ = true;
+    else still_drawn_ns_ = now_ns;
+}
+
 void GpuContext::frame_presented(bool measure) {
     pending_gpu_work().frame_presented();
     ++frame_serial_;
+    scene_still_ = false;
+    shown_again_ = std::exchange(showing_again_, false);
+    holding_scene_ = shown_again_ || (holding_scene_ && (still_asked_ || still_asked_before_));
+    still_asked_before_ = std::exchange(still_asked_, false);
     if (!timing_) return;
     if (!measure) {
         frame_first_submit_ns_ = 0;
@@ -1552,6 +1575,7 @@ bool Uploader::submit() {
         flush_failed_ = false;
         return ok;
     }
+    note_gpu_change();
     SDL_GPUTransferBufferCreateInfo ti{};
     ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     ti.size = u32(staging_.size());

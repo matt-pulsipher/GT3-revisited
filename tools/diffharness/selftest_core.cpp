@@ -57,10 +57,10 @@ SELF_TEST(core_unaligned, "LWL/LWR/LDL/LDR/SWL/SWR/SDL/SDR") {
     ctx.check(ee.r64(buf + 24) == 0xA2A3A4A5A6A7A8A8ull, "sdl/sdr");
 }
 
-SELF_TEST(core_branches, "delay slots, likely branches, jal/jr") {
+SELF_TEST(core_branches, "delay slots: beq and the likely bnel") {
     Ee& ee = ctx.ee;
     ee.gpr[a0].lo = 0;
-    // beq taken executes the delay slot; beql not taken skips it.
+    // beq taken executes the delay slot; bnel not taken skips it.
     run_code(ee, {addiu(v0, zero, 0),
                   I(0x04, a0, zero, 2), addiu(v0, v0, 1), addiu(v0, v0, 100), // taken: skips +100
                   I(0x15, a0, zero, 2), addiu(v0, v0, 10),                    // bnel not taken: skips +10

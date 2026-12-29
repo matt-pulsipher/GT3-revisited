@@ -8,15 +8,6 @@
 
 namespace gt3r::race_screen {
 
-// Game text cut to ASCII (a lead byte becomes '-'), for text drawn with the UTF-8 path.
-std::string RaceScreen::ascii(const std::string& s) {
-    std::string out;
-    for (unsigned char c : s)
-        if (c < 0x80) out += char(c);
-        else if ((c & 0xC0) == 0xC0) out += '-';
-    return out;
-}
-
 // Game text (race::result_car_name): every consumer draws it with the game font.
 std::string RaceScreen::car_display_name(const std::string& label, bool full) const {
     return race::result_car_name(db_, label, full);

@@ -1092,6 +1092,11 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     last_counter_ = now;
     app.note_race_frame(!paused_ && !quick_ && !photo_ && !export_setup_ && !scrub_muted_ && !editor_ && !logger_mode_ &&
                         !preview_ && !backdrop_ && !demo_ && !attract_);
+    // Paused, nothing in the scene moves: its last picture is shown again until something it is drawn from changes.
+    // (Online the race goes on behind the menu; photo mode, the video export and a menu's backdrop draw their own. A
+    // split screen and the optional passes are drawn each frame.)
+    if (paused_ && app.gpu() && !online_ && !two_player_ && !passes_.any() && !quick_ && !photo_ && !export_ && !export_setup_ && !editor_)
+        app.gpu()->set_scene_still();
     // A replay's seek in flight: the picture before it held (frozen at the first frame drawn while it runs) until it lands.
     const bool picture_held = scrubber_.picture_held(), picture_freeze = scrubber_.take_freeze();
     // Once per frame; photo mode's renders upload their own times' (photo_animate), and its
@@ -1588,8 +1593,6 @@ size_t RaceScreen::add_wet_road(const render::Vec3& eye, const render::Mat4& vie
     return frame.size();
 }
 
-// The cars a view draws, for the glow passes: their lamps (GT3 visits each car's lamps from its car
-// pass, so only the drawn cars': not the camera's own car on board) and their bodies.
 void RaceScreen::decide_passes(App& app, bool flat_view) {
     PassesFrame& p = passes_frame_;
     p = {};
@@ -1666,6 +1669,8 @@ void RaceScreen::apply_passes(render::DrawOptions& o, const render::Vec3& focus,
     }
 }
 
+// The cars a view draws, for the glow passes: their lamps (GT3 visits each car's lamps from its car
+// pass, so only the drawn cars': not the camera's own car on board) and their bodies.
 RaceScreen::GlowCars RaceScreen::glow_cars(bool player, bool second, int hidden_opponent) const {
     GlowCars out;
     const RaceField* f = exact_field();

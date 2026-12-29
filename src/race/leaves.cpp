@@ -30,7 +30,7 @@ u32 vertex_color(u32 gs) {
 u32 leaf_color(const render::Vec3& n, bool near_side, float a, const LeafLight& l, float base, float gain) {
     const float x = l.dir[0], y = l.dir[1], z = l.dir[2];
     const float len2 = x * x + y * y + z * z;
-    const float r = len2 > 0 ? -1.0f / std::sqrt(len2) : 0.0f; // (rsqrt of -1)
+    const float r = len2 > 0 ? -1.0f / std::sqrt(len2) : 0.0f; // (-1 / |L|: the rsqrt with -1 over it)
     float c = (x * n.x + y * n.y + z * n.z) * r * (a * gain + base);
     if (!near_side) c = -c;
     c = std::max(c, 0.0f);

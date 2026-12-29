@@ -4,7 +4,7 @@
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_gi;
 
-layout(set = 2, binding = 0) uniform sampler2D u_hdr;   // the lit linear HDR scene at half resolution (RGBA16F)
+layout(set = 2, binding = 0) uniform sampler2D u_hdr;   // the lit linear HDR scene at half resolution (hdr_rgb_fmt_)
 layout(set = 2, binding = 1) uniform sampler2D u_dn;    // view normal (xyz)
 layout(set = 2, binding = 2) uniform sampler2D u_alb;   // surface albedo (rgb)
 layout(set = 2, binding = 3) uniform sampler2D u_depth; // half-res linear depth (R32F, nearest)

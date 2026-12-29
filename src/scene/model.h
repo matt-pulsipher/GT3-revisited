@@ -107,6 +107,7 @@ struct Material {
     // the normal), not clamped (the GS takes the low 8 bits of the scaled byte). See
     // docs/formats/course.md "Lighting".
     bool specular_local = false;
+    bool operator==(const Material&) const = default;
 };
 
 // (race_scene.cpp's same_drawing compares every field: a new one goes there too.)
@@ -150,6 +151,7 @@ struct Primitive {
     float fog_rgb[3] = {0, 0, 0};
     // The GTM1 packet it was built from (gtm1::Options::recipes), -1 none.
     int recipe = -1;
+    bool operator==(const Primitive&) const = default;
 };
 
 struct Mesh {

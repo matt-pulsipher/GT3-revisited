@@ -702,8 +702,6 @@ public:
                k == ex::Conductor::FreeRun;
     }
 
-    // A change the game makes to the race between steps: made, and recorded (a replay makes it again; while one plays, the
-    // game's own are not made).
     void record_nested(std::span<ex::PadFrame> pads) {
         if (!play_ && rec_) rec_->add_nested(pads);
     }
@@ -720,6 +718,8 @@ public:
             ex::apply_change(*race_, rec_->changes[continuation_change_++]);
         continuation_active_ = false;
     }
+    // A change the game makes to the race between steps: made, and recorded (a replay makes it again; while one plays, the
+    // game's own are not made).
     void change(ex::RaceChange c) {
         if (play_) return;
         if (rec_ && rec_->frames > 0 && step_depth_ == 0) {
@@ -792,7 +792,7 @@ public:
             LOG_INFO("Race (exact): the replay's %u frames played; the race %s the recording", play_->frames,
                      *play_end_ ? "matches" : "DIFFERS FROM");
         }
-        // The step's frame cost (GT3R_RACE debug=1 logs it; the perf overlay's ticks include it).
+        // The step's frame cost (logged every 600 steps; the perf overlay's ticks include it).
         step_ms_ += double(SDL_GetPerformanceCounter() - t0) * 1000.0 / double(SDL_GetPerformanceFrequency());
         if (++steps_ % 600 == 0) {
             LOG_INFO("Race (exact): %.3f ms per race step (%d cars, last 600 steps)", step_ms_ / 600.0, race_->size());
@@ -1101,7 +1101,6 @@ public:
     // --- the player's car ---
     const CarView& car(int i) const { return cars_[size_t(i)]; }
     const ex::Car& record(int i) const { return race_->cars()[size_t(i)]; }
-    ex::Car& record(int i) { return race_->cars()[size_t(i)]; }
     void player_step(const sim::ControlInputs& in, double dt) { step(in, dt); }
     // 0x1E3C78 on the race's AI course: the AI drives car i on.
     bool drive_on(int i) {

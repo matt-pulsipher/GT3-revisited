@@ -17,6 +17,7 @@ struct Vec3 {
     Vec3 operator-(const Vec3& o) const { return {x - o.x, y - o.y, z - o.z}; }
     Vec3 operator*(float s) const { return {x * s, y * s, z * s}; }
     Vec3 operator-() const { return {-x, -y, -z}; }
+    bool operator==(const Vec3&) const = default;
 };
 
 inline float dot(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
@@ -37,6 +38,7 @@ struct Mat4 {
     static Mat4 from(const std::array<float, 16>& a) { return Mat4{a}; }
     float& at(int row, int col) { return m[col * 4 + row]; }
     float at(int row, int col) const { return m[col * 4 + row]; }
+    bool operator==(const Mat4&) const = default;
 
     Mat4 operator*(const Mat4& o) const {
         Mat4 r;
