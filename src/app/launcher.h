@@ -4,7 +4,7 @@
 
 namespace gt3r {
 
-enum class MenuIcon { Play, Resume, Flag, Timer, Network, Edit, Car, Bike, Settings, Controls, Mods, Save, Music, Tools, Disc, Files };
+enum class MenuIcon { Play, Resume, Flag, Timer, Network, Edit, Car, Bike, Settings, Controls, Mods, Save, Music, Tools, Disc, Files, Trophy };
 void menu_icon(Ui& ui, MenuIcon icon, float x, float y, float size, Color color);
 
 // Stable keys keep focus when a suspension appears or a disc has fewer actions.
