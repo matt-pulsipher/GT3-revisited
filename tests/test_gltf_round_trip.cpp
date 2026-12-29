@@ -195,6 +195,7 @@ std::string clut_diff(std::vector<gtm1::ClutSet>& a, std::vector<gtm1::ClutSet>&
 }
 
 std::string json_of(const Bytes& glb) { return std::string(glb.begin() + 20, glb.begin() + 20 + rd32(glb, 12)); }
+Bytes glb_with_json(const Bytes& glb, const std::function<void(json::Value&)>& edit);
 
 } // namespace
 
@@ -289,21 +290,12 @@ TEST(gltf_unlit_extension) {
     m.meshes.resize(1);
     m.meshes[0].primitives = {m.meshes[0].primitives[0], m.meshes[0].primitives[1]};
     m.meshes[0].primitives[1].flags = 0;
-    json::Value doc = json::Value::parse(json_of(export_glb(m, everything())));
-    // Without the exported state: glTF's own fields only.
-    for (size_t i = 0; i < doc["materials"].size(); ++i) doc.member("materials")->item(i)->erase("extras");
     const Bytes glb = export_glb(m, everything());
-    std::string text = doc.dump();
-    while (text.size() % 4) text += ' ';
-    Bytes plain(glb.begin(), glb.begin() + 12);
-    const u32 len = u32(text.size());
-    for (int k = 0; k < 4; ++k) plain.push_back(u8(len >> (8 * k)));
-    for (char c : std::string("JSON")) plain.push_back(u8(c));
-    plain.insert(plain.end(), text.begin(), text.end());
-    const size_t bin = 20 + rd32(glb, 12);
-    plain.insert(plain.end(), glb.begin() + std::ptrdiff_t(bin), glb.end());
-    const u32 total = u32(plain.size());
-    std::memcpy(&plain[8], &total, 4);
+    CHECK(rd32(glb, 0) == 0x46546C67 && rd32(glb, 4) == 2); // (glb_with_json writes this header: "glTF", version 2)
+    const Bytes plain = glb_with_json(glb, [](json::Value& doc) {
+        // Without the exported state: glTF's own fields only.
+        for (size_t i = 0; i < doc["materials"].size(); ++i) doc.member("materials")->item(i)->erase("extras");
+    });
     GlbOptions o;
     o.reflections = false;
     const scene::Model back = load_glb(plain, o);
@@ -571,8 +563,7 @@ gtm1::MovingParts test_moving_parts() {
 Bytes export_moving(const gtm1::MovingParts& mp) {
     scene::Model m;
     m.name = "test";
-    GlbExportOptions eo;
-    eo.lod = -1, eo.passes = true;
+    const GlbExportOptions eo = everything();
     return export_glb_layers({{&m, "scenery", &mp, nullptr}}, eo);
 }
 
@@ -878,8 +869,7 @@ TEST(gltf_color_animations_round_trip) {
     m.name = "test";
     m.textures.resize(5);
     for (scene::Texture& t : m.textures) t.width = 4, t.height = 2, t.rgba = std::vector<u32>(8, 0xFF808080u);
-    GlbExportOptions eo;
-    eo.lod = -1, eo.passes = true;
+    const GlbExportOptions eo = everything();
     const Bytes glb = export_glb_layers({{&m, "scenery", nullptr, &sets}}, eo);
     std::vector<gtm1::ClutSet> back;
     const scene::Model mb = load_glb_model(glb, "scenery", 8192, nullptr, nullptr, &back);

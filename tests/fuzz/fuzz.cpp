@@ -625,6 +625,7 @@ Bytes mutate(const Bytes& in, std::mt19937_64& rng, const std::vector<Bytes>& po
 }
 
 int run_target(const Target& t, double seconds, const std::vector<std::string>& files) {
+    std::vector<Bytes> replayed;
     for (const std::string& f : files) { // replay crashers first
         if (FILE* fp = std::fopen(f.c_str(), "rb")) {
             Bytes b;
@@ -632,20 +633,12 @@ int run_target(const Target& t, double seconds, const std::vector<std::string>& 
             while ((c = std::fgetc(fp)) != EOF) b.push_back(u8(c));
             std::fclose(fp);
             t.run(b);
+            replayed.push_back(std::move(b));
         }
     }
     std::vector<Bytes> pool = t.seeds();
     for (const Bytes& s : pool) t.run(s);
-    for (const std::string& f : files) // the replayed files seed the mutations too
-        if (std::optional<Bytes> b = [&]() -> std::optional<Bytes> {
-                FILE* fp = std::fopen(f.c_str(), "rb");
-                if (!fp) return std::nullopt;
-                Bytes out;
-                for (int c; (c = std::fgetc(fp)) != EOF;) out.push_back(u8(c));
-                std::fclose(fp);
-                return out;
-            }())
-            pool.push_back(std::move(*b));
+    for (Bytes& b : replayed) pool.push_back(std::move(b)); // the replayed files seed the mutations too
     std::mt19937_64 rng(std::random_device{}());
     auto start = std::chrono::steady_clock::now();
     u64 runs = 0;

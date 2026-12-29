@@ -88,6 +88,13 @@ public:
     World& operator=(const World&) = delete;
 
     FileReader read;
+    // `read` with the language file holding `lang` (two letters).
+    FileReader reader_for(const char* lang) const {
+        return [this, lang](const std::string& p) -> std::optional<Bytes> {
+            if (p == Vfs::kLanguageFile) return Bytes(lang, lang + 2);
+            return read(p);
+        };
+    }
 
 private:
     static constexpr const char* kVars[] = {"GT3R_GTMODE_SAVE", "GT3R_GTMODE_NOSAVE", "GT3R_GTMODE_FAKE_RACE",
@@ -290,10 +297,7 @@ TEST(gtmode_synth_game_config_sums) {
         game::GtData d;
         CHECK(!d.load(read) && d.error().find(std::string("'") + name + "'") != std::string::npos);
     }
-    FileReader japanese = [&world](const std::string& p) -> std::optional<Bytes> {
-        if (p == Vfs::kLanguageFile) return Bytes{'J', 'P'};
-        return world.read(p);
-    };
+    FileReader japanese = world.reader_for("JP");
     game::GtData jp;
     CHECK(jp.load(japanese) && jp.money_scale == 100);
     CHECK(jp.starting_credits() == 100 * u32(w::kStartCredits) && jp.car_wash_price() == 6000 &&
@@ -307,10 +311,7 @@ TEST(gtmode_synth_game_config_sums) {
 TEST(gtmode_synth_dealer_buttons_by_language) {
     for (const char* lang : {"US", "BR", "GR"}) {
         World world;
-        FileReader read = [&world, lang](const std::string& p) -> std::optional<Bytes> {
-            if (p == Vfs::kLanguageFile) return Bytes(lang, lang + 2);
-            return world.read(p);
-        };
+        FileReader read = world.reader_for(lang);
         GameFlow f(read, "US");
         CHECK(start_title(f) != nullptr);
         const GtModeHooks& h = gt_mode_hooks();
@@ -670,10 +671,7 @@ TEST(gtmode_synth_dealer) {
 TEST(gtmode_synth_dealer_list_not_for_sale) {
     for (const char* lang : {"US", "JP"}) {
         World world;
-        FileReader read = [&world, lang](const std::string& p) -> std::optional<Bytes> {
-            if (p == Vfs::kLanguageFile) return Bytes(lang, lang + 2);
-            return world.read(p);
-        };
+        FileReader read = world.reader_for(lang);
         GameFlow f(read, "US");
         game::GtModeSession* s = start_title(f);
         CHECK(s != nullptr);
@@ -706,10 +704,7 @@ TEST(gtmode_synth_dealer_list_not_for_sale) {
 TEST(gtmode_synth_wheel_inventory_full) {
     for (const char* lang : {"US", "JP"}) {
         World world;
-        FileReader read = [&world, lang](const std::string& p) -> std::optional<Bytes> {
-            if (p == Vfs::kLanguageFile) return Bytes(lang, lang + 2);
-            return world.read(p);
-        };
+        FileReader read = world.reader_for(lang);
         GameFlow f(read, "US");
         game::GtModeSession* s = start_title(f);
         CHECK(s != nullptr);
@@ -1529,7 +1524,6 @@ TEST(gtmode_synth_game_complete_prize) {
     choose(f, "r_r");
     choose(f, "beginner");
     choose(f, "Gsyn_e_0001");
-    CHECK(f.controller()->set_focus("Gsyn_e_0001"));
     choose(f, "Gsyn_e_0001");
     choose(f, "menu1");
     std::optional<GameRequest> r = wait_request(f);
@@ -2193,8 +2187,7 @@ TEST(gtmode_synth_settings_and_setting_files) {
     // OK (commit_slider, kind 3) commits and goes back like Cancel: its back action
     // (retrieve_slider) then copies the committed car back into the working copy, which
     // changes nothing; the suspension page again.
-    CHECK(f.controller()->set_focus("ok"));
-    press(f, MenuKey::Confirm);
+    choose(f, "ok");
     // (Every set/adjast_ page build takes new opening values and clears the commit mark.)
     CHECK(real.settings.spring[0] == 9 && s->setting_work->settings.spring[0] == 9);
     CHECK(!s->setting_committed && page(f) == "set/adjast_sus");
@@ -2318,8 +2311,7 @@ TEST(gtmode_synth_save_page_games) {
 namespace {
 
 void enter_arcade(GameFlow& f) {
-    CHECK(f.controller()->set_focus("arcade"));
-    press(f, MenuKey::Confirm);
+    choose(f, "arcade");
     CHECK(f.take_transition() == TransitionType::Fadeout);
     settle(f);
 }
@@ -2728,8 +2720,7 @@ TEST(gtmode_synth_attract_mode) {
     GameFlow f(world.read, "US");
     CHECK(start_title(f) != nullptr);
     // (Back from Options first: the title on Options.)
-    CHECK(f.controller()->set_focus("option"));
-    press(f, MenuKey::Confirm);
+    choose(f, "option");
     settle(f);
     press(f, MenuKey::Cancel);
     settle(f);

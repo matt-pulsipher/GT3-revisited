@@ -76,6 +76,13 @@ namespace {
 
 bool near(float a, float b, float eps = 1e-4f) { return std::fabs(a - b) <= eps; }
 
+// The largest difference between two matrices' elements.
+float diff(const render::Mat4& x, const render::Mat4& y) {
+    float d = 0;
+    for (int i = 0; i < 16; ++i) d = std::max(d, std::fabs(x.m[i] - y.m[i]));
+    return d;
+}
+
 // The disc's program data (the exact core's), loaded once.
 std::shared_ptr<const sim::exact::ProgramData> program() {
     static std::shared_ptr<const sim::exact::ProgramData> d;
@@ -371,11 +378,6 @@ TEST(race_camera_shake) {
     CameraRig still, base;
     base.set_shake(false);
     render::Mat4 a = run(still, 60), b = run(base, 60);
-    auto diff = [](const render::Mat4& x, const render::Mat4& y) {
-        float d = 0;
-        for (int i = 0; i < 16; ++i) d = std::max(d, std::fabs(x.m[i] - y.m[i]));
-        return d;
-    };
     CHECK(diff(a, b) < 1e-5f); // no slip: no shake
     for (sim::WheelState& w : s.wheels) w.slip_angle = 0.3f, w.slip_ratio = 0.5f;
     CameraRig shaky, off, chase;
@@ -404,11 +406,6 @@ TEST(race_camera_look) {
     auto forward = [](const CameraRig& c) {
         const render::Mat4 v = c.view();
         return render::Vec3{-v.at(2, 0), -v.at(2, 1), -v.at(2, 2)};
-    };
-    auto diff = [](const render::Mat4& x, const render::Mat4& y) {
-        float d = 0;
-        for (int i = 0; i < 16; ++i) d = std::max(d, std::fabs(x.m[i] - y.m[i]));
-        return d;
     };
     CameraRig plain, in_car;
     run(plain, 0, 0, 150);

@@ -61,10 +61,7 @@ std::optional<Bytes> course_file(const std::string& label) {
     return d->volume().read(*e);
 }
 
-void hold(PadState& p, PadButton b, u8 pressure) {
-    p.buttons = u16(p.buttons | (1u << unsigned(b)));
-    p.pressure[size_t(b)] = pressure;
-}
+using test::hold;
 
 // A driver toward the car's AI line ahead: the stick's x (positive steer = left), and throttle or brake.
 struct Aim {

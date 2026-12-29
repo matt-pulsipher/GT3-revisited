@@ -37,6 +37,18 @@ namespace {
 
 u32 rgb(int r, int g, int b) { return u32(r) | u32(g) << 8 | u32(b) << 16; }
 int ch(u32 c, int k) { return int(c >> (8 * k) & 0xFF); }
+void put32(Bytes& b, size_t o, u32 v) { for (int k = 0; k < 4; ++k) b[o + size_t(k)] = u8(v >> (8 * k)); }
+
+// A carcolor.db with one model of two paints (ids 7 and 9) and no colors written yet.
+Bytes two_paint_colors(std::string_view model) {
+    Bytes cc(0x100, 0);
+    put32(cc, 0x08, 1), put32(cc, 0x0C, 0x40), put32(cc, 0x10, 0x60);
+    const u64 h = db::id_hash(model);
+    put32(cc, 0x18, u32(h)), put32(cc, 0x1C, u32(h >> 32));
+    put32(cc, 0x20, 2), put32(cc, 0x24, 0);
+    put32(cc, 0x40, 7), put32(cc, 0x44, 9);
+    return cc;
+}
 
 } // namespace
 
@@ -104,17 +116,10 @@ TEST(custom_paint_ini) {
 }
 
 TEST(custom_paint_list) {
-    // A carcolor.db with one model of two paints (ids 7 and 9).
-    Bytes cc(0x100, 0);
-    auto put32 = [&](size_t o, u32 v) { for (int k = 0; k < 4; ++k) cc[o + size_t(k)] = u8(v >> (8 * k)); };
-    auto put64 = [&](size_t o, u64 v) { put32(o, u32(v)), put32(o + 4, u32(v >> 32)); };
-    put32(0x08, 1), put32(0x0C, 0x40), put32(0x10, 0x60);
-    put64(0x18, db::id_hash("am0006"));
-    put32(0x20, 2), put32(0x24, 0);
-    put32(0x40, 7), put32(0x44, 9);
-    put32(0x60, 2);
-    put32(0x64, 7), put32(0x70, rgb(200, 0, 0));
-    put32(0x74, 9), put32(0x80, rgb(0, 0, 200));
+    Bytes cc = two_paint_colors("am0006");
+    put32(cc, 0x60, 2);
+    put32(cc, 0x64, 7), put32(cc, 0x70, rgb(200, 0, 0));
+    put32(cc, 0x74, 9), put32(cc, 0x80, rgb(0, 0, 200));
     race::CarColors colors;
     CHECK(colors.parse(cc));
     race::CustomPaints paints(colors);
@@ -285,13 +290,7 @@ TEST(custom_paint_replay) {
     CHECK(q.paint == 1 && (q.opponent_paints == std::vector<int>{2, 0}) && q.custom_colors.size() == 2);
 
     // ni0137 with two paints and one installed colour; the replay's player colour added for the session after it.
-    Bytes cc(0x100, 0);
-    auto put32 = [&](size_t o, u32 v) { for (int k = 0; k < 4; ++k) cc[o + size_t(k)] = u8(v >> (8 * k)); };
-    put32(0x08, 1), put32(0x0C, 0x40), put32(0x10, 0x60);
-    const u64 h = db::id_hash("ni0137");
-    put32(0x18, u32(h)), put32(0x1C, u32(h >> 32));
-    put32(0x20, 2), put32(0x24, 0);
-    put32(0x40, 7), put32(0x44, 9);
+    const Bytes cc = two_paint_colors("ni0137");
     race::CarColors colors;
     CHECK(colors.parse(cc));
     auto paints = std::make_shared<race::CustomPaints>(colors);
@@ -406,14 +405,8 @@ TEST(livery_template_round_trip_disc) {
 }
 
 TEST(livery_in_paint_lists) {
-    Bytes cc(0x100, 0);
-    auto put32 = [&](size_t o, u32 v) { for (int k = 0; k < 4; ++k) cc[o + size_t(k)] = u8(v >> (8 * k)); };
-    put32(0x08, 1), put32(0x0C, 0x40), put32(0x10, 0x60);
-    const u64 h = db::id_hash("ni0137");
-    put32(0x18, u32(h)), put32(0x1C, u32(h >> 32));
-    put32(0x20, 2), put32(0x24, 0);
-    put32(0x40, 7), put32(0x44, 9);
-    put32(0x60, 2), put32(0x64, 7), put32(0x70, rgb(200, 0, 0)), put32(0x74, 9), put32(0x80, rgb(0, 0, 200));
+    Bytes cc = two_paint_colors("ni0137");
+    put32(cc, 0x60, 2), put32(cc, 0x64, 7), put32(cc, 0x70, rgb(200, 0, 0)), put32(cc, 0x74, 9), put32(cc, 0x80, rgb(0, 0, 200));
     race::CarColors colors;
     CHECK(colors.parse(cc));
     race::CustomPaints paints(colors);
@@ -486,9 +479,8 @@ TEST(livery_package_disc) {
     CHECK(ini && std::string(ini->begin(), ini->end()).find("from = Pat") != std::string::npos);
     CHECK(game::downloaded_livery_id(hash) == "downloaded_liveries/dl-" + hash.substr(0, 12));
     // The picture on disk is our own encoding of it, not the sender's bytes.
-    const PngImage sent = decode_png(pkg->files[1].data);
     std::optional<Bytes> kept = at ? read_host_file(*at + "/" + pkg->files[1].name) : std::nullopt;
-    CHECK(kept && *kept == encode_png(sent.width, sent.height, sent.rgba));
+    CHECK(kept && *kept == encode_png(img.width, img.height, img.rgba));
 }
 
 // The package header counts livery.ini as one file. Small pictures can hit the file limit well before the byte limit.
