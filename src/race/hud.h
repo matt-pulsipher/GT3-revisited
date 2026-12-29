@@ -276,6 +276,10 @@ private:
     void draw_capacity(SDL_Renderer* r, const HudData& d, float x, float y, float w, float h);
     void draw_times(SDL_Renderer* r, const HudData& d, int view);
     void draw_map(SDL_Renderer* r, const HudData& d, int view);
+    // World (x, z)'s offset from the course map's center, in map pixels (CourseMapImage::to_pixel).
+    SDL_FPoint map_offset(float x, float z) const;
+    // "meter_mini" dimmed in dst and lit across its left `frac`.
+    static void draw_bar_tach(SDL_Renderer* r, const Image& im, const SDL_FRect& dst, float frac);
     void draw_rank(SDL_Renderer* r, const HudData& d, int view);
     // What `block` would cover with the current transform: a rectangle per text and picture
     // (UI units). It runs measuring only (text() and blit() draw nothing).

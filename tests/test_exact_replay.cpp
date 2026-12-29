@@ -1,8 +1,8 @@
-// Replays of races on the exact core (replay format v11, sim/exact/race_record.h): a scripted race through the game's race
-// code (race::ExactField), its record through a replay file, and the replay's race (ExactFieldOptions::playback) stepped
-// beside the live one's recording: every car record, the race order, clock, collision bodies and random register equal after
-// every step (by race_hash; every record byte compared every 300 steps and at the end). They need the program's tables and
-// the courses from the disc (GT3R_DISC).
+// Replays of races on the exact core (the race block that replay format v11 added, sim/exact/race_record.h): a scripted
+// race through the game's race code (race::ExactField), its record through a replay file, and the replay's race
+// (ExactFieldOptions::playback) stepped beside the live one's recording: every car record, the race order, clock, collision
+// bodies and random register equal after every step (by race_hash; every record byte compared every 300 steps and at the
+// end). They need the program's tables and the courses from the disc (GT3R_DISC).
 
 #include "test_framework.h"
 #include "exact_drive.h"
@@ -61,10 +61,7 @@ std::optional<Bytes> course_file(const std::string& label) {
     return d->volume().read(*e);
 }
 
-void hold(PadState& p, PadButton b, u8 pressure) {
-    p.buttons = u16(p.buttons | (1u << unsigned(b)));
-    p.pressure[size_t(b)] = pressure;
-}
+using test::hold;
 
 // A driver toward the car's AI line ahead: the stick's x (positive steer = left), and throttle or brake.
 struct Aim {
@@ -211,7 +208,6 @@ Result round_trip(const Scenario& sc) {
     // The replay's race: its own pads and inputs are not used.
     race::FieldConfig pcfg = cfg;
     pcfg.exact.playback = q.exact;
-    pcfg.exact.player.car = {car};
     std::unique_ptr<race::RaceField> play = race::RaceField::create(*track, db, pcfg, &err);
     if (!play) std::printf("  %s playback: %s\n", sc.name.c_str(), err.c_str());
     CHECK(play != nullptr);
@@ -574,7 +570,6 @@ TEST(exact_traction_level_recorded_laps) {
     if (!disc) SKIP("needs an NTSC-U GT3R_DISC");
     if (!database() || !program()) SKIP("needs GT3R_DISC");
     data::CarDatabase& db = *database();
-    Vfs vfs(&disc->volume());
     const data::Event* ev = db.event("AT010001");
     const Volume::Entry* de = disc->volume().find("demo/AT010001");
     CHECK(ev != nullptr && de != nullptr);

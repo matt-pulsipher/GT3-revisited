@@ -143,7 +143,7 @@ TEST(hood_camera_all_models_disc) {
     CHECK(loaded);
     if (!loaded) return;
     constexpr std::array<const char*, 3> folders{"cars/day/", "cars/eve/", "cars/night/"};
-    std::array<size_t, 3> discovered{}, examined{}, passed{}, without_spec{}, empty_placeholders{};
+    std::array<size_t, 3> discovered{}, passed{}, without_spec{}, empty_placeholders{};
     std::set<std::string> unique_models;
     std::vector<std::pair<const Volume::Entry*, size_t>> entries;
     for (const Volume::Entry& entry : disc->volume().entries())
@@ -164,11 +164,9 @@ TEST(hood_camera_all_models_disc) {
         }
     CHECK(!entries.empty());
     for (const auto& [entry, folder] : entries) {
-        ++examined[folder];
         int before = test::failures();
         try {
             Bytes bytes = disc->volume().read(*entry);
-            CHECK(CarFile::is_car(bytes));
             if (!CarFile::is_car(bytes)) throw FormatError("not a car file");
             std::string model = entry->path.substr(std::string(folders[folder]).size());
             std::optional<WheelSpec> wheels = wheel_spec_from_database(db, model);
@@ -262,11 +260,11 @@ TEST(hood_camera_all_models_disc) {
         else std::printf("  hood model failed: %s\n", entry->path.c_str());
     }
     for (size_t folder = 0; folder < folders.size(); ++folder) {
-        std::printf("  hood coverage %s: discovered=%zu examined=%zu passed=%zu unreferenced_without_spec=%zu "
-                    "empty_placeholders=%zu\n", folders[folder], discovered[folder], examined[folder], passed[folder],
+        std::printf("  hood coverage %s: discovered=%zu passed=%zu unreferenced_without_spec=%zu "
+                    "empty_placeholders=%zu\n", folders[folder], discovered[folder], passed[folder],
                     without_spec[folder], empty_placeholders[folder]);
         CHECK(discovered[folder] > 0);
-        CHECK(examined[folder] == discovered[folder] && passed[folder] == discovered[folder]);
+        CHECK(passed[folder] == discovered[folder]);
     }
     std::printf("  hood unique model IDs covered: %zu\n", unique_models.size());
 }

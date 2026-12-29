@@ -34,6 +34,14 @@ void put_frame(Bytes& out, u8 nib, u8 flags) {
     for (int i = 0; i < 14; ++i) out.push_back(u8(nib | nib << 4));
 }
 
+// A looping sample: [loop start][end + repeat], constant 4096.
+Bytes constant_loop() {
+    Bytes loop;
+    put_frame(loop, 1, 0x06);
+    put_frame(loop, 1, 0x03);
+    return loop;
+}
+
 } // namespace
 
 TEST(sound_note_to_pitch) {
@@ -61,10 +69,7 @@ TEST(sound_pan_and_crossfade) {
 }
 
 TEST(sound_mixer_loop_and_end) {
-    // Looping sample: [loop start][end + repeat], constant 4096.
-    Bytes loop;
-    put_frame(loop, 1, 0x06);
-    put_frame(loop, 1, 0x03);
+    const Bytes loop = constant_loop();
     // One-shot: two frames, end without repeat.
     Bytes shot;
     put_frame(shot, 1, 0x00);
@@ -107,9 +112,7 @@ TEST(sound_mixer_changes_while_rendering) {
     // mix() renders a block from a copy of the voices without the lock. The game's changes
     // made meanwhile must land after the block (as when they waited for it), not be lost when
     // the rendered voices come back, and the block's own results (a one-shot ending) must stay.
-    Bytes loop;
-    put_frame(loop, 1, 0x06);
-    put_frame(loop, 1, 0x03);
+    const Bytes loop = constant_loop();
     Bytes shot;
     put_frame(shot, 1, 0x00);
     put_frame(shot, 1, 0x01);
@@ -149,9 +152,7 @@ TEST(sound_mixer_bus_gains) {
     // The Sound effects volume is the effects bus's gain and never scales the music bus
     // (the sequenced menu music); the Music volume scales only the music bus (sound §2.4).
     // A constant looping sample on each bus: effects hard left, music hard right.
-    Bytes loop;
-    put_frame(loop, 1, 0x06);
-    put_frame(loop, 1, 0x03);
+    const Bytes loop = constant_loop();
     auto levels = [&](float effects, float music) {
         VoiceMixer m;
         m.set_master_volume(1.0f);
@@ -187,9 +188,7 @@ TEST(sound_mixer_bus_gains) {
 
 TEST(sound_mixer_volume_at_once_and_spare_voices) {
     // A constant looping sample, hard left.
-    Bytes loop;
-    put_frame(loop, 1, 0x06);
-    put_frame(loop, 1, 0x03);
+    const Bytes loop = constant_loop();
     VoiceParams p;
     p.data = std::make_shared<const Bytes>(loop);
     p.vol_l = 0x3FFF;
@@ -225,9 +224,7 @@ TEST(sound_mixer_volume_at_once_and_spare_voices) {
 }
 
 TEST(sound_mixer_voice_limit) {
-    Bytes loop;
-    put_frame(loop, 1, 0x06);
-    put_frame(loop, 1, 0x03);
+    const Bytes loop = constant_loop();
     VoiceParams p;
     p.data = std::make_shared<const Bytes>(loop);
     VoiceMixer m;
@@ -280,9 +277,7 @@ TEST(sound_mixer_sinc_rejects_alias_on_pitch_up) {
 // Not a check: the mixing cost of each mode, printed for comparing devices (64 sounding voices,
 // one second of output).
 TEST(sound_mixer_interpolation_cost) {
-    Bytes loop;
-    put_frame(loop, 1, 0x06);
-    put_frame(loop, 1, 0x03);
+    const Bytes loop = constant_loop();
     VoiceParams p;
     p.data = std::make_shared<const Bytes>(loop);
     p.pitch = 0x1800;
@@ -307,9 +302,7 @@ TEST(sound_mixer_interpolation_cost) {
 
 TEST(sound_mixer_interpolation_modes_keep_level) {
     // A constant looping sample played off-pitch: every filter passes DC at full level.
-    Bytes loop;
-    put_frame(loop, 1, 0x06);
-    put_frame(loop, 1, 0x03);
+    const Bytes loop = constant_loop();
     VoiceParams p;
     p.data = std::make_shared<const Bytes>(loop);
     p.pitch = 0x0C37;

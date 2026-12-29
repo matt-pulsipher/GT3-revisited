@@ -7,7 +7,7 @@
 // Record, Laps). The original page lists the disc's demonstration runs; Load Replay and
 // the Analyzer's LOAD A / LOAD B go through the memory-card file pages there. Ours list
 // the replay files in native storage on this same page instead: no slots, no capacity,
-// no confirm or "working" windows. Confirm plays (or loads) the focused file at once;
+// no "working" window and no confirm before playing or loading. Confirm plays (or loads) the focused file at once;
 // Start deletes a replay after one "Delete OK?" (the file page's confirm art); cancel
 // (Triangle / Square) goes back.
 //

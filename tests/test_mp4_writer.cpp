@@ -46,7 +46,7 @@ TEST(mp4_bitrate_range) {
 }
 
 TEST(mp4_writer_without_encoder) {
-    if (Mp4Writer::available()) return; // (Windows: encodes; not run here)
+    if (Mp4Writer::available()) SKIP("this build has an encoder");
     Mp4Writer w;
     CHECK(!w.start("x.mp4", 64, 64, 60, 4'000'000));
     CHECK(!w.error_text().empty());

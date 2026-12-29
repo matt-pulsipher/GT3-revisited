@@ -294,7 +294,7 @@ CarFacts online_car_facts(const data::CarDatabase& db, const GtData* gd, const O
 // A car's class online: the class list it is in, else as GT3 classes a garage car in Single
 // Race: on a dirt course a rally car, on a road course by its weight per power. 0 = unknown.
 int car_class(const CarFacts& f, bool dirt_course);
-// "Class A, 4.2 kg/PS", "Class S, arcade car", "Rally cars, dirt course".
+// "Class A, 4.2 kg/PS", "Class S, class list", "Rally cars, dirt course".
 std::string car_class_text(const CarFacts& f, bool dirt_course);
 
 // Whether a car may race under a lobby's rules; `why` says what breaks them. A car that is not

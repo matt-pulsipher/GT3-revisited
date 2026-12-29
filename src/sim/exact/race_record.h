@@ -129,9 +129,9 @@ struct RaceRecord {
 // player's device records them, every frame).
 std::vector<u8> run_recording_of(const RaceRecord& r);
 
-// A hash of everything a race step leaves that the next one reads or the game shows: every car's record, the collision
-// bodies, the race order, the race flow's clock and end countdown, the VU0 random register, the start words, the sparks (in a
-// race with spark points). Two runs with the same hash after the same frame are the same race (to the hash's 64 bits).
+// A hash of what a race step leaves of the race: every car's record (and a later build's own words), the race order, the
+// race flow's clock, end countdown and result, the VU0 random register, the start words, the sparks (in a race with spark
+// points). Two runs that differ there after the same frame hash differently (to the hash's 64 bits).
 u64 race_hash(const ExactRace& race);
 
 // Steps a race from a record: before frame t its changes, then its pads.

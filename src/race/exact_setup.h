@@ -82,6 +82,9 @@ ExactCarSource exact_online_source(const data::CarDatabase& db, const game::Onli
 int exact_grid_figure(const data::CarDatabase& db, const ex::ProgramData& d, const ex::Equipment& eq, bool hp);
 // The base car (table 30 label) of a car source label.
 std::string exact_base_car(const data::CarDatabase& db, const std::string& label);
+// The base car of a car id the menus use (a database label without its leading '_'): the car itself, a variant's car, or
+// an arcade car's when the database has it; empty when none is.
+std::string menu_base_car(const data::CarDatabase& db, const std::string& id);
 // The course category byte of a course (the course record's +8; 0 when the database has no record).
 u8 exact_course_category(const data::CarDatabase& db, const std::string& course);
 // A car's tyres for the race with a chosen tyre stage (Quick race, ExactHuman::tires; -1: the car's own): both tyres to the

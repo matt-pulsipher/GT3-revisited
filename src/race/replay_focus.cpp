@@ -29,7 +29,6 @@ int ReplayFocus::next_car(int from, int dir, int cars) {
 
 void ReplayFocus::begin() {
     e_ = {};
-    for (Entry& e : e_) e.partner = -1;
     hold_.fill(kStartHold);
     rank_.fill(-1);
     prev_rank_.fill(-1);

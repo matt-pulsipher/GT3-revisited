@@ -690,9 +690,9 @@ TEST(video_pss_demux_synthetic) {
     append(s, pes_packet(0xE0, v3));
     append(s, Bytes{0, 0, 1, 0xB9});
 
-    for (int pass = 0; pass < 2; ++pass) {
+    CHECK(PssDemuxer::probe(ByteSpan(s.data(), s.size())));
+    {
         PssDemuxer d(buffer_reader(s), s.size());
-        if (pass == 0) CHECK(PssDemuxer::probe(ByteSpan(s.data(), s.size())));
         PssPacket p;
         CHECK(d.next(p));
         CHECK(p.stream_id == 0xE0 && p.pts == kPts1 && p.dts == -1 && p.offset == off_v1);
@@ -711,9 +711,8 @@ TEST(video_pss_demux_synthetic) {
         CHECK(!d.next(p));
         CHECK(!d.next(p));
         CHECK(d.resyncs() > 0);
-        d.rewind();
     }
-    // rewind() inside the loop restarts a fresh demuxer; also check it on one instance.
+    // rewind(): the stream again from its first packet.
     PssDemuxer d(buffer_reader(s), s.size());
     PssPacket p;
     int n = 0;
@@ -1550,7 +1549,6 @@ TEST(video_unweave_fields) {
     // the combing bar still taken apart.
     deinterlace_fields(pa, pb, pc, out, true);
     for (int y = h / 2 + 2; y < h - 1; y += 2) {
-        CHECK(out.y[size_t(y + 1) * w + 4] != 20 || out.y[size_t(y) * w + 4] == 220);
         CHECK(out.y[size_t(y) * w + 4] == 220 && out.y[size_t(h + y + 1) * w + 9] == 220);
     }
     // A progressive picture in a woven movie (both fields one moment) that moves from frame to

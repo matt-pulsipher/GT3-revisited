@@ -112,12 +112,11 @@ private:
         ui.label(inset(bar, 12), std::to_string(count), 15, p.muted, 1);
         r.y += bar.h, r.h -= bar.h;
         // Fit whole rows when opening on the previous run's selection.
-        const float rows = std::max(1.0f, std::floor(r.h / (ui.touch() ? 44.0f : 27.0f)));
         list.draw(ui, r, count, [&](int i, UiRect box, bool selected, bool held) {
             const auto& entry = car ? cars[size_t(car_.row(i))] : courses[size_t(i)];
             if (selected && !focus) ui.fill(box.x, box.y, box.w, box.h, p.light);
             menu_row(ui, box, entry.name, selected && !focus ? "Selected" : "", selected && focus, true, true, held);
-        }, true, r.h / rows);
+        }, true, picker_pitch(ui, r.h));
         if (!count) menu_note(ui, r, car && !car_.query.empty() ? "No matching cars" : "No entries");
     }
 };

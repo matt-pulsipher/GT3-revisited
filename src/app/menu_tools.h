@@ -4,6 +4,17 @@
 
 namespace gt3r {
 
+// A checkerboard of 8-unit cells over `r`, behind pictures with transparency.
+inline void draw_checker(Ui& ui, const SDL_FRect& r) {
+    const float cell = 8;
+    for (float y = 0; y < r.h; y += cell)
+        for (float x = 0; x < r.w; x += cell) {
+            bool odd = (int(x / cell) + int(y / cell)) & 1;
+            ui.fill(r.x + x, r.y + y, std::min(cell, r.w - x), std::min(cell, r.h - y),
+                    odd ? Color{60, 60, 66} : Color{44, 44, 50});
+        }
+}
+
 // An action strip on a tool, viewer or player. Keep the whole cell as the target,
 // even when its painted face is smaller. Zero means no action.
 class MenuTools {

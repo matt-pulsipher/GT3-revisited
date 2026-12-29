@@ -149,7 +149,7 @@ TEST(driver_seat_all_models_disc) {
                 seats.size(), agree, with_country);
     // Most bodies show it, and the makers' countries (the fallback) agree with most of those.
     CHECK(seats.size() > 200 && shown * 10 >= seats.size() * 8);
-    CHECK(agree * 100 >= with_country * 85);
+    CHECK(with_country > 0 && agree * 100 >= with_country * 85);
     // Cars whose side is plain to see in the game. The MX-5 is one model on every release, its
     // driver on the right; the two NSXs differ; a single-seater has no side.
     const auto side = [&](const char* label, int want) {

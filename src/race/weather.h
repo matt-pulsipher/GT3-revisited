@@ -43,7 +43,6 @@ struct LightningStrike {
 class LightningSchedule {
 public:
     explicit LightningSchedule(u32 seed = 0) : seed_(seed) {}
-    u32 seed() const { return seed_; }
     // Strike k (made as it is first asked for).
     const LightningStrike& strike(size_t k);
     // The flash's brightness at `t`, 0..1: each pulse rises in 20 ms and dies away in about 70 ms.
@@ -63,7 +62,6 @@ public:
     static constexpr size_t kFull = 4000, kReduced = 2400; // streaks at rain 1 (Full, Reduced)
     bool load(render::GpuContext& ctx, size_t max_streaks);
     bool loaded() const { return gpu_ != nullptr; }
-    size_t capacity() const { return max_; }
     struct View {
         render::Vec3 eye, right, forward; // the camera
         render::Vec3 velocity;           // the camera's velocity (m/s): the streaks slant against it
@@ -73,11 +71,9 @@ public:
     // Writes the streaks of `amount` (0..1 of the capacity) at time `t` (seconds) seen from `v`, brighter by `flash`
     // (0..1), and appends the item (DrawItem::late). Nothing when amount is 0.
     void add_items(std::vector<render::DrawItem>& items, const View& v, double t, float amount, float flash);
-    // The streaks drawn by the last add_items.
-    size_t drawn() const { return drawn_; }
 
 private:
-    size_t max_ = 0, drawn_ = 0;
+    size_t max_ = 0;
     std::vector<scene::Vertex> verts_;
     std::unique_ptr<render::GpuModel> gpu_;
 };

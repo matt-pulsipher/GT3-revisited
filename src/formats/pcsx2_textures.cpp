@@ -31,7 +31,7 @@ std::vector<u32> cut(const scene::Texture& t, const Tex1::Region& r) {
     return out;
 }
 
-// Files under `dir` (any depth), by name.
+// Files under `dir` (up to 16 folders deep), by name.
 void files_in(const std::string& dir, int depth, std::vector<std::pair<std::string, std::string>>& out) {
     if (depth > 16) return;
     for (const HostName& e : host_dir_names(dir)) {
@@ -304,17 +304,16 @@ std::string register_pcsx2_pack(const std::string& mods, const std::string& pick
             suffix = rel + "replacements";
             break;
         }
+    const auto end = root.find_last_of("/\\");
+    const std::string name = root.substr(end == std::string::npos ? 0 : end + 1);
     if (suffix.empty()) {
-        const size_t slash = root.find_last_of("/\\");
-        if (to_lower(root.substr(slash == std::string::npos ? 0 : slash + 1)) == "replacements" && host_is_directory(root))
+        if (to_lower(name) == "replacements" && host_is_directory(root))
             suffix = ".";
         else {
             error = "Choose a PCSX2 pack folder with a replacements folder.";
             return {};
         }
     }
-    const auto end = root.find_last_of("/\\");
-    const std::string name = root.substr(end == std::string::npos ? 0 : end + 1);
     std::string stem = "pcsx2_";
     for (unsigned char c : name)
         if (stem.size() < 60) stem += std::isalnum(c) ? char(std::tolower(c)) : '_';
@@ -339,6 +338,21 @@ std::string register_pcsx2_pack(const std::string& mods, const std::string& pick
 }
 
 namespace {
+
+// The widen_pcsx2_alpha mode (0-2) that turns `reference`, a region's pixels as PCSX2 names them, into the texture's
+// own pixels there (`base`, `stride` wide); 3: none does.
+int alpha_mode(const std::vector<u32>& reference, const u32* base, u32 stride, const Tex1::Region& region) {
+    int alpha = 0;
+    for (; alpha < 3; ++alpha) {
+        bool matches = true;
+        for (u32 y = 0; y < region.height && matches; ++y)
+            for (u32 x = 0; x < region.width && matches; ++x)
+                matches = widen_pcsx2_alpha(reference[size_t(y) * region.width + x], alpha) ==
+                    base[size_t(y + region.y) * stride + x + region.x];
+        if (matches) break;
+    }
+    return alpha;
+}
 
 std::shared_ptr<const Image> lookup_set_picture(const Pack& pack, const Tex0& tex0, const Clamp& clamp,
                                                const GsMemory* gs, u64 native_key, Pcsx2Name& name) {
@@ -369,16 +383,7 @@ std::shared_ptr<const Image> replacement_for_set(const Pack& pack, const Tex1& s
     // A PCSX2 picture that does not fit the texture gives way to a native one of a lower priority.
     const auto native = [&] { return pack.find(native_key); };
     const Tex1::Region& region = n.part;
-    const auto reference = pcsx2_pixels(tex0, *gs, region);
-    int alpha = 0;
-    for (; alpha < 3; ++alpha) {
-        bool matches = true;
-        for (u32 y = 0; y < region.height && matches; ++y)
-            for (u32 x = 0; x < region.width && matches; ++x)
-                matches = widen_pcsx2_alpha(reference[size_t(y) * region.width + x], alpha) ==
-                    base[size_t(y + region.y) * width + x + region.x];
-        if (matches) break;
-    }
+    const int alpha = alpha_mode(pcsx2_pixels(tex0, *gs, region), base, width, region);
     if (alpha == 3) return native();
     const double sx = double(raw->width) / region.width, sy = double(raw->height) / region.height;
     const auto w = std::max(1l, std::lround(width * sx)), h = std::max(1l, std::lround(height * sy));
@@ -425,14 +430,7 @@ std::optional<Tex1::Image> pcsx2_ui_picture(const Tex1& set, const GsMemory& gs,
     // A PCSX2 picture that does not fit the texture gives way to a native one of a lower priority.
     if (n.part.x != region.x || n.part.y != region.y || n.part.width != region.width || n.part.height != region.height)
         return cropped(pack->find(native_key));
-    const auto base = set.decode(gs, i);
-    const auto reference = pcsx2_pixels(texture.tex0, gs, region);
-    int alpha = 0;
-    for (; alpha < 3; ++alpha) {
-        if (std::equal(reference.begin(), reference.end(), base.rgba.begin(),
-                       [&](u32 px, u32 orig) { return widen_pcsx2_alpha(px, alpha) == orig; }))
-            break;
-    }
+    const int alpha = alpha_mode(pcsx2_pixels(texture.tex0, gs, region), full.data(), width, region);
     if (alpha == 3) return cropped(pack->find(native_key));
     Tex1::Image out;
     out.original_width = region.width;

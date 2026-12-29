@@ -3,6 +3,7 @@
 #include "base/log.h"
 #include "menu/flow/menu_controller.h"
 #include "menu/menu_text.h"
+#include "race/race_window.h"
 #include "text/game_font.h"
 #include "vfs/vfs.h"
 
@@ -16,17 +17,6 @@ namespace {
 
 using menu::flow::key_bit;
 using menu::flow::MenuKey;
-
-const menu::Element* find_element(const menu::MenuScene& s, const std::string& name) {
-    if (s.file().pages.empty()) return nullptr;
-    for (const menu::Layer& l : s.file().pages[0].layers) {
-        for (const menu::Element& e : l.elements)
-            if (e.name == name) return &e;
-        for (const menu::Element& e : l.widgets)
-            if (e.name == name) return &e;
-    }
-    return nullptr;
-}
 
 // SUSPEND & EXIT (ours): the space between two buttons and the window's width beyond them, as the disc's three-button
 // window (pause3) has them; its width in buttons.
@@ -81,25 +71,11 @@ void PauseMenu::set_cursor(int i) {
 }
 
 PauseMenu::Result PauseMenu::tick(u16 held) {
-    ignore_ &= held;
-    held &= u16(~ignore_);
-    const u16 pressed = held & u16(~held_);
-    held_ = held;
-    // Directions: an event on the press, then after 30 frames every 3 frames.
-    const u16 prev_keys = key_bit(MenuKey::Left) | key_bit(MenuKey::Up);
-    const u16 next_keys = key_bit(MenuKey::Right) | key_bit(MenuKey::Down);
-    bool prev = false, next = false;
-    if (pressed & (prev_keys | next_keys)) {
-        repeat_ = 0;
-        prev = pressed & prev_keys, next = !prev && (pressed & next_keys);
-    } else if (held & (prev_keys | next_keys)) {
-        ++repeat_;
-        if (repeat_ >= 30 && (repeat_ - 30) % 3 == 0) prev = held & prev_keys, next = !prev && (held & next_keys);
-    } else {
-        repeat_ = 0;
-    }
-    const bool ok = pressed & key_bit(MenuKey::Confirm);
-    const bool cancel = !ok && (pressed & key_bit(MenuKey::Cancel));
+    const u16 fired = window_keys(held, ignore_, held_, repeat_);
+    const bool prev = fired & (key_bit(MenuKey::Left) | key_bit(MenuKey::Up));
+    const bool next = !prev && (fired & (key_bit(MenuKey::Right) | key_bit(MenuKey::Down)));
+    const bool ok = fired & key_bit(MenuKey::Confirm);
+    const bool cancel = !ok && (fired & key_bit(MenuKey::Cancel));
     if (ok) sounds_.push_back("ok");
     else if (cancel) sounds_.push_back("cancel");
     // The selected button's light copy: alpha 1 -> 0 by 1/30 per frame, then 1 again.
@@ -118,11 +94,7 @@ PauseMenu::Result PauseMenu::tick(u16 held) {
     int nc = cursor_;
     if (prev && cursor_ > 0) nc = cursor_ - 1;
     if (next && cursor_ + 1 < int(b.size()) && b[size_t(cursor_ + 1)].enabled) nc = cursor_ + 1;
-    if (nc != cursor_) {
-        cursor_ = nc;
-        blink_ = 1.0f;
-        sounds_.push_back("cursor");
-    }
+    move_cursor(nc);
     return Result::None;
 }
 
@@ -145,10 +117,15 @@ PauseMenu::Result PauseMenu::choose() {
     }
 }
 
-std::optional<SDL_FRect> PauseMenu::button_box(int i) const {
+void PauseMenu::move_cursor(int i) {
+    if (i == cursor_) return;
+    cursor_ = i, blink_ = 1.0f;
+    sounds_.push_back("cursor");
+}
+
+std::optional<SDL_FRect> PauseMenu::button_box(const std::vector<Button>& b, int i) const {
     const std::optional<menu::MenuScene>& sc = scenes_[int(kind_)];
     if (!sc) return std::nullopt;
-    const std::vector<Button> b = row();
     const std::string& name = b[size_t(i)].name;
     const menu::Element* e = find_element(*sc, name == "suspend" ? "m_ok" : "m_" + name);
     if (!e) return std::nullopt;
@@ -164,7 +141,7 @@ std::optional<SDL_FRect> PauseMenu::button_box(int i) const {
 int PauseMenu::button_at(float x, float y) const {
     std::vector<Button> b = row();
     for (int i = 0; i < int(b.size()); ++i) {
-        const std::optional<SDL_FRect> e = button_box(i);
+        const std::optional<SDL_FRect> e = button_box(b, i);
         if (e && b[size_t(i)].enabled && x >= e->x && x <= e->x + e->w && y >= e->y && y <= e->y + e->h) return i;
     }
     return -1;
@@ -173,10 +150,7 @@ int PauseMenu::button_at(float x, float y) const {
 bool PauseMenu::hover(float x, float y) {
     const int i = button_at(x, y);
     if (i < 0) return false;
-    if (i != cursor_) {
-        cursor_ = i, blink_ = 1.0f;
-        sounds_.push_back("cursor");
-    }
+    move_cursor(i);
     return true;
 }
 
@@ -184,7 +158,7 @@ PauseMenu::Result PauseMenu::tap(float x, float y) {
     const int i = button_at(x, y);
     if (i < 0) return Result::None;
     if (i != cursor_) {
-        hover(x, y);
+        move_cursor(i);
         return Result::None;
     }
     sounds_.push_back("ok");
@@ -246,7 +220,7 @@ void PauseMenu::draw(SDL_Renderer*, const SDL_FRect& dst) {
     add("bg1", 1.0f);
     std::optional<SDL_FRect> window;
     if (const menu::Element* bg = find_element(*sc, "bg"); bg && ours) {
-        const float w = std::max(bg->w, (2 + kSuspendWidth) * button_box(1).value_or(SDL_FRect{}).w + 2 * kButtonGap + kWindowMargin);
+        const float w = std::max(bg->w, (2 + kSuspendWidth) * button_box(b, 1).value_or(SDL_FRect{}).w + 2 * kButtonGap + kWindowMargin);
         window = SDL_FRect{bg->x + bg->w / 2 - w / 2, bg->y, w, bg->h};
     }
     add("bg", 1.0f, window);
@@ -257,30 +231,28 @@ void PauseMenu::draw(SDL_Renderer*, const SDL_FRect& dst) {
             list[at].text = std::make_shared<const std::string>("Exit now and resume later?");
     }
     for (int i = 0; i < int(b.size()); ++i) {
+        std::optional<SDL_FRect> box; // (the wider window's places)
         if (ours) {
-            const std::optional<SDL_FRect> box = button_box(i);
+            box = button_box(b, i);
             if (!box) continue;
-            if (b[size_t(i)].name != "suspend") {
-                add("m_" + b[size_t(i)].name, 1.0f, box);
-                if (i == cursor_) add("m_" + b[size_t(i)].name + "_sel", blink_, box);
+            if (b[size_t(i)].name == "suspend") {
+                add_suspend("m_ok", 1.0f, *box);
+                if (i == cursor_) add_suspend("m_ok_sel", blink_, *box);
+                menu::Element& e = made.emplace_back();
+                e.text.emplace();
+                e.text->align = 4; // the middle
+                e.text->color = {0, 0, 0, 0x7F}; // (0x7F: opaque, as the layouts have it)
+                e.text->font = "sw_20#1*80,83";
+                e.text->text = "SUSPEND & EXIT";
+                menu::ElementDraw d;
+                d.element = &e;
+                d.has_box = true, d.box = *box;
+                list.push_back(d);
                 continue;
             }
-            add_suspend("m_ok", 1.0f, *box);
-            if (i == cursor_) add_suspend("m_ok_sel", blink_, *box);
-            menu::Element& e = made.emplace_back();
-            e.text.emplace();
-            e.text->align = 4; // the middle
-            e.text->color = {0, 0, 0, 0x7F}; // (0x7F: opaque, as the layouts have it)
-            e.text->font = "sw_20#1*80,83";
-            e.text->text = "SUSPEND & EXIT";
-            menu::ElementDraw d;
-            d.element = &e;
-            d.has_box = true, d.box = *box;
-            list.push_back(d);
-            continue;
         }
-        add("m_" + b[size_t(i)].name, b[size_t(i)].enabled ? 1.0f : 0.5f);
-        if (i == cursor_) add("m_" + b[size_t(i)].name + "_sel", blink_);
+        add("m_" + b[size_t(i)].name, b[size_t(i)].enabled ? 1.0f : 0.5f, box);
+        if (i == cursor_) add("m_" + b[size_t(i)].name + "_sel", blink_, box);
     }
     menu::RenderOptions ro{false, false, true, true};
     renderer_->draw_elements(list, ro, dst);

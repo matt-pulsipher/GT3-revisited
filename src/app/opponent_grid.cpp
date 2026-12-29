@@ -105,7 +105,6 @@ const char* OpponentGrid::skill_name(int skill, bool concept_levels) {
 }
 
 void OpponentGrid::set_concept_levels(bool on) {
-    concept_ = on;
     names_.clear();
     for (int k = 0; k < (on ? kConceptSkills : kSkills); ++k) names_.push_back(skill_name(k, on));
     for (Car& c : cars_) c.skill = std::clamp(c.skill, 0, skills() - 1);

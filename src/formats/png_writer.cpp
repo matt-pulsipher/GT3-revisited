@@ -1,6 +1,7 @@
 #include "formats/png_writer.h"
 
 #include "base/gzip.h"
+#include "formats/wav_writer.h"
 
 #include <zlib.h>
 
@@ -16,13 +17,6 @@ void put32be(Bytes& b, u32 v) {
     b.push_back(u8(v >> 8));
     b.push_back(u8(v));
 }
-void put32le(Bytes& b, u32 v) {
-    for (int i = 0; i < 4; ++i) b.push_back(u8(v >> (8 * i)));
-}
-void put16le(Bytes& b, u16 v) {
-    b.push_back(u8(v));
-    b.push_back(u8(v >> 8));
-}
 
 void chunk(Bytes& out, const char* type, const Bytes& data) {
     put32be(out, u32(data.size()));
@@ -30,6 +24,19 @@ void chunk(Bytes& out, const char* type, const Bytes& data) {
     out.insert(out.end(), type, type + 4);
     out.insert(out.end(), data.begin(), data.end());
     put32be(out, u32(crc32(0, out.data() + start, uInt(out.size() - start))));
+}
+
+// A PNG file of 8-bit samples: colour type 2 (RGB) or 6 (RGBA), its filtered rows deflated in `idat`.
+Bytes png_file(u32 width, u32 height, u8 colour_type, const Bytes& idat) {
+    Bytes out = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    Bytes ihdr;
+    put32be(ihdr, width);
+    put32be(ihdr, height);
+    ihdr.insert(ihdr.end(), {8, colour_type, 0, 0, 0});
+    chunk(out, "IHDR", ihdr);
+    chunk(out, "IDAT", idat);
+    chunk(out, "IEND", {});
+    return out;
 }
 
 } // namespace
@@ -101,15 +108,7 @@ Bytes encode_png_rgb(u32 width, u32 height, const std::vector<u32>& rgba, int le
         for (u32 x = 0; x < width; ++x, row += 4)
             for (int c = 0; c < 3; ++c) *o++ = u8(row[c] - left[c]), left[c] = row[c];
     }
-    Bytes out = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
-    Bytes ihdr;
-    put32be(ihdr, width);
-    put32be(ihdr, height);
-    ihdr.insert(ihdr.end(), {8, 2, 0, 0, 0}); // 8-bit RGB
-    chunk(out, "IHDR", ihdr);
-    chunk(out, "IDAT", deflate_zlib(raw, level));
-    chunk(out, "IEND", {});
-    return out;
+    return png_file(width, height, 2, deflate_zlib(raw, level));
 }
 
 Bytes encode_png(u32 width, u32 height, const std::vector<u32>& rgba) {
@@ -120,34 +119,14 @@ Bytes encode_png(u32 width, u32 height, const std::vector<u32>& rgba) {
         const u8* row = reinterpret_cast<const u8*>(rgba.data() + size_t(y) * width);
         raw.insert(raw.end(), row, row + size_t(width) * 4);
     }
-    Bytes out = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
-    Bytes ihdr;
-    put32be(ihdr, width);
-    put32be(ihdr, height);
-    ihdr.insert(ihdr.end(), {8, 6, 0, 0, 0}); // 8-bit RGBA
-    chunk(out, "IHDR", ihdr);
-    chunk(out, "IDAT", deflate_zlib(raw));
-    chunk(out, "IEND", {});
-    return out;
+    return png_file(width, height, 6, deflate_zlib(raw));
 }
 
 Bytes encode_wav(u32 sample_rate, u32 channels, const std::vector<s16>& pcm) {
-    Bytes out;
-    u32 data_bytes = u32(pcm.size() * 2);
-    out.insert(out.end(), {'R', 'I', 'F', 'F'});
-    put32le(out, 36 + data_bytes);
-    out.insert(out.end(), {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '});
-    put32le(out, 16);
-    put16le(out, 1);
-    put16le(out, u16(channels));
-    put32le(out, sample_rate);
-    put32le(out, sample_rate * channels * 2);
-    put16le(out, u16(channels * 2));
-    put16le(out, 16);
-    out.insert(out.end(), {'d', 'a', 't', 'a'});
-    put32le(out, data_bytes);
+    Bytes out(44);
+    wav_header(out.data(), sample_rate, channels, pcm.size() * 2);
     const u8* p = reinterpret_cast<const u8*>(pcm.data());
-    out.insert(out.end(), p, p + data_bytes);
+    out.insert(out.end(), p, p + pcm.size() * 2);
     return out;
 }
 

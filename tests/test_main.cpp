@@ -193,9 +193,8 @@ struct Options {
     bool list = false;
 };
 
-int usage(const char* why) {
+void usage(const char* why) {
     std::fprintf(stderr, "%s\nusage: gt3r_tests [-j N|auto] [--shard K/N] [--list] [name...]\n", why);
-    return 2;
 }
 
 // The options, or a usage message and false.

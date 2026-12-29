@@ -202,7 +202,8 @@ struct GameState {
     // a second one is refused.
     bool concept_transfer = false;
     // Records rankings: "lic:<test>" (6, fastest first), "mt:M400" / "mt:M1000" (12,
-    // fastest first), "mt:MMAX" (12, top speed first), "at:<time trial code>" (12).
+    // fastest first), "mt:MMAX" (12, top speed first), "at:<time trial code>" (12),
+    // "ct:<course>" (12, the course time trial's best laps, fastest first).
     std::map<std::string, std::vector<RankEntry>> rankings;
     std::string player_name; // last name entered (the name entry's starting text; empty in a new game, as the original)
     std::string file_comment;           // the game file's name (memory-card File Operation, Edit file name)

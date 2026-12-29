@@ -120,11 +120,8 @@ class Sdk:
                 m = NAME_RE.match(s)
                 if m:
                     names.add(m.group(1))
-            if len(names) == 1 and f.lib and f.lib != "game":
-                n = names.pop()
-                if not f.name:
-                    f.name = n
-                    self.evidence.setdefault(f.start, []).append("named from message string")
+            if len(names) == 1 and f.lib and f.lib != "game" and not f.name:
+                self.note(f, None, "named from message string", names.pop())
 
     def _fill_gaps(self):
         A = self.A

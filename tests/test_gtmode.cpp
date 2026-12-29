@@ -1209,7 +1209,7 @@ TEST(gtmode_disc_ps2_new_game_layout) {
     // A new game's options (all sound on, the race songs in the music list): a zeroed
     // block turned the original's sound off and emptied its music list (PCSX2 check).
     const size_t opt = p.size() - 0x888;
-    CHECK(rd32(p, opt) == 0 && rd32(p, opt + 4) == 1 && rd32(p, opt + 0x18) == 1);
+    CHECK(rd32(p, opt) == 0 && rd32(p, opt + 0x18) == 1);
     // The sound switches: menu BGM / SE +0x04 / +0x08, race BGM / SE +0x0C / +0x10, replay
     // BGM / SE +0x54 / +0x58.
     for (size_t o : {0x04, 0x08, 0x0C, 0x10, 0x54, 0x58}) CHECK(rd32(p, opt + o) == 1);
@@ -1405,15 +1405,17 @@ TEST(gtmode_disc_course_time_trials_and_save) {
     CHECK(export_ps2_save(s, *data) == file && export_ps2_save(load_from_text(save_to_text(s)), *data) == file);
 }
 
+// A file of the test disc's volume, by its path.
+static std::optional<Bytes> disc_file(const std::string& path) {
+    const Volume& vol = test::test_disc()->volume();
+    const Volume::Entry* e = vol.find(path);
+    if (!e) return std::nullopt;
+    return vol.read(*e);
+}
+
 TEST(gtmode_disc_ps2_save_containers) {
     NEED_DATA();
-    Disc* disc = test::test_disc();
-    const Volume& vol = disc->volume();
-    GtData::Reader read = [&](const std::string& path) -> std::optional<Bytes> {
-        const Volume::Entry* e = vol.find(path);
-        if (!e) return std::nullopt;
-        return vol.read(*e);
-    };
+    GtData::Reader read = disc_file;
     GtMode gt(data);
     gt.state().credits = 1000000;
     CHECK(gt.buy_car("r34_gtr_v_99") >= 0);
@@ -1461,13 +1463,7 @@ TEST(gtmode_disc_ps2_save_containers) {
 // zeros to the old length (as a players' .psu extract / repack script does).
 TEST(gtmode_disc_ps2_raw_save_edited) {
     NEED_DATA();
-    Disc* disc = test::test_disc();
-    const Volume& vol = disc->volume();
-    GtData::Reader read = [&](const std::string& path) -> std::optional<Bytes> {
-        const Volume::Entry* e = vol.find(path);
-        if (!e) return std::nullopt;
-        return vol.read(*e);
-    };
+    GtData::Reader read = disc_file;
     GtMode gt(data);
     gt.state().credits = 1000000;
     std::string cheapest;

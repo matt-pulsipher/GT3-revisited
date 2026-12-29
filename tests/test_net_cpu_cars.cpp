@@ -69,22 +69,6 @@ std::optional<std::array<u8, 16>> skill_driver(char skill) {
     return ex::driver_overrides(ex::race_config(ev->bytes));
 }
 
-// A player's driver on the pad path: aim at the AI line ahead, full throttle below a speed that falls with the aim's angle,
-// the brake above it, a slow steering wave; or the race's AI (the test autopilot) when `ai`.
-ex::PadFrame line_driver(const ex::Car& c, const ex::RaceCourse& course, int step) {
-    ex::PadFrame f;
-    f.flags = 0x1F;
-    f.kind = 2;
-    ex::F dx, dy;
-    const int line = c.ai.line ? c.ai.line : 6;
-    ex::ai_target(c, course.ai, line, c.ai.next, ex::F(12.0f) + ex::F(0.6f) * c.speed, dx, dy);
-    const ex::F angle = test::heading_angle(c, dx, dy) + ex::F(0.05f) * ee::sin(ex::F(float(step) * 0.05f));
-    f.steer = s16(std::lround(std::clamp(angle.host() * 2.5f, -1.0f, 1.0f) * 4096.0f));
-    if (c.speed * ex::F(3.6f) < ee::max(ex::F(200.0f) - ex::F(260.0f) * ee::abs(angle), ex::F(10.0f))) f.throttle = 4096;
-    else f.brake = 2048;
-    return f;
-}
-
 sim::ControlInputs inputs_of(const ex::PadFrame& f) {
     sim::ControlInputs in;
     in.steer = -float(f.steer) / 4096.0f;
@@ -312,7 +296,7 @@ Result run(const std::vector<Seat>& seats, const Options& o, int max_steps = 60 
                 f.set_remote_ghost(opp, now < 3.0);
                 if (rc.has()) f.set_remote_pose(opp, rc.predict(now + dt));
             }
-            const ex::PadFrame frame = line_driver(m.race().cars()[0], m.race().course(), k);
+            const ex::PadFrame frame = test::line_driver(m.race().cars()[0], m.race().course(), k, 0.05f); // (a slow steering wave)
             f.player().step(inputs_of(frame), dt);
             std::copy_backward(m.inputs, m.inputs + net::kInputHistory - 1, m.inputs + net::kInputHistory);
             const ex::PadFrame& g = (*race::exact_frames_of(f))[0];
@@ -408,11 +392,10 @@ bool have_disc() {
 // the client sees the CPU cars where the host has them, everyone takes the same finishes, no warnings.
 TEST(net_cpu_cars_race) {
     if (!have_disc()) return;
-    const std::vector<Seat> seats = {
+    std::vector<Seat> s = {
         {"skyline_gt_r_v_spec_ii_r34_99", 0, -1, 'H'}, {"supra_rz_97", 1, -1, 'N'}, {"r34_gtr_v_99", 2, 0},
         {"nsx_type_r_92", 3, -1, 'E'},                {"supra_rz_97", 4, 1},       {"r34_gtr_v_99", 5, -1, 'P'},
     };
-    std::vector<Seat> s = seats;
     for (Seat& x : s)
         if (!database()->car(x.car)) x.car = "r34_gtr_v_99"; // (labels differ between releases: any car will do)
     Options o;

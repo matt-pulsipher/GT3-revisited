@@ -48,12 +48,6 @@ public:
         filter();
     }
 
-    ~ModelViewerScreen() override {
-        model_.reset();
-        grid_.reset();
-        view_.reset();
-    }
-
     bool landscape_ui() const override { return !clean_; }
     bool menu_input_any_device() const override { return true; }
     TouchLayout touch_layout() const override { return TouchLayout::None; }
@@ -136,8 +130,8 @@ public:
     }
 
     void render(App& app, Ui& ui) override {
+        if (app.gpu() && !view_) view_ = std::make_unique<render::View3D>(*app.gpu());
         if (clean_) { // only the model, over the whole window (cut-out renders)
-            if (app.gpu() && !view_) view_ = std::make_unique<render::View3D>(*app.gpu());
             if (view_ && model_) {
                 std::vector<render::DrawItem> draw{{model_.get(), {}, -2}};
                 view_->draw(ui.renderer(), {0, 0, float(Ui::kWidth), float(Ui::kHeight)}, camera_, draw, options_);
@@ -170,7 +164,6 @@ public:
                     {{Wire, wire_name(options_.wire)}, {Detail, lod},
                      {Cull, std::string("Cull  ") + cull_name(options_.cull)}, {Grid, "Grid", show_grid_}});
         const SDL_FRect vr{view_box_.x, view_box_.y, view_box_.w, view_box_.h};
-        if (app.gpu() && !view_) view_ = std::make_unique<render::View3D>(*app.gpu());
         if (view_ && model_ && index_.size()) {
             std::vector<render::DrawItem> draw{{model_.get(), {}, -2}};
             if (show_grid_ && grid_) draw.push_back({grid_.get(), {}, -1, true});
@@ -317,7 +310,6 @@ private:
             if (model.bounds_min[0] == 0 && model.bounds_max[0] == 0 && model.bounds_min[1] == 0 &&
                 model.bounds_max[1] == 0)
                 model.compute_bounds();
-            lod_stats_.clear();
             lod_stats_.push_back(render::model_stats(model, -1));
             max_lod_ = lod_stats_[0].max_lod;
             for (int l = 0; l <= max_lod_; ++l) lod_stats_.push_back(render::model_stats(model, l));

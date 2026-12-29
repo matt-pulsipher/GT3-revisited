@@ -106,7 +106,6 @@ public:
     void set_read_only(bool on) { read_only_ = on; } // no arrows; action() changes nothing
     // A Gran Turismo Concept disc: the skills are its three single-race levels (concept_cpu_driver).
     void set_concept_levels(bool on);
-    bool concept_levels() const { return concept_; }
     int skills() const { return int(names_.size()); }
     const std::string& skill_text(int skill) const { return names_[size_t(std::clamp(skill, 0, skills() - 1))]; }
     int count() const { return count_; }
@@ -184,7 +183,6 @@ private:
     const std::string& label_of(int who) const;
     void render_tires(Ui& ui, int who, const UiRect& r, bool focused, const Hits& h);
     bool read_only_ = false;
-    bool concept_ = false;
     std::vector<std::string> names_{"Easy", "Normal", "Hard", "Professional"};
     std::string count_text_ = "Opponents", place_text_ = "Your place", players_text_;
     int player_car_ = 0, player_paint_ = 0;

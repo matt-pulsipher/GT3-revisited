@@ -119,13 +119,6 @@ void concept_arcade_entries(const std::string& page, const std::string& game, co
     const GtMode& gt = S()->gt();
     const GtData& d = gt.data();
     const ConceptRules& rules = rules_of(d);
-    auto keep_in_order = [&](const std::vector<std::string>& wanted) {
-        std::vector<std::string> out;
-        for (const std::string& w : wanted)
-            if (std::find(entries.begin(), entries.end(), w) != entries.end() && std::find(out.begin(), out.end(), w) == out.end())
-                out.push_back(w);
-        entries = std::move(out);
-    };
     if (page == "ar/select_course") {
         // The game's course list; Single Race offers a course once its license has a medal (0x103FC0), the other
         // games all of them.
@@ -134,25 +127,9 @@ void concept_arcade_entries(const std::string& page, const std::string& game, co
         if (auto it = d.arcade_courses.find(list); it != d.arcade_courses.end())
             for (const GtData::ArcadeCourse& c : it->second)
                 if (game != "single_race" || concept_course_open(state(), rules.course_index(c.course))) wanted.push_back(c.course);
-        keep_in_order(wanted);
+        keep_in_order(entries, wanted, false);
     }
     (void)car_class; // (the car page's entries: ConceptHooks::cars, which knows the course)
-}
-
-std::vector<std::pair<std::string, std::string>> concept_course_parts(const std::string& entry) {
-    std::vector<std::pair<std::string, std::string>> out;
-    const GtData& d = S()->gt().data();
-    u32 len = 0;
-    for (const auto& [list, courses] : d.arcade_courses)
-        for (const GtData::ArcadeCourse& c : courses)
-            if (c.course == entry) len = c.length_m;
-    out.push_back({"total_length", ""});
-    char b[32];
-    if (!len) std::snprintf(b, sizeof b, "----");
-    else if (d.imperial()) std::snprintf(b, sizeof b, "%.3fmiles", double(len) / 1609.344);
-    else std::snprintf(b, sizeof b, "%4um", len);
-    out.push_back({"length", b});
-    return out;
 }
 
 namespace {
@@ -280,7 +257,7 @@ void concept_on_result(const GameResult& r) {
     const ConceptRules& rules = rules_of(d);
     ConceptState& st = state();
     const ConceptRun run = concept_run(rules, r.race_code, r.course);
-    if (run.mode < 0 || (!run.license() && r.mode != "single_race")) noticed().clear();
+    noticed().clear();
     // The pod races, 2 player races and free runs record nothing and grant nothing (concept §8, §9.4).
     if (run.mode < 0 || (!run.license() && r.mode != "single_race")) {
         if (r.records_done && saving_enabled()) save_progress(s);
@@ -288,7 +265,6 @@ void concept_on_result(const GameResult& r) {
     }
     LOG_INFO("concept: %s on course %d: place %d, medal %d", r.race_code.c_str(), run.course, r.position, r.license_medal);
     record_result(st, run, r);
-    noticed().clear();
     // The prize pass (§8 steps 2 to 4): its grants are queued for presentation, then flagged and saved at once.
     const std::vector<ConceptGrant> grants = concept_prize_pass(rules, st, run);
     for (const ConceptGrant& g : grants) LOG_INFO("concept: %s granted", g.name.c_str());

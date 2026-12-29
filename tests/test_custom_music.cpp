@@ -156,6 +156,25 @@ void write(const std::filesystem::path& p, const Bytes& b) {
     std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size()));
 }
 
+// A WAV header with `format`, `bits` and `channels` around `data`.
+Bytes wav_of(u16 format, u16 channels, u32 rate, u16 bits, const Bytes& data) {
+    Bytes b;
+    put(b, "RIFF");
+    put32(b, u32(36 + data.size()));
+    put(b, "WAVEfmt ");
+    put32(b, 16);
+    put16(b, format);
+    put16(b, channels);
+    put32(b, rate);
+    put32(b, rate * channels * bits / 8);
+    put16(b, u16(channels * bits / 8));
+    put16(b, bits);
+    put(b, "data");
+    put32(b, u32(data.size()));
+    b.insert(b.end(), data.begin(), data.end());
+    return b;
+}
+
 std::string utf8(const std::filesystem::path& p) {
     const std::u8string s = p.u8string();
     return std::string(s.begin(), s.end());
@@ -594,19 +613,7 @@ Bytes sine_wav(double seconds, double amp) {
         const s16 v = s16(std::lround(amp * 32767.0 * std::sin(2 * 3.141592653589793 * 997.0 * f / rate)));
         put16(data, u16(v)), put16(data, u16(v));
     }
-    Bytes b;
-    put(b, "RIFF");
-    put32(b, u32(36 + data.size()));
-    put(b, "WAVE");
-    put(b, "fmt ");
-    put32(b, 16);
-    put16(b, 1), put16(b, 2);
-    put32(b, rate), put32(b, rate * 4);
-    put16(b, 4), put16(b, 16);
-    put(b, "data");
-    put32(b, u32(data.size()));
-    b.insert(b.end(), data.begin(), data.end());
-    return b;
+    return wav_of(1, 2, rate, 16, data);
 }
 
 // Polls until the scan and the measuring are done (and their results taken in).
@@ -1140,24 +1147,6 @@ TEST(music_file_odd_files) {
         for (size_t got; (got = s.read(buf.data(), 1024)) > 0 && n < 10'000'000;) n += got;
         return n;
     };
-    // A WAV header with `format`, `bits` and `channels` around `data`.
-    auto wav_of = [](u16 format, u16 channels, u32 rate, u16 bits, const Bytes& data) {
-        Bytes b;
-        put(b, "RIFF");
-        put32(b, u32(36 + data.size()));
-        put(b, "WAVEfmt ");
-        put32(b, 16);
-        put16(b, format);
-        put16(b, channels);
-        put32(b, rate);
-        put32(b, rate * channels * bits / 8);
-        put16(b, u16(channels * bits / 8));
-        put16(b, bits);
-        put(b, "data");
-        put32(b, u32(data.size()));
-        b.insert(b.end(), data.begin(), data.end());
-        return b;
-    };
     struct Case {
         u16 format, channels;
         u32 rate;
@@ -1470,7 +1459,8 @@ TEST(race_music_next_race_song) {
             make(music, race::MusicSource::Custom);
             const std::string first = run(music);
             music.stop(audio);
-            CHECK(first != "-" && run(music) != first);
+            const std::string second = run(music);
+            CHECK(first != "-" && second != "-" && second != first);
             music.stop(audio);
         }
         {
@@ -1622,17 +1612,16 @@ TEST(input_chord_capture_and_fire) {
     CHECK(again.actions(0).of(PadAction::NextSong).size() == 1 && again.actions(1).of(PadAction::NextSong).empty());
 }
 
-// Chords on a controller (SDL's virtual gamepad): buttons together, a trigger, a stick direction;
-// captured from the presses until all are let go, firing once when all are down, named as the
-// controller names them.
-TEST(input_chord_gamepad) {
+// Runs `body` with player 1 on a new virtual "Test Pad" (SDL's virtual gamepad) of three buttons, the ones in
+// `buttons`, and every axis; `frame` pumps the controller's events into `in` and steps it 1/60 s.
+void with_test_pad(u32 buttons, const std::function<void(InputManager& in, SDL_Joystick* pad, const std::function<void()>& frame)>& body) {
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) SKIP("no SDL gamepad subsystem");
     SDL_VirtualJoystickDesc desc;
     SDL_INIT_INTERFACE(&desc);
     desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
     desc.name = "Test Pad";
-    desc.nbuttons = 3; // in mask order: south, back, right shoulder
-    desc.button_mask = (1u << SDL_GAMEPAD_BUTTON_SOUTH) | (1u << SDL_GAMEPAD_BUTTON_BACK) | (1u << SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+    desc.nbuttons = 3;
+    desc.button_mask = buttons;
     desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
     desc.axis_mask = (1u << SDL_GAMEPAD_AXIS_COUNT) - 1;
     const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
@@ -1642,11 +1631,25 @@ TEST(input_chord_gamepad) {
         InputManager in;
         in.set_device_filter(0, desc.name); // player 1 on it, whatever else is connected or connects
         in.set_background(true); // no window has the focus here
-        auto frame = [&] {
+        body(in, pad, [&] {
             SDL_UpdateJoysticks();
             for (SDL_Event e; SDL_PollEvent(&e);) in.handle_event(e);
             in.update(1.0 / 60);
-        };
+        });
+        in.set_background(false);
+        SDL_CloseJoystick(pad);
+    }
+    if (id) SDL_DetachVirtualJoystick(id);
+    SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+}
+
+// Chords on a controller (SDL's virtual gamepad): buttons together, a trigger, a stick direction;
+// captured from the presses until all are let go, firing once when all are down, named as the
+// controller names them.
+TEST(input_chord_gamepad) {
+    // in mask order: south, back, right shoulder
+    const u32 buttons = (1u << SDL_GAMEPAD_BUTTON_SOUTH) | (1u << SDL_GAMEPAD_BUTTON_BACK) | (1u << SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+    with_test_pad(buttons, [](InputManager& in, SDL_Joystick* pad, const std::function<void()>& frame) {
         frame();
         CHECK(in.device_name(0) == "Test Pad");
         auto button = [&](int b, bool down) { SDL_SetJoystickVirtualButton(pad, b, down); };
@@ -1704,11 +1707,7 @@ TEST(input_chord_gamepad) {
         frame();
         CHECK(!in.action_pressed(0, PadAction::NextSong));
         button(1, false), button(2, false);
-        in.set_background(false);
-        SDL_CloseJoystick(pad);
-    }
-    if (id) SDL_DetachVirtualJoystick(id);
-    SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    });
 }
 
 // A chord that is down takes its inputs from the pads (issue 322): RB + D-pad Left skips a song
@@ -1716,28 +1715,9 @@ TEST(input_chord_gamepad) {
 // taken until it is let go, whichever goes first; an input pressed before the chord was complete
 // reaches the pads until then.
 TEST(input_chord_takes_its_inputs) {
-    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) SKIP("no SDL gamepad subsystem");
-    SDL_VirtualJoystickDesc desc;
-    SDL_INIT_INTERFACE(&desc);
-    desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
-    desc.name = "Test Pad";
-    desc.nbuttons = 3; // in mask order: back, right shoulder, d-pad left
-    desc.button_mask = (1u << SDL_GAMEPAD_BUTTON_BACK) | (1u << SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) |
-                       (1u << SDL_GAMEPAD_BUTTON_DPAD_LEFT);
-    desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
-    desc.axis_mask = (1u << SDL_GAMEPAD_AXIS_COUNT) - 1;
-    const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
-    SDL_Joystick* pad = id ? SDL_OpenJoystick(id) : nullptr;
-    CHECK(pad != nullptr);
-    if (pad) {
-        InputManager in;
-        in.set_device_filter(0, desc.name);
-        in.set_background(true);
-        auto frame = [&] {
-            SDL_UpdateJoysticks();
-            for (SDL_Event e; SDL_PollEvent(&e);) in.handle_event(e);
-            in.update(1.0 / 60);
-        };
+    // in mask order: back, right shoulder, d-pad left
+    const u32 buttons = (1u << SDL_GAMEPAD_BUTTON_BACK) | (1u << SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) | (1u << SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+    with_test_pad(buttons, [](InputManager& in, SDL_Joystick* pad, const std::function<void()>& frame) {
         auto button = [&](int b, bool down) { SDL_SetJoystickVirtualButton(pad, b, down); };
         auto stick = [&](Sint16 v) { SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_LEFTX, v); };
         auto left = [&] { return in.race_pad(0).down(PadButton::Left) || in.pad(0).down(PadButton::Left); };
@@ -1791,11 +1771,7 @@ TEST(input_chord_takes_its_inputs) {
         CHECK(steer() < -0.9f && !in.action_pressed(0, PadAction::PreviousSong));
         stick(0);
         frame();
-        in.set_background(false);
-        SDL_CloseJoystick(pad);
-    }
-    if (id) SDL_DetachVirtualJoystick(id);
-    SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    });
 }
 
 // The driving layout's song buttons: hidden without custom music unless shown in the editor,

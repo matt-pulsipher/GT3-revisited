@@ -17,7 +17,7 @@ for p in doc['meshes'][0]['primitives']:
         pts.append((name,) + struct.unpack_from('<3f', b, off + 12 * i))
 xs = [p[1] for p in pts]; ys = [p[2] for p in pts]; zs = [p[3] for p in pts]
 print('x', min(xs), max(xs), 'y', min(ys), max(ys), 'z(front +)', min(zs), max(zs))
-# width without the mirrors: max |x| of points below 0.85 m or away from the mirror zone
+# width without the mirrors: max |x| leaving out mirror_chrome and points 0.75-1.0 m high and over 1 m out
 w = max(abs(p[1]) for p in pts if p[0] != 'mirror_chrome' and not (0.75 < p[2] < 1.0 and abs(p[1]) > 1.0))
 print('half width w/o mirrors', w)
 for lo, hi in ((0, 0.3), (0.3, 0.6), (0.6, 0.8), (0.8, 1.0)):

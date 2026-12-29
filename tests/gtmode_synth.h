@@ -77,7 +77,6 @@ class DbWriter {
 public:
     DbWriter() {
         sizes_.fill(0x20);
-        sizes_[3] = 0x20;    // chassis
         sizes_[5] = 0x48;    // racing modify (body)
         sizes_[6] = 0x58;    // engine
         sizes_[12] = 0x24;   // turbine kit

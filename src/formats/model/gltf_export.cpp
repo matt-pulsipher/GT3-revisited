@@ -384,14 +384,19 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
             const int ac = w.accessor(w.view(a0.col.data(), a0.col.size() * 4, 34962), 5121, n, "VEC4", ",\"normalized\":true");
             std::string attrs = "\"POSITION\":" + std::to_string(ap) + (an >= 0 ? ",\"NORMAL\":" + std::to_string(an) : std::string()) +
                                 ",\"TEXCOORD_0\":" + std::to_string(au) + ",\"COLOR_0\":" + std::to_string(ac);
-            if (opt.exact_colors) {
+            // The colors as floats, 0xFF as 1: attributes <prefix>RGB and <prefix>ALPHA.
+            auto float_colors = [&](const std::vector<u32>& col, const std::string& prefix) {
                 std::vector<float> rgb(n * 3), alpha(n);
                 for (size_t i = 0; i < n; ++i) {
-                    for (int k = 0; k < 3; ++k) rgb[i * 3 + size_t(k)] = float((a0.col[i] >> (8 * k)) & 0xFF) / 255.0f;
-                    alpha[i] = float(a0.col[i] >> 24) / 255.0f;
+                    for (int k = 0; k < 3; ++k) rgb[i * 3 + size_t(k)] = float((col[i] >> (8 * k)) & 0xFF) / 255.0f;
+                    alpha[i] = float(col[i] >> 24) / 255.0f;
                 }
-                attrs += ",\"_RGB\":" + std::to_string(w.accessor(w.view(rgb.data(), rgb.size() * 4, 34962), 5126, n, "VEC3"));
-                attrs += ",\"_ALPHA\":" + std::to_string(w.accessor(w.view(alpha.data(), alpha.size() * 4, 34962), 5126, n, "SCALAR"));
+                attrs += ",\"" + prefix + "RGB\":" + std::to_string(w.accessor(w.view(rgb.data(), rgb.size() * 4, 34962), 5126, n, "VEC3"));
+                attrs += ",\"" + prefix + "ALPHA\":" +
+                         std::to_string(w.accessor(w.view(alpha.data(), alpha.size() * 4, 34962), 5126, n, "SCALAR"));
+            };
+            if (opt.exact_colors) {
+                float_colors(a0.col, "_");
                 // (a 3D program that stores v as 1 - v gives small ones back a little off)
                 attrs += ",\"_TEXCOORD\":" + std::to_string(w.accessor(w.view(a0.uv.data(), a0.uv.size() * 4, 34962), 5126, n, "VEC2"));
                 if (normals) // (exactly: a 3D program keeps its own normals a little apart per corner)
@@ -419,15 +424,9 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
                 if (normals)
                     attrs += ",\"_KEY1_NORMAL\":" + std::to_string(w.accessor(w.view(a1.nrm.data(), a1.nrm.size() * 4, 34962), 5126, n, "VEC3"));
                 attrs += ",\"_KEY1_TEXCOORD_0\":" + std::to_string(w.accessor(w.view(a1.uv.data(), a1.uv.size() * 4, 34962), 5126, n, "VEC2"));
-                // (the colors as floats, 0xFF as 1: a 3D program takes four normalized bytes for a second set of vertex
-                // colors, and then writes the first set wrong)
-                std::vector<float> rgb(n * 3), alpha(n);
-                for (size_t i = 0; i < n; ++i) {
-                    for (int k = 0; k < 3; ++k) rgb[i * 3 + size_t(k)] = float((a1.col[i] >> (8 * k)) & 0xFF) / 255.0f;
-                    alpha[i] = float(a1.col[i] >> 24) / 255.0f;
-                }
-                attrs += ",\"_KEY1_RGB\":" + std::to_string(w.accessor(w.view(rgb.data(), rgb.size() * 4, 34962), 5126, n, "VEC3"));
-                attrs += ",\"_KEY1_ALPHA\":" + std::to_string(w.accessor(w.view(alpha.data(), alpha.size() * 4, 34962), 5126, n, "SCALAR"));
+                // (floats: a 3D program takes four normalized bytes for a second set of vertex colors, and then writes the
+                // first set wrong)
+                float_colors(a1.col, "_KEY1_");
                 if (morph) { // (the differences: what a 3D program blends by the weight)
                     std::vector<float> dp(n * 3), dn(normals ? n * 3 : 0);
                     float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
@@ -478,7 +477,7 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
         }
 
         // Moving parts: a node "moving parts" with a node per moving node, and under it a node per draw (extras
-        // "draw": its animator and data), its pieces as meshes; a glTF animation per animator moves them.
+        // "draw": its animator and data), its pieces as meshes; the file's one glTF animation moves them.
         std::string layer_extras;
         std::vector<int> layer_children;
         if (layer.moving && !layer.moving->empty()) {

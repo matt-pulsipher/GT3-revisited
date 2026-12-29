@@ -15,7 +15,6 @@ namespace {
 
 struct Vec3 {
     double x = 0, y = 0, z = 0;
-    Vec3 operator+(const Vec3& o) const { return {x + o.x, y + o.y, z + o.z}; }
     Vec3 operator-(const Vec3& o) const { return {x - o.x, y - o.y, z - o.z}; }
     Vec3 operator*(double s) const { return {x * s, y * s, z * s}; }
 };
@@ -26,8 +25,8 @@ inline Vec3 cross(const Vec3& a, const Vec3& b) {
 }
 inline double len2(const Vec3& a) { return dot(a, a); }
 
-// Symmetric 4x4 error quadric stored as 10 doubles plus accumulated weight `w` so
-// `eval(p) / w` gives the true mean-squared geometric distance in unit-extent space.
+// Symmetric 4x4 error quadric stored as 10 doubles plus accumulated weight `w`; `eval(p)`
+// divides by `w`, giving the mean-squared geometric distance in unit-extent space.
 struct Quadric {
     double a00 = 0, a01 = 0, a02 = 0, a03 = 0;
     double a11 = 0, a12 = 0, a13 = 0;
@@ -177,13 +176,15 @@ Mesh weld_identical(const Mesh& src) {
 
 Mesh simplify_mesh(const Mesh& given, size_t target_triangles, std::vector<u32>* out_prim_map, const SimplifyOptions& opt) {
     const size_t total_tris = given.indices.size() / 3;
-    if (given.vertices.empty() || given.primitives.empty() || total_tris <= target_triangles) {
+    // The mesh as it is: each primitive its own.
+    auto unchanged = [&] {
         if (out_prim_map) {
             out_prim_map->resize(given.primitives.size());
             for (u32 i = 0; i < u32(given.primitives.size()); ++i) (*out_prim_map)[i] = i;
         }
         return given;
-    }
+    };
+    if (given.vertices.empty() || given.primitives.empty() || total_tris <= target_triangles) return unchanged();
 
     const Mesh src = weld_identical(given);
     const u32 nv = u32(src.vertices.size());
@@ -206,13 +207,7 @@ Mesh simplify_mesh(const Mesh& given, size_t target_triangles, std::vector<u32>*
             }
         }
     }
-    if (tris.size() <= target_triangles) {
-        if (out_prim_map) {
-            out_prim_map->resize(src.primitives.size());
-            for (u32 i = 0; i < u32(src.primitives.size()); ++i) (*out_prim_map)[i] = i;
-        }
-        return given;
-    }
+    if (tris.size() <= target_triangles) return unchanged();
 
     // 2. Weld spatially coincident vertices (~0.01% of model extent) into canonical positions.
     Vec3 bmin{1e30, 1e30, 1e30}, bmax{-1e30, -1e30, -1e30};
@@ -592,7 +587,6 @@ Mesh simplify_mesh(const Mesh& given, size_t target_triangles, std::vector<u32>*
             // Also mark all vertices on pu's surviving incident triangles as targets (bit 1) so they cannot move
             // and invalidate our normal-flip check during this pass, while still allowing other vertices to collapse onto them.
             state[c.pu] |= 1u;
-            state[c.pv] |= 2u;
             for (u32 ai = beg; ai < end; ++ai) {
                 const Tri& t = tris[adj[ai]];
                 state[pos_id[t.v[0]]] |= 2u;

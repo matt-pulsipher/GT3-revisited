@@ -228,6 +228,7 @@ TEST(device_test_unsafe_values_are_never_used) {
         s.measured(d(st->values));
         if (++n >= 60) break;
     }
+    CHECK(!s.next()); // (finished within the 60 steps)
     const Result r = s.result();
     CHECK(value(r.values, "car_detail") == "high");
     CHECK(value(r.values, "msaa") == "1");
@@ -418,6 +419,7 @@ Result run_rt(Search& search, const RtDevice& d, std::vector<std::string>* order
         search.measured(d(st->values));
         if (++n >= 30) break;
     }
+    CHECK(!search.next()); // (finished within the 30 steps)
     return search.result();
 }
 
@@ -462,6 +464,7 @@ TEST(device_test_ray_tracing_not_tried_when_stock_misses) {
     std::vector<std::string> order;
     const Result r = run_rt(s, d, &order);
     for (const std::string& w : order) CHECK(w.find("ray tracing") == std::string::npos);
+    CHECK(order.size() >= 2 && order[0] == "best" && order[1] == "msaa 2"); // (the levers after stock)
     CHECK(r.trials.empty());
     CHECK(r.trial == -1);
     CHECK(value(r.values, "ray_tracing") == "off");

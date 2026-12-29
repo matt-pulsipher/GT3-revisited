@@ -10,7 +10,8 @@
 //
 // Ours draws between the race's frames (the position blended like the cars'); the earlier position is the eye-space one at
 // the same time one race frame (1/60 s) before, from each particle's last few drawn positions, so a streak spans one race
-// frame at any display rate (GT3 draws once per frame: the last frame's position).
+// frame where those positions reach back that far, else back to the oldest kept (GT3 draws once per frame: the last
+// frame's position).
 
 #include "render/view3d.h"
 #include "sim/exact/sparks.h"

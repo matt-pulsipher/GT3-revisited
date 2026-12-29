@@ -338,7 +338,6 @@ struct Mpeg2Decoder::Impl {
     // Called on the first slice of a picture, once all extensions are known.
     void begin_picture() {
         started = true;
-        decode_this = false;
         bool ok = have_seq && mpeg2 && have_pic_ext && pic_structure == 3 &&
                   (pic_type == kI || pic_type == kP || pic_type == kB);
         if (ok && pic_type == kP && bwd < 0) ok = false; // no reference yet

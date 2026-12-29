@@ -320,23 +320,6 @@ TEST(suspend_container_zstd_round_trip) {
     CHECK(again == file);
 }
 
-
-
-TEST(suspend_mode_matrix) {
-    using race::suspend::UiKind;
-    CHECK(race::suspend::ui_kind_for_launch_mode("single_race") == UiKind::SingleRace);
-    CHECK(race::suspend::ui_kind_for_launch_mode("time_trial") == UiKind::TimeTrial);
-    CHECK(race::suspend::ui_kind_for_launch_mode("free_run") == UiKind::FreeRun);
-    CHECK(race::suspend::ui_kind_for_launch_mode("go_machine_test") == UiKind::MachineTest);
-    CHECK(race::suspend::ui_kind_for_launch_mode("go_race") == UiKind::GtRace);
-    CHECK(race::suspend::ui_kind_for_launch_mode("go_free_run") == UiKind::GtFreeRun);
-    CHECK(race::suspend::ui_kind_for_launch_mode("go_license") == UiKind::License);
-    CHECK(race::suspend::ui_kind_for_launch_mode("go_preview") == UiKind::Unsupported);
-    CHECK(race::suspend::ui_kind_launch_mode(UiKind::GtRace) == std::string("go_race"));
-    CHECK(race::suspend::ui_kind_launch_mode(UiKind::GtFreeRun) == std::string("go_free_run"));
-    CHECK(race::suspend::ui_kind_launch_mode(UiKind::License) == std::string("go_license"));
-}
-
 TEST(suspend_glch_round_trip_and_strict_mode) {
     xs::LaunchMetadata v;
     v.mode = "go_race";
@@ -344,8 +327,6 @@ TEST(suspend_glch_round_trip_and_strict_mode) {
     v.event = v.race_code;
     v.course = "trialmt";
     v.car = "r34_gtr_v_99";
-    v.resume_set = "gt_mode";
-    v.resume_page = "race/syn";
     v.page = "race/entry";
     v.resume_set = "gt_mode";
     v.resume_page = "root";
@@ -644,9 +625,6 @@ TEST(suspend_gtmode_career_delta_reconstructs_scoped_live_state) {
     const std::vector<std::string> delta = race::suspend::capture_career_delta(base_text, live_text, 0, {"ct:trialmt"}, {});
     CHECK(!delta.empty());
     CHECK(race::suspend::apply_career_delta(base_text, delta) == live_text);
-    game::GameState divergent = live;
-    divergent.credits += 10; // deliberately outside the scoped race-visit delta
-    CHECK(race::suspend::apply_career_delta(base_text, delta) != game::save_to_text(divergent));
 }
 
 

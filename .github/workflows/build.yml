@@ -549,17 +549,20 @@ jobs:
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle-home
       PKG: gt3r-${{ needs.nightly.outputs.build == 'true' && format('{0}{1}', needs.nightly.outputs.version, needs.nightly.outputs.suffix) || github.ref_name }}-android
     steps:
-      - uses: actions/checkout@v4
+      - &checkout
+        uses: actions/checkout@v4
         with:
           ref: ${{ needs.nightly.outputs.sha }} # (empty: the run's own commit)
-      - name: Nightly version
+      - &nightly-version
+        name: Nightly version
         if: needs.nightly.outputs.build == 'true'
         shell: bash
         env:
           VERSION: ${{ needs.nightly.outputs.version }}
           SUFFIX: ${{ needs.nightly.outputs.suffix }}
         run: tools/release/nightly-version.sh "$VERSION" "$SUFFIX"
-      - uses: actions/setup-java@v4
+      - &setup-java
+        uses: actions/setup-java@v4
         with:
           distribution: zulu
           java-version: 21
@@ -572,7 +575,8 @@ jobs:
             .gradle-home/wrapper/dists
           key: gradle-${{ hashFiles('android/build.gradle', 'android/app/build.gradle', 'android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-
-      - name: Install NDK and CMake
+      - &ndk
+        name: Install NDK and CMake
         run: |
           yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --install \
             "ndk;27.0.12077973" "cmake;3.22.1" > /dev/null
@@ -600,11 +604,13 @@ jobs:
       - name: Rename
         if: steps.apk.outputs.built == 'true'
         run: cp android/app/build/outputs/apk/release/app-release.apk "$PKG.apk"
-      - uses: actions/attest-build-provenance@v2
+      - &attest
+        uses: actions/attest-build-provenance@v2
         if: startsWith(github.ref, 'refs/tags/v') && steps.apk.outputs.built == 'true'
         with:
           subject-path: ${{ env.PKG }}.apk
-      - uses: actions/upload-artifact@v4
+      - &upload
+        uses: actions/upload-artifact@v4
         if: steps.apk.outputs.built == 'true'
         with:
           name: ${{ env.PKG }}
@@ -630,20 +636,9 @@ jobs:
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle-home
       PKG: gt3r-${{ needs.nightly.outputs.build == 'true' && format('{0}{1}', needs.nightly.outputs.version, needs.nightly.outputs.suffix) || github.ref_name }}-quest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.nightly.outputs.sha }} # (empty: the run's own commit)
-      - name: Nightly version
-        if: needs.nightly.outputs.build == 'true'
-        shell: bash
-        env:
-          VERSION: ${{ needs.nightly.outputs.version }}
-          SUFFIX: ${{ needs.nightly.outputs.suffix }}
-        run: tools/release/nightly-version.sh "$VERSION" "$SUFFIX"
-      - uses: actions/setup-java@v4
-        with:
-          distribution: zulu
-          java-version: 21
+      - *checkout
+      - *nightly-version
+      - *setup-java
       - name: Gradle cache (restore)
         id: gradle-cache
         uses: actions/cache/restore@v4
@@ -653,10 +648,7 @@ jobs:
             .gradle-home/wrapper/dists
           key: gradle-${{ hashFiles('android/build.gradle', 'android/app/build.gradle', 'android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-
-      - name: Install NDK and CMake
-        run: |
-          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --install \
-            "ndk;27.0.12077973" "cmake;3.22.1" > /dev/null
+      - *ndk
       - name: Fetch SDL (development branch)
         run: android/fetch-sdl.sh --xr
       - name: Build Quest APK (release key)
@@ -678,16 +670,8 @@ jobs:
       - name: Rename
         if: steps.apk.outputs.built == 'true'
         run: cp android/app/build/outputs/apk/release/app-quest-release.apk "$PKG.apk"
-      - uses: actions/attest-build-provenance@v2
-        if: startsWith(github.ref, 'refs/tags/v') && steps.apk.outputs.built == 'true'
-        with:
-          subject-path: ${{ env.PKG }}.apk
-      - uses: actions/upload-artifact@v4
-        if: steps.apk.outputs.built == 'true'
-        with:
-          name: ${{ env.PKG }}
-          path: ${{ env.PKG }}.apk
-          if-no-files-found: error
+      - *attest
+      - *upload
 
   # A version tag's run: check the tag's commit in another run (normally its push to
   # master, which may still be going: this waits for it). A run that ended without passing them

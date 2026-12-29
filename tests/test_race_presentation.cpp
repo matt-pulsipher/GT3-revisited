@@ -84,6 +84,16 @@ PauseMenu::Result press(PauseMenu& m, menu::flow::MenuKey k) {
     return r;
 }
 
+// The first seed whose first draw cuts on board (the 7 % chance).
+u32 onboard_cut_seed() {
+    for (u32 seed = 1;; ++seed) {
+        GameRandom q;
+        q.x = seed;
+        q.next();
+        if (q.rand01() < 0.07f) return seed;
+    }
+}
+
 } // namespace
 
 TEST(race_record_rank) {
@@ -449,13 +459,7 @@ TEST(race_replay_broadcast_onboard_cut) {
     // The cut turns the camera on board the partner's car until the shot ends (TOP / AUTO wait
     // its first 3 s); a new target ends it at once.
     GtrcScript one = script_of({trackside(1000, 1900, 0, 30)});
-    u32 seed = 1;
-    for (;; ++seed) { // a seed whose first draw cuts on board
-        GameRandom q;
-        q.x = seed;
-        q.next();
-        if (q.rand01() < 0.07f) break;
-    }
+    const u32 seed = onboard_cut_seed();
     ReplayDirector d(&one);
     d.set_view_mode(2);
     d.set_pair(true);
@@ -480,13 +484,7 @@ TEST(race_replay_broadcast_onboard_cut) {
 // mounts skip the car the camera is on, so the camera reports it on board that car (issue 426).
 TEST(race_replay_onboard_cut_hides_ridden_car) {
     GtrcScript one = script_of({trackside(1000, 1900, 0, 30)});
-    u32 seed = 1;
-    for (;; ++seed) { // a seed whose first draw cuts on board
-        GameRandom q;
-        q.x = seed;
-        q.next();
-        if (q.rand01() < 0.07f) break;
-    }
+    const u32 seed = onboard_cut_seed();
     auto rig_after_cut = [&](bool with_partner, CameraRig& c, ReplayDirector& d) {
         d.set_view_mode(2);
         d.set_pair(true);
