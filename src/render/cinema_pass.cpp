@@ -1142,7 +1142,7 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
     struct ItemCache {
         Mat4 mvp, prev_mvp, mv, normal_mv;
         float item_scale;
-        bool item_id, prev_same, is_car_vis, is_own_car, allow_car_glass;
+        bool item_id, prev_same, is_car_vis, allow_car_glass;
         int want_lod;
     };
     const Mat4 pv_mat = has_prev_vp ? prev_vp : vp;
@@ -1169,7 +1169,6 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
             mesh_near_far_clip = (opt.far_clip > 0.0f);
         }
         const bool is_car_vis = ic.is_car_vis;
-        const bool is_own_car = ic.is_own_car;
         const bool allow_car_glass = ic.allow_car_glass;
         bool pushed_vert = false;
         const auto& textures = item.model->textures();
@@ -1208,7 +1207,7 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
             }
             const float aref = (prim.flags & scene::kAlphaTest) ? (prim.alpha_ref >= 0.0f ? prim.alpha_ref : opt.alpha_ref)
                                                                 : (is_car_glass ? 0.14f : 0.0f);
-            const bool use_early_z = (aref <= 0.0f) && !is_own_car && !mesh_near_far_clip;
+            const bool use_early_z = (aref <= 0.0f) && !mesh_near_far_clip;
             SDL_GPUGraphicsPipeline* want_pipe = use_early_z
                 ? ((prim.flags & scene::kDoubleSided) ? pipe_aux_opaque_none_ : (opt.mirrored ? pipe_aux_opaque_front_ : pipe_aux_opaque_back_))
                 : ((prim.flags & scene::kDoubleSided) ? pipe_aux_none_ : (opt.mirrored ? pipe_aux_front_ : pipe_aux_back_));
@@ -1233,7 +1232,7 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
                     vu.normal_mv = normal_matrix_3x3(mv);
                 }
                 vu.params[0] = opt.far_clip;
-                vu.params[1] = is_own_car ? 0.85f : std::max(opt.guard_near, 0.0f);
+                vu.params[1] = std::max(opt.guard_near, 0.0f);
                 SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof(vu));
                 pushed_vert = true;
             }
@@ -1365,9 +1364,9 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
             ic.normal_mv = normal_matrix_3x3(ic.mv);
             const Vec3 item_pos{item.transform.at(0, 3), item.transform.at(1, 3), item.transform.at(2, 3)};
             const Vec3 to_car = item_pos - eye;
+            const bool is_own_car = is_car_vis && (dot(to_car, to_car) < 2.2f * 2.2f);
             ic.is_car_vis = is_car_vis;
-            ic.is_own_car = is_car_vis && (dot(to_car, to_car) < 2.2f * 2.2f);
-            ic.allow_car_glass = is_car_vis && !ic.is_own_car;
+            ic.allow_car_glass = is_car_vis && !is_own_car;
             ic.want_lod = item.lod == -1 ? -1 : (item.lod >= 0 ? item.lod : opt.lod);
 
             if (item.nodes) {

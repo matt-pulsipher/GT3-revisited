@@ -12,7 +12,7 @@ layout(set = 1, binding = 0) uniform AuxVertUniforms {
     mat4 prev_mvp;   // prev_vp * prev_world
     mat4 mv;
     mat4 normal_mv;  // upper 3x3: view-space normal matrix
-    vec4 params;     // x: far clip (0: none), y: near clip (0.85 on the player's own car), zw: unused
+    vec4 params;     // x: far clip (0: none), y: near clip (guard_near), zw: unused
 } u;
 
 layout(location = 0) out vec3 v_view_pos;
