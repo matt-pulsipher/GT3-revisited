@@ -425,21 +425,27 @@ Installed commit(Job& job, const std::string& data, Preview& p) {
     if (!fs::is_directory(fs::symlink_status(temp)) || !fs::is_directory(fs::symlink_status(temp / "unpacked")))
         throw FormatError("Staging folder changed.");
     Installed next{p.file.id, p.file.added, p.file.version.empty() ? p.mod.version : p.file.version, {}, {}};
+    if (!fs::create_directory(temp / "defaults")) throw FormatError("Unexpected staged defaults.");
+    std::vector<std::unique_ptr<ModDefaultsChange>> defaults;
     for (auto& dest : p.destinations) {
         auto fresh = temp / "unpacked" / dest;
         if (fingerprint(job, fresh, true) != p.staged_hashes.at(dest)) throw FormatError("Staged files changed. Download again.");
         auto conflict = external_conflict(job, mods, current, fresh, p.staged_hashes.at(dest));
         if (!conflict.empty()) throw FormatError(conflict);
+        auto original = package_mod_settings(utf8(temp / "unpacked"), dest);
         if (current.paths.count(dest))
             preserve(mods / dest, fresh);
         else if (present(mods / dest))
             throw FormatError("Destination is now occupied.");
         next.paths[dest] = fingerprint(job, fresh, true);
+        auto installed = present(fresh / "mod.ini") ? small(fresh / "mod.ini") : "";
+        defaults.push_back(std::make_unique<ModDefaultsChange>(utf8(mods), dest, utf8(temp / "defaults"), original, installed));
     }
     if (present(temp / "record")) throw FormatError("Unexpected staging file.");
     save(temp / "record", p, next);
     job.check();
     // Commit folders and receipt together. No cancellable work after this boundary.
+    for (auto& change : defaults) change->apply();
     size_t moved = 0, saved = 0;
     try {
         for (auto& dest : p.destinations) {
@@ -463,6 +469,7 @@ Installed commit(Job& job, const std::string& data, Preview& p) {
         }
         throw;
     }
+    for (auto& change : defaults) change->commit();
     return next;
 }
 } // namespace gt3r::gb

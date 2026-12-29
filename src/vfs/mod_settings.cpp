@@ -1,6 +1,7 @@
 #include "vfs/mod_settings.h"
 #include "base/config.h"
 #include "base/file.h"
+#include "base/sha256.h"
 #include "render/mod_shader_source.h"
 #include <cerrno>
 #include <climits>
@@ -102,12 +103,85 @@ struct Document {
                 spans.push_back(span);
             }
         }
+        for (auto& field : settings.fields)
+            field.default_value = field.value;
     }
 };
-
+std::string digest(std::string_view data) {
+    return sha256_hex(ByteSpan(reinterpret_cast<const u8*>(data.data()), data.size()));
+}
+fs::path defaults_path(const std::string& mods, const std::string& folder, bool create) {
+    auto root = path(mods);
+    if (root.filename().empty()) root = root.parent_path();
+    auto dir = root.parent_path() / "mod-defaults";
+    if (create && !fs::exists(fs::symlink_status(dir))) fs::create_directory(dir);
+    auto status = fs::symlink_status(dir);
+    if (fs::exists(status) && !fs::is_directory(status)) throw FormatError("Unsafe mod defaults directory.");
+    return dir / (digest(folder) + ".ini");
+}
+std::string key(const ModSetting& f) {
+    return f.integer ? "priority" : "shader." + f.name;
+}
+void load_defaults(const std::string& mods, const std::string& folder, ModSettings& settings) {
+    auto data = source(defaults_path(mods, folder, false));
+    if (!data) return;
+    auto record = IniDocument::parse(*data);
+    // A different manifest in a reused folder is a new baseline.
+    if (record.get("defaults", "manifest") != digest(settings.source.value_or(""))) return;
+    for (auto& f : settings.fields) {
+        auto value = record.get("defaults", key(f));
+        if (value && f.valid(*value)) f.default_value = *value;
+    }
+}
 } // namespace
-ModSettings read_mod_settings(const std::string& mods, const std::string& folder) {
+
+ModDefaultsChange::ModDefaultsChange(const std::string& mods, const std::string& folder, const std::string& staging,
+                                     const ModSettings& defaults, std::string_view installed) {
+    auto target = defaults_path(mods, folder, true);
+    auto temp = path(staging) / ("new-" + digest(folder) + ".ini");
+    auto backup = path(staging) / ("old-" + digest(folder) + ".ini");
+    if (fs::exists(fs::symlink_status(temp)) || fs::exists(fs::symlink_status(backup)))
+        throw FormatError("Unexpected staged defaults.");
+    IniDocument record;
+    record.set("defaults", "manifest", digest(installed));
+    for (const auto& f : defaults.fields)
+        record.set("defaults", key(f), f.default_value);
+    file_ = utf8(target);
+    backup_ = utf8(backup);
+    temp_ = utf8(temp);
+    if (!record.save(temp_)) throw FormatError("Cannot stage mod defaults.");
+}
+void ModDefaultsChange::apply() {
+    auto target = path(file_), backup = path(backup_);
+    had_previous_ = fs::exists(fs::symlink_status(target));
+    if (had_previous_ && !fs::is_regular_file(fs::symlink_status(target))) throw FormatError("Unsafe mod defaults file.");
+    if (had_previous_) fs::rename(target, backup);
+    if (!host_rename(temp_, file_)) {
+        if (had_previous_) fs::rename(backup, target);
+        throw FormatError("Cannot save mod defaults.");
+    }
+    applied_ = true;
+}
+ModDefaultsChange::~ModDefaultsChange() {
+    if (!applied_) return;
+    if (had_previous_)
+        host_rename(backup_, file_);
+    else {
+        std::error_code ec;
+        fs::remove(path(file_), ec);
+    }
+}
+void ModDefaultsChange::commit() {
+    applied_ = false;
+}
+
+ModSettings package_mod_settings(const std::string& mods, const std::string& folder) {
     return Document(manifest_path(mods, folder)).settings;
+}
+ModSettings read_mod_settings(const std::string& mods, const std::string& folder) {
+    auto settings = package_mod_settings(mods, folder);
+    load_defaults(mods, folder, settings);
+    return settings;
 }
 void save_mod_settings(const std::string& mods, const std::string& folder, const ModSettings& edit,
                        const std::atomic<bool>& cancel) {
@@ -130,10 +204,8 @@ void save_mod_settings(const std::string& mods, const std::string& folder, const
         else if (doc.priority_at != text.npos) {
             const bool crlf = doc.priority_at && text[doc.priority_at - 1] == '\r';
             changes[doc.priority_at] = {0, "\npriority = " + value + (crlf ? "\r" : "")};
-        } else if (text.empty())
+        } else
             changes[0] = {0, "[mod]\npriority = " + value + "\n"};
-        else
-            throw FormatError("Add a [mod] section before setting priority.");
     }
     if (changes.empty()) return;
     for (const auto& [at, change] : changes)
@@ -145,15 +217,18 @@ void save_mod_settings(const std::string& mods, const std::string& folder, const
         fs::path dir;
         ~Cleanup() {
             std::error_code ec;
-            fs::remove(dir / "mod.ini", ec);
-            fs::remove(dir, ec);
+            fs::remove_all(dir, ec);
         }
     } cleanup{dir};
     auto temp = utf8(dir / "mod.ini");
     if (!write_host_file(temp, ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size())))
         throw FormatError("Cannot write settings.");
+    load_defaults(mods, folder, doc.settings);
+    ModDefaultsChange defaults(mods, folder, utf8(dir), doc.settings, text);
     if (cancel) throw FormatError("Cancelled.");
     if (source(manifest_path(mods, folder)) != edit.source) throw FormatError("Settings changed on disk. Reopen Mod settings.");
+    defaults.apply();
     if (!host_rename(temp, utf8(file))) throw FormatError("Cannot replace mod.ini.");
+    defaults.commit();
 }
 } // namespace gt3r

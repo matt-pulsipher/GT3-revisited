@@ -62,6 +62,14 @@ edits. **Cancel** discards them. Both return to where you opened the editor.
 Priority and shader changes are written to the selected folder’s `mod.ini`.
 An external installer may replace that file on update.
 
+Choose **Reset to defaults** (Square, keyboard **S**) to preview the original
+priority and shader values for this mod. Its enabled status stays as selected.
+Use **Save changes** to apply the reset or **Cancel** to discard the draft.
+GameBanana updates keep your adjustments and refresh the defaults from the new
+package. For existing or externally installed mods, the game remembers the
+values in the current `mod.ini` before your first edit. An external change to
+that file starts a new baseline. Earlier values cannot be recovered this way.
+
 ## GameBanana mods
 
 Open **Mods → Browse Mods** (R2, or **Mod tools** on small screens) to load the

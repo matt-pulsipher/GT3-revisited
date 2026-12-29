@@ -213,6 +213,9 @@ TEST(gamebanana_untrusted_archive_and_manifestless) {
     save_settings(s.job, s.data, 26834, mod, record, "blue-sky", edit);
     CHECK(inventory(s.job, s.data, 26834, {mod}).at(1).conflict.empty());
     CHECK(read(s.mods / "blue-sky/mod.ini") == "[mod]\npriority = 12\n");
+    edit = read_settings(s.job, s.data, 26834, mod, record, "blue-sky");
+    edit.reset();
+    CHECK(edit.fields.front().value == "0");
 }
 TEST(gamebanana_update_preserves_identity_settings_and_local_changes) {
     Store s;
@@ -227,7 +230,9 @@ TEST(gamebanana_update_preserves_identity_settings_and_local_changes) {
     CHECK(config->save((dest / "mod.ini").string()));
     s.id = 6;
     s.name = "renamed-v2.zip";
-    s.zip = write_zip({{"mod.ini", blob(ini)}, {"shaders/sky.glsl", blob("two")}});
+    auto updated = ini;
+    updated.replace(updated.find("strength = 1"), 12, "strength = 0.75");
+    s.zip = write_zip({{"mod.ini", blob(updated)}, {"shaders/sky.glsl", blob("two")}});
     s.interrupt = true;
     CHECK(refused([&] { s.install(); }));
     s.interrupt = false;
@@ -243,6 +248,11 @@ TEST(gamebanana_update_preserves_identity_settings_and_local_changes) {
     CHECK(read(dest / "mod.ini").find("strength = 3") != std::string::npos);
     CHECK(read(s.root / "config.ini").find("blue-sky = off") != std::string::npos);
     CHECK(!fs::exists(s.mods / "renamed-v2"));
+    auto restore = read_mod_settings(s.mods.string(), "blue-sky");
+    restore.reset();
+    CHECK(restore.fields[0].value == "5" && restore.fields[1].value == "0.75");
+    save_settings(s.job, s.data, 26834, s.mod(), inventory(s.job, s.data, 26834, {s.mod()}).at(1), "blue-sky", restore);
+    CHECK(read(dest / "mod.ini").find("strength = 0.75") != std::string::npos);
     CHECK(inventory(s.job, s.data, 26834, {s.mod()}).at(1).file == 6);
     CHECK(inventory(s.job, s.data, 26838, {s.mod()}).empty());
     auto stale = s.stage();
@@ -356,15 +366,62 @@ TEST(mod_settings_offline_editor_for_external_folders) {
     CHECK(!editor.active() && writes == 1 && scans == 1 && !selected().enabled);
     CHECK(cfg.get(vfs.mods_section(), folder) == "off");
     CHECK(selected().priority == 4 && selected().shader_params.front().second == 1.05f);
+    auto saved = read(dir / "mod.ini");
+    open(selected());
+    press(PadButton::Square);
+    press(PadButton::Triangle);
+    CHECK(!editor.active() && read(dir / "mod.ini") == saved && scans == 1);
+    open(selected());
+    press(PadButton::Square);
+    press(PadButton::Start);
+    CHECK(!editor.active() && !selected().enabled && writes == 1 && scans == 2);
+    CHECK(read(dir / "mod.ini") == ini && selected().priority == 5 && selected().shader_params.front().second == 1);
     CHECK(read(s.mods / "Other/mod.ini") == ini);
     CHECK(!fs::exists(s.root / "gamebanana"));
     open(selected());
     press(PadButton::Cross);
-    std::ofstream(dir / "mod.ini", std::ios::binary) << ini;
+    std::ofstream(dir / "mod.ini", std::ios::binary) << saved;
     press(PadButton::Start);
-    CHECK(editor.active() && writes == 1 && scans == 1 && read(dir / "mod.ini") == ini);
+    CHECK(editor.active() && writes == 1 && scans == 2 && read(dir / "mod.ini") == saved);
     press(PadButton::Triangle);
     CHECK(!fs::exists(s.root / "gamebanana"));
+}
+
+TEST(mod_settings_defaults_follow_manifest_and_profile) {
+    Store a;
+    const auto other = a.root / "other" / "mods";
+    const std::string folder = "Shader Pack (2)";
+    const auto file = a.mods / folder / "mod.ini";
+    fs::create_directories(a.mods / folder);
+    fs::create_directories(other / folder);
+    std::ofstream(file, std::ios::binary) << ini;
+    auto open = [&] { return read_mod_settings(a.mods.string(), folder); };
+    auto edit = open();
+    edit.fields[0].value = "8";
+    save_mod_settings(a.mods.string(), folder, edit, a.job.cancel);
+    edit = open();
+    edit.fields[1].value = "0.25";
+    save_mod_settings(a.mods.string(), folder, edit, a.job.cancel);
+    fs::copy_file(file, other / folder / "mod.ini");
+    auto copy = read_mod_settings(other.string(), folder);
+    copy.reset();
+    CHECK(copy.fields[0].value == "8" && copy.fields[1].value == "0.25");
+    // An interrupted install must put the previous defaults back, even when
+    // preserving player settings would produce a byte-identical manifest.
+    {
+        auto incoming = package_mod_settings(a.mods.string(), folder);
+        ModDefaultsChange change(a.mods.string(), folder, a.root.string(), incoming, *incoming.source);
+        change.apply();
+        CHECK(open().fields[0].default_value == "8");
+    }
+    edit = open();
+    edit.reset();
+    CHECK(edit.fields[0].value == "5" && edit.fields[1].value == "1");
+    std::ofstream(file, std::ios::binary) << *edit.source << "newParam = 30\n";
+    CHECK(refused([&] { save_mod_settings(a.mods.string(), folder, edit, a.job.cancel); }));
+    edit = open();
+    edit.reset();
+    CHECK(edit.fields[0].value == "8" && edit.fields[1].value == "0.25" && edit.fields[2].value == "30");
 }
 
 TEST(mod_settings_local_path_and_removal_guards) {
@@ -547,6 +604,10 @@ TEST(gamebanana_menu_touch_pad_cancel_confirm_and_offline) {
     CHECK(!cfg.get("mods", "blue-sky"));
     press(PadButton::Triangle);
     press(PadButton::L2); // Shortcut opens the editor, Back stays on the selected card.
+    press(PadButton::Square);
+    press(PadButton::Start);
+    CHECK(!vfs.mods().front().enabled && read(s.mods / "blue-sky/mod.ini") == ini);
+    press(PadButton::L2);
     press(PadButton::Triangle);
     CHECK(browser.active() && toggles == 1);
     press(PadButton::R2); // Shortcut on the selected card

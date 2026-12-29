@@ -33,6 +33,17 @@ The writer rejects linked folders and files, checks for concurrent changes and
 stages a replacement in a temporary subdirectory on the same filesystem.
 Cancel discards the draft.
 
+Reset copies the default priority (zero if absent) and numeric shader parameters
+into the draft. Status is a per-disc preference and stays unchanged. The active
+profile keeps one small INI file per edited or downloaded folder under
+`mod-defaults/`. Its filename hashes the folder ID. Only a matching SHA-256
+digest of the exact installed manifest allows the editor to use the recorded
+values. Missing or stale records fall back to the current values. Settings saves
+and GT4R/TTR reordering retain the baseline. For an in-game update, read the
+package values before merging overrides and bind them to the resulting file.
+Stage and roll back the defaults with the installation. No launcher metadata
+or GameBanana requests are involved in a reset.
+
 ## Requests and lifetime
 
 Only opening Browse Mods starts a catalog request. Each open creates a new

@@ -49,7 +49,8 @@ struct ModSettingsEditor::State {
     TextKeyboard keyboard;
     TextKeyboard::Result typed = TextKeyboard::Result::None;
     MenuList list;
-    UiRect save, back;
+    UiRect save, reset, back;
+    bool restored = false;
     std::vector<MenuField::Place> places;
     int count() const { return int(settings.fields.size()) + 1; }
     ~State() {
@@ -60,7 +61,10 @@ struct ModSettingsEditor::State {
     void run(bool saving) {
         auto t = task = std::make_shared<Task>();
         t->saving = saving;
-        if (saving) t->settings = settings;
+        if (saving) {
+            restored = false;
+            t->settings = settings;
+        }
         std::thread([t, storage = storage, mods = mods, config = config, key = key, serial = serial] {
             try {
                 if (!t->saving)
@@ -135,21 +139,33 @@ struct ModSettingsEditor::State {
     }
     void editInput(const MenuInput& m, const std::vector<MenuAction>& actions, double dt) {
         auto apply = [&] { run(true); };
+        auto restore = [&] {
+            settings.reset();
+            restored = true;
+            message.clear();
+        };
         if (m.pressed(PadButton::Start)) return apply();
+        if (m.pressed(PadButton::Square)) return restore();
         int step = m.horizontal();
         for (const auto& a : actions) {
             if (a.kind != MenuAction::Kind::Click) continue;
             if (save.contains(a.x, a.y)) return apply();
+            if (reset.contains(a.x, a.y)) return restore();
             for (const auto& p : places) {
                 if (list.at(a.x, a.y) != p.row) continue;
                 if (p.back.contains(a.x, a.y)) step = -1;
                 if (p.forward.contains(a.x, a.y)) step = 1;
             }
         }
-        int click = list.update(m, actions, dt, count() + 1);
+        int click = list.update(m, actions, dt, count() + 2);
         if (click < 0 && !m.horizontal()) return;
         message.clear();
+        restored = false;
         int i = list.selected;
+        if (i == count() + 1) {
+            if (click >= 0) restore();
+            return;
+        }
         if (i == count()) {
             if (click >= 0) apply();
             return;
@@ -195,17 +211,19 @@ struct ModSettingsEditor::State {
         UiRect left{area.x, area.y, area.w * .57f, area.h};
         UiRect right{left.right(), area.y, area.w - left.w, area.h};
         ui.fill(right.x, right.y, right.w, right.h, p.panel);
-        // Keep Save reachable without scrolling through a long list of parameters.
+        // Keep both actions reachable without scrolling through a long list of parameters.
         float h = ui.touch() ? 54 : 46;
-        save = {left.x + 7, left.bottom() - h, left.w - 14, h};
+        reset = {left.x + 7, left.bottom() - h, (left.w - 21) * .5f, h};
+        save = {reset.right() + 7, reset.y, reset.w, h};
         left.h -= h;
         int chosen = list.selected;
+        menu_button(ui, reset, "Reset to defaults", chosen == count() + 1);
         menu_button(ui, save, "Save changes", chosen == count());
         places.clear();
         list.draw(
             ui, left, count(),
             [&](int i, UiRect box, bool selected, bool pressed) {
-                selected = selected && chosen != count();
+                selected = selected && chosen < count();
                 using Style = MenuField::Style;
                 if (!i) {
                     MenuField status{Style::Switch, "Status", enabled ? "Enabled" : "Disabled"};
@@ -237,10 +255,18 @@ struct ModSettingsEditor::State {
             const auto label = chosen ? setting_label(settings.fields[chosen - 1].name) : "Status";
             ui.label({box.x, y + 10, box.w, 25}, label, 18, p.ink, 0, FontFace::Title);
             ui.label({box.x, y + 36, box.w, 22}, "Saved value   " + original[chosen], 16, p.edge);
-            y += 68;
+            y += 62;
+            if (chosen) {
+                ui.label({box.x, y, box.w, 22}, "Default value   " + settings.fields[chosen - 1].default_value, 16, p.muted);
+                y += 26;
+            }
         }
         std::string help;
-        if (chosen == count())
+        if (restored)
+            help = "Priority and shader values reset. Save changes to apply.";
+        else if (chosen == count() + 1)
+            help = "Restore priority and shader values. Status stays as selected. Save changes to apply.";
+        else if (chosen == count())
             help = "Save these settings and return to the previous page.";
         else if (!chosen)
             help = "Status applies to this disc. Priority and shader values apply to all discs in this profile.";
@@ -253,7 +279,7 @@ struct ModSettingsEditor::State {
         }
         for (auto& line : Ui::wrap(help, box.w * Ui::kBodyEm / 16)) {
             if (y + 21 > box.bottom()) break;
-            ui.label({box.x, y, box.w, 21}, line, 16, p.ink);
+            ui.label({box.x, y, box.w, 21}, line, 16, restored ? p.edge : p.ink);
             y += 21;
         }
         if (!pic && !description.empty() && box.bottom() - y > 83) {
@@ -266,7 +292,7 @@ struct ModSettingsEditor::State {
                 y += 21;
             }
         }
-        ui.footer("{Left} {Right} Adjust   {Cross} Select   {Start} Save   {Triangle} Cancel");
+        ui.footer("{Left} {Right} Adjust   {Cross} Select   {Square} Reset   {Start} Save   {Triangle} Cancel");
     }
 };
 ModSettingsEditor::ModSettingsEditor() = default;
@@ -306,7 +332,7 @@ bool ModSettingsEditor::busy() const {
 bool ModSettingsEditor::clickable(float x, float y) const {
     auto& s = *state_;
     if (s.keyboard.is_open()) return s.keyboard.clickable(x, y);
-    return s.back.contains(x, y) || (!busy() && (s.list.at(x, y) >= 0 || s.save.contains(x, y)));
+    return s.back.contains(x, y) || (!busy() && (s.list.at(x, y) >= 0 || s.save.contains(x, y) || s.reset.contains(x, y)));
 }
 void ModSettingsEditor::cancel_contact() {
     if (state_) state_->list.cancel();
