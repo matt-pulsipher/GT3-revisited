@@ -79,7 +79,6 @@ private:
 };
 
 void close_primitive(scene::Mesh& m, u32& first, int texture, u32 flags, const scene::Material& mat) {
-    if (m.indices.size() == first) return;
     scene::Primitive p;
     p.first_index = first;
     p.index_count = u32(m.indices.size()) - first;
@@ -150,20 +149,14 @@ std::vector<scene::Mesh> build_tyre(const TyreShape& shape, const TyreDetail& de
     bld.strip(ring, tread_a, tread_b, tread_s);
     const Edge side_rim{xo, b, -r2, -r2, 1.0f};
     const Edge side_out = detail.shoulder ? Edge{xo, R - h, -c8, s8, t_side} : Edge{xo, R, -r2, r2, t_side};
-    if (detail.shoulder) bld.strip(ring, Edge{xo, R - h, -c8, s8, 0.625f}, Edge{xo + h, R, -s8, c8, 0.5f}, tread_s);
+    if (detail.shoulder) bld.strip(ring, side_out, tread_a, tread_s);
     bld.strip(ring, side_rim, side_out, down);
-    auto inner = [&](Edge e) { return Edge{-e.x, e.r, -e.nx, e.nr, e.t}; };
+    auto inner = [&](Edge e, float x) { return Edge{x, e.r, -e.nx, e.nr, e.t}; };
     if (symmetric) {
         // The inner side mirrors the outer one about the tyre's middle (x = 0 here is -W/2 +
         // W/2): x' = xi - (x - xo) for the pieces, as the builder places them at x = W.
-        auto at_inner = [&](Edge e) {
-            Edge m = inner(e);
-            m.x = xi - (e.x - xo);
-            return m;
-        };
-        if (detail.shoulder)
-            bld.strip(ring, at_inner(Edge{xo, R - h, -c8, s8, 0.625f}), at_inner(Edge{xo + h, R, -s8, c8, 0.5f}),
-                      tread_s, true);
+        auto at_inner = [&](Edge e) { return inner(e, xi - (e.x - xo)); };
+        if (detail.shoulder) bld.strip(ring, at_inner(side_out), at_inner(tread_a), tread_s, true);
         bld.strip(ring, at_inner(side_rim), at_inner(side_out), down, true);
     }
     close_primitive(ring, first, texture, 0, tyre_material(shape.shininess));
@@ -174,12 +167,9 @@ std::vector<scene::Mesh> build_tyre(const TyreShape& shape, const TyreDetail& de
         bld.disc(ring, xi, symmetric ? b : R, true);
         bld.strip(ring, tread_a, tread_b, zero, false, kBlack, true);
         if (symmetric) {
-            Edge a = inner(Edge{xo, R - h, -c8, s8, 0}), c = inner(Edge{xo + h, R, -s8, c8, 0});
-            a.x = xi, c.x = xi - h;
+            const Edge a = inner(Edge{xo, R - h, -c8, s8, 0}, xi), c = inner(Edge{xo + h, R, -s8, c8, 0}, xi - h);
             if (detail.shoulder) bld.strip(ring, a, c, zero, true, kBlack, true);
-            Edge r0 = inner(side_rim), r1 = inner(side_out);
-            r0.x = r1.x = xi;
-            bld.strip(ring, r0, r1, zero, true, kBlack, true);
+            bld.strip(ring, inner(side_rim, xi), inner(side_out, xi), zero, true, kBlack, true);
         }
     }
     close_primitive(ring, first, -1, scene::kUnlit, {});

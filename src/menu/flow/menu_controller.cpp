@@ -36,7 +36,7 @@ void decide_alpha(int f, float& centre, float& edge) {
 }
 
 // Free buttons (FreeButton: the name-entry key rows and its OK row).
-bool is_free_row(const MenuController::ItemState& s) { return s.flow && s.flow->name.rfind("free", 0) == 0; }
+bool is_free_row(const MenuController::ItemState& s) { return s.flow->name.rfind("free", 0) == 0; }
 
 int feedback_frames(u16 fb) { return fb == 0 ? 0 : fb == 0x40 ? 26 : 30; }
 
@@ -122,15 +122,17 @@ const Element* scroller_window(const Page& p) {
 template <class Items>
 float row_layout(const Items& items, float scroll, float window_w, std::vector<float>& x, float& total) {
     std::vector<float> widths;
-    for (const auto& it : items) widths.push_back(it.element ? it.element->w : 0.0f);
+    for (const auto& it : items) widths.push_back(it.element->w);
     return menu::flow::row_layout(widths, scroll, window_w, x, total);
 }
+
+} // namespace
 
 // Text style flags (TextStyle::align bits 4-7): 0x10 marquee (enters from the
 // right and scrolls left by one box width every 240 frames, restarting once the
 // text has passed),
 // 0x20 typewriter (one more character per frame).
-void apply_text_effects(ElementDraw& d, const Element& e, u32 age) {
+void text_effects(ElementDraw& d, const Element& e, u32 age) {
     const TextStyle& t = *e.text;
     if (t.align & 0x10) {
         FontSpec fs = FontSpec::parse(t.font);
@@ -154,10 +156,6 @@ void apply_text_effects(ElementDraw& d, const Element& e, u32 age) {
         d.text_bytes = int(bytes);
     }
 }
-
-} // namespace
-
-void text_effects(ElementDraw& d, const Element& e, u32 age) { apply_text_effects(d, e, age); }
 
 namespace {
 
@@ -201,6 +199,24 @@ float column_layout(const std::vector<float>& heights, float focus, float window
 }
 
 float ease_scroll(float value, float target) { return value + (target - value) * kScrollFactor; }
+
+int map_pick(const MenuController& ctl, int from, float cx, float cy, float dx, float dy) {
+    const float dl = std::sqrt(dx * dx + dy * dy);
+    float best = 0;
+    int pick = -1;
+    for (int i = 0; i < int(ctl.items().size()); ++i) {
+        const Element* e = ctl.items()[size_t(i)].element;
+        if (i == from || !e) continue;
+        const float bx = e->x + e->w * 0.5f, by = e->y + e->h * 0.5f;
+        const float vx = bx - cx, vy = by - cy, dist = std::sqrt(vx * vx + vy * vy);
+        if (dist < 1e-3f) continue;
+        const float cosv = (vx * dx + vy * dy) / (dist * dl);
+        if (cosv <= 0) continue;
+        const float score = cosv * cosv / dist;
+        if (score > best) best = score, pick = i;
+    }
+    return pick;
+}
 
 MenuController::MenuController(const MenuSet& set) : set_(set) {}
 
@@ -424,7 +440,7 @@ void MenuController::tick(MenuKeys held) {
     }
     if (black_in_ && frame_ - black_in_since_ >= u32(kBlackInFrames)) black_in_ = false;
 
-    // Auto-repeat: one shared counter, reset by any new press.
+    // Auto-repeat: one shared counter, reset by a new press of a repeating key.
     const MenuKeys repeatable = key_bit(MenuKey::Up) | key_bit(MenuKey::Down) | key_bit(MenuKey::Left) |
                                 key_bit(MenuKey::Right) | key_bit(MenuKey::L1) | key_bit(MenuKey::R1) |
                                 key_bit(MenuKey::L2) | key_bit(MenuKey::R2);
@@ -526,13 +542,12 @@ void MenuController::handle_input(MenuKeys pressed, MenuKeys fired) {
     else if (cancel && (lv.flags & page_flag::kCancel)) this->cancel(false);
 }
 
-bool MenuController::move_focus(int delta, int dir_code) {
+void MenuController::move_focus(int delta, int dir_code) {
     Level& lv = top();
     int n = int(lv.items.size());
-    if (n == 0) return false;
     int f = lv.focus + delta;
     f = (lv.flags & page_flag::kWrap) ? (f + n) % n : std::clamp(f, 0, n - 1);
-    if (f == lv.focus) return false;
+    if (f == lv.focus) return;
     // Free buttons keep the column across rows (FreeButton, name entry): after a Left /
     // Right, or coming from a row with at least as many keys, the new row's key is the one
     // under the previous key's centre (keys 24 wide, 28 apart; a one-key row's button
@@ -552,7 +567,6 @@ bool MenuController::move_focus(int delta, int dir_code) {
     lv.pulse = 0.25f;
     sound("select");
     refresh_layers(lv, dir_code);
-    return true;
 }
 
 bool MenuController::item_enabled(int index) const {
@@ -577,7 +591,6 @@ void MenuController::confirm() {
     if (intercept) {
         std::string popup = intercept(lv.name, *s.flow);
         if (!popup.empty()) {
-            feedback_item_ = index;
             // The popup opens at once, with no confirm feedback: a refusal ("no money", "not
             // for sale", ...) with SE "disable", the dealer's "Get in now?" with SE "ok". GT3's
             // checks play their own sound (0x11BC18, 0x11C5B8).
@@ -621,17 +634,7 @@ void MenuController::perform(Op op, const std::string& target) {
         // "return" now names the base page we leave.
         return_page_ = levels_.front().name;
         pending_from_ = return_page_;
-        pending_target_ = target;
-        pending_op_ = Op::Goto;
-        if (top().flags & page_flag::kFadeOut) {
-            phase_ = Phase::FadeOut;
-            phase_frames_ = kBlackOutFrames;
-            black_out_ = 0;
-        } else {
-            levels_.clear();
-            phase_ = Phase::Gap;
-            phase_frames_ = kTeardownGap;
-        }
+        leave_page();
         break;
     }
     case Op::Popup: build(target, {}, true); break;
@@ -675,8 +678,11 @@ void MenuController::cancel(bool via_ok) {
     pending_from_ = lv.name;
     if (!back_action.empty()) emit(MenuEvent::Kind::BackAction, back_action);
     pending_target_ = target;
-    pending_op_ = Op::Back;
-    if (lv.flags & page_flag::kFadeOut) {
+    leave_page();
+}
+
+void MenuController::leave_page() {
+    if (top().flags & page_flag::kFadeOut) {
         phase_ = Phase::FadeOut;
         phase_frames_ = kBlackOutFrames;
         black_out_ = 0;
@@ -700,30 +706,36 @@ void MenuController::emit(MenuEvent::Kind k, std::string action, std::string ite
 bool MenuController::item_box(int index, SDL_FRect& box, SDL_FRect* clip) const {
     if (levels_.empty() || !top().page) return false;
     const Level& lv = top();
-    if (index < 0 || index >= int(lv.items.size()) || !lv.items[size_t(index)].element) return false;
+    if (index < 0 || index >= int(lv.items.size())) return false;
     const Element* e = lv.items[size_t(index)].element;
     const Element* window = scroller_window(lv.page.layout());
     box = {e->x, e->y, e->w, e->h};
     if (clip) *clip = window ? SDL_FRect{window->x, window->y, window->w, window->h} : SDL_FRect{0, 0, 640, 448};
     if (window) {
-        // Same placement as draw_list(): the list scrolls through the window.
-        float spacing = 32;
-        if (lv.items.size() >= 2 && lv.items[0].element && lv.items[1].element)
-            spacing = std::fabs(lv.items[0].element->y - lv.items[1].element->y);
-        if (spacing == 0 && lv.items[0].element) spacing = lv.items[0].element->h + 8.0f; // (as draw_list)
         if (clip && window->name == "menu_difficulty") *clip = SDL_FRect{0, 0, 640, 448};
-        const Element* row_win = nullptr;
-        std::vector<float> xs;
-        float total = 0, target = 0;
-        if (horizontal_row(lv, row_win, xs, total, target)) {
-            const float off = row_offset(lv, target);
-            box = {window->x + off + xs[size_t(index)], window->y + (window->h - e->h) * 0.5f, e->w, e->h};
-            return true;
-        }
-        float cy = window->y + window->h * 0.5f + (float(index) - lv.scroll) * -spacing;
-        box = {window->x + (window->w - e->w) * 0.5f, cy - e->h * 0.5f, e->w, e->h};
+        float cy;
+        box = list_box(lv, *window, *e, index, cy);
     }
     return true;
+}
+
+SDL_FRect MenuController::list_box(const Level& lv, const Element& window, const Element& e, int i, float& cy) const {
+    float spacing = 32;
+    if (lv.items.size() >= 2 && lv.items[0].element && lv.items[1].element)
+        spacing = std::fabs(lv.items[0].element->y - lv.items[1].element->y);
+    // Items placed by the list alone (Concept's title: all at one place): a row every item height + 8, as GT3's
+    // title rows are (24 high, 32 apart) (M).
+    if (spacing == 0 && !lv.items.empty() && lv.items[0].element) spacing = lv.items[0].element->h + 8.0f;
+    const Element* row_win = nullptr;
+    std::vector<float> xs;
+    float total = 0, target = 0;
+    if (horizontal_row(lv, row_win, xs, total, target)) {
+        cy = window.y + window.h * 0.5f;
+        return {window.x + row_offset(lv, target) + xs[size_t(i)], window.y + (window.h - e.h) * 0.5f, e.w, e.h};
+    }
+    // Scrolling selector: the focused item sits in the middle of the window.
+    cy = window.y + window.h * 0.5f + (float(i) - lv.scroll) * -spacing;
+    return {window.x + (window.w - e.w) * 0.5f, cy - e.h * 0.5f, e.w, e.h};
 }
 
 int MenuController::hit_test(float x, float y) const {
@@ -853,7 +865,7 @@ void MenuController::add_level_draws(std::vector<ElementDraw>& out, const Level&
         d.alpha = alpha;
         d.widget = widget;
         d.z = zbase + e->z;
-        if (e->text) apply_text_effects(d, *e, frame_ - (since == ~0u ? lv.built : since));
+        if (e->text) text_effects(d, *e, frame_ - (since == ~0u ? lv.built : since));
         out.push_back(d);
         return out.back();
     };
@@ -944,12 +956,6 @@ void MenuController::add_level_draws(std::vector<ElementDraw>& out, const Level&
     const Element* window = scroller_window(p);
     const Element* focus_overlay = find_widget(p, "focus");
     const Element* disable_overlay = find_widget(p, "disable");
-    float spacing = 32;
-    if (window && lv.items.size() >= 2)
-        spacing = std::fabs(lv.items[0].element->y - lv.items[1].element->y);
-    // Items placed by the list alone (Concept's title: all at one place): a row every item height + 8, as GT3's
-    // title rows are (24 high, 32 apart) (M).
-    if (window && spacing == 0 && !lv.items.empty()) spacing = lv.items[0].element->h + 8.0f;
     const int fb_frame = phase_ == Phase::Feedback && is_top ? feedback_frames(feedback_) - phase_frames_ + 1 : 0;
     // While the controls are taken away the top page's buttons are not drawn.
     const size_t buttons = is_top && ignore_control_ ? 0 : lv.items.size();
@@ -965,19 +971,8 @@ void MenuController::add_level_draws(std::vector<ElementDraw>& out, const Level&
         ElementDraw box_override;
         float distance_alpha = 1.0f;
         if (window) {
-            // Scrolling selector: the focused item sits in the middle of the window.
-            float cy = window->y + window->h * 0.5f + (float(i) - lv.scroll) * -spacing;
-            box_override.has_box = true;
-            box_override.box = {window->x + (window->w - e.w) * 0.5f, cy - e.h * 0.5f, e.w, e.h};
-            const Element* row_win = nullptr;
-            std::vector<float> xs;
-            float total = 0, target = 0;
-            if (horizontal_row(lv, row_win, xs, total, target)) {
-                box_override.box = {window->x + row_offset(lv, target) + xs[size_t(i)], window->y + (window->h - e.h) * 0.5f,
-                                    e.w, e.h};
-                cy = window->y + window->h * 0.5f;
-            }
-            box_override.has_clip = true;
+            float cy;
+            box_override.box = list_box(lv, *window, e, i, cy);
             box_override.clip = {window->x, window->y, window->w, window->h};
             // (Concept's level band is lower than its buttons, which show whole.)
             if (window->name == "menu_difficulty") box_override.clip = {0, 0, kMenuWidth, kMenuHeight};
@@ -1016,20 +1011,15 @@ void MenuController::add_level_draws(std::vector<ElementDraw>& out, const Level&
             return d;
         };
         bool fb = fb_frame > 0 && i == feedback_item_;
+        // The confirmed item's feedback at its frame: the flicker's (0x80) and the blink's (0xC0) factor, 1 without.
+        static const float kFlicker[4] = {0.4f, 0.6f, 0.8f, 1.0f}, kBlink[5] = {1.0f, 0.8f, 0.6f, 0.4f, 0.2f};
+        const float flicker = fb && feedback_ == 0x80 ? kFlicker[fb_frame % 4] : 1.0f;
+        const float blink = fb && feedback_ == 0xC0 ? kBlink[fb_frame % 5] : 1.0f;
         if (is_focus && !e.alt.empty()) {
             const Element& alt = e.alt[0];
-            float alt_a = fade_alpha(alt, lv.built);
+            float alt_a = fade_alpha(alt, lv.built) * blink;
             float over = mode == 2 ? 2.0f * (0.5f - p_val) : 0.0f; // normal look drawn over the highlight
-            if (fb && feedback_ == 0x80) {
-                static const float q[4] = {0.4f, 0.6f, 0.8f, 1.0f};
-                over = 1.0f - q[fb_frame % 4];
-            } else if (fb && feedback_ == 0xC0) {
-                static const float q[5] = {1.0f, 0.8f, 0.6f, 0.4f, 0.2f};
-                alt_a *= q[fb_frame % 5];
-                over = 0;
-            } else if (fb) {
-                over = 0;
-            }
+            if (fb) over = feedback_ == 0x80 ? 1.0f - flicker : 0.0f;
             // A disabled item's highlight is drawn at half brightness, under the page's
             // `disable` widget too (menus §5.3).
             ElementDraw& hd = highlight(e, alt, alt_a);
@@ -1040,15 +1030,7 @@ void MenuController::add_level_draws(std::vector<ElementDraw>& out, const Level&
                 place(d);
             }
         } else {
-            float a = base_alpha;
-            if (fb && feedback_ == 0x80) {
-                static const float q[4] = {0.4f, 0.6f, 0.8f, 1.0f};
-                a *= q[fb_frame % 4];
-            } else if (fb && feedback_ == 0xC0) {
-                static const float q[5] = {1.0f, 0.8f, 0.6f, 0.4f, 0.2f};
-                a *= q[fb_frame % 5];
-            }
-            place(push(scene, &e, a));
+            place(push(scene, &e, base_alpha * flicker * blink));
             if (is_focus && p_val > 0 && !focus_overlay) {
                 ElementDraw& d = push(scene, &e, base_alpha);
                 d.kind = ElementDraw::Kind::AddQuad;

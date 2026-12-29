@@ -177,13 +177,14 @@ TEST(clutch_pedal_race_record) {
 
 // GT3's recorder (ghosts, the free run's laps) keeps the pedal; without it, its stream is GT3's.
 TEST(clutch_pedal_control_record) {
-    auto record = [](const std::vector<ex::PadFrame>& frames, std::vector<u8>& mem) {
-        mem.assign(4096, 0);
+    auto record = [](const std::vector<ex::PadFrame>& frames) {
+        std::vector<u8> mem(4096, 0);
         ex::ControlRecorder w;
         w.bind(0, 4096);
         w.rewind();
         for (const ex::PadFrame& f : frames) w.write(mem, ex::raw_pad(f));
         w.close(mem);
+        CHECK(w.header_frames(mem) == frames.size());
         ex::ControlRecorder r;
         r.bind(0, 4096);
         r.rewind();
@@ -195,10 +196,8 @@ TEST(clutch_pedal_control_record) {
     for (size_t i = 0; i < plain.size(); ++i) plain[i].flags = 0x1F, plain[i].kind = 2, plain[i].steer = s16(100 * i);
     std::vector<ex::PadFrame> pedal = plain;
     for (size_t i = 0; i < pedal.size(); ++i) pedal[i].flags = u8(0x1F | ex::kPadClutch), pedal[i].clutch = u8(60 * i);
-    std::vector<u8> m1, m2;
-    const std::vector<ex::PadFrame> a = record(plain, m1), b = record(pedal, m2);
-    CHECK(a.size() == 4 && b.size() == 4);
-    for (size_t i = 0; i < 4 && a.size() == 4 && b.size() == 4; ++i) {
+    const std::vector<ex::PadFrame> a = record(plain), b = record(pedal);
+    for (size_t i = 0; i < a.size(); ++i) {
         CHECK(a[i].steer == plain[i].steer && a[i].clutch == 0);
         CHECK(b[i].steer == pedal[i].steer && b[i].clutch == pedal[i].clutch && b[i].flags == pedal[i].flags);
     }
@@ -223,6 +222,7 @@ struct DriveLog {
     int grabs = 0;          // open -> slipping while the pedal is off home (more than one: it grabs and lets go)
     float worst_jolt = 0;   // the largest step-to-step change of the acceleration (m/s^2)
     float launch_kmh = 0;   // the speed 3 s after the release began
+    int gear_before = 0, gear_after = 0; // the gear at 6 s (before the shift's R2) and at 6.5 s
 };
 
 DriveLog drive_clutch(Disc& disc, const data::CarDatabase& db, const char* car, float release, float revs, bool log) {
@@ -266,6 +266,8 @@ DriveLog drive_clutch(Disc& disc, const data::CarDatabase& db, const char* car, 
             if (t > 1.05f) out.worst_jolt = std::max(out.worst_jolt, std::fabs(a - prev_a));
         }
         if (t >= 4 && t < 4 + 1 / hz) out.launch_kmh = speed * 3.6f;
+        if (t >= 6 && t < 6 + 1 / hz) out.gear_before = int(c.gear);
+        if (t >= 6.5f && t < 6.5f + 1 / hz) out.gear_after = int(c.gear);
         if (log && t >= 0 && t < 9)
             std::printf("    %5.2f pedal %.2f thr %.2f gear %d clutch %d rpm %5d %6.1f km/h a %6.2f tc %7.1f\n", t, pedal, throttle,
                         int(c.gear), int(c.clutch), int(c.rpm), speed * 3.6f, a, c.clutch_torque.host());
@@ -289,6 +291,7 @@ TEST(clutch_pedal_drive) {
             std::printf("  %s release %.1f s: %d grabs, %d lock flips, worst jolt %.1f m/s^2, %.0f km/h at 4 s\n", car, release,
                         d.grabs, d.lock_flips, d.worst_jolt, d.launch_kmh);
             CHECK(d.grabs <= 2); // (the launch's, and the shift's)
+            CHECK(d.launch_kmh > 0 && d.gear_before == 1 && d.gear_after == 2);
             CHECK(d.lock_flips == 0 && d.worst_jolt < 2.5f);
         }
 }

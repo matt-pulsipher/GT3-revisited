@@ -10,6 +10,12 @@
 
 namespace gt3r::sim::exact {
 
+RaceEvent race_event(s32 type, s32 word, s32 prio) {
+    RaceEvent e;
+    e.type = type, e.car = word, e.arg = prio;
+    return e;
+}
+
 namespace {
 
 const F kZero{}, kHalf = F::raw(0x3F000000), kOne = F::raw(0x3F800000), kTen = F::raw(0x41200000), kFifty = F::raw(0x42480000);
@@ -29,11 +35,6 @@ bool pal_rules(const RaceFlowInputs& in, Rule r) { return in.behaviour.rule(r) =
 bool later_judge(const RaceFlowInputs& in) { return !gt3_program(in.behaviour.rule(Rule::LicenceJudge)); }
 bool ntsc_j_rules(const RaceFlowInputs& in, Rule r) { return in.behaviour.rule(r) == Program::NtscJ; }
 
-RaceEvent race_event(s32 type, s32 word, s32 prio) {
-    RaceEvent e;
-    e.type = type, e.car = word, e.arg = prio;
-    return e;
-}
 RecorderEvent recorder_event(RecorderEvent::Kind kind, int car, u32 time = 0) {
     RecorderEvent e;
     e.kind = kind, e.car = car, e.time = time;
@@ -86,13 +87,12 @@ void end_countdown(const RaceFlowInputs& in, RaceFlow& flow) {
 // 0x1EFDE8: a time `t` of the car with index byte `index` (F +0x3E8) not above the session's best (race info + 0x8BC) marks a
 // new record (race info + 0x4C) and, with a result (+0x40), posts 19. Only for the first car, outside replays, with the
 // race-flow byte clear and the data logger off.
-bool new_record(u8 index, u32 t, const RaceFlowInputs& in, RaceFlow& flow, std::vector<RaceEvent>& events) {
-    if (index != 0 || in.replay || in.flow != 0 || in.logger || t == kNoTime) return false;
+void new_record(u8 index, u32 t, const RaceFlowInputs& in, RaceFlow& flow, std::vector<RaceEvent>& events) {
+    if (index != 0 || in.replay || in.flow != 0 || in.logger || t == kNoTime) return;
     // NTSC: a time equal to the session's best is a new record; PAL's 0x1F0D60 asks for a lower one.
-    if (pal_rules(in, Rule::LapRecord) ? !(t < flow.session.lap) : flow.session.lap < t) return false;
+    if (pal_rules(in, Rule::LapRecord) ? !(t < flow.session.lap) : flow.session.lap < t) return;
     flow.record = 1;
     if (flow.result != 0) events.push_back(race_event(0x13, 0, 0));
-    return true;
 }
 
 // ---- the race display's events and the records ----------------------------------------------------------------------------
@@ -267,14 +267,13 @@ void licence_end(std::span<Car> cars, int i, u32 t, const RaceFlowInputs& in, Ra
         return shown();
     }
     s32 result = 0;
-    bool passed = false;
-    for (u32 k = 0; k < 5; ++k) {
-        const u32 limit = k >= 1 && k <= 3 ? in.licence_times[k - 1] : 0;
+    for (u32 k = 0; k < 4; ++k) { // (the last 0 cannot pass where the first did not)
+        const u32 limit = k >= 1 ? in.licence_times[k - 1] : 0;
         if (limit < t) continue;
-        result = s32(k + 1), passed = true;
+        result = s32(k + 1);
         break;
     }
-    if (passed) {
+    if (result != 0) {
         if (in.flow != 0) {
             events.push_back(race_event(5, c.index, 2));
             return shown();
@@ -645,7 +644,7 @@ void race_mode_sector_order(std::span<Car> cars, int i, s32 lap, s32 sector, u32
         return;
     }
     const s32 n = o.count[s], shown = o.shown[s];
-    if (n < 0 || n >= 8) return; // (cannot happen: each car reaches a sector once a lap, and a race has at most 8)
+    if (n < 0 || n >= 8) return; // (a sector's order holds 8 places: a ninth car on the same lap is not posted)
     s32 p = n; // the place by its time, not before the cars already posted
     if (n != shown && shown < n && t < o.time[s][size_t(n - 1)]) {
         p = n - 1;
@@ -828,37 +827,29 @@ void race_mode_lap(std::span<Car> cars, std::span<const s32> order, int i, s32 l
         if (in.config[2] == 3 && in.laps == laps) return licence_end(cars, i, lap, in, flow, events, hooks);
         sector_time(cars, i, laps, laps * sector_count(in.kind, in.config[1], *in.course) - 1, lap, c.course_out, in, flow, events);
         return;
-    case Conductor::Battle2P: { // 0x1F0118: the leader finished or the laps done; the AI takes the other pad cars over
-        if (!pod_line(cars, i, in, flow, events, hooks)) return;
-        lap_time(cars, i, laps, lap, c.course_out, in, flow, events);
-        bool end = cars[size_t(order[0])].finished != 0;
-        if (in.laps != 0 && laps == in.laps) end = true;
-        if (end) {
-            events.push_back(race_event(5, i, 2));
-            finish_car(c, i, 3, hooks);
+    default: break;
+    }
+    // The base conductor's 0x1EFB70 (single races, the i.LINK battle): the leader finished, the race's laps done, or the time
+    // limit passed. The split-screen battle's 0x1F0118: the leader finished or the laps done; at a finish the AI takes the
+    // other pad cars over (no end countdown).
+    const bool split = in.kind == Conductor::Battle2P;
+    if (!pod_line(cars, i, in, flow, events, hooks)) return;
+    lap_time(cars, i, laps, lap, c.course_out, in, flow, events);
+    bool end = cars[size_t(order[0])].finished != 0;
+    if (in.laps != 0 && laps == in.laps) end = true;
+    if (const u32 limit = u32(in.time_limit) * 60000u; !split && limit != 0 && !(t < limit)) end = true;
+    if (end) {
+        events.push_back(race_event(5, i, 2));
+        finish_car(c, i, 3, hooks);
+        if (split) {
             for (int j = 0; j < int(cars.size()); ++j) {
                 if (j == i || cars[size_t(j)].control != 0) continue;
                 cars[size_t(j)].control = 2;
                 if (hooks.ai_takeover) hooks.ai_takeover(cars[size_t(j)], j);
             }
+        } else if (i == 0) {
+            end_countdown(in, flow);
         }
-        clear_course_out(c);
-        c.x530 = t;
-        return;
-    }
-    default: break;
-    }
-    // The base conductor's 0x1EFB70 (single races, the i.LINK battle): the leader finished, the race's laps done, or the time
-    // limit passed.
-    if (!pod_line(cars, i, in, flow, events, hooks)) return;
-    lap_time(cars, i, laps, lap, c.course_out, in, flow, events);
-    bool end = cars[size_t(order[0])].finished != 0;
-    if (in.laps != 0 && laps == in.laps) end = true;
-    if (const u32 limit = u32(in.time_limit) * 60000u; limit != 0 && !(t < limit)) end = true;
-    if (end) {
-        events.push_back(race_event(5, i, 2));
-        finish_car(c, i, 3, hooks);
-        if (i == 0) end_countdown(in, flow);
     }
     clear_course_out(c);
     c.x530 = t;

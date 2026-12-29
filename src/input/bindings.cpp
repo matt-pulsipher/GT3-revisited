@@ -63,6 +63,33 @@ InputSource::Half take_half(std::string_view& s) {
     return InputSource::Half::Full;
 }
 
+// A device tag in the config: %20 for spaces, %25 '%', %7C '|', and %2B '+' in a chord (where
+// '+' joins inputs).
+std::string escape_tag(std::string_view tag, bool plus = true) {
+    std::string out;
+    for (char c : tag) {
+        if (c == ' ') out += "%20";
+        else if (c == '%') out += "%25";
+        else if (c == '|') out += "%7C";
+        else if (c == '+' && plus) out += "%2B";
+        else out += c;
+    }
+    return out;
+}
+
+std::string unescape_tag(std::string_view enc) {
+    std::string out;
+    for (size_t i = 0; i < enc.size(); ++i) {
+        if (enc[i] == '%' && i + 2 < enc.size()) {
+            out += char(std::strtol(std::string(enc.substr(i + 1, 2)).c_str(), nullptr, 16));
+            i += 2;
+        } else {
+            out += enc[i];
+        }
+    }
+    return out;
+}
+
 const char* half_suffix(InputSource::Half h) {
     return h == InputSource::Half::Positive ? "+" : h == InputSource::Half::Negative ? "-" : "";
 }
@@ -242,20 +269,7 @@ std::vector<Binding> Binding::parse_line(std::string_view target_tok, std::strin
             else if (key == "threshold") b.options.threshold = v;
             else if (key == "invert") b.options.invert = v != 0.0f;
             else if (key == "pedal") b.options.pedal = v != 0.0f;
-            else if (key == "device" && eq != std::string_view::npos) {
-                // %20 for spaces, %25 for '%', %7C for '|' (source_with_options).
-                std::string dev;
-                const std::string_view enc = word.substr(eq + 1);
-                for (size_t i = 0; i < enc.size(); ++i) {
-                    if (enc[i] == '%' && i + 2 < enc.size()) {
-                        dev += char(std::strtol(std::string(enc.substr(i + 1, 2)).c_str(), nullptr, 16));
-                        i += 2;
-                    } else {
-                        dev += enc[i];
-                    }
-                }
-                b.source.device = dev;
-            }
+            else if (key == "device" && eq != std::string_view::npos) b.source.device = unescape_tag(word.substr(eq + 1));
         }
         if (ok && !first) out.push_back(b);
     }
@@ -278,15 +292,7 @@ std::string Binding::source_with_options() const {
     if (options.threshold != def.threshold) s += " threshold=" + num(options.threshold);
     if (options.invert) s += " invert";
     if (options.pedal) s += " pedal";
-    if (!source.device.empty()) {
-        s += " device=";
-        for (char c : source.device) {
-            if (c == ' ') s += "%20";
-            else if (c == '%') s += "%25";
-            else if (c == '|') s += "%7C";
-            else s += c;
-        }
-    }
+    if (!source.device.empty()) s += " device=" + escape_tag(source.device, false);
     return s;
 }
 
@@ -715,10 +721,6 @@ std::string_view race_action_name(const PadTarget& t) {
     }
 }
 
-} // namespace gt3r
-
-namespace gt3r {
-
 namespace {
 
 Profile load_profile(const IniDocument& cfg, const std::string& section) {
@@ -849,36 +851,6 @@ std::string_view device_kind_preset(DeviceKind k) {
     default: return pad_preset();
     }
 }
-
-namespace {
-
-// A chord input's device tag in the config: %20 for spaces, %25 '%', %7C '|', %2B '+'.
-std::string escape_tag(std::string_view tag) {
-    std::string out;
-    for (char c : tag) {
-        if (c == ' ') out += "%20";
-        else if (c == '%') out += "%25";
-        else if (c == '|') out += "%7C";
-        else if (c == '+') out += "%2B";
-        else out += c;
-    }
-    return out;
-}
-
-std::string unescape_tag(std::string_view enc) {
-    std::string out;
-    for (size_t i = 0; i < enc.size(); ++i) {
-        if (enc[i] == '%' && i + 2 < enc.size()) {
-            out += char(std::strtol(std::string(enc.substr(i + 1, 2)).c_str(), nullptr, 16));
-            i += 2;
-        } else {
-            out += enc[i];
-        }
-    }
-    return out;
-}
-
-} // namespace
 
 std::string_view pad_action_key(PadAction a) {
     return a == PadAction::NextSong ? "next_song" : a == PadAction::PreviousSong ? "previous_song" : "recenter_view";
@@ -1085,7 +1057,6 @@ void PlayerBindings::load(const IniDocument& cfg, const std::string& sec) {
     auto read = [&](const std::string& section, BindingSet s) -> std::optional<Profile> {
         Profile p = part_of(load_profile(cfg, section), s);
         if (p.bindings.empty()) return std::nullopt;
-        p.name = "custom";
         return p;
     };
     controller_menu = {read(sec + ".bindings", BindingSet::Controller), read(sec + ".wheel.bindings", BindingSet::Controller),

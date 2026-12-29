@@ -4,6 +4,7 @@
 
 #include "base/log.h"
 #include "game/data/car_database.h"
+#include "game/data/mod_event_def.h"
 #include "race/exact_car.h"
 #include "race/exact_demo.h"
 #include "race/interp.h"
@@ -20,7 +21,6 @@
 #include <algorithm>
 #include <functional>
 #include <cmath>
-#include <functional>
 #include <utility>
 
 namespace gt3r::race {
@@ -185,6 +185,7 @@ public:
     // A car as the screen reads it, refreshed after every step.
     struct CarView {
         std::string label, model;
+        std::array<u64, 2> tire_parts{};
         sim::VehicleSetup setup;
         CarFacts facts;
         sim::VehicleState state, prev;
@@ -332,19 +333,29 @@ public:
         }
         // The setup.
         ex::RaceSetup rs;
+        // The tire wear multiplier: the player's own (Expert mode), else the mod event race's tire_wear_scale.
+        int wear_x = opts_.wear_x;
+        if (opts_.kind == ex::Conductor::SinglePlayer && cfg_.remote.empty() && humans_ == 1) {
+            if (const auto* event = db.mod_event(cfg_.event))
+                if (const auto* race = event->race_of(cfg_.event)) {
+                    rs.behavior = race->rules;
+                    if (wear_x <= 0) wear_x = race->tire_wear_scale;
+                }
+        }
         rs.data = data_.get();
         rs.db = &db;
         rs.course = course_;
         rs.made_grid = made ? ex::MadeGrid::On : ex::MadeGrid::Off;
+        rs.field_traffic = cfg_.made_grid && opts_.kind != ex::Conductor::BattleMP; // (never online, on any disc)
         rs.section = opts_.section && opts_.kind == ex::Conductor::SinglePlayer;
         rs.section_start = opts_.section_start, rs.section_finish = opts_.section_finish;
         static const std::vector<u8> kNoEvent(0x200, 0);
         rs.event = ev && ev->bytes.size() >= 0x1F4 ? ev->bytes : ByteSpan(kNoEvent.data(), kNoEvent.size());
         ex::RaceConfig own_rules{};
-        if (cfg_.no_rubber_band || opts_.wear_x > 0) {
+        if (cfg_.no_rubber_band || wear_x > 0) {
             own_rules = ex::race_config(rs.event);
             if (cfg_.no_rubber_band) ex::clear_rubber_band(own_rules);
-            if (opts_.wear_x > 0) apply_wear_x(own_rules, opts_.wear_x, db);
+            if (wear_x > 0) apply_wear_x(own_rules, wear_x, db);
             rs.rules = &own_rules;
         }
         rs.course_category = exact_course_category(db, opts_.course);
@@ -498,12 +509,7 @@ public:
                                  : i >= first_remote_  ? remote_cars[size_t(i - first_remote_)] // (online: the car raced here)
                                                        : opps[size_t(i - first_opp)].label);
         rs.sparks = exact_spark_points(db, car_labels, opts_.spark_points); // (the models the screen draws)
-        try {
-            race_ = std::make_unique<ex::ExactRace>(rs);
-        } catch (const std::exception& e) {
-            if (error) *error = std::string("exact race: ") + e.what();
-            return false;
-        }
+        if (!make_race(rs, error)) return false;
         remote_.assign(cfg_.remote.size(), {});
         for (size_t j = 0; j < cfg_.remote.size(); ++j) race_->set_posed(first_remote_ + int(j), true);
         rs_ = rs;
@@ -515,19 +521,29 @@ public:
         return true;
     }
 
-    // A fresh live shell for installing a validated suspended race. Its transient race state is irrelevant (the validated
-    // restore replaces it atomically); what matters is that its canonical entries, course, kind, data fingerprints and car
-    // views match the checkpoint closely enough for exact_install_suspended_race's strict checks.
-    bool build_suspended_shell(const data::CarDatabase& db, std::string* error) {
-        const ex::RaceRecord& r = *opts_.suspended_shell;
+    // The race object for a setup (false, and the reason in `error`, if it refuses the setup).
+    bool make_race(const ex::RaceSetup& rs, std::string* error) {
+        try {
+            race_ = std::make_unique<ex::ExactRace>(rs);
+        } catch (const std::exception& e) {
+            if (error) *error = std::string("exact race: ") + e.what();
+            return false;
+        }
+        return true;
+    }
+
+    // A record's program, with the rules and rate it ran with (a record of a run on another release's rules cannot play
+    // here), checked against the record's car and course data. `subject` and `other_program` word the messages.
+    bool use_record_program(const data::CarDatabase& db, const ex::RaceRecord& r, const char* subject, const char* other_program,
+                            std::string* error) {
         if (auto d = record_program_data(data_, r.program)) data_ = std::move(d);
         else {
-            if (error) *error = "the suspended race was recorded with another exact program";
+            if (error) *error = std::string(subject) + " was recorded with " + other_program;
             return false;
         }
         if (!(data_->behaviour() == r.behaviour)) {
             if (!data_->can_behave(r.behaviour)) {
-                if (error) *error = std::string("the suspended race was recorded with ") + sim::program_name(r.behaviour.rules) + " rules";
+                if (error) *error = std::string(subject) + " was recorded with " + sim::program_name(r.behaviour.rules) + " rules";
                 return false;
             }
             auto d = std::make_shared<ex::ProgramData>(*data_);
@@ -535,9 +551,18 @@ public:
             data_ = d;
         }
         if (r.data && r.data != exact_data_fingerprint(db, r.entries, opts_.course_bytes(), course_)) {
-            if (error) *error = "the suspended race was recorded with other car or course data";
+            if (error) *error = std::string(subject) + " was recorded with other car or course data";
             return false;
         }
+        return true;
+    }
+
+    // A fresh live shell for installing a validated suspended race. Its transient race state is irrelevant (the validated
+    // restore replaces it atomically); what matters is that its canonical entries, course, kind, data fingerprints and car
+    // views match the checkpoint closely enough for exact_install_suspended_race's strict checks.
+    bool build_suspended_shell(const data::CarDatabase& db, std::string* error) {
+        const ex::RaceRecord& r = *opts_.suspended_shell;
+        if (!use_record_program(db, r, "the suspended race", "another exact program", error)) return false;
         if (r.course != opts_.course || r.kind != opts_.kind) {
             if (error) *error = "the suspended race mode or course differs";
             return false;
@@ -549,12 +574,7 @@ public:
         }
         ex::RaceSetup rs = r.setup(*data_, db, course_);
         if (r.kind == ex::Conductor::FreeRun) visit_ = opts_.free_run;
-        try {
-            race_ = std::make_unique<ex::ExactRace>(rs);
-        } catch (const std::exception& e) {
-            if (error) *error = std::string("exact race: ") + e.what();
-            return false;
-        }
+        if (!make_race(rs, error)) return false;
         rs_ = rs;
         rec_ = std::make_shared<ex::RaceRecord>(ex::RaceRecord::of(rs, opts_.course));
         rec_->data = exact_data_fingerprint(db, rs.entries, opts_.course_bytes(), course_);
@@ -575,25 +595,7 @@ public:
     // A replay's race: built from the record's setup (no grid, car or event decisions made again).
     bool build_playback(const data::CarDatabase& db, std::string* error) {
         const ex::RaceRecord& r = *opts_.playback;
-        if (auto d = record_program_data(data_, r.program)) data_ = std::move(d);
-        else {
-            if (error) *error = "the replay was recorded with another version of the game";
-            return false;
-        }
-        // The rules and rate it ran with (a replay of a run on another release's rules cannot play here).
-        if (!(data_->behaviour() == r.behaviour)) {
-            if (!data_->can_behave(r.behaviour)) {
-                if (error) *error = std::string("the replay was recorded with ") + sim::program_name(r.behaviour.rules) + " rules";
-                return false;
-            }
-            auto d = std::make_shared<ex::ProgramData>(*data_);
-            d->set_behaviour(r.behaviour);
-            data_ = d;
-        }
-        if (r.data && r.data != exact_data_fingerprint(db, r.entries, opts_.course_bytes(), course_)) {
-            if (error) *error = "the replay was recorded with other car or course data";
-            return false;
-        }
+        if (!use_record_program(db, r, "the replay", "another version of the game", error)) return false;
         if (r.course != opts_.course) LOG_WARN("Race (exact): the replay's course %s is played on %s", r.course.c_str(), opts_.course.c_str());
         humans_ = r.kind == ex::Conductor::Battle2P || r.kind == ex::Conductor::BattleMP ? 2 : 1;
         if (int(r.entries.size()) < humans_) {
@@ -626,12 +628,7 @@ public:
             rs.ghost_car = rs.entries.size() > 1 ? 1 : -1;
             rs.external_ghost = false;
         }
-        try {
-            race_ = std::make_unique<ex::ExactRace>(rs);
-        } catch (const std::exception& e) {
-            if (error) *error = std::string("exact race: ") + e.what();
-            return false;
-        }
+        if (!make_race(rs, error)) return false;
         play_ = opts_.playback;
         if (analysed) play_ = analysed, analysis_ = jumped_ = true; // (not the recorded race: no end check)
         playback_ = ex::RacePlayback(play_.get());
@@ -677,13 +674,13 @@ public:
             if (c.ev.on) LOG_INFO("Race (exact): %s is an electric mod car: the electric drive", v.label.c_str());
             v.setup = exact_setup(c);
             v.facts = exact_facts(c);
-            if (size_t(i) < rs.entries.size()) { // the sound its fitted parts give (issue 541)
-                const ex::Equipment& eq = rs.entries[size_t(i)].eq;
-                using T = data::TableId;
-                const data::CarDatabase::EngineSound es =
-                    db.engine_sound(eq.part[size_t(T::Engine)], eq.part[size_t(T::Muffler)], eq.part[size_t(T::TurbineKit)]);
-                v.facts.sound_id = es.id, v.facts.sound_variant = es.variant, v.facts.sound_dir = es.dir;
-            }
+            // The sound its fitted parts give (issue 541).
+            const ex::Equipment& eq = rs.entries[size_t(i)].eq;
+            using T = data::TableId;
+            v.tire_parts = {eq.part[size_t(T::FrontTire)], eq.part[size_t(T::RearTire)]};
+            const data::CarDatabase::EngineSound es =
+                db.engine_sound(eq.part[size_t(T::Engine)], eq.part[size_t(T::Muffler)], eq.part[size_t(T::TurbineKit)]);
+            v.facts.sound_id = es.id, v.facts.sound_variant = es.variant, v.facts.sound_dir = es.dir;
             exact_state(c, v.setup, v.state, &race_->inputs().later.moods);
             exact_telemetry(c, wear_on_, 0, v.tel);
             v.prev = v.state;
@@ -704,8 +701,6 @@ public:
                k == ex::Conductor::FreeRun;
     }
 
-    // A change the game makes to the race between steps: made, and recorded (a replay makes it again; while one plays, the
-    // game's own are not made).
     void record_nested(std::span<ex::PadFrame> pads) {
         if (!play_ && rec_) rec_->add_nested(pads);
     }
@@ -722,6 +717,8 @@ public:
             ex::apply_change(*race_, rec_->changes[continuation_change_++]);
         continuation_active_ = false;
     }
+    // A change the game makes to the race between steps: made, and recorded (a replay makes it again; while one plays, the
+    // game's own are not made).
     void change(ex::RaceChange c) {
         if (play_) return;
         if (rec_ && rec_->frames > 0 && step_depth_ == 0) {
@@ -765,13 +762,13 @@ public:
         const ex::RaceOrder order_before = race_->order();
         struct Before {
             s16 laps;
-            u8 sector, finished;
+            u8 finished;
             u32 x530;
         };
         std::vector<Before> before(cars_.size());
         for (size_t i = 0; i < cars_.size(); ++i) {
             const ex::Car& c = race_->cars()[i];
-            before[i] = {shown_laps(c), c.sector, c.finished, c.x530};
+            before[i] = {shown_laps(c), c.finished, c.x530};
             cars_[i].prev = cars_[i].state;
         }
         if (failed_) return;
@@ -794,7 +791,7 @@ public:
             LOG_INFO("Race (exact): the replay's %u frames played; the race %s the recording", play_->frames,
                      *play_end_ ? "matches" : "DIFFERS FROM");
         }
-        // The step's frame cost (GT3R_RACE debug=1 logs it; the perf overlay's ticks include it).
+        // The step's frame cost (logged every 600 steps; the perf overlay's ticks include it).
         step_ms_ += double(SDL_GetPerformanceCounter() - t0) * 1000.0 / double(SDL_GetPerformanceFrequency());
         if (++steps_ % 600 == 0) {
             LOG_INFO("Race (exact): %.3f ms per race step (%d cars, last 600 steps)", step_ms_ / 600.0, race_->size());
@@ -811,21 +808,7 @@ public:
                          int(c.finished), int(race_->start_count()), race_->flow().clock);
             }
         // Hits: the walls' and the cars' impulses on each car this step.
-        for (CarView& v : cars_) v.wall = v.car = 0;
-        contacts_ = 0;
-        for (const ex::CollisionHit& h : race_->hits()) {
-            if (h.car < 0 || size_t(h.car) >= cars_.size()) continue;
-            CarView& v = cars_[size_t(h.car)];
-            if (h.kind == 0) v.wall += h.strength.host();
-            else v.car = std::max(v.car, h.strength.host() * 15000.0f), ++contacts_;
-        }
-        for (size_t i = 0; i < cars_.size(); ++i) {
-            CarView& v = cars_[i];
-            const ex::Car& c = race_->cars()[i];
-            exact_state(c, v.setup, v.state, &race_->inputs().later.moods);
-            exact_telemetry(c, wear_on_, v.wall, v.tel);
-            v.impact = std::max(v.wall, v.car) * c.p.inv_mass.host();
-        }
+        refresh_views_from_race();
         online_after_step();
         // This step's line and sector crossings, in the race order before the step (the leader first).
         crossings_.clear();
@@ -834,14 +817,13 @@ public:
         // The race display's sector events of the step (0x1EC520: 12 the car's lap and sector, then 14 its time since its last
         // crossing at the sector line, within the step; NTSC-J posts no 14).
         struct Sector {
-            s32 lap = 0, sector = 0;
             long long split = -1;
         };
         std::vector<std::optional<Sector>> sector_of(cars_.size());
         for (size_t e = 0; e < race_->events().size(); ++e) {
             const ex::RaceEvent& ev = race_->events()[e];
             if (ev.type != 12 || ev.car < 0 || size_t(ev.car) >= cars_.size()) continue;
-            Sector s{ev.lap, ev.sector, -1};
+            Sector s;
             if (e + 1 < race_->events().size() && race_->events()[e + 1].type == 14 && race_->events()[e + 1].car == ev.car)
                 s.split = race_->events()[e + 1].value;
             sector_of[size_t(ev.car)] = s;
@@ -925,6 +907,9 @@ public:
         return out;
     }
     const std::string& opponent_label(int i) const override { return opp(i).label; }
+    std::array<u64, 2> tire_parts(int car) const override {
+        return car >= 0 ? opp(car).tire_parts : cars_[car == -2 ? 1 : 0].tire_parts;
+    }
     const std::string& opponent_model(int i) const override { return opp(i).model; }
     const sim::VehicleState& opponent_state(int i) const override { return opp(i).state; }
     const sim::VehicleState& opponent_prev_state(int i) const override { return opp(i).prev; }
@@ -937,13 +922,13 @@ public:
         return double(race_->flow().clock) / 3000.0;
     }
     int player_position() const override {
-        if (!online()) return int(race_->cars()[0].rank);
+        if (!online() && !race_->behavior()) return int(race_->cars()[0].rank);
         const std::vector<Standing> st = standings();
         for (size_t i = 0; i < st.size(); ++i)
             if (st[i].car == -1) return int(i) + 1;
         return 1;
     }
-    double player_finish() const override { return cars_[0].finish; }
+    double player_finish() const override { return cars_[0].finish < 0 ? -1 : cars_[0].finish + race_->penalty(0); }
     double second_finish() const override { return humans_ > 1 ? cars_[1].finish : -1; }
     int contacts_last_tick() const override { return contacts_; }
     const std::vector<std::string>& labels() const override { return labels_; }
@@ -952,8 +937,6 @@ public:
     void set_second_inputs(const sim::ControlInputs& in) override { in2_ = in; }
     void set_second_reverse(bool on) override { reverse2_ = on; }
     void set_second_pad(const PadState* pad) override { pad2_ = pad; }
-    // Every race steps 60 times a second, on every disc (whose rules: ExactFieldOptions::rules, a replay's record).
-    double tick_hz() const override { return sim::kDefaultTickHz; }
     const sim::VehicleState& second_state() const override { return cars_[1].state; }
     const sim::VehicleState& second_prev_state() const override { return cars_[1].prev; }
     const sim::VehicleSetup& second_setup() const override { return cars_[1].setup; }
@@ -1000,13 +983,19 @@ public:
             Standing s;
             s.car = id_of(k);
             s.finished = c.finished != 0;
-            s.time = s.finished ? cars_[size_t(k)].finish : 0;
+            s.time = s.finished ? cars_[size_t(k)].finish + race_->penalty(size_t(k)) : 0;
             s.laps = completed(k);
             s.distance = distance(k);
             if (const Remote* rm = remote_of(k); rm && rm->claimed) s.finished = true, s.time = rm->claim; // its owner's
             out.push_back(s);
         }
-        if (online()) std::stable_sort(out.begin(), out.end(), ranks_ahead); // the owners' finish times decide the finished
+        if (online()) std::stable_sort(out.begin(), out.end(), ranks_ahead); // the owners' times decide the finished
+        else if (race_->behavior() && !out.empty() && out.front().finished) {
+            // Preserve GT3's own order for the cars still racing, even on the
+            // starting grid, at pit entry and while crossing the line backwards.
+            const auto end = std::find_if(out.begin(), out.end(), [](const Standing& s) { return !s.finished; });
+            std::stable_sort(out.begin(), end, [](const Standing& a, const Standing& b) { return a.time < b.time; });
+        }
         return out;
     }
 
@@ -1111,8 +1100,6 @@ public:
     // --- the player's car ---
     const CarView& car(int i) const { return cars_[size_t(i)]; }
     const ex::Car& record(int i) const { return race_->cars()[size_t(i)]; }
-    ex::Car& record(int i) { return race_->cars()[size_t(i)]; }
-    void player_step(const sim::ControlInputs& in, double dt) { step(in, dt); }
     // 0x1E3C78 on the race's AI course: the AI drives car i on.
     bool drive_on(int i) {
         if (play_) return true; // (a replay has it among its changes)
@@ -1208,7 +1195,6 @@ public:
         };
         if (!race) return fail("suspended race missing");
         if (!structural_suspend_shell()) return fail("the field is not a live single-player exact race at a tick boundary");
-        if (step_depth_ != 0) return fail("cannot install a suspended race during a race step");
         if (!pending_changes_.empty() || continuation_active_) return fail("the target field has unapplied race changes");
         if (prefix.frames == 0) return fail("suspended record has no frames");
         if (int(prefix.entries.size()) != race->size() || race->size() != int(cars_.size())) return fail("suspended race car count differs");
@@ -1250,9 +1236,7 @@ public:
         continuation_change_ = 0;
         while (continuation_change_ < rec_->changes.size() && rec_->changes[continuation_change_].frame < rec_->frames) ++continuation_change_;
         continuation_active_ = continuation_change_ < rec_->changes.size();
-        pending_changes_.clear();
         closed_.reset();
-        play_.reset();
         playback_ = ex::RacePlayback();
         play_end_.reset(), play_end_hash_.reset();
         jumped_ = false, failed_ = false, stepped_ = true;
@@ -1452,7 +1436,7 @@ bool ExactLaps::wrong_way() const { return (f_.record(0).x535 & 1) != 0; }
 std::vector<LapCrossing> ExactLaps::lap_crossings() const { return f_.player_crossings(); }
 double ExactLaps::race_distance() const { return f_.player_distance(); }
 
-void ExactPlayer::step(const sim::ControlInputs& in, double dt) { f_.player_step(in, dt); }
+void ExactPlayer::step(const sim::ControlInputs& in, double dt) { f_.step(in, dt); }
 const sim::VehicleState& ExactPlayer::state() const { return f_.car(car_).state; }
 const sim::VehicleSetup& ExactPlayer::setup() const { return f_.car(car_).setup; }
 float ExactPlayer::boost() const { return f_.car(car_).tel.boost; }
@@ -1521,7 +1505,6 @@ void ExactField::put_back(const ExactFieldSnapshot& s) {
     pit_entries_.clear();
     pod_notes_.clear();
     refresh_views_from_race();
-    for (size_t i = 0; i < cars_.size() && i < s.cars.size(); ++i) cars_[i].prev = s.cars[i].prev;
 }
 
 std::unique_ptr<RaceField> make_exact_field(const RaceTrack&, const data::CarDatabase& db, const FieldConfig& cfg,
@@ -1714,8 +1697,7 @@ bool exact_live_restore(RaceField& f, const ExactFieldSnapshot& s) {
 }
 
 bool exact_solo_kind(sim::exact::Conductor k) {
-    return k == ex::Conductor::TimeTrial || k == ex::Conductor::License || k == ex::Conductor::MachineTest ||
-           k == ex::Conductor::FreeRun || k == ex::Conductor::FreePractice;
+    return ExactField::solitaire(k) || k == ex::Conductor::FreePractice;
 }
 
 bool exact_suspendable(const RaceField& f) {

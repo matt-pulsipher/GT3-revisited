@@ -132,7 +132,7 @@ public:
     // `view`: the page, its clock and fade (ResultPanelView); the rows' time column holds the
     // page's text (times, "+10pts", "10pts").
     // `icons`: when set, filled with each row's car-icon rectangle (UI units; empty while the row
-    // is not shown) and the names move right to make room (the 2P panel's car pictures).
+    // is not shown; the names always leave room for them: the 2P panel's car pictures).
     void draw(SDL_Renderer* r, text::GameFonts& fonts, const std::vector<ResultRow>& rows, const ResultPanelView& view,
               const SDL_FRect& dst, std::vector<SDL_FRect>* icons = nullptr);
     // The race results at `t` seconds since the player finished.
@@ -150,7 +150,6 @@ public:
 private:
     std::optional<menu::MenuScene> scene_;
     std::unique_ptr<menu::MenuRenderer> renderer_;
-    std::vector<float> slide_; // per bar: current distance to the previous bar's centre
     bool drawer_set_ = false;
 };
 
@@ -375,7 +374,6 @@ public:
     // The same from any reader of the menu files (tests).
     bool load(const menu::flow::FileReader& read, SDL_Renderer* r, text::GameFonts& fonts, const std::string& pmb,
               const std::string& lang = "US");
-    bool loaded() const { return ctl_ != nullptr; }
     // The list (quick_menu_column): row i = list entry i, the player's row in orange.
     void set_rows(std::vector<ResultRow> rows) { rows_ = std::move(rows); }
     // Code-filled text widgets by name (e.g. qm_license_name, qm_license_time_gold).
@@ -430,6 +428,7 @@ public:
 private:
     void reopen_root(const std::string& focus_item);
     Choice exit_choice(const std::string& page_name) const;
+    const menu::MblItem* current_item(const std::string& item) const; // on the current page, or null
 
     std::unique_ptr<menu::flow::MenuSet> set_;
     std::unique_ptr<menu::flow::MenuController> ctl_;
@@ -437,7 +436,6 @@ private:
     std::vector<ResultRow> rows_;
     std::map<std::string, std::string> texts_;
     std::map<std::string, std::string> class_texts_;
-    std::string set_name_;
     std::optional<menu::MenuScene> inset_;
     std::unique_ptr<menu::MenuRenderer> inset_renderer_;
     u32 inset_age_ = 0;                  // frames since the inset page was added

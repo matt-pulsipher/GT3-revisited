@@ -19,19 +19,15 @@ namespace gt3r::course {
 
 namespace {
 
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
-void wr16(Bytes& d, size_t o, u16 v) {
-    d[o] = u8(v), d[o + 1] = u8(v >> 8);
-}
-
-std::string lower(std::string s) {
+// A mesh or material name for parsing: lower case, a 3D program's copy suffix (".001") gone, underscores as spaces.
+std::string plain_name(std::string s) {
     for (char& c : s) c = char(std::tolower(u8(c)));
+    if (const size_t dot = s.rfind('.'); dot != std::string::npos && dot + 1 < s.size() &&
+                                         std::all_of(s.begin() + long(dot) + 1, s.end(), [](char c) { return std::isdigit(u8(c)); }))
+        s.resize(dot);
+    std::replace(s.begin(), s.end(), '_', ' ');
     return s;
 }
 
@@ -86,13 +82,7 @@ std::string road_surface_name(u16 material, u16 flags, const RoadSurfaceNames& n
 }
 
 std::optional<std::pair<u16, u16>> parse_road_surface_name(const std::string& name, const RoadSurfaceNames& names) {
-    std::string s = lower(name);
-    // (a 3D program's copy: "surface grass.001")
-    if (const size_t dot = s.rfind('.'); dot != std::string::npos && dot + 1 < s.size() &&
-                                         std::all_of(s.begin() + long(dot) + 1, s.end(), [](char c) { return std::isdigit(u8(c)); }))
-        s.resize(dot);
-    std::replace(s.begin(), s.end(), '_', ' ');
-    std::istringstream in(s);
+    std::istringstream in(plain_name(name));
     std::string w;
     if (!(in >> w) || w != "surface" || !(in >> w)) return std::nullopt;
     auto number = [](const std::string& t, u32 max) -> std::optional<u32> {
@@ -189,12 +179,12 @@ RoadMesh reshaped_road(const GlbPlainLayer& file, const std::vector<std::pair<u1
 
 // The road the layer holds: `original` with the layer's surfaces and light values when its triangles are the road's own
 // (reshaped false); else, with `reshape`, the road of the layer's shape (reshaped_road), without it a FormatError.
-RoadMesh read_road_layer(ByteSpan glb, const RoadMesh& original, const RoadSurfaceNames& names, const std::string& layer,
+RoadMesh read_road_layer(const GlbDocument& glb, const RoadMesh& original, const RoadSurfaceNames& names, const std::string& layer,
                          bool reshape, bool& reshaped, bool always = false) {
     reshaped = false;
-    const std::vector<std::string> layers = glb_layers(glb);
+    const std::vector<std::string> layers = glb.layers();
     if (std::find(layers.begin(), layers.end(), layer) == layers.end()) return original;
-    const GlbPlainLayer file = glb_plain_layer(glb, layer);
+    const GlbPlainLayer file = glb.plain_layer(layer);
 
     // Each material's surface: its name when it reads as one, else its extras.
     std::vector<std::pair<u16, u16>> surface(file.materials.size());
@@ -258,8 +248,8 @@ RoadMesh read_road_layer(ByteSpan glb, const RoadMesh& original, const RoadSurfa
             }
         }
         for (const GlbPlainPrimitive& p : m.primitives) {
-            const std::pair<u16, u16> s = p.material >= 0 ? surface[size_t(p.material)] : std::pair<u16, u16>{0, 0};
             if (p.material < 0) throw FormatError("road layer: a mesh \"" + m.name + "\" has triangles without a material");
+            const std::pair<u16, u16> s = surface[size_t(p.material)];
             for (size_t i = 0; i + 2 < p.indices.size(); i += 3) {
                 const u32 a = p.indices[i], b = p.indices[i + 1], c = p.indices[i + 2];
                 if (!placed[a] || !placed[b] || !placed[c]) {
@@ -328,12 +318,7 @@ RoadMesh read_road_layer(ByteSpan glb, const RoadMesh& original, const RoadSurfa
 
 // "segment <n>" (case aside, a 3D program's ".001" suffix ignored): n; else none.
 std::optional<u32> segment_of_mesh(const std::string& name) {
-    std::string s = lower(name);
-    if (const size_t dot = s.rfind('.'); dot != std::string::npos && dot + 1 < s.size() &&
-                                         std::all_of(s.begin() + long(dot) + 1, s.end(), [](char c) { return std::isdigit(u8(c)); }))
-        s.resize(dot);
-    std::replace(s.begin(), s.end(), '_', ' ');
-    std::istringstream in(s);
+    std::istringstream in(plain_name(name));
     std::string w;
     unsigned long n = 0;
     if (!(in >> w) || w != "segment" || !(in >> n) || n > 0xFFFE || (in >> w)) return std::nullopt;
@@ -504,7 +489,6 @@ RoadMesh reshaped_road(const GlbPlainLayer& file, const std::vector<std::pair<u1
             key[i] = u64(1) << 63 | it->second; // (no original triangle has it)
         }
         for (const GlbPlainPrimitive& p : m.primitives) {
-            if (p.material < 0) throw FormatError("road layer: a mesh \"" + m.name + "\" has triangles without a material");
             for (size_t i = 0; i + 2 < p.indices.size(); i += 3) {
                 const u32 a = p.indices[i], b = p.indices[i + 1], c = p.indices[i + 2];
                 if (a >= n || b >= n || c >= n) throw FormatError("road layer: a triangle's corner is not a vertex of its mesh");
@@ -576,10 +560,15 @@ RoadMesh reshaped_road(const GlbPlainLayer& file, const std::vector<std::pair<u1
 
 RoadMesh road_mesh_from_glb(ByteSpan glb, const RoadMesh& original, const RoadSurfaceNames& names, const std::string& layer) {
     bool reshaped = false;
-    return read_road_layer(glb, original, names, layer, false, reshaped);
+    return read_road_layer(GlbDocument(glb), original, names, layer, false, reshaped);
 }
 
 RoadFromGlb road_from_glb(ByteSpan glb, const RoadMesh& original, const RoadSurfaceNames& names, const std::string& layer,
+                          bool always_reshaped) {
+    return road_from_glb(GlbDocument(glb), original, names, layer, always_reshaped);
+}
+
+RoadFromGlb road_from_glb(const GlbDocument& glb, const RoadMesh& original, const RoadSurfaceNames& names, const std::string& layer,
                           bool always_reshaped) {
     RoadFromGlb out;
     out.road = read_road_layer(glb, original, names, layer, true, out.reshaped, always_reshaped);
@@ -638,7 +627,9 @@ Bytes gtrw_with_road_mesh(ByteSpan d, const RoadMesh& road) {
     return out;
 }
 
-Bytes gtrw_from_glb(ByteSpan glb, ByteSpan gtrw) {
+Bytes gtrw_from_glb(ByteSpan glb, ByteSpan gtrw) { return gtrw_from_glb(GlbDocument(glb), gtrw); }
+
+Bytes gtrw_from_glb(const GlbDocument& glb, ByteSpan gtrw) {
     const RoadFromGlb road = road_from_glb(glb, gtrw_road_mesh(gtrw), gt3_road_surfaces());
     return road.reshaped ? gtrw_build(gtrw, road.road) : gtrw_with_road_mesh(gtrw, road.road);
 }

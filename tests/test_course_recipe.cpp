@@ -14,11 +14,17 @@
 #include "vfs/vfs.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <cstdio>
+#include <functional>
+#include <future>
 #include <map>
 #include <set>
+#include <thread>
+#include <utility>
 
 using namespace gt3r;
 using namespace gt3r::course;
@@ -38,8 +44,7 @@ Bytes small_course(const std::map<int, std::string>& slots, u8 fill) {
     return write_course_file(s);
 }
 
-Bytes build(std::string_view ini, const std::map<std::string, Bytes>& courses, const std::map<std::string, Bytes>& files = {},
-            const std::string& label = "mine") {
+Bytes build(std::string_view ini, const std::map<std::string, Bytes>& courses, const std::map<std::string, Bytes>& files = {}) {
     RecipeSources src;
     src.course = [&](const std::string& l) -> std::optional<Bytes> {
         auto it = courses.find(l);
@@ -49,7 +54,7 @@ Bytes build(std::string_view ini, const std::map<std::string, Bytes>& courses, c
         auto it = files.find(p);
         return it == files.end() ? std::nullopt : std::optional<Bytes>(it->second);
     };
-    return build_course_recipe(IniDocument::parse(ini), label, src);
+    return build_course_recipe(IniDocument::parse(ini), "mine", src);
 }
 
 bool throws(std::string_view ini, const std::map<std::string, Bytes>& courses, const std::map<std::string, Bytes>& files = {}) {
@@ -72,7 +77,10 @@ TEST(course_recipe_small) {
             CHECK(s > 0 && s < int(kSlotCount));
             CHECK(seen.insert(s).second);
         }
-    CHECK(course_part_role("sky") && !course_part_role("weather"));
+    // Every slot the parts name (docs/MODDING.md); 8, 11, 12 and 15-20 belong to none.
+    std::set<int> named = {1, 2, 3, 4, 5, 6, 7, 9, 10, 13, 14};
+    for (int s = 21; s <= 40; ++s) named.insert(s);
+    CHECK(seen == named && course_part_role("sky") && !course_part_role("weather"));
 
     const Bytes a = small_course({{21, "sky A"}, {22, "backdrop A"}, {23, "small sky A"}, {24, "low sky A"}, {30, "BLBd A"}}, 0x11);
     const Bytes b = small_course({{21, "sky B"}, {22, "backdrop B"}, {23, "small sky B"}}, 0x22);
@@ -231,8 +239,13 @@ TEST(course_recipe_mod) {
     CHECK(db.load(read));
     CHECK(db.mod_course("wet_trial") && db.mod_course("grey_five") && !db.mod_course("bad_mix") && !db.mod_course("no_base"));
     CHECK(db.mod_car_errors().size() == 8);
+    int itself = 0;
     for (const std::string& e : db.mod_car_errors())
-        if (e.find("itself.ini") != std::string::npos) CHECK(e.find("loop") != std::string::npos);
+        if (e.find("itself.ini") != std::string::npos) {
+            ++itself;
+            CHECK(e.find("loop") != std::string::npos);
+        }
+    CHECK(itself > 0);
     CHECK(!db.mod_course("itself") && !db.mod_course("round_a") && !db.mod_course("round_b") && !db.mod_course("wet_dirt"));
     // The disc's own course is still the disc's under a recipe of its label.
     {
@@ -256,6 +269,34 @@ TEST(course_recipe_mod) {
     CHECK(category("wet_trial") == 1 && category("grey_five") == category("route5") && category("route5") == 1);
     CHECK(category("trialmt") == 0);
     CHECK(category("tahitidirt") == 2 && category("dry_dirt") == 2 && category("dry_five") == 0);
+
+    // Loaded again, as every screen with a list of courses does: the recipes are not built again to see whether they can
+    // be, and the same ones are refused with the same words. A changed INI, or a mod turned off, is looked at again.
+    size_t course_reads = 0;
+    const auto counted = [&](const std::string& p) { return course_reads += p.rfind("courses/", 0) == 0, vfs->read(p); };
+    data::CarDatabase again;
+    CHECK(again.load(counted) && course_reads == 0);
+    CHECK(again.mod_car_errors() == db.mod_car_errors() && again.mod_course("wet_trial") && !again.mod_course("itself"));
+    write("courses/grey_five.ini", "[course]\nname = Route 5 again\nbase = nowhere\n");
+    write("courses/no_base.ini", "[course]\nname = Nothing\nbase = trialmt\n");
+    data::CarDatabase edited;
+    CHECK(edited.load(counted) && course_reads > 0 && course_reads < 10);
+    CHECK(!edited.mod_course("grey_five") && edited.mod_course("no_base") && edited.mod_course("wet_trial"));
+    // (In place, as long as it was and its time put back.)
+    const std::filesystem::path in_place = mod / "courses/no_base.ini";
+    const auto time = std::filesystem::last_write_time(in_place);
+    for (const char* base : {"nowhere", "trialmt"}) {
+        write("courses/no_base.ini", std::string("[course]\nname = Nothing\nbase = ") + base + "\n");
+        std::filesystem::last_write_time(in_place, time);
+        data::CarDatabase now;
+        CHECK(now.load(counted) && bool(now.mod_course("no_base")) == (std::string_view(base) == "trialmt"));
+    }
+    vfs->set_mod_enabled("wet", false);
+    data::CarDatabase off;
+    CHECK(off.load(read) && !off.mod_course("wet_trial") && off.mod_car_errors().empty());
+    vfs->set_mod_enabled("wet", true);
+    course_reads = 0;
+    CHECK(off.load(counted) && course_reads > 0 && off.mod_course("wet_trial") && off.mod_car_errors() == edited.mod_car_errors());
 }
 
 // A game that keeps its courses elsewhere, in more than one file: the recipe served at each of its paths, built by
@@ -292,4 +333,257 @@ TEST(course_recipe_served_paths) {
         }
         CHECK(threw);
     }
+}
+
+// How often recipes are built (a course .glb takes long to import): once for a race's reads of its course, whatever the
+// order, the threads and the other courses between them; again when a file the course was built from has changed on
+// disk, or the mods have.
+TEST(course_recipe_files_kept) {
+    const std::filesystem::path mods = test::temp_dir("course_recipe_files_kept") / "mods", mod = mods / "own";
+    std::filesystem::create_directories(mod / "courses");
+    const auto put = [&](const char* name, std::string_view text) { CHECK(write_host_file((mod / name).generic_string(), bytes_of(text))); };
+    put("courses/ring.ini", "[course]\nbase = part.bin\n");
+    put("courses/oval.ini", "[course]\nbase = part.bin\n");
+    put("courses/night.ini", "[course]\nbase = ring\n");
+    put("courses/bad.ini", "[course]\nbase = missing.bin\n");
+    put("courses/slow.ini", "[course]\nbase = part.bin\n");
+    put("part.bin", "part");
+    std::atomic<int> builds = 0;
+    size_t padding = 0; // a file's size, over its text's
+    Vfs::CourseRecipes r;
+    r.paths = [](const std::string& label) { return std::vector<std::string>{"crs/" + label, "crs/" + label + ".ad"}; };
+    // A file's text is its path and its base's; "slow" takes a while.
+    const auto text = [&](const IniDocument& ini, const std::string& path, const std::string& root, const Vfs::CourseRecipes::Reader& read) {
+        const std::string base = ini.get("course", "base").value_or("");
+        const std::optional<Bytes> from = recipe_value_is_file(base) ? read_mod_folder_file(root, base) : read("crs/" + base);
+        if (!from) throw FormatError("no " + base);
+        const std::optional<Bytes> beside = read_mod_folder_file(root, "beside.bin");
+        Bytes out = bytes_of(path + "|" + std::string(from->begin(), from->begin() + long(std::min<size_t>(from->size(), 60))) + (beside ? "+" : ""));
+        out.resize(out.size() + padding);
+        return out;
+    };
+    r.build_files = [&](const IniDocument& ini, const std::string& label, const std::string& path, const std::string& root,
+                        const Vfs::CourseRecipes::Reader& read) {
+        ++builds;
+        if (label == "slow") std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        const std::string course = "crs/" + label, other = path == course ? course + ".ad" : course;
+        return Vfs::CourseRecipes::Files{{path, text(ini, path, root, read)}, {other, text(ini, other, root, read)}};
+    };
+    Vfs vfs(nullptr);
+    vfs.set_course_recipes(r);
+    vfs.scan_mods(mods.generic_string(), nullptr);
+    const auto read = [&](const std::string& path) {
+        const std::optional<Bytes> b = vfs.read(path);
+        return b ? std::string(b->begin(), std::find(b->begin(), b->end(), u8(0))) : std::string("none");
+    };
+    const auto built = [&](int n) { return builds.exchange(0) == n; };
+    const auto race = [&](const std::string& label, const std::string& from) {
+        const std::string p = "crs/" + label;
+        return read(p + ".ad") == p + ".ad|" + from && read(p) == p + "|" + from && read(p + ".ad") == p + ".ad|" + from;
+    };
+    CHECK(race("ring", "part") && built(1));
+    CHECK(race("ring", "part") && built(0));
+    CHECK(race("oval", "part") && built(1));
+    CHECK(race("ring", "part") && race("oval", "part") && built(0)); // (two courses in turn)
+    CHECK(read("crs/night") == "crs/night|crs/ring|part" && built(1)); // (its base is there)
+
+    // A change on disk: a source of a course, of its base, one that was not there, the INI.
+    put("part.bin", "other part");
+    CHECK(read("crs/night") == "crs/night|crs/ring|other part" && built(2));
+    CHECK(race("ring", "other part") && race("oval", "other part") && built(1));
+    const auto put_as_old = [&](const char* name, std::string_view text) { // (as long as it was, its time put back)
+        const auto time = std::filesystem::last_write_time(mod / name);
+        put(name, text);
+        std::filesystem::last_write_time(mod / name, time);
+    };
+    put_as_old("part.bin", "OTHER PART");
+    CHECK(race("ring", "OTHER PART") && built(1));
+    put("part.bin", "other part");
+    CHECK(race("ring", "other part") && built(1));
+    put("beside.bin", "x");
+    CHECK(race("ring", "other part+") && built(1));
+    CHECK(std::filesystem::remove(mod / "beside.bin"));
+    CHECK(race("ring", "other part") && built(1));
+    put("own.bin", "own part");
+    put("courses/ring.ini", "[course]\nbase = own.bin\n");
+    CHECK(race("ring", "own part") && built(1));
+    CHECK(read("crs/night") == "crs/night|crs/ring|own part" && built(1));
+
+    // The mods changed.
+    vfs.set_mod_enabled("own", false);
+    CHECK(read("crs/ring") == "none" && built(0));
+    vfs.set_mod_enabled("own", true);
+    CHECK(race("ring", "own part") && built(1));
+
+    // The race loaded: the file read last stays.
+    vfs.race_loaded();
+    CHECK(read("crs/ring.ad") == "crs/ring.ad|own part" && built(0));
+    CHECK(read("crs/ring") == "crs/ring|own part" && built(1));
+
+    // One that cannot be built: tried at each read, until it can.
+    CHECK(read("crs/bad") == "none" && read("crs/bad.ad") == "none" && read("crs/bad") == "none" && built(3));
+    put("missing.bin", "found");
+    CHECK(race("bad", "found") && built(1));
+
+    // Large files: the last build's stay whatever their size, those before them while they fit.
+    padding = 12u << 20;
+    vfs.set_mod_enabled("own", true);
+    CHECK(race("ring", "own part") && race("oval", "other part") && built(2));
+    CHECK(read("crs/oval") == "crs/oval|other part" && built(0));
+    CHECK(read("crs/ring") == "crs/ring|own part" && built(1));
+    padding = 40u << 20;
+    vfs.set_mod_enabled("own", true);
+    CHECK(race("ring", "own part") && built(1));
+    padding = 0;
+    vfs.set_mod_enabled("own", true);
+
+    // A game that builds each file on its own: each once.
+    Vfs::CourseRecipes each = r;
+    each.build_files = nullptr;
+    each.build = [&](const IniDocument& ini, const std::string&, const std::string& path, const std::string& root,
+                     const Vfs::CourseRecipes::Reader& read) { return ++builds, text(ini, path, root, read); };
+    vfs.set_course_recipes(each);
+    CHECK(race("ring", "own part") && built(2));
+    vfs.set_course_recipes(r);
+
+    // Several threads at once: one builds, the others wait for it. One that fails fails on each.
+    std::atomic<int> right = 0;
+    std::vector<std::thread> threads;
+    for (int i = 0; i < 4; ++i)
+        threads.emplace_back([&, i] {
+            const std::string p = i % 2 ? "crs/slow" : "crs/slow.ad";
+            right += read(p) == p + "|other part";
+        });
+    for (std::thread& t : threads) t.join();
+    CHECK(right == 4 && built(1));
+    CHECK(std::filesystem::remove(mod / "part.bin"));
+    threads.clear();
+    for (int i = 0; i < 2; ++i) threads.emplace_back([&] { right += read("crs/slow") == "none"; });
+    for (std::thread& t : threads) t.join();
+    CHECK(right == 6 && built(2));
+}
+
+// A course kept is the one its files would give now, however they came to be as they are.
+TEST(course_recipe_files_kept_are_never_old) {
+    namespace fs = std::filesystem;
+    const fs::path mods = test::temp_dir("course_recipe_files_kept_are_never_old") / "mods";
+    const auto put = [&](const fs::path& file, std::string_view text) {
+        fs::create_directories((mods / file).parent_path());
+        CHECK(write_host_file((mods / file).generic_string(), bytes_of(text)));
+    };
+    for (const char* mod : {"a", "b"}) { // (one file name in both; b's course is the one served)
+        put(fs::path(mod) / "courses/ring.ini", "[course]\nbase = part.bin\n");
+        put(fs::path(mod) / "part.bin", std::string("part of ") + mod);
+    }
+    const fs::path part = mods / "b/part.bin";
+    std::atomic<int> builds = 0;
+    std::function<void()> during; // once, while a course is built, its file read
+    Vfs::CourseRecipes r;
+    r.build = [&](const IniDocument& ini, const std::string&, const std::string&, const std::string& root, const Vfs::CourseRecipes::Reader&) {
+        ++builds;
+        const std::optional<Bytes> from = read_mod_folder_file(root, ini.get("course", "base").value_or(""));
+        if (const auto once = std::exchange(during, nullptr)) once();
+        if (!from) throw FormatError("no file");
+        return *from;
+    };
+    Vfs vfs(nullptr);
+    vfs.set_course_recipes(r);
+    vfs.scan_mods(mods.generic_string(), nullptr);
+    // What two reads give, and the builds they took.
+    const auto race = [&](std::string_view text, int n) {
+        for (int i = 0; i < 2; ++i) {
+            const std::optional<Bytes> b = vfs.read("courses/US/ring");
+            if ((b ? std::string(b->begin(), b->end()) : "none") != text) return false;
+        }
+        return builds.exchange(0) == n;
+    };
+    CHECK(race("part of b", 1) && race("part of b", 0));
+
+    // Written over in place, as long as it was and its time put back; the INI too.
+    const auto rewrite = [&](const fs::path& file, std::string_view text) {
+        const auto time = fs::last_write_time(mods / file);
+        CHECK(fs::file_size(mods / file) == text.size());
+        put(file, text);
+        fs::last_write_time(mods / file, time);
+    };
+    rewrite("b/part.bin", "PART OF B");
+    CHECK(race("PART OF B", 1));
+    put("b/tarp.bin", "tarp of b");
+    rewrite("b/courses/ring.ini", "[course]\nbase = tarp.bin\n");
+    CHECK(race("tarp of b", 1));
+    rewrite("b/courses/ring.ini", "[course]\nbase = part.bin\n");
+    CHECK(race("PART OF B", 1));
+
+    // Another file moved over it, of the same size and time. Taken away and put back: the same course again.
+    put("b/new.bin", "new for b");
+    fs::last_write_time(mods / "b/new.bin", fs::last_write_time(part));
+    fs::rename(mods / "b/new.bin", part);
+    CHECK(race("new for b", 1));
+    fs::rename(part, mods / "b/away.bin");
+    CHECK(race("none", 2));
+    fs::rename(mods / "b/away.bin", part);
+    CHECK(race("new for b", 1));
+    fs::rename(part, mods / "b/away.bin"); // (gone and back between two reads: nothing to build)
+    fs::rename(mods / "b/away.bin", part);
+    CHECK(race("new for b", 0));
+
+    // A symbolic link pointed at another file of the same size and time.
+    put("b/one.bin", "one for b");
+    put("b/two.bin", "two for b");
+    fs::last_write_time(mods / "b/two.bin", fs::last_write_time(mods / "b/one.bin"));
+    fs::remove(part);
+    std::error_code no_links; // (Windows may refuse to make one)
+    fs::create_symlink("one.bin", part, no_links);
+    if (!no_links) {
+        CHECK(race("one for b", 1));
+        fs::remove(part);
+        fs::create_symlink("two.bin", part);
+        CHECK(race("two for b", 1));
+        fs::remove(part);
+    }
+    put("b/part.bin", "PART OF B");
+    CHECK(race("PART OF B", 1));
+
+    // Two mods with one file name: turning one off gives the other's.
+    vfs.set_mod_enabled("b", false);
+    CHECK(race("part of a", 1));
+    vfs.set_mod_enabled("b", true);
+    CHECK(race("PART OF B", 1));
+
+    // Changed while the course is built from it: that read gives what it read, the next one the new file's.
+    rewrite("b/part.bin", "Part of b");
+    during = [&] { rewrite("b/part.bin", "pART OF B"); };
+    CHECK(vfs.read("courses/US/ring") == bytes_of("Part of b") && builds.exchange(0) == 1);
+    CHECK(race("pART OF B", 1));
+
+    // The mod turned off and on while another thread builds its course: what comes of that build is not kept.
+    rewrite("b/part.bin", "Part of b");
+    std::promise<void> building, go_on;
+    during = [&] { building.set_value(), go_on.get_future().wait(); };
+    std::thread menu([&] { CHECK(vfs.read("courses/US/ring") == bytes_of("Part of b")); });
+    building.get_future().wait();
+    vfs.set_mod_enabled("b", false);
+    CHECK(builds.exchange(0) == 1 && race("part of a", 1));
+    vfs.set_mod_enabled("b", true);
+    go_on.set_value();
+    menu.join();
+    CHECK(race("Part of b", 1));
+}
+
+// Two recipes that name each other, read on two threads at once: each says so, neither waits for the other.
+TEST(course_recipe_loop_on_two_threads) {
+    const std::filesystem::path mods = test::temp_dir("course_recipe_loop_on_two_threads") / "mods", mod = mods / "own";
+    std::filesystem::create_directories(mod / "courses");
+    CHECK(write_host_file((mod / "courses/a.ini").generic_string(), bytes_of("[course]\nbase = b\n")));
+    CHECK(write_host_file((mod / "courses/b.ini").generic_string(), bytes_of("[course]\nbase = a\n")));
+    Vfs vfs(nullptr);
+    vfs.scan_mods(mods.generic_string(), nullptr);
+    std::atomic<int> refused = 0;
+    std::vector<std::thread> threads;
+    for (const char* p : {"courses/US/a", "courses/US/b"})
+        threads.emplace_back([&, p] {
+            for (int i = 0; i < 5; ++i) refused += !vfs.read(p);
+        });
+    for (std::thread& t : threads) t.join();
+    CHECK(refused == 10);
 }

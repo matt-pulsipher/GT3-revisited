@@ -8,6 +8,7 @@
 // syntax as GT3R_GT3MENU_SCRIPT), GT3R_GTSETTING_EVENT=<race code>.
 
 #include "app/app.h"
+#include "app/screen_gt3menu.h"
 #include "app/screen_gtmode.h"
 #include "app/screen_registry.h"
 #include "base/log.h"
@@ -31,35 +32,6 @@ using namespace gt3r::menu;
 using namespace gt3r::menu::flow;
 
 constexpr double kFrame = 1.0 / 60.0;
-
-// GameFlow::measure_text with the game fonts (menu units at the font's own size).
-std::function<float(const std::string&, const std::string&)> font_measure(text::GameFonts& fonts) {
-    return [&fonts](const std::string& font, const std::string& s) -> float {
-        text::TextStyle st;
-        text::GameFont* f = fonts.loaded() ? fonts.resolve(font, st) : nullptr;
-        if (!f || s.empty()) return 0.0f;
-        return f->measure_game(ByteSpan(reinterpret_cast<const u8*>(s.data()), s.size()), st).x;
-    };
-}
-
-MenuKeys setting_keys(const PadState& pad) {
-    MenuKeys k = 0;
-    auto set = [&](MenuKey key, bool on) {
-        if (on) k |= key_bit(key);
-    };
-    set(MenuKey::Up, pad.down(PadButton::Up) || pad.axis(PadAxis::LY) < 0x40);
-    set(MenuKey::Down, pad.down(PadButton::Down) || pad.axis(PadAxis::LY) > 0xC0);
-    set(MenuKey::Left, pad.down(PadButton::Left) || pad.axis(PadAxis::LX) < 0x40);
-    set(MenuKey::Right, pad.down(PadButton::Right) || pad.axis(PadAxis::LX) > 0xC0);
-    set(MenuKey::Confirm, pad.down(PadButton::Circle) || pad.down(PadButton::Cross));
-    set(MenuKey::Cancel, pad.down(PadButton::Triangle) || pad.down(PadButton::Square));
-    set(MenuKey::Start, pad.down(PadButton::Start));
-    set(MenuKey::L1, pad.down(PadButton::L1));
-    set(MenuKey::R1, pad.down(PadButton::R1));
-    set(MenuKey::L2, pad.down(PadButton::L2));
-    set(MenuKey::R2, pad.down(PadButton::R2));
-    return k;
-}
 
 MenuKeys script_key(const std::string& s) {
     if (s == "up") return key_bit(MenuKey::Up);
@@ -108,7 +80,7 @@ public:
         for (SDL_FPoint p : taps_)
             if (float mx, my; ui_to_menu(app.ui(), p, mx, my)) flow_->tap(mx, my);
         taps_.clear();
-        MenuKeys keys = setting_keys(app.input().pad(0));
+        MenuKeys keys = keys_from_pad(app.input().pad(0)) & ~key_bit(MenuKey::Select);
         acc_ += dt;
         while (acc_ >= kFrame) {
             acc_ -= kFrame;
@@ -187,7 +159,7 @@ private:
         sounds_.load(*app.vfs());
         try {
             flow_ = std::make_unique<GameFlow>(read, app.language());
-            flow_->measure_text = font_measure(fonts_);
+            flow_->measure_text = make_game_font_measure(fonts_);
             if (shows) flow_->start_presentations();
             else if (round_) flow_->start_save_game();
             else flow_->start(set_, set_ == "setting" ? game::setting_start_page() : page_);

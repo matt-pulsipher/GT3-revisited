@@ -25,6 +25,7 @@
 //   head, lamp, light  lamps: self-lit
 //   anything else      lit with its base colour (trim, tyres, grille...)
 
+#include "base/reader.h"
 #include "formats/json.h"
 #include "formats/model/gltf_export.h"
 #include "scene/model.h"
@@ -174,6 +175,28 @@ std::vector<std::string> glb_extras_problems(ByteSpan file);
 // the layer is missing.
 GlbPlainLayer glb_plain_layer(ByteSpan file, const std::string& layer);
 
+// Several reads of one file (for example, a course's models, road and layout).
+// Parse and validate its JSON once. The file's bytes must stay alive and unchanged
+// for the lifetime of the document. Decoded models and blobs own their data.
+class GlbDocument {
+public:
+    explicit GlbDocument(ByteSpan file);
+    explicit GlbDocument(const Bytes&&) = delete;
+    ~GlbDocument();
+
+    // As load_glb_model, glb_blobs, glb_layers and glb_plain_layer above.
+    scene::Model model(const std::string& layer = {}, u32 max_texture_dim = 8192,
+                       std::vector<std::vector<GlbSurface>>* surfaces = nullptr, gtm1::MovingParts* moving = nullptr,
+                       std::vector<gtm1::ClutSet>* clut_sets = nullptr, GlbNative* native = nullptr) const;
+    std::vector<std::pair<std::string, Bytes>> blobs() const;
+    std::vector<std::string> layers() const;
+    GlbPlainLayer plain_layer(const std::string& layer) const;
+
+private:
+    struct Data;
+    std::unique_ptr<const Data> data_;
+};
+
 // A texture a livery can cover, as its template shows it: the picture a primitive's material draws in `paint`
 // (unset: the materials' own base colours), and where the body uses it.
 struct GlbLiveryTexture {
@@ -206,5 +229,8 @@ Bytes reencode_glb_images(ByteSpan file, u32 max_texture_dim);
 // shows white (use PNG)"). Reads only the JSON chunk; empty when the file is
 // no .glb.
 std::vector<std::string> glb_image_warnings(ByteSpan file);
+// The same from an open file, of which it reads the start and the JSON chunk; all of it only when another
+// chunk comes first. Throws FormatError when the file cannot be read.
+std::vector<std::string> glb_image_warnings(Reader& file);
 
 } // namespace gt3r

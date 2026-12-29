@@ -18,13 +18,9 @@ layout(set = 3, binding = 0) uniform ShadowEvalUBO {
     vec4 csm_texel;     // x: texel0_m, y: texel1_m, z: inv_res0, w: inv_res1
     vec4 csm_inv_z;     // x: inv_z0, y: inv_z1, z: sun_softness, w: car_shade_count
     vec4 proj_info;     // x: tan_half_fov_x, y: tan_half_fov_y, zw: the lens's offset (proj[2].xy: 0 but in a VR eye)
-    vec4 sun_dir_world; // xyz: dir toward sun, w: wet_road
+    vec4 sun_dir_world; // xyz: dir toward sun, w: unused
     vec4 car_shade[6];  // xyz: a car's position (world), w: its shade from the course (0 deep shade, 1 open sun)
 } u;
-
-float linearize_depth(vec2 uv) {
-    return texture(u_depth, uv).r;
-}
 
 // Bilinear PCF: one textureGather, 4 comparisons per tap.
 float sample_csm_pcf(int c, vec2 uv, float z_cmp, float res, float inv_res) {
@@ -115,7 +111,7 @@ float eval_cascade(int c, vec3 world_pos, vec3 world_n, vec3 sun_w, float rot_an
 }
 
 void main() {
-    float depth = linearize_depth(v_uv);
+    float depth = texture(u_depth, v_uv).r;
     if (depth <= 0.05 || depth >= 320.0) {
         o_shadow = vec4(1.0, 0.0, 1.0, 1.0);
         return;

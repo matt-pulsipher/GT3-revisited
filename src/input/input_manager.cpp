@@ -53,25 +53,12 @@ bool race_pedal(const Binding& b) {
            (b.target.button == PadButton::Cross || b.target.button == PadButton::Square);
 }
 
-float parse_range(const std::optional<std::string>& v, float fallback, float lo, float hi) {
-    if (!v) return fallback;
-    char* end = nullptr;
-    const float f = std::strtof(v->c_str(), &end);
-    return end == v->c_str() ? fallback : std::clamp(f, lo, hi);
-}
-
 float parse_curve(const std::optional<std::string>& v) {
     return parse_range(v, 1.0f, InputManager::kSteeringCurveMin, InputManager::kSteeringCurveMax);
 }
 
 float parse_deadzone(const std::optional<std::string>& v, float fallback) {
     return parse_range(v, fallback, 0.0f, InputManager::kSteeringDeadzoneMax);
-}
-
-std::string format_hundredths(float v) {
-    char b[16];
-    std::snprintf(b, sizeof(b), "%.2f", double(v));
-    return b;
 }
 
 // [playerN] rumble_strength as stored: rounded to hundredths, 0..kRumbleStrengthMax, 1 when not a number.
@@ -256,9 +243,7 @@ void InputManager::refresh(Player& p) {
     p.mouse = Profile{"mouse", {}};
     p.mouse_ramps.clear();
     if (p.mouse_steering != MouseSteering::Off) {
-        char width[16];
-        std::snprintf(width, sizeof(width), "%.2f", double(p.mouse_width));
-        p.mouse.add("LX", std::string("mouse.x saturation=") + width);
+        p.mouse.add("LX", "mouse.x saturation=" + format_hundredths(p.mouse_width));
         if (p.mouse_steering == MouseSteering::Pedals) {
             p.mouse.add("Cross", "mouse.left ramp=0.12");
             p.mouse.add("Square", "mouse.right ramp=0.08");
@@ -595,30 +580,28 @@ std::string InputManager::describe(int player, const InputSource& src) const {
     // Another device's input names it first ("Wireless Controller 2: Right trigger").
     const Device* d = find_device(players_[player].device);
     std::string prefix;
-    InputSource own = src;
     if (!src.device.empty()) {
         d = find_tagged(src.device);
         prefix = device_tag_label(device_ids(), src.device);
         if (prefix.size() > 24) prefix = prefix.substr(0, 22) + "..";
         prefix += ": ";
-        own.device.clear();
     }
-    if (std::string_view paddle = own.paddle_name(); !paddle.empty()) return prefix + std::string(paddle);
-    const char* half = own.half == InputSource::Half::Positive ? " +" : own.half == InputSource::Half::Negative ? " -" : "";
-    switch (own.kind) {
-    case InputSource::Kind::Key: return std::string("Key ") + SDL_GetScancodeName(static_cast<SDL_Scancode>(own.code));
+    if (std::string_view paddle = src.paddle_name(); !paddle.empty()) return prefix + std::string(paddle);
+    const char* half = src.half == InputSource::Half::Positive ? " +" : src.half == InputSource::Half::Negative ? " -" : "";
+    switch (src.kind) {
+    case InputSource::Kind::Key: return std::string("Key ") + SDL_GetScancodeName(static_cast<SDL_Scancode>(src.code));
     case InputSource::Kind::PadAxis: {
         static const char* const kAxes[] = {"Left stick X", "Left stick Y", "Right stick X", "Right stick Y",
                                             "Left trigger", "Right trigger"};
-        if (own.code >= 0 && own.code < 6) return prefix + kAxes[own.code] + half;
+        if (src.code >= 0 && src.code < 6) return prefix + kAxes[src.code] + half;
         break;
     }
-    case InputSource::Kind::JoyAxis: return prefix + "Axis " + std::to_string(own.code) + half;
-    case InputSource::Kind::MouseAxis: return std::string(own.code == 1 ? "Mouse Y" : "Mouse X") + half;
-    case InputSource::Kind::JoyButton: return prefix + "Button " + std::to_string(own.code);
+    case InputSource::Kind::JoyAxis: return prefix + "Axis " + std::to_string(src.code) + half;
+    case InputSource::Kind::MouseAxis: return std::string(src.code == 1 ? "Mouse Y" : "Mouse X") + half;
+    case InputSource::Kind::JoyButton: return prefix + "Button " + std::to_string(src.code);
     case InputSource::Kind::PadButton:
         if (!d || !d->gamepad) break;
-        switch (SDL_GetGamepadButtonLabel(d->gamepad, static_cast<SDL_GamepadButton>(own.code))) {
+        switch (SDL_GetGamepadButtonLabel(d->gamepad, static_cast<SDL_GamepadButton>(src.code))) {
         case SDL_GAMEPAD_BUTTON_LABEL_A: return prefix + "A";
         case SDL_GAMEPAD_BUTTON_LABEL_B: return prefix + "B";
         case SDL_GAMEPAD_BUTTON_LABEL_X: return prefix + "X";
@@ -632,7 +615,7 @@ std::string InputManager::describe(int player, const InputSource& src) const {
         break;
     default: break;
     }
-    return prefix + own.to_string();
+    return prefix + src.to_string();
 }
 
 SDL_Gamepad* InputManager::gamepad(int player) const {
@@ -655,6 +638,12 @@ void InputManager::handle_event(const SDL_Event& e) {
         break;
     default: break;
     }
+    // A captured controller input: into the chord being collected, else the capture's answer.
+    auto take = [this](InputSource s, SDL_JoystickID id) {
+        s.device = capture_tag(id);
+        if (chord_capture_) add_chord_input(s);
+        else captured_ = s, capturing_ = false;
+    };
     switch (e.type) {
     case SDL_EVENT_JOYSTICK_ADDED:
         add_device(e.jdevice.which);
@@ -682,43 +671,19 @@ void InputManager::handle_event(const SDL_Event& e) {
         }
         break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-        if (capturing_) {
-            InputSource s{InputSource::Kind::PadButton, int(e.gbutton.button)};
-            s.device = capture_tag(e.gbutton.which);
-            if (chord_capture_) {
-                add_chord_input(s);
-                break;
-            }
-            captured_ = s;
-            capturing_ = false;
-        }
+        if (capturing_) take(InputSource{InputSource::Kind::PadButton, int(e.gbutton.button)}, e.gbutton.which);
         break;
     case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
         // Gamepads report through the gamepad event above.
-        if (capturing_ && !SDL_IsGamepad(e.jbutton.which)) {
-            InputSource s{InputSource::Kind::JoyButton, int(e.jbutton.button)};
-            s.device = capture_tag(e.jbutton.which);
-            if (chord_capture_) {
-                add_chord_input(s);
-                break;
-            }
-            captured_ = s;
-            capturing_ = false;
-        }
+        if (capturing_ && !SDL_IsGamepad(e.jbutton.which))
+            take(InputSource{InputSource::Kind::JoyButton, int(e.jbutton.button)}, e.jbutton.which);
         break;
     case SDL_EVENT_JOYSTICK_HAT_MOTION:
         if (capturing_ && !SDL_IsGamepad(e.jhat.which) && e.jhat.value != SDL_HAT_CENTERED) {
             u8 v = e.jhat.value;
             u8 dir = (v & SDL_HAT_UP) ? SDL_HAT_UP : (v & SDL_HAT_RIGHT) ? SDL_HAT_RIGHT
                    : (v & SDL_HAT_DOWN) ? SDL_HAT_DOWN : SDL_HAT_LEFT;
-            InputSource s{InputSource::Kind::JoyHat, int(e.jhat.hat), dir};
-            s.device = capture_tag(e.jhat.which);
-            if (chord_capture_) {
-                add_chord_input(s);
-                break;
-            }
-            captured_ = s;
-            capturing_ = false;
+            take(InputSource{InputSource::Kind::JoyHat, int(e.jhat.hat), dir}, e.jhat.which);
         }
         break;
     default: break;
@@ -860,8 +825,7 @@ void InputManager::update_tilt(Player& p, const Device* dev, double dt) {
 
 std::optional<float> InputManager::read_source(const Player& p, const Device* dev, bool keyboard,
                                                const InputSource& src) const {
-    if (!src.device.empty() && src.kind != InputSource::Kind::Key && src.kind != InputSource::Kind::Mouse &&
-        src.kind != InputSource::Kind::Tilt && src.kind != InputSource::Kind::MouseAxis) {
+    if (!src.device.empty() && binding_set(src) == BindingSet::Controller) {
         dev = find_tagged(src.device, p.device); // another device than the Controller; not connected: nothing
         if (!dev) return std::nullopt;
     }

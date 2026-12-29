@@ -132,51 +132,50 @@ const char* music_mode_name(MusicMode mode) {
 }
 
 void apply_canonical_profile(IniDocument& config, MusicMode music) {
-    auto set = [&](const char* section, const char* key, const char* value) { config.set(section, key, value); };
-    set("video", "fullscreen", "off");
-    set("video", "vsync", "0");
-    set("video", "frame_rate_target", "unlimited");
-    set("video", "msaa", "4");
-    set("video", "anisotropy", "4");
-    set("video", "texture_compression", "off");
-    set("video", "render_scale", "1.00");
-    set("video", "dynamic_resolution", "off");
-    set("video", "dynamic_start", "");
-    set("video", "aspect", "16:9");
-    set("video", "gamma", "1.00");
-    set("video", "car_detail", "full");
-    set("video", "generate_mod_lods", "off");
-    set("video", "showroom_wheels", "on");
-    set("video", "sharp_menu_models", "on");
-    set("video", "car_reflections", "on");
-    set("video", "car_shadows", "on");
-    set("video", "heat_haze", "off");
-    set("video", "replay_vignette", "on");
-    set("video", "replay_trail", "on");
-    set("video", "depth_of_field", "high");
-    set("video", "super_sampled_ps2", "off");
-    set("video", "original_res", "off");
-    set("video", "original_filter", "nearest");
-    set("video", "gpu", "auto");
-    set("video", "gpu_debug", "0");
-    set("video", "lighting_shading", "original");
-    set("video", "tire_spray", "original");
-    set("race", "views", "all");
-    set("race", "camera_shake", "on");
+    config.set("video", "fullscreen", "off");
+    config.set("video", "vsync", "0");
+    config.set("video", "frame_rate_target", "unlimited");
+    config.set("video", "msaa", "4");
+    config.set("video", "anisotropy", "4");
+    config.set("video", "texture_compression", "off");
+    config.set("video", "render_scale", "1.00");
+    config.set("video", "dynamic_resolution", "off");
+    config.set("video", "dynamic_start", "");
+    config.set("video", "aspect", "16:9");
+    config.set("video", "gamma", "1.00");
+    config.set("video", "car_detail", "full");
+    config.set("video", "generate_mod_lods", "off");
+    config.set("video", "showroom_wheels", "on");
+    config.set("video", "sharp_menu_models", "on");
+    config.set("video", "car_reflections", "on");
+    config.set("video", "car_shadows", "on");
+    config.set("video", "heat_haze", "off");
+    config.set("video", "replay_vignette", "on");
+    config.set("video", "replay_trail", "on");
+    config.set("video", "depth_of_field", "high");
+    config.set("video", "super_sampled_ps2", "off");
+    config.set("video", "original_res", "off");
+    config.set("video", "original_filter", "nearest");
+    config.set("video", "gpu", "auto");
+    config.set("video", "gpu_debug", "0");
+    config.set("video", "lighting_shading", "original");
+    config.set("video", "tire_spray", "original");
+    config.set("race", "views", "all");
+    config.set("race", "camera_shake", "on");
     if (music != MusicMode::Inherit) {
-        set("music", "next_race", "");
-        set("music", "race_song", "");
-        set("options", "music_source", "original");
+        config.set("music", "next_race", "");
+        config.set("music", "race_song", "");
+        config.set("options", "music_source", "original");
     }
-    set("options", "race_bgm", "on");
-    set("options", "replay_mode", "0");
-    set("options", "replay_targets", "0,2,2,0");
-    set("options", "replay_items", "0");
-    set("options", "replay_bgm", music == MusicMode::Off ? "off" : "on");
-    set("options", "replay_se", "on");
-    set("options", "replay_screen", "split");
-    set("options", "replay_level", "0.1");
-    set("options", "replay_music_cuts", "off");
+    config.set("options", "race_bgm", "on");
+    config.set("options", "replay_mode", "0");
+    config.set("options", "replay_targets", "0,2,2,0");
+    config.set("options", "replay_items", "0");
+    config.set("options", "replay_bgm", music == MusicMode::Off ? "off" : "on");
+    config.set("options", "replay_se", "on");
+    config.set("options", "replay_screen", "split");
+    config.set("options", "replay_level", "0.1");
+    config.set("options", "replay_music_cuts", "off");
 }
 
 CompletionResult validate_completion(const CompletionInput& input) {

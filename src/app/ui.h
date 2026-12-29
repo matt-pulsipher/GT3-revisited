@@ -108,10 +108,11 @@ public:
     // letterboxed space; the game's screens (Screen::follows_aspect) the game
     // area, 360 tall and as wide as Settings -> Display -> Aspect ratio makes
     // it (640 at 16:9, 480 at 4:3, the window's shape with fill). Screens with
-    // Screen::adaptive_ui() (setup, hub, settings) get the whole window at an
-    // integer pixel scale chosen for a readable text size, and lay themselves
-    // out with width()/height() and safe() (the part clear of display cutouts
-    // and rounded corners).
+    // Screen::landscape_ui() (setup, settings, the tool screens) get the whole
+    // window sized for the menu device (landscape_layout); Screen::adaptive_ui()
+    // the whole window at an integer pixel scale chosen for a readable text size.
+    // Both lay themselves out with width()/height() and safe() (the part clear of
+    // display cutouts and rounded corners).
     void set_layout(float w, float h, UiRect safe, bool touch) { w_ = w, h_ = h, safe_ = safe, touch_ = touch, menu_device_ = MenuDevice::Auto; }
     float width() const { return w_; }
     float height() const { return h_; }
@@ -170,7 +171,7 @@ public:
     // A push button: `primary` is the accent-filled main action. Under the VR controller's
     // pointer (set_pointer) it shows focused.
     void button(const UiRect& r, std::string_view label, bool focused, bool pressed, bool primary = false);
-    // The VR controller's pointer (App::xr_pointer), for the buttons' and tabs' hover look.
+    // The VR controller's pointer (App::xr_pointer), for the buttons' hover look.
     void set_pointer(bool on, float x, float y) { pointer_on_ = on, pointer_x_ = x, pointer_y_ = y; }
     // A button of the screen's own that a finger reaches before the on-screen touch controls
     // drawn over it (the footer's actions: "back" at the bottom right sits under the menu
@@ -186,17 +187,10 @@ public:
     void header(std::string_view title, std::string_view hint);
     void footer(std::string_view hint);
     // Settings-style widgets. Sizes follow touch(): finger-sized on phones.
-    // A tab of a tab bar at (x, y), `h` tall; returns its width. Under the VR pointer it shows
-    // focused.
-    float tab(float x, float y, float h, std::string_view label, bool active, bool focused);
+    // The width of a tab of a tab bar labeled `label`.
     float tab_width(std::string_view label) const { return std::ceil(text_width(label)) + (touch_ ? 20 : 16); }
-    // ON/OFF switch vertically centred on `cy`; toggle_width() wide.
-    void toggle_pill(float x, float cy, bool on, bool enabled = true);
-    float toggle_width() const { return touch_ ? 52.0f : 46.0f; }
     // Slider track with a fill and a knob, vertically centred on `cy`; `v` 0..1.
     void slider(float x, float cy, float w, float v, bool focused, bool enabled = true);
-    // Small outlined tag ("RESTART") at (x, y); returns its width.
-    float tag(float x, float y, std::string_view label, Color c);
     // Draws a list with a highlighted row; scrolls to keep `selected` visible.
     // Returns the index of the first visible row.
     int list_window(int count, int selected, int rows);
@@ -213,10 +207,6 @@ private:
     float pointer_x_ = 0, pointer_y_ = 0;
     std::vector<UiRect> touch_first_;
 };
-
-// `s` split into lines of at most `max_chars` characters at spaces (words
-// longer than a line are cut). Ui::wrap() measures the drawn width instead.
-std::vector<std::string> wrap_text(std::string_view s, size_t max_chars);
 
 // One pointer (mouse with the left button, or a finger) as press / move /
 // release, for tap-and-drag handling. Mouse events SDL synthesizes from
@@ -373,6 +363,9 @@ private:
 // with "..." (keeps the start and the file name end of long paths). Never
 // splits a UTF-8 sequence. Ui::elide() fits a width in UI units instead.
 std::string elide_middle(std::string_view s, size_t max_chars);
+
+// A 1-based place as English text: "1st", "12th", "22nd".
+std::string ordinal(int n);
 
 // Edge-triggered, auto-repeating menu input on top of the virtual pad.
 class MenuInput {

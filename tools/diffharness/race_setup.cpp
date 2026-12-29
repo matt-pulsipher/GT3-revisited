@@ -2,6 +2,10 @@
 
 #include "race_setup.h"
 
+#include "harness.h"
+
+#include "disc/disc.h"
+#include "disc/volume.h"
 #include "formats/course/course_file.h"
 #include "formats/db/gt_db.h"
 #include "game/data/car_database.h"
@@ -80,6 +84,21 @@ void set_database(Ee& ee, u32 holder, u32 gtar) {
     }
     std::erase_if(made, [&](const Made& m) { return m.gtar == gtar || m.index == index; });
     made.push_back({gtar, index, ee.r32(index), ee.r32(index + 4 * 29)});
+}
+
+bool load_database(DiffContext& ctx, data::CarDatabase& db, Bytes& gtar) {
+    Volume& vol = ctx.disc->volume();
+    if (!db.load(vol)) {
+        ctx.check(false, "database load: " + db.error());
+        return false;
+    }
+    const Volume::Entry* e = vol.find(db_path(vol));
+    if (!e) {
+        ctx.check(false, db_path(vol) + " not found");
+        return false;
+    }
+    gtar = vol.read(*e);
+    return true;
 }
 
 bool build_entry(Ee& ee, u32 gtar, const data::CarDatabase& db, const std::string& label, u32 entry, std::string& err) {
@@ -184,8 +203,8 @@ bool setup_original_race(Ee& ee, const data::CarDatabase& db, const Bytes& gtar_
         // conductor
         o.cond = ee.alloc(kCondSize, 64);
         // A later build's conductor constructor leaves the collision bodies of the car slots a race does not use as the
-        // memory was (GT3's clears each), and its collision step reads their in-use word: the block starts cleared.
-        if (sim::concept_program(program())) ee.write_bytes(o.cond, std::vector<u8>(kCondSize, 0));
+        // memory was (GT3's clears each), and its collision step reads their in-use word: the block starts cleared (as alloc
+        // leaves it).
         ee.call(conductor.ctor, {Arg::ptr(o.cond)});
         if (ee.r32(o.cond + kK8 + k_off(0x63A8)) != conductor.vtable) {
             char b[80];

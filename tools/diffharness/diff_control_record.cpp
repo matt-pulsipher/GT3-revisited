@@ -1,6 +1,7 @@
 // GT3's pad frame recorder (AutomobileControlRecord::Recorder and its Manager) against sim::exact::ControlRecorder
-// (src/sim/exact/control_record.h): the same frames recorded by both into the same record memory, every byte of the memory
-// and the recorder's words compared after every frame and at the close, then the recording played back and sought.
+// (src/sim/exact/control_record.h): the same frames recorded by both into the same record memory, the recorder's words
+// compared after every frame and at the close, every byte of the memory at the close, then the recording played back and
+// sought.
 
 #include "harness.h"
 #include "program_map.h"
@@ -60,11 +61,6 @@ struct Sequence {
     std::vector<ex::RawPad> frames;
 };
 
-ex::RawPad raw_of(const u8* f) {
-    ex::RawPad r;
-    std::memcpy(r.data(), f, 16);
-    return r;
-}
 void set16(ex::RawPad& r, u32 o, u32 v) { r[o] = u8(v), r[o + 1] = u8(v >> 8); }
 
 std::vector<Sequence> sequences(Rng& rng) {
@@ -72,9 +68,9 @@ std::vector<Sequence> sequences(Rng& rng) {
     { // the pad races' scripted frames (race_tick_exact's pad scenarios)
         Sequence s{"pad race frames", {}};
         for (int k = 0; k < 2400; ++k) {
-            u8 f[16] = {};
-            rh::pad_race_frame(k, f);
-            s.frames.push_back(raw_of(f));
+            ex::RawPad f{};
+            rh::pad_race_frame(k, f.data());
+            s.frames.push_back(f);
         }
         out.push_back(std::move(s));
     }

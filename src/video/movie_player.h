@@ -66,7 +66,8 @@ public:
     // the full picture rebuilt for the field that is due (deinterlace_fields;
     // else the field line-doubled, at its half-line offset so it does not bob).
     void picture_rects(const SDL_FRect& display, SDL_FRect& src, SDL_FRect& dst) const;
-    // Draws the current picture into `display` (no-op before the first frame).
+    // Draws the current picture into `display` (no-op before the first picture; the last movie's
+    // picture until the new movie's first replaces it).
     void draw(SDL_Renderer* renderer, const SDL_FRect& display) const;
     // Display rectangle for the movie's TV picture (movie_display_aspect: 4:3 for full-size
     // NTSC and PAL movies) fitted into a w x h area.

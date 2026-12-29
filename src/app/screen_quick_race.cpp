@@ -33,8 +33,7 @@
 // under a name (the same name replaces one) and follow it in the list. The last one is kept in
 // [quickrace_custom], saved ones in [quickrace_race<n>], with the same keys.
 //
-// Pointer input is the online lobby's: "<" ">" buttons step a value at one tap, a row chooses on a
-// second tap (a mouse's hover focuses it first), the footer's actions are buttons, the list drags.
+// Pointer input is the online lobby's: "<" ">" buttons step a value, a row acts on the first tap, the list drags.
 // The pages are tapped directly, so they show no on-screen pad.
 //
 // Scripted runs (tests, screenshots):
@@ -88,17 +87,6 @@
 namespace gt3r {
 
 namespace {
-
-// Database and menu text may hold non-ASCII bytes; the UI font is ASCII.
-std::string ascii(const std::string& s) {
-    std::string out;
-    for (unsigned char c : s)
-        if (c < 0x80) out += char(c);
-        else if ((c & 0xC0) == 0xC0) out += '-';
-    return out;
-}
-
-bool starts(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }
 
 enum class Kind { Race, Arcade, License, Machine, TimeAttack, Pod };
 
@@ -381,7 +369,6 @@ private:
     }
 
     void center_row() { reveal_ = true; info_.reset(); }
-    void follow_grid() { reveal_ = true; }
 
     // --- data -------------------------------------------------------------------
 
@@ -402,15 +389,7 @@ private:
         concept_ = data->game == GameKind::Concept;
         power_hp_ = app.vfs() && language_units(app.vfs()->language()).power_hp;
         jis_ = disc_characters(*app.vfs());
-        for (const data::Car& c : db_.cars()) {
-            std::string model = db_.model_of(c);
-            if (model.empty() || !app.vfs()->exists("cars/day/" + model)) continue; // as the race screen lists them
-            PickerCar e{c.label, text::game_text_for_ui(c.latin_name.empty() ? c.label : c.latin_name, &jis_), model, -1,
-                        db_.mod_car(c.label) != nullptr, text::game_text_for_ui(c.maker, &jis_), 0, {}, {}, 0, {}};
-            if (e.mod) e.name += " (mod)";
-            cars_.push_back(e);
-        }
-        std::sort(cars_.begin(), cars_.end(), [](const PickerCar& a, const PickerCar& b) { return a.name < b.name; });
+        add_disc_cars(app, db_, jis_, cars_);
         disc_cars_ = int(cars_.size());
         add_arcade_cars(app, db_, *data, cars_);
         facts_.assign(cars_.size(), std::nullopt);
@@ -430,7 +409,7 @@ private:
         }
         for (const data::Course& c : db_.courses())
             if (c.label.rfind("L_", 0) != 0 && has_course(app, c.label))
-                courses_.push_back({c.label, ascii(c.name.empty() ? c.label : c.name)});
+                courses_.push_back({c.label, ascii_text(c.name.empty() ? c.label : c.name)});
         grid_.attach(cars_, car_picker_.side(app, art_), [this](const std::string& l) { return grid_car(l); });
         grid_.set_tires([this](const std::string& l) { return tire_stages(l); });
         // A Gran Turismo Concept disc: its single-race levels for skills, each car's own race (game::concept_car_race).
@@ -502,7 +481,6 @@ private:
                     std::string name = series.empty() ? course_name(db_.event(code)->course) : series;
                     if (s->races.size() > 1)
                         name += (s->championship() ? " - Round " : " - Race ") + std::to_string(i + 1);
-                    if (series.empty() && s->races.size() == 1) name = course_name(db_.event(code)->course);
                     add(c, {code, code, name, Kind::Race, {}, {}});
                 }
             }
@@ -537,7 +515,7 @@ private:
         // in the setup, as on the arcade pages. Race codes A{E,N,H,P}{C,B,A,S}T0001, dirt A?AD0001.
         // A Gran Turismo Concept disc: its license tests, Single Race on road and dirt courses (each car's own race at the
         // level chosen, game::concept_car_race) and the pod race.
-        if (concept_) build_concept_events(app, data, add);
+        if (concept_) build_concept_events(data, add, playable);
         {
             Category c{"Arcade Single Race", {}};
             static const std::pair<const char*, const char*> kClasses[] = {
@@ -554,7 +532,7 @@ private:
                         if (has_course(app, ac.course)) arcade_courses_.push_back(ac.course);
             if (arcade_courses_.empty())
                 for (const data::Course& co : db_.courses())
-                    if (!starts(co.label, "L_") && !co.name.empty() && has_course(app, co.label)) arcade_courses_.push_back(co.label);
+                    if (!co.label.starts_with("L_") && !co.name.empty() && has_course(app, co.label)) arcade_courses_.push_back(co.label);
         }
         // Arcade time trials (compulsory): the course with its fixed car.
         {
@@ -577,11 +555,8 @@ private:
 
     // A Gran Turismo Concept disc's events: its ten license tests (each with its test car), Single Race on road courses
     // and on dirt courses, and the pod race (the pod car on the pod course).
-    template <class Add> void build_concept_events(App& app, const game::GtData& data, Add& add) {
-        auto playable = [&](const std::string& code) {
-            const data::Event* ev = db_.event(code);
-            return ev && has_course(app, ev->course);
-        };
+    template <class Add, class Playable>
+    void build_concept_events(const game::GtData& data, Add& add, const Playable& playable) {
         if (auto it = data.arcade_classes.find("CLASS_LICENSE"); it != data.arcade_classes.end()) {
             Category c{"License Tests", {}};
             for (size_t i = 0; i < it->second.size(); ++i) {
@@ -618,7 +593,6 @@ private:
         return {};
     }
 
-    // "L0B0003" -> "B-3", "LIA0007" -> "IA-7", "L0R0001" -> "R-1".
     static std::string arcade_code(const std::string& cls, int level) {
         static const char kLevel[] = "ENHP";
         std::string code = std::string("A") + kLevel[std::clamp(level, 0, 3)];
@@ -629,20 +603,12 @@ private:
 
     std::string course_name(const std::string& label) const {
         for (const data::Course& c : db_.courses())
-            if (c.label == label && !c.name.empty()) return ascii(c.name);
+            if (c.label == label && !c.name.empty()) return ascii_text(c.name);
         return label;
     }
 
     // A car id the menus use (base car label, or a variant / arcade car label) -> its base car.
-    std::string base_car(const std::string& id) const {
-        for (const std::string& l : {id, "_" + id}) {
-            if (db_.car(l)) return l;
-            if (const data::CarVariant* v = db_.variant(l)) return v->car;
-            for (const data::CarVariant& v : db_.arcade_cars())
-                if (v.label == l && db_.car(v.car)) return v.car;
-        }
-        return {};
-    }
+    std::string base_car(const std::string& id) const { return race::menu_base_car(db_, id); }
 
     std::string car_name(const std::string& id) const {
         const data::Car* c = db_.car(base_car(id));
@@ -985,7 +951,6 @@ private:
                 int n = disc_cars_; // (the class pages' arcade cars follow them: the same cars again)
                 if (car_ >= n) car_ = std::max(find_car(cars_[size_t(car_)].label), 0);
                 car_ = std::clamp(car_ + h, 0, n - 1);
-                if (std::abs(h) == 1) car_ = (car_ + n) % n;
                 paint_ = 0;
             } else {
                 own_car_ = true;
@@ -1006,7 +971,6 @@ private:
         case Row::Tires: {
             const std::vector<int> ch = setup_tire_choices();
             if (cross) return setup_choice(app, row);
-            if (!h) return;
             if (ch.empty()) {
                 picker_sound(app, "disable");
                 return;
@@ -1221,7 +1185,6 @@ private:
         return it->second;
     }
 
-    // A course's length in metres from the arcade course lists (0 = unknown).
     void open_custom(App& app) {
         picker_sound(app, "ok");
         const int c = rows_[size_t(row_)].custom;
@@ -1261,7 +1224,7 @@ private:
         const IniDocument& cfg = app.config();
         CustomSummary r;
         r.section = section;
-        r.name = ascii(cfg.get(section, "name").value_or(""));
+        r.name = ascii_text(cfg.get(section, "name").value_or(""));
         r.course = cfg.get(section, "course").value_or("");
         r.car = cfg.get(section, "car").value_or("");
         r.laps = std::clamp(std::atoi(cfg.get(section, "laps").value_or("3").c_str()), 1, kMaxLaps);
@@ -1481,7 +1444,7 @@ private:
         if (int v = m.vertical()) {
             custom_sel_ = (custom_sel_ + v + n) % n;
             picker_sound(app, "cursor");
-            follow_grid();
+            reveal_ = true;
         }
         custom_sel_ = std::clamp(custom_sel_, 0, n - 1);
         int h = m.horizontal();
@@ -1523,7 +1486,6 @@ private:
         case CRow::CatchUp: custom_.catch_up = !custom_.catch_up; break;
         case CRow::Order: custom_.fastest_first = !custom_.fastest_first; break;
         case CRow::Tires: { // every car at once, where it has that choice
-            if (!h) return;
             if (dirt_course(custom_.course)) {
                 picker_sound(app, "disable");
                 return;
@@ -1657,11 +1619,7 @@ private:
         rq.big_field = true;
         LOG_INFO("Quick race: custom race at %s, %d laps, with %s on %s tires", custom_.course.c_str(), custom_.laps, rq.car.c_str(),
                  tire_choice::text(rq.tires).c_str());
-        remember(app);
-        (void)menu::flow::take_game_result(); // nothing stale from earlier races
-        last_result_.clear();
-        in_race_ = true;
-        app.push(make_menu_race_screen(rq));
+        launch(app, rq);
     }
 
     // --- race ---------------------------------------------------------------------
@@ -1703,6 +1661,11 @@ private:
         rq.tires = setup_tires();
         LOG_INFO("Quick race: %s (%s) with %s, paint %d, %s, %s tires", e.name.c_str(), rq.event.c_str(),
                  rq.car.empty() ? "the test's car" : rq.car.c_str(), rq.car_color, manual_ ? "MT" : "AT", tire_choice::text(rq.tires).c_str());
+        launch(app, rq);
+    }
+
+    // The race screen for `rq`, its selection remembered.
+    void launch(App& app, const menu::flow::GameRequest& rq) {
         remember(app);
         (void)menu::flow::take_game_result(); // nothing stale from earlier races
         last_result_.clear();
@@ -1754,8 +1717,7 @@ private:
         }
         if (!s.event.empty()) select_event(s.event);
         if (!s.car.empty()) {
-            int k = find_car(s.car);
-            if (k < 0) k = find_car(base_car(s.car));
+            const int k = grid_car(s.car);
             if (k >= 0) car_ = k;
         }
         if (s.level >= 0) level_ = std::min(s.level, levels() - 1);

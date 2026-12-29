@@ -6,6 +6,7 @@
 #include "formats/png_writer.h"
 #include "game/data/car_database.h"
 #include "game/data/mod_cars.h"
+#include "game/package_file.h"
 #include "net/protocol.h"
 #include "vfs/vfs.h"
 
@@ -18,19 +19,16 @@
 
 namespace gt3r::game {
 
-namespace {
+namespace package_file {
 
-constexpr char kMagic[8] = {'G', 'T', '3', 'P', 'K', 'G', '1', 0};
-constexpr size_t kMaxIni = 64u << 10;
-constexpr size_t kMaxPng = 4u << 20;
-constexpr u32 kMaxImageDim = 2048;
-constexpr size_t kMaxVertices = 500000;
+std::string lower(std::string s) {
+    for (char& c : s) c = char(std::tolower(u8(c)));
+    return s;
+}
 
 std::string ext_of(const std::string& p) {
     size_t d = p.rfind('.');
-    std::string e = d == std::string::npos ? "" : p.substr(d + 1);
-    for (char& c : e) c = char(std::tolower(u8(c)));
-    return e;
+    return lower(d == std::string::npos ? "" : p.substr(d + 1));
 }
 
 bool fail(std::string* error, const std::string& m) {
@@ -38,7 +36,6 @@ bool fail(std::string* error, const std::string& m) {
     return false;
 }
 
-// Host path -> path relative to `root` ('/' separated), empty when outside it.
 std::string relative_to(const std::string& root, const std::string& path) {
     std::string r = root, p = path;
     std::replace(r.begin(), r.end(), '\\', '/');
@@ -48,9 +45,89 @@ std::string relative_to(const std::string& root, const std::string& path) {
     return p.substr(r.size());
 }
 
-std::string lower(std::string s) {
-    for (char& c : s) c = char(std::tolower(u8(c)));
-    return s;
+Bytes serialize(ModPackage p, const char (&magic)[8], bool (*definition)(const std::string& path)) {
+    std::stable_sort(p.files.begin(), p.files.end(), [&](const ModPackage::File& a, const ModPackage::File& b) {
+        const bool ai = definition(a.path), bi = definition(b.path);
+        if (ai != bi) return ai;
+        return a.path < b.path;
+    });
+    net::Writer w;
+    w.data.reserve(p.serialized_size());
+    w.bytes(ByteSpan(reinterpret_cast<const u8*>(magic), 8));
+    w.str(p.label);
+    w.u8_(u8(p.files.size()));
+    for (const ModPackage::File& f : p.files) {
+        w.str(f.path);
+        w.u32_(u32(f.data.size()));
+        w.bytes(f.data);
+    }
+    return std::move(w.data);
+}
+
+std::optional<ModPackage> parse(ByteSpan blob, const Format& fmt, std::string* error) {
+    constexpr size_t kMaxPng = 4u << 20;
+    auto bad = [&](const std::string& m) -> std::optional<ModPackage> {
+        fail(error, "package: " + m);
+        return std::nullopt;
+    };
+    if (blob.size() > kMaxPackageBytes) return bad("too large");
+    if (blob.size() < 10 || std::memcmp(blob.data(), fmt.magic, 8) != 0) return bad(std::string("not a ") + fmt.kind + " package");
+    net::Reader r(blob.subspan(8));
+    ModPackage p;
+    p.label = r.str();
+    size_t n = r.u8_();
+    if (fmt.valid_label && (!r.ok() || !fmt.valid_label(p.label))) return bad("bad label");
+    if (!r.ok() || n == 0 || n > fmt.max_files) return bad("bad file count");
+    const std::string definition = std::string(fmt.folder) + "/" + p.label + ".ini";
+    std::set<std::string> seen;
+    int inis = 0;
+    for (size_t i = 0; i < n; ++i) {
+        ModPackage::File f;
+        f.path = r.str();
+        u32 size = r.u32_();
+        if (!r.ok() || size > r.remaining()) return bad("truncated");
+        if (!safe_package_path(f.path)) return bad("unsafe path '" + f.path + "'");
+        if (!seen.insert(lower(f.path)).second) return bad("duplicate path '" + f.path + "'");
+        std::string e = ext_of(f.path);
+        if (e == "ini") {
+            if (f.path != definition) return bad("the definition must be " + definition);
+            if (size > fmt.max_ini) return bad("definition too large");
+            ++inis;
+        } else if (e == "png") {
+            if (size > kMaxPng) return bad(f.path + " is larger than 4 MB");
+        } else if (e != "glb") { // the package limit bounds models, check_package_contents checks geometry and textures
+            return bad("file type not allowed: " + f.path);
+        }
+        ByteSpan d = r.bytes(size);
+        f.data.assign(d.begin(), d.end());
+        p.files.push_back(std::move(f));
+    }
+    if (!r.at_end()) return bad("trailing data");
+    if (inis != 1) return bad(std::string("exactly one ") + fmt.kind + " definition expected");
+    return p;
+}
+
+} // namespace package_file
+
+using namespace package_file;
+
+namespace {
+
+constexpr char kMagic[8] = {'G', 'T', '3', 'P', 'K', 'G', '1', 0};
+constexpr size_t kMaxIni = 64u << 10;
+constexpr u32 kMaxImageDim = 2048;
+constexpr size_t kMaxVertices = 500000;
+
+// Why `data` is no picture a package may hold (a PNG of at most 2048 x 2048 that decodes); empty when it is one.
+std::string png_problem(ByteSpan data) {
+    if (const auto sz = png_size(data); !sz || sz->first > kMaxImageDim || sz->second > kMaxImageDim)
+        return "not a PNG of at most 2048 x 2048";
+    try {
+        decode_png(data, kMaxImageDim);
+    } catch (const std::exception& e) {
+        return e.what();
+    }
+    return {};
 }
 
 // A value a downloaded definition may set (unset = the donor's, always fine).
@@ -147,15 +224,7 @@ std::optional<Bytes> build_mod_package(const data::CarDatabase& db, const Vfs& v
         if (key.starts_with("[model] tire") && !host_path->empty()) {
             const std::string rel = relative_to(root, *host_path);
             const auto it = std::find_if(p.files.begin(), p.files.end(), [&](const ModPackage::File& f) { return f.path == rel; });
-            const ByteSpan data = it == p.files.end() ? ByteSpan{} : ByteSpan(it->data);
-            std::string why;
-            if (const auto sz = png_size(data); !sz || sz->first > kMaxImageDim || sz->second > kMaxImageDim)
-                why = "not a PNG of at most 2048 x 2048";
-            else try {
-                    decode_png(data, kMaxImageDim);
-                } catch (const std::exception& e) {
-                    why = e.what();
-                }
+            const std::string why = png_problem(it == p.files.end() ? ByteSpan{} : ByteSpan(it->data));
             if (!why.empty()) {
                 fail(error, key + " " + relative_to(root, *host_path) + ": " + why);
                 return std::nullopt;
@@ -166,65 +235,11 @@ std::optional<Bytes> build_mod_package(const data::CarDatabase& db, const Vfs& v
 }
 
 Bytes serialize_mod_package(ModPackage p) {
-    // Canonical order (the definition first, then by path) so the same car always hashes the same.
-    std::stable_sort(p.files.begin(), p.files.end(), [](const ModPackage::File& a, const ModPackage::File& b) {
-        bool ai = a.path.rfind("cars/", 0) == 0 && ext_of(a.path) == "ini", bi = b.path.rfind("cars/", 0) == 0 && ext_of(b.path) == "ini";
-        if (ai != bi) return ai;
-        return a.path < b.path;
-    });
-    net::Writer w;
-    w.data.reserve(p.serialized_size());
-    w.bytes(ByteSpan(reinterpret_cast<const u8*>(kMagic), 8));
-    w.str(p.label);
-    w.u8_(u8(p.files.size()));
-    for (const ModPackage::File& f : p.files) {
-        w.str(f.path);
-        w.u32_(u32(f.data.size()));
-        w.bytes(f.data);
-    }
-    return std::move(w.data);
+    return serialize(std::move(p), kMagic, [](const std::string& path) { return path.rfind("cars/", 0) == 0 && ext_of(path) == "ini"; });
 }
 
 std::optional<ModPackage> parse_mod_package(ByteSpan blob, std::string* error) {
-    auto bad = [&](const std::string& m) -> std::optional<ModPackage> {
-        fail(error, "package: " + m);
-        return std::nullopt;
-    };
-    if (blob.size() > kMaxPackageBytes) return bad("too large");
-    if (blob.size() < 10 || std::memcmp(blob.data(), kMagic, 8) != 0) return bad("not a car package");
-    net::Reader r(blob.subspan(8));
-    ModPackage p;
-    p.label = r.str();
-    size_t n = r.u8_();
-    if (!r.ok() || n == 0 || n > kMaxPackageFiles) return bad("bad file count");
-    std::set<std::string> seen;
-    int inis = 0;
-    for (size_t i = 0; i < n; ++i) {
-        ModPackage::File f;
-        f.path = r.str();
-        u32 size = r.u32_();
-        if (!r.ok() || size > r.remaining()) return bad("truncated");
-        if (!safe_package_path(f.path)) return bad("unsafe path '" + f.path + "'");
-        std::string lower = f.path;
-        for (char& c : lower) c = char(std::tolower(u8(c)));
-        if (!seen.insert(lower).second) return bad("duplicate path '" + f.path + "'");
-        std::string e = ext_of(f.path);
-        if (e == "ini") {
-            if (f.path != "cars/" + p.label + ".ini") return bad("the definition must be cars/" + p.label + ".ini");
-            if (size > kMaxIni) return bad("definition too large");
-            ++inis;
-        } else if (e == "png") {
-            if (size > kMaxPng) return bad(f.path + " is larger than 4 MB");
-        } else if (e != "glb") { // the package limit bounds models, check_package_contents checks geometry and textures
-            return bad("file type not allowed: " + f.path);
-        }
-        ByteSpan d = r.bytes(size);
-        f.data.assign(d.begin(), d.end());
-        p.files.push_back(std::move(f));
-    }
-    if (!r.at_end()) return bad("trailing data");
-    if (inis != 1) return bad("exactly one car definition expected");
-    return p;
+    return parse(blob, {kMagic, "car", "cars", kMaxPackageFiles, kMaxIni, nullptr}, error);
 }
 
 bool validate_mod_package(const ModPackage& p, const data::CarDatabase& db, const std::string& expected_label,
@@ -312,10 +327,7 @@ bool check_package_contents(const ModPackage& p, std::string* error) {
         std::string e = ext_of(f.path);
         try {
             if (e == "png") {
-                std::optional<std::pair<u32, u32>> sz = png_size(f.data);
-                if (!sz || sz->first > kMaxImageDim || sz->second > kMaxImageDim)
-                    return fail(error, f.path + ": not a PNG of at most 2048 x 2048");
-                decode_png(f.data, kMaxImageDim);
+                if (const std::string why = png_problem(f.data); !why.empty()) return fail(error, f.path + ": " + why);
             } else if (e == "glb") {
                 GlbOptions o;
                 o.max_texture_dim = kMaxImageDim;

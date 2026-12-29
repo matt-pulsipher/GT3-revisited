@@ -39,9 +39,8 @@ void put32(Record& r, u32 off, u32 v) {
 std::array<u8, 32> driver_set(const StartRace& race, int cls) {
     if (race.sets)
         if (const course::DriverSets::Set* s = race.sets->for_class(u32(cls) < 4 ? cls : 0)) return *s;
-    const int cat = race.category == 0xFF ? 0 : race.category;
     std::array<u8, 32> set;
-    const u32 at = 32 * u32(cat == 1 ? 1 : cat == 2 ? 2 : 0);
+    const u32 at = 32 * u32(race.category == 1 ? 1 : race.category == 2 ? 2 : 0);
     for (u32 k = 0; k < 32; ++k) set[k] = race.data->b(ProgramData::Table::DriverSets, at + k);
     return set;
 }
@@ -240,9 +239,9 @@ void driver_start(Car& c, const StartRace& race, int line) {
 // road's height under it and the heading towards the point 10 m on; false without the line (nothing written).
 bool line_position(const StartRace& race, int line, F s, s32& seg, F& x, F& y, F& z, F& heading) {
     const AiCourse& k = *race.ai;
-    const F lap = race.course->lap_length();
     const int l = k.resolve(line);
     if (l == -1) return false;
+    const F lap = race.course->lap_length();
     const std::vector<AiPoint>& p = k.lines[size_t(l)];
     const int n = int(p.size());
     if (s < k0) {
@@ -386,7 +385,7 @@ bool road_across(const StartRace& race, F dist, u8 road, Across& o) {
         }
         (side < 0 ? o.lo : o.hi) = reach;
     }
-    // The pit lane line (3), where it has left the line: 4 m or more across from it.
+    // The pit lane line (3), where it has left the line: more than 4 m across from it.
     const AiCourse& k = *race.ai;
     F px = k0, py = k0, pz = k0, ph = k0;
     s32 pseg = -1;
@@ -398,19 +397,29 @@ bool road_across(const StartRace& race, F dist, u8 road, Across& o) {
     }
     return true;
 }
-} // namespace
 
-bool made_grid_slot(const StartRace& race, int slot, s32& seg, F& x, F& y, F& z, F& heading) {
-    const std::vector<CourseQuery::Slot>& grid = race.course->grid();
-    const int n = int(grid.size());
-    if (race.ai->resolve(6) == -1 || n == 0 || (slot < n && !race.section)) return false;
-    const F lap = race.course->lap_length(), two = F::raw(0x40000000);
+// The course's grid table measured against the main line: the same for every place of a start, so start_cars has it done
+// once, by the first place that is made. It lives no longer than the start.
+struct GridTable {
     struct Place {
         F dist, lat, share; // race distance; across from the line; across the road, 0 its left reach .. 1 its right
     };
-    std::vector<Place> places;
-    u8 road = 0;
-    for (const CourseQuery::Slot& g : grid) {
+    std::vector<Place> places; // the furthest on along the lap first
+    u8 road = 0;               // the surface under the table's first place
+    bool measured = false;     // measure() has run
+    bool ok = false;           // every place could be measured
+
+    void measure(const StartRace& race) {
+        if (!measured) measured = true, ok = measure_places(race);
+    }
+
+private:
+    bool measure_places(const StartRace& race);
+};
+
+bool GridTable::measure_places(const StartRace& race) {
+    const F lap = race.course->lap_length();
+    for (const CourseQuery::Slot& g : race.course->grid()) {
         // At the place's progress on the checkpoints, then moved on by what is left along the line, where the checkpoints do
         // not stand square to it.
         Ground at;
@@ -436,6 +445,18 @@ bool made_grid_slot(const StartRace& race, int slot, s32& seg, F& x, F& y, F& z,
         places.push_back({d, lat, share});
     }
     std::stable_sort(places.begin(), places.end(), [](const Place& a, const Place& b) { return b.dist < a.dist; });
+    return true;
+}
+} // namespace
+
+bool made_grid_slot(const StartRace& race, GridTable& table, int slot, F& x, F& y, F& z, F& heading) {
+    const int n = int(race.course->grid().size());
+    if (race.ai->resolve(6) == -1 || n == 0 || (slot < n && !race.section)) return false;
+    table.measure(race);
+    if (!table.ok) return false;
+    const std::vector<GridTable::Place>& places = table.places;
+    const u8 road = table.road;
+    const F lap = race.course->lap_length(), two = F::raw(0x40000000);
     F gap = F::raw(0x41800000); // 16 m
     if (n >= 3) {
         F sum = k0;
@@ -449,10 +470,10 @@ bool made_grid_slot(const StartRace& race, int slot, s32& seg, F& x, F& y, F& z,
     if (F::raw(0x41000000) < step) step = F::raw(0x41000000);
     // The lane: the place the made one copies, a row ahead, against the two lanes' middle.
     const int e = race.section ? slot : slot - n; // (a section: every place made, from its start back)
-    const Place& last = places[size_t(n - 1)];
+    const GridTable::Place& last = places[size_t(n - 1)];
     F centre = last.share, offset = k0; // (the middle's share of the road; metres from it)
     if (n >= 2) {
-        const Place& other = places[size_t(n - 2)];
+        const GridTable::Place& other = places[size_t(n - 2)];
         centre = (last.share + other.share) * kHalf;
         offset = ((e % 2 ? last.lat - other.lat : other.lat - last.lat)) * kHalf;
     }
@@ -543,7 +564,6 @@ bool made_grid_slot(const StartRace& race, int slot, s32& seg, F& x, F& y, F& z,
         z = road_height(*race.course, sg, m, x, y, o.z + k1);
         if (m) z = o.z;
     }
-    seg = sg;
     return true;
 }
 
@@ -569,14 +589,13 @@ void v080_road_span(const StartRace& race, F x, F y, F z, F h, s32 hint, u8 road
 }
 } // namespace
 
-bool v080_made_grid_slot(const StartRace& race, int slot, s32& seg, F& x, F& y, F& z, F& heading) {
+bool v080_made_grid_slot(const StartRace& race, int slot, F& x, F& y, F& z, F& heading) {
     const AiCourse& k = *race.ai;
     const int l = k.resolve(6);
     const std::vector<CourseQuery::Slot>& grid = race.course->grid();
     const int n = int(grid.size());
     if (l == -1 || n == 0 || slot < n) return false;
     const std::vector<AiPoint>& p = k.lines[size_t(l)];
-    if (p.empty()) return false;
     const F lap = race.course->lap_length(), half_lap = lap * kHalf;
     struct Place {
         F dist, share; // race distance; across the road, 0 its left reach .. 1 its right
@@ -665,7 +684,6 @@ bool v080_made_grid_slot(const StartRace& race, int slot, s32& seg, F& x, F& y, 
         z = road_height(*race.course, sg, m, x, y, lz + k1);
         if (m) z = lz;
     }
-    seg = sg;
     return true;
 }
 
@@ -854,7 +872,6 @@ void setup(Car& c, Record& img, Spec& spec, const StartRace& race, const StartEn
 } // namespace
 
 bool racing_line_point(const StartRace& race, F dist, F& x, F& y) {
-    if (race.ai->resolve(6) == -1) return false;
     s32 seg = -1;
     F z, h;
     return line_position(race, 6, dist, seg, x, y, z, h);
@@ -994,6 +1011,10 @@ void rank(std::span<Car> cars, RaceOrder& order) {
     for (int k = 0; k < n; ++k) cars[size_t(order[size_t(k)])].rank = s8(k + 1);
 }
 
+namespace {
+Record start_car(const StartRace& race, GridTable& grid, const StartEntry& e, int i, Car::Later* later);
+}
+
 StartResult start_cars(const StartRace& race_in, std::span<const StartEntry> entries) {
     StartRace race = race_in;
     race.cars = s32(entries.size());
@@ -1008,11 +1029,11 @@ StartResult start_cars(const StartRace& race_in, std::span<const StartEntry> ent
     }
     StartResult r;
     r.later.resize(entries.size());
-    for (size_t i = 0; i < entries.size(); ++i) r.records.push_back(start_car(race, entries[i], int(i), &r.later[i]));
+    GridTable grid;
+    for (size_t i = 0; i < entries.size(); ++i) r.records.push_back(start_car(race, grid, entries[i], int(i), &r.later[i]));
     std::vector<Car> cars(entries.size());
     for (size_t i = 0; i < cars.size(); ++i) {
         if (race.data) cars[i].behaviour = race.data->behaviour();
-        cars[i].ev = electric_drive(race.db, entries[i].eq);
         load_image(cars[i], r.records[i].data());
     }
     // Virtual 2: free practice's 0x1F23E0 puts the cars in grid-slot order, the others' rank_reset in index order; virtual 3
@@ -1070,7 +1091,11 @@ ElectricDrive electric_drive(const data::CarDatabase* db, const Equipment& eq) {
     return ev;
 }
 
-Record start_car(const StartRace& race, const StartEntry& e, int i, Car::Later* later) {
+// The per-car part of 0x1F3628 for entry i of the race: the whole record. `grid`: the start's own (one for all of its cars).
+// `later`: the later builds' own words of the record as the start leaves them (Car::later, not in the record image; zero on
+// GT3's discs).
+namespace {
+Record start_car(const StartRace& race, GridTable& grid, const StartEntry& e, int i, Car::Later* later) {
     Record img{};
     // 0x1EAA88: cleared; the race info and conductor; the driver object's conductor, car and AI course object.
     put32(img, 0x0, race.info);
@@ -1100,6 +1125,11 @@ Record start_car(const StartRace& race, const StartEntry& e, int i, Car::Later* 
     Spec spec{};
     Equipment eq = e.eq;
     build_spec(*race.db, *race.data, eq, flag, race.category == 0xFF ? 0 : race.category, false, spec);
+    if (size_t(i) < race.ballast_kg.size() && race.ballast_kg[size_t(i)] > 0) {
+        const int weight = int(rd16(spec, 0x2A)) + race.ballast_kg[size_t(i)];
+        spec[0x2A] = u8(weight);
+        spec[0x2B] = u8(weight >> 8);
+    }
     // The grid slot (0x18F9F0): its point, every car facing slot 0's yaw + pi (0x18F9C8). A slot past the course's grid table
     // reads what follows the table in the road block, as the program does (CourseQuery::slot).
     // Our bigger fields: a slot past the table made along the main line (made_grid_slot; none there: a table slot, cars
@@ -1112,10 +1142,10 @@ Record start_car(const StartRace& race, const StartEntry& e, int i, Car::Later* 
     const F pi = race.data ? folded(race.data->behaviour(), kPi.bits, 0x40490FDA) : kPi; // (2002 Tokyo-Geneva's: Europe 0x18E178)
     F x = s.x, y = -s.z, z = s.y, heading = race.course->slot(0, race.road).yaw + pi;
     if (made) {
-        s32 seg = -1;
         F mx, my, mz, mh;
-        const auto place = race.made_grid == MadeGrid::V080 && !race.section ? v080_made_grid_slot : made_grid_slot;
-        if (place(race, e.grid_slot, seg, mx, my, mz, mh)) x = mx, y = my, z = mz, heading = mh;
+        const bool v080 = race.made_grid == MadeGrid::V080 && !race.section;
+        if (v080 ? v080_made_grid_slot(race, e.grid_slot, mx, my, mz, mh) : made_grid_slot(race, grid, e.grid_slot, mx, my, mz, mh))
+            x = mx, y = my, z = mz, heading = mh;
     }
     // Virtual 25.
     s32 mode = 0, dist = 0, speed = 0;
@@ -1144,9 +1174,8 @@ Record start_car(const StartRace& race, const StartEntry& e, int i, Car::Later* 
         else if (back < 0 && fast > 0) mode = 3, dist = back, speed = fast;                    // 0x1F3420: the driver set's
         else { // before the last tight arc: 400 m and radius 350 m (dirt 300 / 200)
             mode = 4;
-            const int cat = race.category == 0xFF ? 0 : race.category;
             F lo = F::raw(0x43C80000), r = F::raw(0x43AF0000);
-            if (cat == 2) lo = F::raw(0x43960000), r = F::raw(0x43480000);
+            if (race.category == 2) lo = F::raw(0x43960000), r = F::raw(0x43480000);
             dist = ee::to_int(last_tight_arc(race, -lo, r)) - 5;
         }
         break;
@@ -1203,8 +1232,9 @@ Record start_car(const StartRace& race, const StartEntry& e, int i, Car::Later* 
     save_previous(c);
     wheel_spin(c);
     store_image(c, img.data());
-    if (later) *later = c.later;
+    *later = c.later;
     return img;
 }
+} // namespace
 
 } // namespace gt3r::sim::exact

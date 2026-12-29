@@ -20,10 +20,6 @@ namespace {
 
 using namespace gt3r::menu;
 
-bool ends_with(const std::string& s, std::string_view suf) {
-    return s.size() >= suf.size() && s.compare(s.size() - suf.size(), suf.size(), suf) == 0;
-}
-
 std::string hex_rgba(const Rgba& c) {
     char b[16];
     std::snprintf(b, sizeof(b), "%02x%02x%02x%02x", c.r, c.g, c.b, c.a);
@@ -167,9 +163,10 @@ int cmd_survey(Disc& disc, const Args&) {
     std::map<std::string, Stat> st;
     size_t pages = 0, elements = 0, images = 0, image_fail = 0;
     for (const auto& e : disc.volume().entries()) {
-        std::string kind = ends_with(e.path, ".pmb") ? "pmb" : ends_with(e.path, ".mbl") ? "mbl"
-                           : ends_with(e.path, ".imgs")                                   ? "imgs"
-                                                                                          : "";
+        std::string kind = e.path.ends_with(".pmb")    ? "pmb"
+                           : e.path.ends_with(".mbl")  ? "mbl"
+                           : e.path.ends_with(".imgs") ? "imgs"
+                                                       : "";
         if (kind.empty()) continue;
         Stat& s = st[kind];
         ++s.total;
@@ -187,7 +184,7 @@ int cmd_survey(Disc& disc, const Args&) {
                     elements += p.items.size();
                     for (const Layer& l : p.layers) elements += l.elements.size() + l.widgets.size();
                 }
-                images += sc.images().size();
+                images += sc.image_count();
                 image_fail += sc.image_failures();
             } else if (kind == "mbl") {
                 if (MblFile::parse(data).legacy) ++s.legacy;
@@ -218,7 +215,7 @@ int cmd_pmb_image(Disc& disc, const Args& a) {
     Bytes data = disc.volume().read(need(disc.volume(), a[0]));
     MenuScene scene = MenuScene::load(data, a[0]);
     size_t i = size_t(std::stoul(a[1]));
-    const MenuImage* img = i < scene.images().size() ? &scene.images()[i] : nullptr;
+    const MenuImage* img = i < scene.image_count() ? &scene.image(i) : nullptr;
     if (!img || img->rgba.empty()) {
         std::fprintf(stderr, "image %zu not decoded\n", i);
         return 1;

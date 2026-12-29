@@ -24,6 +24,11 @@ GT3R_TEST_GPU=debug SDL_ASSERT=abort SDL_GPU_DRIVER=vulkan \
 Check the output for validation errors as well as the test result. The Vulkan layer can
 report an invalid binding or missing barrier even when the driver finishes the frame.
 
+`render_gpu_rt_pipelines` checks the ray tracing pipelines the same way: `GpuContext::prepare_cinema`
+builds one set for the device on its thread, after the optional passes' own and only when ray tracing
+is on. Races draw the shadow maps until they are ready. `--shot`, `--benchmark` and the device test
+wait for them (`GpuContext::wait_for_ray_tracing`).
+
 ## Frame structure
 
 ```
@@ -89,6 +94,20 @@ renderer then composites the view as an ordinary texture
   The rule follows the allocation even when dynamic resolution drops below 100%. Native, smaller
   and fixed-size views still allow cycling when overwriting a target. A pass that loads the
   previous contents always keeps the same texture.
+- A still scene (a paused race; off unless the game asks): `GpuContext::set_scene_still`, said again
+  each frame, has `View3D::draw`, `render_env_cube` and `render_offscreen` compare everything they are
+  drawn from with the frame before (`View3D::unchanged`): the camera, every field of the items and the
+  options and what their pointers point to, the targets' size, the context's settings, the pictures they
+  sample (`GpuContext::target_drawing`) and `render::gpu_changes`, which every upload and every change to a
+  `GpuModel` raises. All of it the same: nothing is drawn, and `draw` lays its last picture over the frame
+  again. The game still builds its items each frame, so its own state goes on as if the scene had been
+  drawn. A new field of `DrawItem` or `DrawOptions` is compared without being listed. Every half second
+  (`GpuContext::kStillNs`) one frame is drawn and uploaded whatever is the same, so a change that none of
+  this sees is in the picture by then. Every event of the app, the display and the window, and new
+  samplers, count as a change. Drawn each time all the same: a view with an optional pass, a dissolve, a
+  trail, a snapshot or photo mode's mean, one that samples a texture whose contents nobody counts, and
+  everything in a headset, on OpenGL ES or with shader mods. The dynamic resolution and the car detail do
+  not judge the frames of a scene that is held (`holding_scene`). Test `render_gpu_still_scene`.
 - Photo mode's motion blur (ours; RACE.md "Pause"): `DrawOptions::accumulate` = Add lays the
   finished picture over a running mean at 1 / k (the k-th since `View3D::reset_accumulation`;
   `encode_resample` into a target-sized texture of `GpuContext::accum_format`: RGBA16F where the
@@ -135,7 +154,7 @@ game with a message.
 | `vsync` | | 1 | Present with vsync |
 | `aspect` | | 16:9 | Settings → Display → Aspect ratio: the game area of the game's own screens (`Screen::follows_aspect`: its menus, races, movies), 360 UI units tall and 640 (`16:9`), 480 (`4:3`) or the window's shape (`fill`, 480 to 1440 wide) across, letterboxed into the window (`App::layout_ui`, `platform::game_width`). Our own screens keep the 640×360 space or the whole window. 3D views are Hor+ (the vertical FOV is fixed). The race HUD keeps GT3's 640×448 layout in the middle and pushes the elements GT3 pushes in its 16:9 option to the game area's sides: 106.667 frame units on 16:9, more with `fill`, none at 4:3 (GT3's 4:3 layout). Always 16:9 in VR, where Settings has no such row |
 | `gamma` | | 1 | Settings → Display → Gamma, 0.50..2.00 in steps of 0.05 (`render::parse_gamma` clamps the file's value): the whole picture through `out = in ^ (1 / gamma)`, higher brighter ("Frame structure"). 1 removes the key, and Settings shows a "Reset gamma to 1.00" row while it is not 1. The pass costs a window-sized target (SDL keeps one per frame in flight) and a full-window draw a frame |
-| `frame_rate_target` | | 60 (Android phones, tablets), unlimited elsewhere | Settings → Display → Frame rate target offers `30`, `60`, `90`, `120` and `unlimited`. Older `limit_60fps` settings read as 60 (on) or unlimited (off). At 30 fps, `App::apply_frame_limit` requests 60 updates per second. `App::iterate` samples input and updates the game before `DrawClock` decides whether to draw. FPS and automatic quality use elapsed time between drawings. Film replays and fixed-clock captures keep one update per picture. Unlimited respects both VSync and automatic thermal control. The headset sets the pace in VR. |
+| `frame_rate_target` | | 60 (Android phones, tablets), unlimited elsewhere | Settings → Display → Frame rate target offers `30`, `60`, `90`, `120` and `unlimited`. Older `limit_60fps` settings read as 60 (on) or unlimited (off). At 30 fps, `App::apply_frame_limit` requests 60 updates per second. `App::iterate` samples input and updates the game before `DrawClock` decides whether to draw. FPS and automatic quality use elapsed time between drawings. Film replays and fixed-clock captures keep one update per picture. Unlimited respects both VSync and automatic thermal control. The headset sets the pace in VR. While the player has the window minimized or hidden, `App::follow_window` draws 10 pictures a second and leaves the updates at their rate (`render::unseen_rates`); `render::unseen` lists the runs that keep drawing in full. A window that is only covered is drawn as usual. |
 | `thermal` | | auto | `auto` or `off` on Android phones and tablets (Settings → Display → Thermal control). See [Thermal control](#thermal-control). |
 | `show_fps` | | off | `on` (Settings → Display → FPS counter): the frames drawn per second, averaged over about half a second, at the top left of the window over everything; on our own screens (`Screen::adaptive_ui`), whose header runs along the top, at the bottom right (`App::draw_fps`). In the safe area on phones, on the virtual screen in VR |
 | `car_detail` | | auto: the benchmark's, else full (desktop), high (Android, iOS) | Settings → Display → Car detail in races (`App::car_detail`, `render::car_detail_setting`; without it, an earlier `full_car_detail = on` reads as full, `off` as original): `original` the LODs by size on screen (`race::car_lod`); `high` LOD 0 for more cars than GT3's rule gives it while the frame rate holds ([Automatic car detail](#automatic-car-detail)); `full` every car at LOD 0 in every view, the mirrors and the wet road's reflection too. On a Galaxy A15 (Trial Mountain, 6 cars) every car at LOD 0 drew 32% more triangles and 25% more draw calls: +1.4 ms a frame at a fixed 70% scale with `gpusync=1` (+0.7 ms of it CPU) |
@@ -158,7 +177,8 @@ game with a message.
 ## Shaders
 
 Shaders are authored once in Vulkan GLSL (`src/render/shaders/model.vert`,
-`model.frag`; `present.vert` / `.frag` are VR's present pass, [VR](VR.md); `gamma.frag` /
+`model.frag`; `present.vert` / `.frag` are VR's present pass, [VR](VR.md), and `present.vert` also draws the cinema
+passes' full-screen triangle; `gamma.frag` /
 `.vert` the player's gamma, "Frame structure"; `no_color.frag` the depth reset, "GT3 lighting") and
 compiled **offline**. The outputs are committed, so CI and
 the Android Gradle build need no shader tools:
@@ -547,23 +567,38 @@ The list is `render/warm_keys.*`. It names each pass once (blend, cull, depth an
 stencil, target), and `add_draw_variants` adds every way View3D can draw that pass, which changes
 with the camera and the settings: clipped at the guard band, as a coplanar overlay, with or without
 the alpha test, on the plain or a fast path, its cut-outs smoothed with MSAA. A new way to draw goes
-there, and a new pass in the list. It is about 1,200 pipelines without MSAA and 1,600 with it.
+there, and a new pass in the list. It is about 1,200 pipelines without MSAA and 1,600 with it, and about 1,900 and
+2,400 with the stencil (the cars' reflections per pixel).
 `canonical_key` folds the keys whose pipelines are equal on the device. A combination the list lacks
-is created on first use, and the log names it with its packed key ("3D pipeline built on first use").
+is created on first use. After the list finishes, each new key gives a warning with its packed value
+and counts toward `GpuContext::warm_misses()`. A draw that gets ahead of an unfinished list after
+Skip still logs "3D pipeline built on first use" but does not count as a miss.
 
 The "Building shaders" page (`app/shader_wait.*`) holds the game as it opens while the list
 is built: a bar, the count, and Skip (Cross, Circle, Triangle, Start or a tap), which opens the game
-with the rest built behind it. The first 0.4 s measure the pace, with the screen black: when under
-5 s of work is left, as on a start whose pipelines the driver kept, the game opens without the page
-and the rest is built while the opening movie and title play. It comes once a run, with a disc open,
-so the first-run screen is never held; not on OpenGL ES, which builds nothing ahead, nor in the
-device test, benchmarks and scripted runs. `GT3R_SHADER_WAIT=<ms>` (testing) makes each pipeline
+with the rest built behind it. The first 0.4 s stay black so a cached build can finish without
+flashing the page. By default the game waits for the whole list, including on a later rebuild
+after an MSAA change. The optional rendering passes, including requested ray tracing, count
+as one job until their build finishes, including on failure. Only callers that explicitly choose
+`ShaderWait::Policy::AllowBackground` let a build with under 5 s left finish behind the menus.
+The wait applies with a disc open, outside the device test, benchmarks and scripted runs.
+OpenGL ES builds nothing ahead.
+`GT3R_SHADER_WAIT=<ms>` (testing) makes each pipeline
 take at least that long and shows the page in scripted runs too.
 
 On Android the compiling thread is named after the key while the driver works ("pipe" + blend,
 cull, depth write, lines, coverage, alpha, "x" MSAA, e.g. `pipe100000x4`), so a crash report
 names the pipeline, and the start-up log line "3D renderer: GPU …, driver …" gives the device
 name and driver version.
+
+On Metal the shaders reach the driver as source text, and the first start after an install compiles each of the model
+shaders (up to 0.8 s apiece on an M1 Max) before anything can be drawn. `GpuContext::init` makes them, and the warm-up its
+list, through `build_each`: on one thread as long as the driver has them kept, as on a later start. On a Mac the first
+that takes 1 ms or more, which it has to compile (on a very busy Mac a kept one can take that long too), moves the rest to
+several threads, half the cores, 6 at most (`gpu_build_threads`). The threads take the list's keys in its order, and stop
+after the one each is on. One that fails there is made once more alone, and only that failure counts. SDL's Metal backend
+keeps nothing between two of these calls and `MTLDevice` takes them from any thread. iPhone, iPad and the other drivers get
+one thread: OpenGL ES's objects belong to its context's thread, and SDL's documentation does not promise it for Vulkan.
 
 A Mali-G52 driver (r25p1, Android 11: Moto G20, realme C21Y) crashed in its shader compiler
 (a null read in `cmpbe_v2_compile_multiple_shaders`) on the first pipeline it built, on any
@@ -855,8 +890,10 @@ Coordinate conventions:
   about 0.5 mm at 60 m, under GT3's Z step there) plus a slope factor of 1/16. A larger
   slope factor lifts the face by a share of a pixel's depth change, centimetres of road at a
   grazing angle in a small or low-resolution view: at 1 the road hid the start line painted
-  1 cm above it in A-4's preview box (issue 429), and faces other models draw over it later. It takes
-  16-75 ms per course on the development Mac (Seattle the most).
+  1 cm above it in A-4's preview box (issue 429), and faces other models draw over it later. Marking
+  compares a triangle only with those whose normals have about the same x, and takes 6-60 ms per
+  course on the development Mac (Seattle the most). A mesh whose faces all look one way gains nothing
+  from that: 180,000 triangles in one flat mesh take 0.4 s.
 - `scene::Mesh::transform` is column-major and applied as
   `item.transform * mesh.transform`.
 - `Model::compute_bounds` ignores mesh transforms. Decoders with

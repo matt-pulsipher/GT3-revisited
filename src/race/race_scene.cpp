@@ -25,6 +25,14 @@ void log_bounds(const char* what, const scene::Model& m) {
              m.bounds_min[2], m.bounds_max[0], m.bounds_max[1], m.bounds_max[2], m.meshes.size());
 }
 
+// The wheel contacts' center `c`, front pair minus rear pair `fwd` and right pair minus left pair `rgt`.
+void contact_frame(const sim::VehicleState& s, sim::Vec3& c, sim::Vec3& fwd, sim::Vec3& rgt) {
+    c = {0, 0, 0};
+    for (const sim::WheelState& w : s.wheels) c = c + w.contact * 0.25;
+    fwd = (s.wheels[0].contact + s.wheels[1].contact) - (s.wheels[2].contact + s.wheels[3].contact);
+    rgt = (s.wheels[1].contact + s.wheels[3].contact) - (s.wheels[0].contact + s.wheels[2].contact);
+}
+
 } // namespace
 
 // The car model's origin (y = 0, the body's lowest point) sits at the static body height, which
@@ -138,7 +146,6 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan data, const std::stri
     o.reflections = sheen; // road sheen (masked second pass)
     o.frame_alpha = frame_alpha_; // its mask: the frame alpha the passes leave (shadow masks included)
     o.backdrop = false;
-    o.sky = false;
     o.course_line = false; // its own model, below
     std::vector<gtm1::ClutSet> scenery_cluts, backdrop_cluts, env_cluts;
     std::vector<gtm1::AnimatedNodes> scenery_nodes, backdrop_nodes;
@@ -147,7 +154,6 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan data, const std::stri
     for (const scene::Mesh& m : scenery.meshes)
         for (const scene::Primitive& p : m.primitives) stats_.triangles += p.index_count / 3;
     stats_.meshes = scenery.meshes.size();
-    stats_.textures = scenery.textures.size();
     // (The course models keep their geometry: GT3 clips at the guard band, DrawItem::guard_band.)
     scenery_ = std::make_unique<render::GpuModel>(ctx, scenery, true);
     cluts_.add(scenery_.get(), std::move(scenery_cluts));
@@ -185,7 +191,6 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan data, const std::stri
 
     course::CourseModelOptions bo;
     bo.scenery = bo.course_line = bo.sky = false;
-    bo.backdrop = true;
     scene::Model backdrop = course::build_course_model(data, bo, name + "/backdrop", &backdrop_cluts, &backdrop_nodes);
     occluder_.add(backdrop);
     if (!backdrop.meshes.empty()) {
@@ -358,38 +363,28 @@ void CourseScene::add_items(std::vector<render::DrawItem>& items, const render::
         it.depth_reset = true;
         items.push_back(it);
     }
-    const std::vector<u16>* nodes = fade ? fade->solid() : visible_nodes(eye, view);
-    for (const render::GpuModel* m : {scenery_.get(), scenery_moving_.gpu.get()}) {
-        if (!m) continue;
-        render::DrawItem it{m, {}, 0};
-        it.nodes = nodes;   // the list's nodes in its order, as the PS2 draws them
-        it.in_order = true; // (in file order without a list)
-        // The moving nodes with the scenery: their opaque passes before its blended ones.
-        it.in_order_join = m == scenery_moving_.gpu.get();
-        it.frame_alpha = frame_alpha_;
-        it.lights = lights;
-        it.sphere_map = true; // chunk kind 2: the packet's own texture as a sphere map
-        it.guard_band = true;
-        items.push_back(it);
-    }
-    // Nodes fading in or out: dithered, drawn with the scenery (joined to its in-order run).
-    if (fade)
-        for (const SceneryFade::Group& g : fade->faded()) {
-            if (g.nodes.empty()) continue;
-            for (const render::GpuModel* m : {scenery_.get(), scenery_moving_.gpu.get()}) {
-                if (!m) continue;
-                render::DrawItem it{m, {}, 0};
-                it.nodes = &g.nodes;
-                it.fade = g.weight;
-                it.fade_leaving = g.leaving;
-                it.in_order = it.in_order_join = true;
-                it.frame_alpha = frame_alpha_;
-                it.lights = lights;
-                it.sphere_map = true;
-                it.guard_band = true;
-                items.push_back(it);
-            }
+    // The scenery and its moving nodes: `nodes` (null: all), and with `g` a group fading in or out (dithered, joined
+    // to the scenery's in-order run).
+    auto scenery = [&](const std::vector<u16>* nodes, const SceneryFade::Group* g) {
+        for (const render::GpuModel* m : {scenery_.get(), scenery_moving_.gpu.get()}) {
+            if (!m) continue;
+            render::DrawItem it{m, {}, 0};
+            it.nodes = nodes;   // the list's nodes in its order, as the PS2 draws them
+            it.in_order = true; // (in file order without a list)
+            // The moving nodes with the scenery: their opaque passes before its blended ones.
+            it.in_order_join = g || m == scenery_moving_.gpu.get();
+            if (g) it.fade = g->weight, it.fade_leaving = g->leaving;
+            it.frame_alpha = frame_alpha_;
+            it.lights = lights;
+            it.sphere_map = true; // chunk kind 2: the packet's own texture as a sphere map
+            it.guard_band = true;
+            items.push_back(it);
         }
+    };
+    scenery(fade ? fade->solid() : visible_nodes(eye, view), nullptr);
+    if (fade)
+        for (const SceneryFade::Group& g : fade->faded())
+            if (!g.nodes.empty()) scenery(&g.nodes, &g);
     if (line_) {
         render::DrawItem it{line_.get(), {}, 0};
         it.in_order = true;           // after the scenery's in-order blended passes
@@ -427,7 +422,6 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan car_file, const std::stri
     opt.even_menu_rim_light = true; // the rims turn (issue 272)
     showroom_rims_ = CarFile::is_car(showroom_car); // (load_car_model's test for LOD 0's menu wheels)
     opt.lod = -1;
-    opt.wheels = true;
     opt.effects = true; // shadow nodes
     opt.wheel_spec = ws;
     opt.paint = paint;
@@ -711,24 +705,17 @@ void CarVisual::set_shadow(const CarShadowParams& p) {
     for (int k = 0; k < 3; ++k) {
         shadow_[size_t(k)].reset();
         if (!p.enabled || shadow_src_[size_t(k)].meshes.empty()) continue;
+        const bool pool = k == 2; // headlamp pool: vertex colour kept, alpha x Env0 +0x58
+        if (pool && p.headlamp <= 0) continue;
         scene::Model m = shadow_src_[size_t(k)];
-        if (k == 2) { // headlamp pool: vertex colour kept, alpha x Env0 +0x58
-            if (p.headlamp <= 0) continue;
-            for (scene::Mesh& mesh : m.meshes)
-                for (scene::Vertex& v : mesh.vertices) {
-                    float a = std::min(1.0f, float(v.color >> 24) / 255.0f * p.headlamp);
-                    v.color = (v.color & 0x00FFFFFFu) | u32(a * 255 + 0.5f) << 24;
-                }
-            shadow_[2] = std::make_unique<render::GpuModel>(*ctx_, m);
-            continue;
-        }
-        float f = p.alpha_scale; // node 1's road-shade factor F is applied per frame (CarLook::shadow)
+        // (Node 1's road-shade factor F is applied per frame: CarLook::shadow.)
+        const float f = pool ? p.headlamp : p.alpha_scale;
+        const u32 rgb = u32(std::clamp(p.rgb[0], 0.0f, 1.0f) * 255) | u32(std::clamp(p.rgb[1], 0.0f, 1.0f) * 255) << 8 |
+                        u32(std::clamp(p.rgb[2], 0.0f, 1.0f) * 255) << 16;
         for (scene::Mesh& mesh : m.meshes)
             for (scene::Vertex& v : mesh.vertices) {
                 float a = std::min(1.0f, float(v.color >> 24) / 255.0f * f);
-                u32 c = u32(std::clamp(p.rgb[0], 0.0f, 1.0f) * 255) | u32(std::clamp(p.rgb[1], 0.0f, 1.0f) * 255) << 8 |
-                        u32(std::clamp(p.rgb[2], 0.0f, 1.0f) * 255) << 16 | u32(a * 255 + 0.5f) << 24;
-                v.color = c;
+                v.color = (pool ? v.color & 0x00FFFFFFu : rgb) | u32(a * 255 + 0.5f) << 24;
             }
         shadow_[size_t(k)] = std::make_unique<render::GpuModel>(*ctx_, m);
     }
@@ -764,10 +751,8 @@ size_t CarVisual::add_items(std::vector<render::DrawItem>& items, const sim::Veh
     const int lod = look.nearest ? 0 : level(s, eye, look);
     if (shadow_params_.enabled && (shadow_[0] || shadow_[1])) {
         // Ground frame: the plane through the four wheel contacts, the car's heading.
-        sim::Vec3 c{0, 0, 0};
-        for (const sim::WheelState& w : s.wheels) c = c + w.contact * 0.25;
-        sim::Vec3 fwd = (s.wheels[0].contact + s.wheels[1].contact) - (s.wheels[2].contact + s.wheels[3].contact);
-        sim::Vec3 rgt = (s.wheels[1].contact + s.wheels[3].contact) - (s.wheels[0].contact + s.wheels[2].contact);
+        sim::Vec3 c, fwd, rgt;
+        contact_frame(s, c, fwd, rgt);
         render::Vec3 f = render::normalize(render::Vec3{-float(fwd.x), -float(fwd.y), -float(fwd.z)}); // car +Z = back
         render::Vec3 rr = render::normalize(render::Vec3{float(rgt.x), float(rgt.y), float(rgt.z)});
         render::Vec3 up = render::normalize(render::cross(f, rr));
@@ -806,8 +791,8 @@ size_t CarVisual::add_items(std::vector<render::DrawItem>& items, const sim::Veh
             for (int k = 0; shadow_[0] && look.cast_shadow && k < look.lamp_shadows && k < 4; ++k)
                 if (look.lamp_alpha[k] > 0.01f)
                     shadow(shadow_[0].get(), bias * g * shear(look.lamp_shear[k]), look.lamp_alpha[k]);
-            if (shadow_[0] && look.cast_shadow && look.lamp_shadows == 0 && look.shadow * shadow_params_.brightness > 0.01f)
-                shadow(shadow_[0].get(), bias * g * sh, look.shadow * shadow_params_.brightness); // > 1: blend clamps
+            if (shadow_[0] && look.cast_shadow && look.lamp_shadows == 0 && look.shadow > 0.01f)
+                shadow(shadow_[0].get(), bias * g * sh, look.shadow); // > 1: blend clamps
             if (shadow_[2] && look.headlamp_pool) shadow(shadow_[2].get(), bias * g * flat, 1);
             if (shadow_[1]) shadow(shadow_[1].get(), bias * g * flat, look.cast_shadow ? 1.0f : 0.85f);
         }
@@ -818,10 +803,8 @@ size_t CarVisual::add_items(std::vector<render::DrawItem>& items, const sim::Veh
 }
 
 bool CarVisual::road_mirror(const sim::VehicleState& s, render::Mat4& out) {
-    sim::Vec3 c{0, 0, 0};
-    for (const sim::WheelState& w : s.wheels) c = c + w.contact * 0.25;
-    sim::Vec3 fwd = (s.wheels[0].contact + s.wheels[1].contact) - (s.wheels[2].contact + s.wheels[3].contact);
-    sim::Vec3 rgt = (s.wheels[1].contact + s.wheels[3].contact) - (s.wheels[0].contact + s.wheels[2].contact);
+    sim::Vec3 c, fwd, rgt;
+    contact_frame(s, c, fwd, rgt);
     // Up = back x right (as the shadows' ground frame).
     render::Vec3 n = render::normalize(render::cross(render::Vec3{-float(fwd.x), -float(fwd.y), -float(fwd.z)},
                                                      render::Vec3{float(rgt.x), float(rgt.y), float(rgt.z)}));
@@ -885,6 +868,33 @@ CarVisual::WheelLook CarVisual::wheel_look(int i, int lod, const render::Mat4& a
     return out;
 }
 
+// Hub in the car frame: the sim's rest hub (y = tyre radius over the ground-level origin)
+// plus the suspension travel from the static pose (+ = compressed: up into the arch;
+// airborne = max droop). The body mesh is lifted by the ride height (see body_lift).
+render::Vec3 CarVisual::wheel_place(int i, const sim::VehicleState& s, const sim::VehicleSetup& setup) const {
+    render::Vec3 c = wheel_center_[size_t(i)];
+    const sim::VehicleSetup::Wheel& sw = setup.wheels[size_t(i)];
+    c.y = sw.rest_center.y + (s.wheels[size_t(i)].suspension - sw.static_suspension);
+    return c;
+}
+
+// GT3 turns a wheel by its steering (and half a turn for a right wheel: ours are built
+// turned), then by its camber about the z axis of that frame (so the other way round in
+// ours for a right wheel), then by its spin.
+render::Mat4 CarVisual::wheel_turn(int i, const sim::WheelState& w) {
+    return render::rotate_y(-w.steer_angle) * render::rotate_z((i & 1) ? -w.camber : w.camber);
+}
+
+CarOccluder CarVisual::occluder(const sim::VehicleState& s, const sim::VehicleSetup& setup) const {
+    CarOccluder out(occluder_, body_matrix(s, setup));
+    const render::Mat4 world = car_matrix(s);
+    for (int i = 0; i < 4; ++i)
+        if (tyres_[size_t(i)] || rims_[size_t(i)]) // (the size it is built at: WheelSpec's)
+            out.add_wheel(world * render::translate(wheel_place(i, s, setup)) * wheel_turn(i, s.wheels[size_t(i)]),
+                          wheel_center_[size_t(i)].y, wheel_width_[size_t(i >> 1)]);
+    return out;
+}
+
 void CarVisual::add_body_items(std::vector<render::DrawItem>& items, const sim::VehicleState& s,
                                const sim::VehicleSetup& setup, const CarLook& look, const render::Mat4& pre,
                                int lod, bool wheel_fx) const {
@@ -920,18 +930,9 @@ void CarVisual::add_body_items(std::vector<render::DrawItem>& items, const sim::
         const size_t k = size_t(i);
         if (!tyres_[k] && !rims_[k]) continue;
         const sim::WheelState& w = s.wheels[k];
-        const sim::VehicleSetup::Wheel& sw = setup.wheels[k];
-        // Hub in the car frame: the sim's rest hub (y = tyre radius over the ground-level origin)
-        // plus the suspension travel from the static pose (+ = compressed: up into the arch;
-        // airborne = max droop). The body mesh is lifted by the ride height (see body_lift).
-        render::Vec3 c = wheel_center_[k];
-        c.y = sw.rest_center.y + (w.suspension - sw.static_suspension);
-        // GT3 turns a wheel by its steering (and half a turn for a right wheel: ours are built
-        // turned), then by its camber about the z axis of that frame (so the other way round in
-        // ours for a right wheel), then by its spin.
         const float camber = (i & 1) ? -w.camber : w.camber;
-        const render::Mat4 at = world * render::translate(c);
-        const render::Mat4 hub = at * render::rotate_y(-w.steer_angle) * render::rotate_z(camber);
+        const render::Mat4 at = world * render::translate(wheel_place(i, s, setup));
+        const render::Mat4 hub = at * wheel_turn(i, w);
         const render::Mat4 spun = hub * render::rotate_x(-w.spin_angle);
         const WheelLook wl = wheel_fx ? wheel_look(i, lod, at, hub, w, look) : WheelLook{};
         // GT3's order: the tyre, the rotor and caliper, the tyre's black faces with the rotor's
@@ -976,7 +977,7 @@ void CarVisual::add_body_items(std::vector<render::DrawItem>& items, const sim::
                 it.wheel_blur_alpha_ref = 0x20 / 128.0f;
                 it.wheel_steps = wl.rim_angles;
             } else if (rim_fx == 2) {
-                it.texture = rim->textures()[size_t(rim_spin_texture_[k >> 1])].texture;
+                it.texture = rim->sampled_texture(size_t(rim_spin_texture_[k >> 1]));
             }
             items.push_back(it);
             // The copies' filter mask (ours): the rim's disc and sidewall for the face towards the

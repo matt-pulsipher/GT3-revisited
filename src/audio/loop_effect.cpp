@@ -26,11 +26,10 @@ void LoopEffect::set(std::shared_ptr<const sound::InstBank> bank, int region) {
     voice_ = {};
 }
 
-VoiceParams LoopEffect::params(const sound::InstBank& b, int region, s16 l, s16 r, float pitch, int priority,
-                               std::shared_ptr<const Bytes> data) {
+VoiceParams LoopEffect::params(const sound::InstBank& b, int region, s16 l, s16 r, float pitch, int priority) {
     const sound::InstRegion& reg = b.regions[size_t(region)];
     VoiceParams p;
-    p.data = std::move(data);
+    p.data = b.adpcm;
     p.start = reg.address;
     p.pitch = scaled_pitch(reg, pitch);
     p.vol_l = l; // negative inverts the phase (the surround cue)
@@ -71,7 +70,7 @@ void LoopEffect::send(VoiceMixer& mixer, float l, float r, float pitch, int prio
         voice_ = {};
         return;
     }
-    voice_ = mixer.key_on(params(*bank_, region_, vl, vr, pitch, priority, bank_->adpcm));
+    voice_ = mixer.key_on(params(*bank_, region_, vl, vr, pitch, priority));
 }
 
 void LoopEffect::stop(VoiceMixer& mixer) {
@@ -83,7 +82,7 @@ VoiceId LoopEffect::play_once(VoiceMixer& mixer, const std::shared_ptr<const sou
                               float l, float r, float pitch, int priority) {
     if (!bank || region < 0 || size_t(region) >= bank->regions.size()) return {};
     const sound::InstRegion& reg = bank->regions[size_t(region)];
-    return mixer.key_on(params(*bank, region, side_volume(l, reg), side_volume(r, reg), pitch, priority, bank->adpcm));
+    return mixer.key_on(params(*bank, region, side_volume(l, reg), side_volume(r, reg), pitch, priority));
 }
 
 bool LoopEffect::resolve(const std::vector<sound::SoundEffect>& effects, const std::string& name, int sel, int& bank,

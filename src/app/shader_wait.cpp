@@ -29,6 +29,12 @@ void ShaderWait::let_go(const char* why) {
 }
 
 bool ShaderWait::frame(bool wanted, const render::WarmProgress& progress, const MenuInput& menu, double dt) {
+    if (policy_ == Policy::UntilReady) {
+        // Skip applies only to this list. An MSAA change can replace it before we ever see it finish.
+        if ((active_ || over_) && progress.generation != progress_.generation) *this = ShaderWait(policy_);
+        if (over_ && (progress_.ready() || progress.ready())) *this = ShaderWait(policy_);
+        if (!active_ && progress.ready()) return false;
+    }
     if (over_ || !wanted) return active_ = false;
     progress_ = progress;
     if (!active_) active_ = true, done_before_ = progress.done;
@@ -36,12 +42,12 @@ bool ShaderWait::frame(bool wanted, const render::WarmProgress& progress, const 
     if (progress.ready()) return let_go("done"), false;
     if (!shown_ && time_ >= kMeasure) {
         const double pace = double(progress.done - done_before_) / time_; // pipelines a second
-        if (double(progress.total - progress.done) < pace * kLong) return let_go("left to the background"), false;
+        if (policy_ == Policy::AllowBackground && double(progress.total - progress.done) < pace * kLong) return let_go("left to the background"), false;
         shown_ = true;
     }
     const bool button = menu.pressed(PadButton::Cross) || menu.pressed(PadButton::Circle) || menu.pressed(PadButton::Triangle) ||
                         menu.pressed(PadButton::Start);
-    if (tapped_ || (button && time_ > kDeaf)) return let_go("skipped"), false;
+    if (shown_ && (tapped_ || (button && time_ > kDeaf))) return let_go("skipped"), false;
     return true;
 }
 

@@ -78,12 +78,13 @@ TEST(course_camera_aim_follows_late) {
     render::Vec3 car{-20, 0.4f, 30};
     aim.step(car_shot(eye, car, 2.0f));
     float last_v = 0, max_lag = 0, last_out = aim_yaw(car - eye);
-    bool trailed = false;
+    bool trailed = false, led = false; // (the car's yaw falls as it moves: trailing, the camera's is above it)
     for (int i = 0; i < 120; ++i) {
         car.x += 40.0f / 60.0f;
         const CourseCameraAim::Out o = aim.step(car_shot(eye, car, 2.0f));
         const float lag = angle_diff(aim_yaw(car - eye), o.yaw);
-        if (i < 10 && std::fabs(lag) > 0.5f) trailed = true;
+        if (i < 10 && lag < -0.5f) trailed = true;
+        if (trailed && i >= 10 && lag > 0.5f) led = true;
         max_lag = std::max(max_lag, std::fabs(lag));
         const float v = angle_diff(o.yaw, last_out) * 60.0f; // (starting still)
         CHECK(std::fabs(v) <= 250.0f + 1e-2f);
@@ -91,7 +92,7 @@ TEST(course_camera_aim_follows_late) {
         last_v = v;
         last_out = o.yaw;
     }
-    CHECK(trailed);
+    CHECK(trailed && led);
     CHECK(max_lag < 20.0f);
 }
 
@@ -263,8 +264,8 @@ TEST(replay_director_seam_lap) {
     CHECK(d.seam_lap(999, 4) == 4);  // another car: taken as it is
 }
 
-// Issue 442: the replay cameras' car changes (presentation §G4e, §H8), on three records side by
-// side: two at the car along the first 900 m of lap variant 1 and a third after them.
+// Issue 442: the replay cameras' car changes (presentation §G4e, §H8), on two records at the car side by
+// side: 1000-1400 and 1400-1900 m of the script (the first 900 m of lap variant 1).
 namespace {
 GtrcRecord at_car_record(float start, float end, float x, float z) {
     GtrcRecord r;

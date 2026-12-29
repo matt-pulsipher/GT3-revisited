@@ -4,6 +4,7 @@
 // They need the program's tables and the courses from the disc (GT3R_DISC).
 
 #include "test_framework.h"
+#include "disc_fixtures.h"
 #include "exact_drive.h"
 
 #include "disc/core_image.h"
@@ -30,35 +31,6 @@ namespace ex = gt3r::sim::exact;
 
 namespace {
 
-data::CarDatabase* database() {
-    static data::CarDatabase db;
-    static bool tried = false, ok = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* d = test::test_disc()) ok = db.load(d->volume());
-    }
-    return ok ? &db : nullptr;
-}
-
-std::shared_ptr<const ex::ProgramData> program() {
-    static std::shared_ptr<const ex::ProgramData> d;
-    static bool tried = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* disc = test::test_disc())
-            if (std::optional<Bytes> core = disc->volume().read_program())
-                d = std::make_shared<const ex::ProgramData>(ex::ProgramData::load(CoreImage::decode(*core)));
-    }
-    return d;
-}
-
-std::optional<Bytes> course_file(const std::string& label) {
-    Disc* d = test::test_disc();
-    const Volume::Entry* e = d ? d->volume().find("courses/US/" + label) : nullptr;
-    if (!e) return std::nullopt;
-    return d->volume().read(*e);
-}
-
 // Aim at the car's AI line ahead; full throttle below a speed that falls with the aim's angle, the brake above it (its top:
 // g_line_pace km/h).
 float g_line_pace = 145.0f;
@@ -76,15 +48,6 @@ ex::PadFrame line_driver(const ex::Car& c, const ex::RaceCourse& course) {
     if (c.speed * ex::F(3.6f) < ex::F(g_line_pace) - ex::F(300.0f) * ee::abs(angle)) f.throttle = 4096;
     else f.brake = 2048;
     return f;
-}
-
-sim::ControlInputs inputs_of(const ex::PadFrame& f) {
-    sim::ControlInputs in;
-    in.steer = -float(f.steer) / 4096.0f;
-    in.throttle = float(f.throttle) / 4096.0f;
-    in.brake = float(f.brake) / 4096.0f;
-    in.controller_kind = 2;
-    return in;
 }
 
 struct SoloRun {
@@ -109,12 +72,12 @@ struct SoloRun {
 SoloRun solo(const std::string& event, ex::Conductor kind, int max_steps, int min_laps = 0,
              std::shared_ptr<ex::SoloRecorders> visit = nullptr, std::string car_label = {}) {
     SoloRun out;
-    data::CarDatabase& db = *database();
+    data::CarDatabase& db = *test::database();
     const data::Event* ev = db.event(event);
     CHECK(ev != nullptr);
     if (!ev) return out;
     const std::string car = !car_label.empty() ? car_label : ev->entries.empty() ? "r34_gtr_v_99" : ev->entries[0];
-    std::optional<Bytes> file = course_file(ev->course);
+    std::optional<Bytes> file = test::course_file(ev->course);
     CHECK(file.has_value());
     if (!file) return out;
     Vfs vfs(&test::test_disc()->volume());
@@ -122,7 +85,7 @@ SoloRun solo(const std::string& event, ex::Conductor kind, int max_steps, int mi
     race::FieldConfig cfg;
     cfg.event = event;
     race::ExactFieldOptions o;
-    o.data = program();
+    o.data = test::program();
     o.course_file = std::make_shared<const Bytes>(*file);
     o.course = ev->course;
     o.kind = kind;
@@ -142,7 +105,7 @@ SoloRun solo(const std::string& event, ex::Conductor kind, int max_steps, int mi
     // (The free run's ghost car is not an opponent; free practice runs the event's field.)
     CHECK(kind == ex::Conductor::FreePractice ? field->opponents() > 0 : field->opponents() == 0);
     for (int k = 0; k < max_steps; ++k) {
-        field->player().step(inputs_of(line_driver(r.cars()[0], r.course())), 1.0 / 60.0);
+        field->player().step(test::inputs_of(line_driver(r.cars()[0], r.course())), 1.0 / 60.0);
         ++out.steps;
         for (const ex::RaceEvent& e : r.events()) out.events.push_back(e.type);
         for (const race::RaceField::CarCrossing& c : field->last_crossings())
@@ -186,16 +149,16 @@ SoloRun solo(const std::string& event, ex::Conductor kind, int max_steps, int mi
 
 // A solo run's record played headless to its end (LOAD GHOST's way): its recorders as the race's end leaves them.
 std::optional<ex::SoloRecorders> played_recorders(const std::string& event, std::shared_ptr<const ex::RaceRecord> rec) {
-    data::CarDatabase& db = *database();
+    data::CarDatabase& db = *test::database();
     const data::Event* ev = db.event(event);
-    std::optional<Bytes> file = ev ? course_file(ev->course) : std::nullopt;
+    std::optional<Bytes> file = ev ? test::course_file(ev->course) : std::nullopt;
     if (!file || !rec) return std::nullopt;
     Vfs vfs(&test::test_disc()->volume());
     std::unique_ptr<race::RaceTrack> track = race::make_track(vfs, *file, ev->course);
     race::FieldConfig cfg;
     cfg.event = event;
     race::ExactFieldOptions o;
-    o.data = program();
+    o.data = test::program();
     o.course_file = std::make_shared<const Bytes>(*file);
     o.course = ev->course;
     o.kind = rec->kind;
@@ -215,7 +178,7 @@ bool posted(const SoloRun& s, s32 type) { return std::find(s.events.begin(), s.e
 } // namespace
 
 TEST(exact_game_solo_modes) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     // The time trial (Trial Mountain): the AI's run-up, then one timed lap ends the run (a course-out would: event 10).
     SoloRun tt = solo("AT020001", ex::Conductor::TimeTrial, 12000);
     CHECK(tt.finished);
@@ -310,7 +273,7 @@ TEST(exact_game_free_practice_field) {
     int steps = 0, left_box = -1;
     bool pit_exit = false;
     for (; steps < 40000 && std::max(0, int(r.cars()[0].laps) - 1) < 2; ++steps) {
-        practice->player().step(inputs_of(line_driver(r.cars()[0], r.course())), 1.0 / 60.0);
+        practice->player().step(test::inputs_of(line_driver(r.cars()[0], r.course())), 1.0 / 60.0);
         if (left_box < 0 && r.cars()[0].driver_kind == 4) left_box = steps;
         for (const ex::PitEvent& p : r.pit_events()) pit_exit = pit_exit || (p.type == 6 && p.car == 0);
     }
@@ -370,7 +333,7 @@ TEST(exact_game_free_practice_field) {
 // the ghost's playback, until the player leaves): a restart's ghost car is put on the last run's ghost at its first crossing,
 // and its replay (its record keeps the recorders it started with) is the same race again.
 TEST(exact_game_free_run_visit) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     auto visit = std::make_shared<ex::SoloRecorders>(true);
     SoloRun first = solo("AT040001", ex::Conductor::FreeRun, 40000, 3, visit);
     CHECK(first.ghost && !first.restart_before_ghost && !first.record_has_ghost);
@@ -408,7 +371,7 @@ TEST(exact_game_free_run_visit) {
 // it at once (0x17AAD8): the ghost's playback stays empty, so the ghost car is never put on the lap's start; race info +
 // 0x48 stays set for "Update Ghost?" after the run, whose YES gives the visit's next run the best lap's ghost.
 TEST(exact_game_free_run_ghost_option_off) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     struct Restore {
         ~Restore() { g_ghost_option = true; }
     } restore;
@@ -431,19 +394,19 @@ TEST(exact_game_free_run_ghost_option_off) {
 // 0's table at the course's logger marks (an entry a sector, timed from the lap's start to its end), the pass is the same
 // race but for the logger's mark count (F +0x493), and its bins (LoggerBinner) cover the lap from the line.
 TEST(exact_game_logger_pass) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     SoloRun tt = solo("AT020001", ex::Conductor::TimeTrial, 12000);
     CHECK(tt.finished && tt.record != nullptr);
     if (!tt.record) return;
-    data::CarDatabase& db = *database();
+    data::CarDatabase& db = *test::database();
     const data::Event* ev = db.event("AT020001");
-    std::optional<Bytes> file = course_file(ev->course);
+    std::optional<Bytes> file = test::course_file(ev->course);
     Vfs vfs(&test::test_disc()->volume());
     std::unique_ptr<race::RaceTrack> track = race::make_track(vfs, *file, ev->course);
     race::FieldConfig cfg;
     cfg.event = "AT020001";
     race::ExactFieldOptions o;
-    o.data = program();
+    o.data = test::program();
     o.course_file = std::make_shared<const Bytes>(*file);
     o.course = ev->course;
     o.kind = ex::Conductor::TimeTrial;
@@ -495,7 +458,7 @@ TEST(exact_game_logger_pass) {
 // each car's table has its lap's entries; the REPLAY view's jumps (exact_logger_jump) put car 0 back where
 // the pass had it at the entry's frame, and on from there it drives the pass's lap again.
 TEST(exact_game_analysis) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     const std::string car = "r34_gtr_v_99";
     SoloRun a = solo("AT020001", ex::Conductor::TimeTrial, 12000, 0, nullptr, car);
     g_line_pace = 125.0f; // (track B slower)
@@ -503,15 +466,15 @@ TEST(exact_game_analysis) {
     g_line_pace = 145.0f;
     CHECK(a.record && b.record && !a.record->run_recording.empty());
     if (!a.record || !b.record) return;
-    data::CarDatabase& db = *database();
+    data::CarDatabase& db = *test::database();
     const data::Event* ev = db.event("AT020001");
-    std::optional<Bytes> file = course_file(ev->course);
+    std::optional<Bytes> file = test::course_file(ev->course);
     Vfs vfs(&test::test_disc()->volume());
     std::unique_ptr<race::RaceTrack> track = race::make_track(vfs, *file, ev->course);
     race::FieldConfig cfg;
     cfg.event = "AT020001";
     race::ExactFieldOptions o;
-    o.data = program();
+    o.data = test::program();
     o.course_file = std::make_shared<const Bytes>(*file);
     o.course = ev->course;
     o.kind = ex::Conductor::TimeTrial;
@@ -573,9 +536,8 @@ TEST(exact_game_analysis) {
     if (const char* dir = std::getenv("GT3R_ANALYZER_REPLAYS"))
         for (const SoloRun* s : {&a, &b}) {
             race::Replay r;
-            r.course = ev->course, r.car = car, r.event.clear();
+            r.course = ev->course, r.car = car;
             r.kind = race::ReplayKind::TimeTrial, r.laps = 1;
-            r.tick_hz = 60.0;
             r.inputs.assign(s->record->frames, sim::ControlInputs{});
             r.exact = s->record;
             const std::optional<std::string> path = race::save_replay(r, dir);
@@ -588,19 +550,19 @@ TEST(exact_game_analysis) {
 // the race as it was then); the race's own recordings are closed and the end-of-run driver takes the car (end of run, mode
 // 4: driver kind 1 off the pit surface), which drives on with no input from the pad.
 TEST(exact_game_exit_as_finish) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
-    data::CarDatabase& db = *database();
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
+    data::CarDatabase& db = *test::database();
     const data::Event* ev = db.event("AT040001");
     CHECK(ev != nullptr);
     if (!ev) return;
-    std::optional<Bytes> file = course_file(ev->course);
+    std::optional<Bytes> file = test::course_file(ev->course);
     if (!file) return;
     Vfs vfs(&test::test_disc()->volume());
     std::unique_ptr<race::RaceTrack> track = race::make_track(vfs, *file, ev->course);
     race::FieldConfig cfg;
     cfg.event = "AT040001";
     race::ExactFieldOptions o;
-    o.data = program();
+    o.data = test::program();
     o.course_file = std::make_shared<const Bytes>(*file);
     o.course = ev->course;
     o.kind = ex::Conductor::FreeRun;
@@ -614,7 +576,7 @@ TEST(exact_game_exit_as_finish) {
     u32 steps = 0;
     bool vibrated = false; // the pad drives the car: the race sends its vibration
     for (; steps < 40000 && int(r.cars()[0].laps) - 1 < 1; ++steps) {
-        f->player().step(inputs_of(line_driver(r.cars()[0], r.course())), 1.0 / 60.0);
+        f->player().step(test::inputs_of(line_driver(r.cars()[0], r.course())), 1.0 / 60.0);
         if (const sim::VehicleTelemetry* t = f->player().telemetry()) vibrated |= t->pad_output && t->pad_rumble > 0;
     }
     CHECK(int(r.cars()[0].laps) - 1 >= 1);
@@ -655,8 +617,8 @@ TEST(exact_game_exit_as_finish) {
 // same races end 3 s after car 0's last lap (event 1); GT Mode's Preview (0x100538) has them on and sets race info + 0x7C,
 // which clears the same laps and time limit: its field races on as well.
 TEST(exact_game_menu_race) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
-    data::CarDatabase& db = *database();
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
+    data::CarDatabase& db = *test::database();
     auto run = [&](const std::string& event, ex::Conductor kind, bool records_off, int max_steps, bool field = false,
                    bool locked = false) {
         struct Out {
@@ -666,7 +628,7 @@ TEST(exact_game_menu_race) {
             float slowest = 1e9f; // after the first 20 s (a countdown's 10 s and the getaway)
         } out;
         const data::Event* ev = db.event(event);
-        std::optional<Bytes> file = ev ? course_file(ev->course) : std::nullopt;
+        std::optional<Bytes> file = ev ? test::course_file(ev->course) : std::nullopt;
         CHECK(file.has_value());
         if (!file) return out;
         Vfs vfs(&test::test_disc()->volume());
@@ -680,7 +642,7 @@ TEST(exact_game_menu_race) {
             cfg.grid_by_power = true;
         }
         race::ExactFieldOptions o;
-        o.data = program();
+        o.data = test::program();
         o.course_file = std::make_shared<const Bytes>(*file);
         o.course = ev->course;
         o.kind = kind;
@@ -744,8 +706,8 @@ TEST(exact_game_menu_race) {
 // time (race info + 0x40 / + 0x44), and the licence display shows TIME EXPIRED with that time (race::license_outcome: a
 // finished run, no medal, the time); a run out of the course would be -1, FAIL with no time.
 TEST(exact_game_licence_over_the_times) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
-    const data::Event* ev = database()->event("L0A0004");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
+    const data::Event* ev = test::database()->event("L0A0004");
     CHECK(ev != nullptr);
     if (!ev) return;
     const race::LicenseTimes lt = race::license_times(*ev);
@@ -766,7 +728,7 @@ TEST(exact_game_licence_over_the_times) {
 // the run's start (the test never moves its lap start), not a lap; the game shows it as a split time (T1, T2 on A-4's
 // circle, race_license_split_numbers). The last lap's line ends the run with its judged time and is no split.
 TEST(exact_game_licence_lap_splits) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     g_line_pace = 60.0f;
     SoloRun run = solo("L0A0004", ex::Conductor::License, 30000);
     g_line_pace = 145.0f;

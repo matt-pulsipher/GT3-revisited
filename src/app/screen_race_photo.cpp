@@ -27,6 +27,7 @@
 // cancels that): the 3D picture alone, at the size it was rendered, as
 // screenshots/gt3r-photo-<date>-<time>.png in the save folder chosen in the settings ([saves]
 // folder, App::save_folder; by default the user data folder); no crosshair, menu, legend or line.
+// The file is written while the game goes on (App::pictures); the toast comes when it is there.
 //
 // Photo mode draws every car at full detail whatever the settings say (plan_detail); leaving
 // it puts back the cars' detail, and the replays' own depth of field, as the settings have them.
@@ -44,26 +45,18 @@
 
 #include "app/screen_race_impl.h"
 #include "base/file.h"
-#include "formats/png_writer.h"
 
 namespace gt3r::race_screen {
 
 namespace {
 
-constexpr float kDeadZone = 0.15f; // as the camera editor's sticks
-
-float stick(const PadState& p, PadAxis a) {
-    const float v = p.axis_f(a);
-    return std::fabs(v) < kDeadZone ? 0.0f : (v - std::copysign(kDeadZone, v)) / (1 - kDeadZone);
-}
-
 // The pad's part (Triangle held: L1 / R1 roll instead of zooming), and the touch roll buttons'.
 race::PhotoInput photo_input(const PadState& p, const TouchControls& touch, bool fast) {
     race::PhotoInput in;
-    in.move_x = stick(p, PadAxis::LX);
-    in.move_y = -stick(p, PadAxis::LY); // (the stick's up is 0)
-    in.turn_x = stick(p, PadAxis::RX);
-    in.turn_y = -stick(p, PadAxis::RY);
+    in.move_x = camera_stick(p, PadAxis::LX);
+    in.move_y = -camera_stick(p, PadAxis::LY); // (the stick's up is 0)
+    in.turn_x = camera_stick(p, PadAxis::RX);
+    in.turn_y = -camera_stick(p, PadAxis::RY);
     in.rise = (p.down(PadButton::R2) ? 1.0f : 0.0f) - (p.down(PadButton::L2) ? 1.0f : 0.0f);
     const float lr = (p.down(PadButton::R1) ? 1.0f : 0.0f) - (p.down(PadButton::L1) ? 1.0f : 0.0f);
     (p.down(PadButton::Triangle) ? in.roll : in.zoom) = lr;
@@ -132,11 +125,8 @@ void RaceScreen::open_photo(App& app) {
         toast("Photo mode is not available in VR");
         return;
     }
-#else
-    (void)app;
 #endif
-    photo_anims_ = CourseAnimations{course_scene_ ? course_scene_->animation_state() : CourseScene::AnimationState{},
-                                    wet_.clut_animations().state(), billboards_.clut_animations().state()};
+    photo_anims_ = course_animations();
     photo_.emplace();
     photo_alpha_ = step_.alpha(), photo_state_ = render_state_;
     photo_focus_.reset(), photo_fast_ = false;
@@ -160,12 +150,7 @@ void RaceScreen::open_photo(App& app) {
         view = render::look_at(eye, car + render::Vec3{0, 0.6f, 0}, {0, 1, 0});
     }
     photo_->begin(eye, view, camera_.fovy(), photo_anchor());
-    photo_->set_ground([this](float x, float z, float y) -> std::optional<float> {
-        if (!track_) return std::nullopt;
-        const sim::SurfaceHit h = track_->query().probe(x, z, y);
-        if (!h.hit || h.normal.y < 0.05f) return std::nullopt;
-        return h.height;
-    });
+    photo_->set_ground(road_height());
     apply_photo_view();
     photo_mode_ = race::PhotoMode::Free, photo_target_ = photo_followed(), photo_focus_car_ = -1;
     resolve_photo_follow(); // (no focus yet: Roadside stays put, Fixed to car rides the followed car)
@@ -415,10 +400,7 @@ void RaceScreen::photo_animate(float seconds) {
 }
 
 void RaceScreen::photo_anims_back() {
-    if (!photo_anims_) return;
-    if (course_scene_) course_scene_->set_animation_state(photo_anims_->course);
-    wet_.clut_animations().set_state(photo_anims_->wet);
-    billboards_.clut_animations().set_state(photo_anims_->billboards);
+    if (photo_anims_) set_course_animations(*photo_anims_);
 }
 
 void RaceScreen::end_photo_render() {
@@ -472,16 +454,20 @@ void RaceScreen::save_photo(App& app) {
     host_make_dir(dir); // (there already: fine)
     SDL_Time now = 0;
     SDL_DateTime t{};
-    char name[64] = "gt3r-photo.png";
+    char name[64] = "gt3r-photo";
     if (SDL_GetCurrentTime(&now) && SDL_TimeToDateTime(now, &t, true))
-        std::snprintf(name, sizeof name, "gt3r-photo-%04d%02d%02d-%02d%02d%02d-%03d.png", t.year, t.month, t.day, t.hour,
+        std::snprintf(name, sizeof name, "gt3r-photo-%04d%02d%02d-%02d%02d%02d-%03d", t.year, t.month, t.day, t.hour,
                       t.minute, t.second, t.nanosecond / 1000000);
-    const std::string path = dir + "/" + name;
-    if (write_host_file(path, encode_png(u32(w), u32(h), px))) {
-        LOG_INFO("Photo saved: %s (%dx%d)", path.c_str(), w, h);
-        toast("Photo saved");
-    } else {
-        toast("Could not save the photo");
+    PictureWriter& pictures = app.pictures();
+    photo_saves_.push_back(pictures.push("Photo", pictures.free_path(dir + "/" + name), u32(w), u32(h), std::move(px)));
+}
+
+void RaceScreen::photo_saves_done() {
+    while (!photo_saves_.empty()) { // (written in order)
+        const PictureWriter::State s = *photo_saves_.front();
+        if (s == PictureWriter::State::Writing) return;
+        toast(s == PictureWriter::State::Saved ? "Photo saved" : "Could not save the photo");
+        photo_saves_.pop_front();
     }
 }
 

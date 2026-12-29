@@ -111,7 +111,6 @@ F awd5_gain_later(const Car& c, F tg, F ff, F fr, const Awd3& k) {
 
 F awd5_gain(const Car& c, F tg, F ff, F fr, const Awd3& k) {
     if (!gt3_program(c.behaviour.rule(Rule::AwdGain))) return awd5_gain_later(c, tg, ff, fr, k);
-    (void)ff;
     F g = c.lat_g;
     if (g < F()) g = -g;
     const F quarter = F::raw(0x3E800000), three_q = F::raw(0x3F400000);
@@ -139,9 +138,6 @@ F awd5_gain(const Car& c, F tg, F ff, F fr, const Awd3& k) {
 }
 
 namespace {
-
-// (the later builds' gearbox kinds, D +0x12: 1 and 2 are without steps)
-bool stepless(const Driveline& d) { return u8(d.kind - 1) < 2; }
 
 // The later builds' 0x1D9A08 (Concept 2001 Tokyo's address): a stepless gearbox's ratio word for this step and the engine
 // torque through it. Locked in a forward gear, the ratio is the engine's speed over the wheel side's, between the last
@@ -184,6 +180,66 @@ F stepless_torque(Car& c, const Stepless& k) {
     }
     c.later.ratio = r;
     return r * engine_torque(c, c.throttle);
+}
+
+// Both builds' axle steps after the drive layout: with the axles coupled (mode 2, the L3 coupling; mode 3, the centre clutch
+// locked) both integrated together from the gearbox torque tg and the wheels' torque sums ff and fr, the engine's reflected
+// inertia jref added.
+void axle_coupled(Car& c, int mode, F jref, F tg, F ff, F fr) {
+    const Driveline& d = c.p.d;
+    const F dt = c.dt;
+    const F j = (d.axle_inertia[0] + d.axle_inertia[1]) + jref;
+    const F acc = ((tg + ff) + fr) / j;
+    const F braked = ((c.t[0].brake_torque + c.t[1].brake_torque) + c.t[2].brake_torque) + c.t[3].brake_torque;
+    const F half = tg * kHalf;
+    if (mode == 3) { // one common axle speed
+        const F w0 = c.axle_speed[0];
+        const F w = w0 + acc * dt;
+        c.axle_speed[0] = w;
+        if (!(braked == F()) && (w * w0 < F() || w0 == F())) c.axle_speed[0] = F();
+        c.axle_speed[1] = c.axle_speed[0];
+        c.drive_torque[1] = half;
+        c.drive_torque[0] = half;
+        return;
+    }
+    // L3: the mean speed and the half-difference
+    const F wf = c.axle_speed[0], wr = c.axle_speed[1];
+    const F m = (wf + wr) * kHalf;
+    F m1 = m + acc * dt;
+    if (!(braked == F()) && (m1 * m < F() || m == F())) m1 = F();
+    const F diff = wf - wr;
+    const F h = diff * kHalf;
+    F h1 = h + (((ff - fr) - d.awd_k * diff) * d.inv_axle_inertia) * dt;
+    if (h * h1 < F()) h1 = F();
+    c.drive_torque[1] = half;
+    c.axle_speed[1] = m1 - h1;
+    c.axle_speed[0] = m1 + h1;
+    c.drive_torque[0] = half;
+}
+// ... otherwise each axle on its own (inertia j[a], the wheels' torque sum f[a]); with the centre coupling (mode 1), the
+// axles' speeds crossing locks them together.
+void axle_uncoupled(Car& c, const std::array<F, 2>& j, const F (&f)[2], int mode) {
+    const Driveline& d = c.p.d;
+    const F dt = c.dt;
+    const auto brakes = [&](size_t a) { return c.t[2 * a].brake_torque + c.t[2 * a + 1].brake_torque; };
+    F d0{};
+    if (mode == 1) d0 = c.axle_speed[0] - c.axle_speed[1];
+    for (size_t a = 0; a < 2; ++a) {
+        if (d.diff_type[a] == 0) continue; // an 'f' axle is not integrated
+        const F w0 = c.axle_speed[a];
+        F acc{};
+        if (!(j[a] == F())) acc = ((c.drive_torque[a] + f[a]) / j[a]) * dt;
+        const F w = w0 + acc;
+        c.axle_speed[a] = w;
+        if (!(brakes(a) == F()) && (w * w0 < F() || w0 == F())) c.axle_speed[a] = F();
+    }
+    if (mode != 1) return;
+    const F d1 = c.axle_speed[0] - c.axle_speed[1];
+    const bool crossed = F() < d0 ? d1 <= F() : (d0 < F() && F() <= d1);
+    if (!crossed) return;
+    const size_t da = d.driven_axle;
+    c.axle_speed[1 - da] = c.axle_speed[da];
+    if (u32(d.layout) - 4u < 3u) c.centre_locked = 1;
 }
 
 // The later builds' axle step (Rule::AxleStep, Concept 2001 Tokyo 0x1F1B10). Against GT3's: a stepless gearbox's torque
@@ -305,36 +361,7 @@ void axle_step_later(Car& c, const Awd3& k, const Stepless& sl, const Hybrid& h)
         if (c.gear == 0) jref = -jref;
     }
     if (stepless(d)) jref = jref * c.later.ratio;
-    const auto brakes = [&](size_t a) { return c.t[2 * a].brake_torque + c.t[2 * a + 1].brake_torque; };
-    if (mode == 3 || mode == 2) {
-        const F j = (d.axle_inertia[0] + d.axle_inertia[1]) + jref;
-        const F acc = ((tg + ff) + fr) / j;
-        const F braked = ((c.t[0].brake_torque + c.t[1].brake_torque) + c.t[2].brake_torque) + c.t[3].brake_torque;
-        const F half = tg * kHalf;
-        if (mode == 3) {
-            const F w0 = c.axle_speed[0];
-            const F w = w0 + acc * dt;
-            c.axle_speed[0] = w;
-            if (!(braked == F()) && (w * w0 < F() || w0 == F())) c.axle_speed[0] = F();
-            c.axle_speed[1] = c.axle_speed[0];
-            c.drive_torque[1] = half;
-            c.drive_torque[0] = half;
-            return;
-        }
-        const F wf = c.axle_speed[0], wr = c.axle_speed[1];
-        const F m = (wf + wr) * kHalf;
-        F m1 = m + acc * dt;
-        if (!(braked == F()) && (m1 * m < F() || m == F())) m1 = F();
-        const F diff = wf - wr;
-        const F h = diff * kHalf;
-        F h1 = h + (((ff - fr) - d.awd_k * diff) * d.inv_axle_inertia) * dt;
-        if (h * h1 < F()) h1 = F();
-        c.drive_torque[1] = half;
-        c.axle_speed[1] = m1 - h1;
-        c.axle_speed[0] = m1 + h1;
-        c.drive_torque[0] = half;
-        return;
-    }
+    if (mode == 3 || mode == 2) return axle_coupled(c, mode, jref, tg, ff, fr);
     std::array<F, 2> j{};
     switch (d.layout) {
     case 0:
@@ -365,24 +392,7 @@ void axle_step_later(Car& c, const Awd3& k, const Stepless& sl, const Hybrid& h)
         break;
     default: break;
     }
-    F d0{};
-    if (mode == 1) d0 = c.axle_speed[0] - c.axle_speed[1];
-    for (size_t a = 0; a < 2; ++a) {
-        if (d.diff_type[a] == 0) continue;
-        const F w0 = c.axle_speed[a];
-        F acc{};
-        if (!(j[a] == F())) acc = ((c.drive_torque[a] + f[a]) / j[a]) * dt;
-        const F w = w0 + acc;
-        c.axle_speed[a] = w;
-        if (!(brakes(a) == F()) && (w * w0 < F() || w0 == F())) c.axle_speed[a] = F();
-    }
-    if (mode != 1) return;
-    const F d1 = c.axle_speed[0] - c.axle_speed[1];
-    const bool crossed = F() < d0 ? d1 <= F() : (d0 < F() && F() <= d1);
-    if (!crossed) return;
-    const size_t da = d.driven_axle;
-    c.axle_speed[1 - da] = c.axle_speed[da];
-    if (u32(d.layout) - 4u < 3u) c.centre_locked = 1;
+    axle_uncoupled(c, j, f, mode);
 }
 
 } // namespace
@@ -482,37 +492,7 @@ void axle_step(Car& c, const Awd3& k, const Stepless& sl, const Hybrid& h) {
         jref = d.engine_inertia * d.ratio[c.gear];
         if (c.gear == 0) jref = -jref;
     }
-    const auto brakes = [&](size_t a) { return c.t[2 * a].brake_torque + c.t[2 * a + 1].brake_torque; };
-    if (mode == 3 || mode == 2) {
-        const F j = (d.axle_inertia[0] + d.axle_inertia[1]) + jref;
-        const F acc = ((tg + ff) + fr) / j;
-        const F braked = ((c.t[0].brake_torque + c.t[1].brake_torque) + c.t[2].brake_torque) + c.t[3].brake_torque;
-        const F half = tg * kHalf;
-        if (mode == 3) { // one common axle speed
-            const F w0 = c.axle_speed[0];
-            const F w = w0 + acc * dt;
-            c.axle_speed[0] = w;
-            if (!(braked == F()) && (w * w0 < F() || w0 == F())) c.axle_speed[0] = F();
-            c.axle_speed[1] = c.axle_speed[0];
-            c.drive_torque[1] = half;
-            c.drive_torque[0] = half;
-            return;
-        }
-        // L3: the mean speed and the half-difference
-        const F wf = c.axle_speed[0], wr = c.axle_speed[1];
-        const F m = (wf + wr) * kHalf;
-        F m1 = m + acc * dt;
-        if (!(braked == F()) && (m1 * m < F() || m == F())) m1 = F();
-        const F diff = wf - wr;
-        const F h = diff * kHalf;
-        F h1 = h + (((ff - fr) - d.awd_k * diff) * d.inv_axle_inertia) * dt;
-        if (h * h1 < F()) h1 = F();
-        c.drive_torque[1] = half;
-        c.axle_speed[1] = m1 - h1;
-        c.axle_speed[0] = m1 + h1;
-        c.drive_torque[0] = half;
-        return;
-    }
+    if (mode == 3 || mode == 2) return axle_coupled(c, mode, jref, tg, ff, fr);
     std::array<F, 2> j{};
     switch (d.layout) {
     case 0:
@@ -542,25 +522,7 @@ void axle_step(Car& c, const Awd3& k, const Stepless& sl, const Hybrid& h) {
         break;
     default: break; // (the builder makes no other layout; the program would read stale stack words)
     }
-    F d0{};
-    if (mode == 1) d0 = c.axle_speed[0] - c.axle_speed[1];
-    const F fsum[2] = {ff, fr};
-    for (size_t a = 0; a < 2; ++a) {
-        if (d.diff_type[a] == 0) continue; // an 'f' axle is not integrated
-        const F w0 = c.axle_speed[a];
-        F acc{};
-        if (!(j[a] == F())) acc = ((c.drive_torque[a] + fsum[a]) / j[a]) * dt;
-        const F w = w0 + acc;
-        c.axle_speed[a] = w;
-        if (!(brakes(a) == F()) && (w * w0 < F() || w0 == F())) c.axle_speed[a] = F();
-    }
-    if (mode != 1) return;
-    const F d1 = c.axle_speed[0] - c.axle_speed[1];
-    const bool crossed = F() < d0 ? d1 <= F() : (d0 < F() && F() <= d1);
-    if (!crossed) return;
-    const size_t da = d.driven_axle;
-    c.axle_speed[1 - da] = c.axle_speed[da];
-    if (u32(d.layout) - 4u < 3u) c.centre_locked = 1;
+    axle_uncoupled(c, j, {ff, fr}, mode);
 }
 
 void wheel_speeds(Car& c) {
@@ -588,14 +550,13 @@ void wheel_speeds(Car& c) {
             const F ta = c.drive_torque[a];
             F cap = F() <= ta ? ta * d.diff_accel[a] : d.diff_decel[a] * -ta;
             if (cap < d.diff_initial[a]) cap = d.diff_initial[a];
-            bool slip = true;
             if (c.diff_lock[a] != 0) {
                 const F x = te.torque - to.torque;
                 const F c2 = cap + cap;
                 if (c2 < x || x < -c2) c.diff_lock[a] = 0;
-                else locked = true, slip = false;
+                else locked = true;
             }
-            if (slip) transfer(cap);
+            if (!locked) transfer(cap);
         } else if (type == 5) { // viscous
             F x = dw * dw;
             if (d.diff_initial[a] < x) x = d.diff_initial[a];

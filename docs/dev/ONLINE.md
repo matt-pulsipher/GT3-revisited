@@ -130,6 +130,13 @@ newest, and a lost datagram loses no frame (what a lockstep game would need).
   dual-stack socket on it: there a dual-stack bind is not checked against IPv4 sockets,
   so a host on a port another program holds for IPv4 would hear none of its IPv4 guests.
   Name resolution goes through `getaddrinfo`, preferring IPv4.
+- `lookup.*`: a name looked up on a thread of its own. The lobby's start page looks up the relay
+  server's or the host's name this way before it opens the session, since a lookup can take half a
+  minute on a broken network. Meanwhile the page says what it waits for and takes only Back, which
+  gives up. The system's lookup cannot be stopped: the thread of one given up ends by itself and
+  nothing waits for it. An address in numbers opens at once. A side of the lobby hears of the session
+  once it is open (`session_opened`); a failed lookup leaves the start page with the reason.
+  `Session::join`, `host_via` and `join_code` given a name alone wait for it (scripted runs, tests).
 - `protocol.*`: the datagram format and messages (`Msg`). Every datagram is
   `"GT3N"`, protocol version, cumulative ack, then reliable messages
   (sequence numbered, resent until acked, delivered once in order) and
@@ -148,6 +155,10 @@ newest, and a lost datagram loses no frame (what a lockstep game would need).
     tire types (u16), tire wear (u8) and the car settings rule (u8), then the CPU cars
     ("CPU cars" below), then the favorites rule (u8) and the mod course flag (u8).
     A mod course adds its package hash, size and name ("Mod courses" below).
+    The mods byte keeps the mod car flag in bit 0. Bits 1–2 carry the host's [HUD overlay rule](../OVERLAYS.md#online-races)
+    (0 off, 1 player data only, 2 full, 3 treated as off). Older hosts send zero for both bits and
+    older readers mask bit 0. Load captures the rule for that race. Only a connected session in
+    the racing phase can use it. The host preference is `[online] hud_overlays` (`off`, `player` or `full`).
   - **Capabilities.** Hello includes a byte of what the game supports
     (`net::kCaps` with flags 1 for tire wear and 2 for the favorites rule).
     The host refuses the start with tire wear on while a player's game
@@ -173,6 +184,20 @@ newest, and a lost datagram loses no frame (what a lockstep game would need).
     estimate improves. Once racing, a change is eased in (the race clock runs
     at most 5% fast or slow) rather than jumping: over a long link the
     estimate moves by a few ms whenever the best sample leaves the window.
+  - **The start signal** (`start_delay.*`). Once everyone has loaded, the host sends Go with a
+    countdown start that lies ahead, so that every machine hears it first. The full delay is
+    1,500 ms. The host shortens it when the lobby showed every guest's link to be steady: a
+    direct link whose pings were all answered for 5 s, each within 20 ms or a quarter of the
+    average round trip. The delay is then 300 ms for a stall, two resends (1.5 round trips
+    each, 100 ms at least), half a round trip and 100 ms for the machines' frames, by the
+    slowest guest: 600 ms at 0 ms, 750 ms at 100, 1,100 at 200, 1,450 at 300. A guest that is
+    relayed, new, uneven, silent for 400 ms or slower at the start than in the lobby keeps the
+    full delay for everyone. Only the host decides, and the message is the same either way, so
+    any two versions race together.
+    Until a guest answers the signal, or the countdown starts, it gets another copy of it 60
+    times a second (unreliable, the message unchanged), so a lost one costs a frame.
+    A guest that hears the signal late still starts on the shared clock: it runs the
+    countdown steps it missed, 30 a frame at most, and shows that much less of the countdown.
 - Peers time out after 8 s of silence. Bye is sent on close.
 - `net::online()` is the session shared by the lobby and the race screen.
 
@@ -568,11 +593,10 @@ Triangle cancels the course or goes back one level in **Change car**.
   The header, right-click, Escape and Triangle use the same Back action.
 - The car picker can group by maker or class. Switch with L1 or R1, or choose
   **Makers** or **Classes** in the header.
-- Makers: GT Mode's dealers (`cd/cd` -> `cd/cd_<region>` in gt_mode.mbl; each `dealer<n>`
-  item links `cd/cd_<region>_<maker>`, its layer holds the maker's `logo<n>`, the region
-  page its `flag`), in the dealers' region order; the garage first. Makers without a
-  dealer use the tune shop's logo of the same name (ts/ts), else their name. Groups are
-  keyed by the maker name without spaces (the database has "CHEVROLET" two ways).
+- Makers: each maker under its name, in the order of GT Mode's dealer regions (`cd/cd` ->
+  `cd/cd_<region>` in gt_mode.mbl; each `dealer<n>` item links `cd/cd_<region>_<maker>`, its
+  layer holds the maker's `logo<n>`); the garage first, makers without a dealer last. Groups
+  are keyed by the maker name without spaces (the database has "CHEVROLET" two ways).
   Every disc and mod car, as the database builds it.
 - Classes: the arcade's class page (`ar/select_class`): Class C, B, A, S and rally cars
   with its `class_<x>_logo` art, then the garage (the page's `home_garage`). Every car is
@@ -658,6 +682,78 @@ and sends **CourseReady** (24, the hash). The host waits for every guest, includ
 joiners, before Load. Switching the mod course cancels a pending race start, stops sending
 the old course and clears confirmations. Protocol 8 requires this check on every client.
 
+## Bulk channel
+
+Packages (courses, cars, wheels, liveries) travel beside the reliable channel, never in it, so a lobby
+message does not wait for one (`src/net/bulk.*`; the session sends and receives for it).
+
+**Wire.** Protocol 8, all in unreliable messages between a guest and the host:
+
+| Message | Body |
+|---|---|
+| PkgRequest (18, reliable) | string SHA-256, u8 owner, u32 request number (1 and up, the asking game's own count) |
+| Piece (43) | u32 piece number, u32 mark, u32 request number, u32 package size, u32 offset, up to 1056 bytes |
+| Acknowledgment (44) | u32 next piece expected, u32 mark, u16 time held in 0.1 ms, then a bitmap: bit k is piece next + k |
+
+- Message 41 is not free: a game built on this engine uses it for its own race messages (TT Revisited).
+- Pieces are numbered from 0 per connection and direction, across packages. The receiver keeps up to 512
+  from the next expected one, and hands them over in order. Pieces of a request it gave up are skipped.
+- A piece sent again keeps its number and gets a new mark. An acknowledgment (at most one a poll) returns the
+  mark of the newest piece that arrived.
+- **Older games** send no request number and ignore ours. Whenever either side is one, the package
+  goes as PkgChunk messages on the reliable channel: 1000 bytes each, at most 24 unacknowledged.
+- The datagram with a piece is exactly as large as one with a PkgChunk, so a path that carries one carries the other.
+
+**Pace.** The sender keeps a window (23 to 512 pieces on their way, 23 at first) and spreads it over the round trip.
+- 23 pieces are as many bytes as the 24 chunks on the reliable channel. The window is never smaller, whatever the
+  network does, so a transfer is never held back more than on that channel.
+- It widens the window by a quarter each time it has seen the effect of the last one, until the round trip is
+  5 ms (plus the link's jitter) over the shortest of the connection: that is a queue on the way. Then it
+  shrinks the window by what is queued, and widens it by a few pieces at a time. After 5 s without a queue it
+  widens by a quarter again.
+- If the path itself gets longer, or another upload keeps the line full, that looks like a queue too: the window
+  stays at 23 pieces.
+- Loss alone does not slow it, up to 12 % of 200 pieces. More is a full link with a short queue: the window
+  shrinks by 30 %.
+- Transfers a host sends at once split the growth, and one slower than their average bears twice the queue before it
+  gives way, so they even out. They take turns at going first in each poll.
+- With no acknowledgment for 1.5 round trips and a little more, it starts over with 23 pieces, then waits up to a second
+  between attempts. A link that comes back within the 8 s time-out resumes where it was.
+- If no piece gets through for 4 s although the other side is heard, the sender leaves the bulk channel: what is missing,
+  and every later package of that connection, goes as PkgChunk messages. The receiver takes them for the same request.
+- All transfers together send at most 256 pieces in one poll.
+
+**What it never does.**
+- *Hold up the lobby:* each poll sends everyone's reliable messages, states and pings first.
+- *Run during a race:* from Load until the lobby returns, no piece is sent. The transfer goes on afterwards.
+- *Exceed the relay's lobby channel limit* (32,000 bytes/s, "Abuse protection" below): on a relayed connection
+  every datagram counts towards 30,000 bytes/s, and pieces only use what the lobby's messages leave.
+
+**Hostile peers.** A sender holds at most 512 pieces per connection as references to the package, a receiver
+at most 512 pieces of 1056 bytes. An acknowledgment counts only with the mark of a piece on its way. Marks are
+32 bits of a keyed SipHash, so someone who does not receive the pieces (a forged address) cannot acknowledge them,
+and draws 23 pieces about once a second. The receiver may subtract at most 50 ms of holding time,
+so it cannot hide a long queue. A peer with 2048 unacknowledged reliable messages is dropped, and a host
+fetches at most 256 packages for guests at once.
+
+**Measured** on a simulated network (60 polls a second, a 100 ms queue in the host's uplink; medians). "Chunks" is
+the reliable channel, which older games get. The lobby message is the average time a message of the host takes
+to reach a guest during the transfer.
+
+| Transfer | Chunks | Bulk channel | Lobby message, chunks | Lobby message, bulk |
+|---|---|---|---|---|
+| 32 MB, 50 Mbit/s, 50 ms round trip | 96.8 s | 12.0 s | 37 ms | 39 ms |
+| 32 MB, 50 Mbit/s, 150 ms | 250.7 s | 16.0 s | 88 ms | 88 ms |
+| 32 MB, 50 Mbit/s, 150 ms, 2 % lost | 333.9 s | 25.4 s | 162 ms | 92 ms |
+| 2 MB, 2 Mbit/s, 40 ms | 10.0 s | 9.0 s | 94 ms | 82 ms |
+| 8 MB to each of five guests, 10 Mbit/s, 50 ms | 40.0 s | 36.2 s | 80 ms | 68 ms |
+| 8 MB beside another upload, 10 Mbit/s, 50 ms | 58.4 s | 53.0 s | 132 ms | 124 ms |
+| 0.5 MB through the relay, 50 ms | 36.5 s | 18.6 s | 1231 ms | 37 ms |
+
+Tests: `net_bulk_*` (rates, loss, reordering, slow links, five guests on one uplink, outages, older games,
+the relay's limits, races, players leaving, another upload on the line, pieces that never get through, random
+networks against the reliable channel, forged, malformed and random messages); fuzz `bulk`.
+
 ## Mod cars
 
 A mod car is shared as a **package** (`src/game/mod_package.*`). That is its
@@ -692,9 +788,10 @@ garage ("Cars" above).
   fetches it from the owner, verifies it, and keeps a copy for the next player.
   If the host accepts during or after forwarding, the installer and the send
   queue share the same verified bytes.
-- Chunks are 1 KB on the reliable channel, at most 24 in flight per
-  connection. They only flow in the lobby. Once a player accepts a car
-  download, Ready and Start wait for it while that car is on the grid.
+- The bytes travel on the bulk channel (above), only in the lobby. Once a player
+  accepts a car download, Ready and Start wait for it while that car is on the grid.
+- When the owner leaves before the host has it all, the download fails for everyone
+  waiting for it.
 - Before offering its own car, a machine builds and validates the package as
   a receiver would (`build_mod_package`, then `validate_mod_package`); a car
   that fails is not shared and the lobby says why (for example "[model]
@@ -786,7 +883,7 @@ through the host with the same calls (`offer_package` / `request_package` / `tak
 `tests/fuzz/fuzz.cpp` has a fuzz target for every reader that sees untrusted
 bytes:
 - **Mod car files:** `png`, `glb`, `json`, `mod_ini`, `package`.
-- **Network input:** `snapshot`, `online_car`, `rendezvous` (including
+- **Network input:** `snapshot`, `online_car`, `bulk` (pieces and acknowledgments), `rendezvous` (including
   VersionInfo and Error(UpdateRequired)), `relay_server` (datagrams into a
   `RelayServer` with min_online set, optionally with a valid cookie filled
   in; VersionQuery included), `versions` (version strings and the relay's
@@ -1011,6 +1108,12 @@ wire format is in `src/net/rendezvous.*`.
   `pair_key(session token, a, b)`. The server only accepts that key with the
   token the host registered. A relayed connection is an ordinary connection
   whose datagrams travel as `"GT3R" + key + datagram` via the server.
+- **A lost announcement.** The server tells the host of a join once (Incoming), over UDP. A client that has tried the
+  host through the relay for 1 s without hearing a word looks the code up again, which makes a new join with its own
+  nonce, and punches with it. The silent connection goes on meanwhile and is kept if the host answers. Otherwise it moves
+  to the new join (straight to the host, or after another 2.5 s to the new relay channel) with the same Hello, after a Bye
+  on the old channel, so a host that did hear the first Hello has the player once. This repeats until the 8 s time-out of
+  the first attempt; a lookup the server refuses is the last one. Each lookup counts towards the server's join limits.
 - **Link slots:** a race whose pairs go through the relay reserves them when
   it starts; a full relay queues the lobby ("Link slots and the queue" below).
 - **Limits:** see "Abuse protection" below.
@@ -1213,7 +1316,10 @@ no table may grow without bound.
   the IPs (no port) instead; the startup lines say which. With `--geoip` each tag
   is followed by the player's country (`a1b2c3d4 (BR)`, `??` when unknown), from
   DB-IP's [IP to Country Lite](https://db-ip.com) (CC BY 4.0), which
-  `tools/gt3r-relay/update-geoip.sh` fetches monthly. Nothing else is recorded, and
+  `tools/gt3r-relay/update-geoip.sh` fetches monthly. A reload (SIGHUP) reads the
+  list again only when the file has changed, on a thread of its own: races go on
+  meanwhile, and the old list answers until the new one is ready (or stays, when
+  the new one cannot be read). Nothing else is recorded, and
   nothing goes to disk. The systemd unit gives the relay its own journal
   (`journalctl --namespace=gt3r-relay`), capped at 1 GB
   (`journald@gt3r-relay.conf`), so it never pushes the system's logs out.
@@ -1612,6 +1718,8 @@ at 100–200 links are the busy desktop, not the relay.
   - a lobby that waits for a full relay, starts by itself, cancels;
   - per-link traffic of a fully relayed six-player race
     (`net_relay_traffic_per_link`, the figures above).
+- Lost messages while joining by code (tests/test_net_join.cpp, `net_join_*`): each kind of message between player, host
+  and server lost once, a host whose answers are lost, a host that is never told, refusals and cancelling.
 - Versions: `net_version_compare` (the rules), `net_relay_version_query`
   (round trip, reply no larger than the query, no cookie, counted not logged,
   rate limited), `net_relay_min_online_enforced` (each state-creating request

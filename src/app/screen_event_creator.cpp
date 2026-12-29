@@ -17,9 +17,6 @@
 //
 // Export .zip writes the event as a mod of its own (<id>/mod.ini, events/, pictures/): the Mods
 // screen's Install from .zip takes it on another player's game.
-//
-// Pointer input is Quick race's (the online lobby's): "<" ">" step a value, a row chooses on a
-// second tap (hover focuses it first), the footer's actions are buttons.
 
 #include "app/disc_text.h"
 #include "app/app.h"
@@ -70,24 +67,9 @@ namespace {
 constexpr const char* kModId = "my_events";
 constexpr int kPictureW = 640, kPictureH = 448; // the menus' full-screen pictures
 constexpr int kIconW = 51 * 4, kIconH = 27 * 4;  // a league page's strip icons (51 x 27), kept at 4x for sharp screens
-constexpr u32 kPrizeStep = 500, kPrizeBigStep = 5000;
 constexpr int kMaxLaps = 99;
 
-// Database text may hold non-ASCII bytes; the UI font is ASCII.
-std::string ascii(const std::string& s) {
-    std::string out;
-    for (unsigned char c : s)
-        if (c < 0x80) out += char(c);
-        else if ((c & 0xC0) == 0xC0) out += '-';
-    return out;
-}
-
-std::string amount(u32 cr) {
-    std::string s = std::to_string(cr);
-    for (int i = int(s.size()) - 3; i > 0; i -= 3) s.insert(size_t(i), ",");
-    return s;
-}
-std::string money(u32 cr) { return amount(cr) + " Cr."; }
+std::string money(u32 cr) { return game::format_credits(cr) + " Cr."; }
 
 // A file name made from a title: lower-case letters, digits and '_'.
 std::string id_from(const std::string& title) {
@@ -364,7 +346,7 @@ private:
 
     // A row of a page: a value with arrows, an action, a button, or a row of a lineup.
     struct Row {
-        enum class Kind { Value, Action, Button, Field } kind = Kind::Value;
+        enum class Kind { Value, Field } kind = Kind::Value;
         std::string field;  // Field: what it edits ("title", "prize0" ...), the text typed in place while editing
         std::string suffix; // Field: after its box (" Cr.")
         std::string label, value, hint;
@@ -372,7 +354,7 @@ private:
         std::string remove; // non-empty only for a destructive action or secondary removal
         std::function<void(int)> change; // left / right (and L1 / R1: +-10)
         std::function<void()> choose;    // Cross
-        bool primary = false, dim = false;
+        bool dim = false;
     };
 
 
@@ -392,18 +374,10 @@ private:
         data_ = std::make_shared<game::GtData>();
         if (!data_->load(menu::flow::vfs_reader(*app.vfs()))) LOG_WARN("Event creator: GT Mode data: %s", data_->error().c_str());
         const auto jis = disc_characters(*app.vfs());
-        for (const data::Car& c : db_.cars()) {
-            const std::string model = db_.model_of(c);
-            if (model.empty() || !app.vfs()->exists("cars/day/" + model)) continue; // as the race screen lists them
-            PickerCar e{c.label, text::game_text_for_ui(c.latin_name.empty() ? c.label : c.latin_name, &jis), model, -1,
-                        db_.mod_car(c.label) != nullptr, text::game_text_for_ui(c.maker, &jis), 0, {}, {}, 0, {}};
-            if (e.mod) e.name += " (mod)";
-            cars_.push_back(e);
-        }
-        std::sort(cars_.begin(), cars_.end(), [](const PickerCar& a, const PickerCar& b) { return a.name < b.name; });
+        add_disc_cars(app, db_, jis, cars_);
         for (const data::Course& c : db_.courses())
             if (c.label.rfind("L_", 0) != 0 && !c.name.empty() && c.name != "-" && !course_file_path(*app.vfs(), c.label).empty())
-                courses_.push_back({c.label, ascii(c.name)});
+                courses_.push_back({c.label, ascii_text(c.name)});
         if (cars_.empty() || courses_.empty()) {
             error_ = "This disc has no cars or courses to race";
             return;
@@ -445,6 +419,7 @@ private:
                 LOG_WARN("Event creator: %s: %s", name.c_str(), err.c_str());
                 continue;
             }
+            if (!def->game.empty() && def->game != "gt3") continue;
             events_.push_back(std::move(*def));
         }
         std::sort(events_.begin(), events_.end(), [](const data::ModEventDef& a, const data::ModEventDef& b) { return a.title < b.title; });
@@ -698,7 +673,7 @@ private:
         return std::to_string(int(std::lround(f.power_ps))) + " PS, " + std::to_string(kg) + " kg";
     }
 
-    // A pool entry's paint (a carcolor id, the record's) as an index into the car's colours, and back (from_grid).
+    // A pool entry's paint (a carcolor id, the record's) as an index into the car's colors (data_->color_id goes back).
     int paint_index(const std::string& car, u32 id) const {
         for (int i = 0, n = data_->color_count(car); i < n; ++i)
             if (data_->color_id(car, i) == id) return i;
@@ -708,7 +683,6 @@ private:
 
     std::string page_title() const {
         switch (page_) {
-        case Page::List: return "Your GT Mode events";
         case Page::Event: return ed_.title.empty() ? "New event" : ed_.title;
         case Page::Race: return ed_.title + "  >  Race " + std::to_string(race_ + 1);
         case Page::Pool: return ed_.title + (pool_race_ < 0 ? "  >  Opponents" : "  >  Race " + std::to_string(pool_race_ + 1) + "  >  Its cars");
@@ -747,14 +721,12 @@ private:
     }
     Row action_row(std::string label, std::string value, std::string hint, std::function<void()> choose, Side side = Side::Left) {
         Row r = value_row(std::move(label), std::move(value), std::move(hint), {}, side);
-        r.kind = Row::Kind::Action;
         r.choose = std::move(choose);
         return r;
     }
-    Row button(std::string label, Side side, std::function<void()> choose, bool primary = false, std::string hint = {}) {
+    Row button(std::string label, Side side, std::function<void()> choose, std::string hint = {}) {
         Row r;
-        r.kind = Row::Kind::Button;
-        r.label = std::move(label), r.hint = std::move(hint), r.side = side, r.choose = std::move(choose), r.primary = primary;
+        r.label = std::move(label), r.hint = std::move(hint), r.side = side, r.choose = std::move(choose);
         return r;
     }
     Row field_row(std::string label, std::string key, std::string value, std::string suffix, std::string hint,
@@ -770,7 +742,6 @@ private:
     std::vector<Row> list_rows(App& app) {
         std::vector<Row> rows;
         rows.push_back(action_row("New event", "", "Make a new event for GT Mode", [this, &app] { new_event(app); }));
-        rows.back().primary = true;
         for (size_t i = 0; i < events_.size(); ++i) {
             const data::ModEventDef& d = events_[i];
             const std::string races = std::to_string(d.races.size()) + (d.races.size() == 1 ? " race" : " races");
@@ -842,11 +813,11 @@ private:
         }
         if (int(ed_.races.size()) < data::ModEventDef::kMaxRaces)
             rows.push_back(action_row("", "Add a race", "Up to 10 races", [this, &app] { add_race(app); }, Side::Right));
-        rows.push_back(button("Export .zip", Side::Header, [this, &app] { export_event(app); }, false,
+        rows.push_back(button("Export .zip", Side::Header, [this, &app] { export_event(app); },
                               "Saves it as a .zip others install from the Mods screen"));
         if (!id_.empty()) {
             rows.push_back(button("Delete", Side::Header,
-                                  [this, &app] { delete_event(app); }, false));
+                                  [this, &app] { delete_event(app); }));
             rows.back().remove = ed_.title;
         }
         rows.push_back(back_row(app));
@@ -961,8 +932,7 @@ private:
                                      "Where you start: behind the opponents, as GT3, or any place on the grid",
                                      [this, &r, place, places](int h) { r.place = (place + (h < 0 ? -1 : 1) + places) % places, dirty_ = true; }));
         }
-        rows.push_back(button("Remove race", Side::Header, [this, &app] { remove_race(app); },
-                              false));
+        rows.push_back(button("Remove race", Side::Header, [this, &app] { remove_race(app); }));
         rows.back().remove = course_name(r.course);
         editing_buttons(rows);
         return rows;
@@ -1066,7 +1036,7 @@ private:
             pool().erase(pool().begin() + entry_);
             dirty_ = true;
             leave_sub(true);
-        }, false));
+        }));
         rows.back().remove = entry_name(p[size_t(entry_)]);
         editing_buttons(rows);
         return rows;
@@ -1083,17 +1053,16 @@ private:
         std::vector<Row> rows;
 
         static const char* const kPlaces[] = {"1st", "2nd", "3rd", "4th", "5th", "6th"};
-        static const char* const kPlaceNames[] = {"1st", "2nd", "3rd", "4th", "5th", "6th"};
         for (size_t p = 0; p < 6; ++p)
-            rows.push_back(field_row(std::string(kPlaces[p]) + " place", "prize" + std::to_string(p), amount(ed_.prizes[p]), " Cr.",
+            rows.push_back(field_row(std::string(kPlaces[p]) + " place", "prize" + std::to_string(p),
+                                     game::format_credits(ed_.prizes[p]), " Cr.",
                                      "Up to " + money(max_prize_) + ", what this disc's races pay", [this, &app, p] {
-                                         begin_number(app, std::string(kPlaceNames[p]) + " place prize", "prize" + std::to_string(p),
+                                         begin_number(app, std::string(kPlaces[p]) + " place prize", "prize" + std::to_string(p),
                                                       &ed_.prizes[p], max_prize_);
                                      }));
-        if (ed_.championship)
-            rows.push_back(field_row("Champion's bonus", "bonus", amount(ed_.bonus), " Cr.", "Up to " + money(max_bonus_),
-                                     [this, &app] { begin_number(app, "Champion's bonus", "bonus", &ed_.bonus, max_bonus_); }));
         if (ed_.championship) {
+            rows.push_back(field_row("Champion's bonus", "bonus", game::format_credits(ed_.bonus), " Cr.", "Up to " + money(max_bonus_),
+                                     [this, &app] { begin_number(app, "Champion's bonus", "bonus", &ed_.bonus, max_bonus_); }));
             rows.push_back(action_row("Points", points_summary(), "{Cross}: the points each place scores in a round",
                                       [this] { open_sub(Page::Points); }));
         }
@@ -1101,10 +1070,9 @@ private:
         const size_t room = ed_.prize_room();
         for (size_t i = 0; i < ed_.prize_cars.size(); ++i) {
             const data::ModEventPrize& pc = ed_.prize_cars[i];
-            rows.push_back(action_row(i == 0 ? "Prize car" : "", car_name(pc.car), prize_hint() + "  {Cross}: another car   {Left/Right}: none",
+            rows.push_back(action_row(i == 0 ? "Prize car" : "or", car_name(pc.car), prize_hint() + "  {Cross}: another car   {Left/Right}: none",
                                       [this, &app, i] { open_prize(app, int(i)); }, Side::Right));
             Row& car = rows.back();
-            if (i > 0) car.label = "or"; // (the roulette's other cars)
             car.remove = car.value;
             car.change = [this, i](int) { ed_.prize_cars.erase(ed_.prize_cars.begin() + std::ptrdiff_t(i)), dirty_ = true; };
             const int n = data_->color_count(pc.car), pi = pc.paint < 0 ? -1 : data_->color_index(pc.car, pc.paint);
@@ -1253,7 +1221,7 @@ private:
                                       if (may_enter(i, true, false)) ed_.allowed.push_back(cars_[size_t(i)].label);
                                   trim_list();
                               },
-                              true, "The list becomes the cars that pass the filters above and the event's rules"));
+                              "The list becomes the cars that pass the filters above and the event's rules"));
         if (!ed_.allowed.empty()) rows.back().remove = "Replace the current list with the filtered cars.";
         if (ed_.allowed.size() < list_room())
             rows.push_back(action_row("", "Add a car", "{Cross}: choose a car", [this, &app] { open_cars(app, Pick::AllowedCar, -1, 0); }));
@@ -1284,12 +1252,6 @@ private:
         ed_.allowed.resize(list_room());
     }
 
-    void step_money(u32& v, int h, u32 cap) {
-        const s64 step = std::abs(h) >= 10 ? kPrizeBigStep : kPrizeStep;
-        v = u32(std::clamp<s64>(s64(v) + (h < 0 ? -step : step), 0, cap));
-        dirty_ = true;
-    }
-
     // What the prize cars do (gt_mode §10: a set of one car is given once, of more the roulette picks one on every win).
     std::string prize_hint() const {
         const size_t n = ed_.prize_cars.size();
@@ -1309,10 +1271,6 @@ private:
 
     // --- championship points (ours: GT3's table is its program's) ---
 
-    static std::string ordinal(int n) {
-        const char* sfx = (n % 100) / 10 == 1 ? "th" : n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th";
-        return std::to_string(n) + sfx;
-    }
     // The places a round can have: the most cars any race runs (the player's included), at least GT3's six.
     int point_places(App& app) {
         int most = 0;
@@ -1346,7 +1304,7 @@ private:
                                          dirty_ = true;
                                      }, p < (places + 1) / 2 ? Side::Left : Side::Right));
         }
-        rows.push_back(button("GT3's points", Side::Header, [this] { ed_.points.clear(), dirty_ = true; }, false,
+        rows.push_back(button("GT3's points", Side::Header, [this] { ed_.points.clear(), dirty_ = true; },
                               "10, 6, 4, 3, 2, 1, and none past 6th"));
         editing_buttons(rows);
         return rows;
@@ -1454,9 +1412,9 @@ private:
         reset_views();
     }
     void editing_buttons(std::vector<Row>& rows) {
-        rows.push_back(button("Cancel", Side::Header, [this] { leave_sub(false); }, false,
+        rows.push_back(button("Cancel", Side::Header, [this] { leave_sub(false); },
                               "Puts back what this page held when it opened"));
-        rows.push_back(button("Save", Side::Header, [this] { leave_sub(true); }, true));
+        rows.push_back(button("Save", Side::Header, [this] { leave_sub(true); }));
     }
 
     void open_pool(int race) {
@@ -1566,11 +1524,8 @@ private:
             row.choose();
             return;
         }
-        if (h && row.change) {
-            row.change(h);
-            picker_sound(app, "cursor");
-        } else if (cross && row.change) {
-            row.change(1);
+        if (row.change && (h || cross)) {
+            row.change(h ? h : 1);
             picker_sound(app, "cursor");
         }
     }

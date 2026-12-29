@@ -239,7 +239,6 @@ struct Mp4Writer::Encoder {
     }
 
     std::string write_audio(const std::vector<s16>& pcm, u64 first) {
-        if (!audio || pcm.empty()) return {};
         const u64 n = pcm.size() / 2;
         const LONGLONG t0 = LONGLONG(first * 10'000'000ull / kAudioRate), t1 = LONGLONG((first + n) * 10'000'000ull / kAudioRate);
         return write_sample(audio_stream, reinterpret_cast<const u8*>(pcm.data()), pcm.size() * sizeof(s16), t0, t1);
@@ -377,7 +376,6 @@ struct Mp4Writer::Encoder {
             return;
         }
         Held hd{is_audio, std::vector<u8>(data, data + info.size), info};
-        hd.info.offset = 0;
         held.push_back(std::move(hd));
     }
 
@@ -501,8 +499,7 @@ struct Mp4Writer::Encoder {
         if (codec) {
             err = end_of(codec);
             if (audio && acodec && err.empty()) err = end_of(acodec);
-            if (err.empty()) err = drain(codec, false, true);
-            if (err.empty() && audio && acodec) err = drain(acodec, true, true);
+            if (err.empty()) err = drain_all(true);
         }
         for (AMediaCodec** c : {&codec, &acodec})
             if (*c) AMediaCodec_stop(*c), AMediaCodec_delete(*c), *c = nullptr;
@@ -698,15 +695,15 @@ struct Mp4Writer::Encoder {
         return moved;
     }
 
-    // Drains until at most `video_max` frames and `sound_max` sound buffers wait (the writer
-    // failing, or nothing taken for a long time: an error).
-    std::string drain(size_t video_max, size_t sound_max) {
+    // Drains until at most kPending frames wait; the sound buffers go as the writer takes them (the
+    // writer failing, or nothing taken for a long time: an error).
+    std::string drain() {
         auto last = std::chrono::steady_clock::now();
         for (;;) {
             std::string err;
             const bool moved = drain_once(err);
             if (!err.empty()) return err;
-            if (video_line.size() <= video_max && sound_line.size() <= sound_max) return {};
+            if (video_line.size() <= kPending) return {};
             // The video input refusing for a while with the sound's ready and its line empty: the
             // writer waits for sound not yet given (it interleaves the tracks), which comes with
             // the next ticks, before the next frame; so take that first. (A shorter refusal is the
@@ -752,11 +749,10 @@ struct Mp4Writer::Encoder {
         video_line.push_back(pb);
         most_waiting = std::max(most_waiting, video_line.size());
         video_times.push_back(CMTimeMake(std::llround(double(index) * kTimescale / fps), kTimescale));
-        return drain(kPending, SIZE_MAX);
+        return drain();
     }
 
     std::string write_audio(const std::vector<s16>& pcm, u64 first) {
-        if (!audio || !sound || pcm.empty()) return {};
         Pool pool;
         const size_t bytes = pcm.size() * sizeof(s16), frames = pcm.size() / 2;
         CMBlockBufferRef block = nullptr;
@@ -770,7 +766,7 @@ struct Mp4Writer::Encoder {
         CFRelease(block);
         if (st != noErr || !sb) return "CMAudioSampleBufferCreate failed";
         sound_line.push_back(sb);
-        return drain(kPending, SIZE_MAX); // (the sound never waits: it is small, and the frames follow it)
+        return drain(); // (the sound never waits: it is small, and the frames follow it)
     }
 
     void drop_lines() {
@@ -819,7 +815,6 @@ struct Mp4Writer::Encoder {
         } else if (writer && msg<long>(writer, "status") == kWriterWriting) {
             msg<void>(writer, "cancelWriting");
         }
-        drop_lines();
         if (session) SDL_Log("MP4: at most %zu frames waited for the encoder", most_waiting);
         session = false;
         if (pcm_format) CFRelease(pcm_format), pcm_format = nullptr;
@@ -945,7 +940,6 @@ void Mp4Writer::run() {
         return;
     }
     std::vector<u8> nv12(size_t(w_) * h_ * 3 / 2);
-    u32 index = 0;
     for (;;) {
         Item it;
         {
@@ -960,7 +954,7 @@ void Mp4Writer::run() {
         std::string e;
         if (!it.rgba.empty()) {
             rgba_to_nv12(w_, h_, it.rgba.data(), nv12.data());
-            e = enc->write(nv12, index);
+            e = enc->write(nv12, written_);
         } else {
             e = enc->write_audio(it.pcm, it.first);
         }
@@ -972,7 +966,7 @@ void Mp4Writer::run() {
             cv_.notify_all();
             break;
         }
-        if (!it.rgba.empty()) ++index, ++written_;
+        if (!it.rgba.empty()) ++written_;
     }
     const std::string e = enc->close();
     if (!e.empty()) {

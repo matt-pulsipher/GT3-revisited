@@ -393,12 +393,14 @@ SELF_TEST(mmi_parallel_mul, "PMULTW/PMADDW/PMSUBW/PMULTUW/PMADDUW/PDIVW/PDIVUW/P
     r = run3(ctx, mmi2(0x10), kRT16, X(0x0001000100010001ull, 0x00030002FFFF000Aull));
     eq128(ctx, "pmaddh rd", r, 0x0000000C0000000Aull, 0xFFFFFFFC00000014ull);
     ee.gpr[a0] = X(0x1111, 0x2222);
+    ee.gpr[a1] = X(0x3333, 0x4444);
     ee.gpr[v0] = X(kJunk, kJunk);
-    run_code(ee, {MMI(0x29, a0, 0, 0, 0x08), MMI(0x29, a0, 0, 0, 0x09), MMI(0x09, 0, 0, v0, 0x08)});
-    eq128(ctx, "pmthi/pmfhi", ee.gpr[v0], 0x1111, 0x2222);
-    eq128(ctx, "pmtlo", ee.lo, 0x1111, 0x2222);
+    run_code(ee, {MMI(0x29, a0, 0, 0, 0x08), MMI(0x29, a1, 0, 0, 0x09), MMI(0x09, 0, 0, v0, 0x08)});
+    eq128(ctx, "pmthi", ee.hi, 0x1111, 0x2222);
+    eq128(ctx, "pmfhi", ee.gpr[v0], 0x1111, 0x2222);
+    eq128(ctx, "pmtlo", ee.lo, 0x3333, 0x4444);
     run_code(ee, {MMI(0x09, 0, 0, v1, 0x09)});
-    eq128(ctx, "pmflo", ee.gpr[v1], 0x1111, 0x2222);
+    eq128(ctx, "pmflo", ee.gpr[v1], 0x3333, 0x4444);
 }
 
 SELF_TEST(mmi_zero_and_unknown, "writes to $zero are discarded; undefined MMI encodings trap") {

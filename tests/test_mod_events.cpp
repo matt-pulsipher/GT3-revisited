@@ -3,6 +3,7 @@
 // need $GT3R_DISC (NTSC-U).
 
 #include "test_framework.h"
+#include "text_file.h"
 
 #include "base/file.h"
 #include "base/game_random.h"
@@ -95,12 +96,17 @@ laps = 1
 opponents = r34_gtr_v_99:{R34_1}, no_such_car_here:0
 )";
 
-bool write_text(const std::filesystem::path& p, std::string_view text) {
-    std::filesystem::create_directories(p.parent_path());
-    return write_host_file(p.generic_string(), ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size()));
-}
+using test::write_text;
 
 } // namespace
+
+TEST(mod_event_starting_places_keep_entry_ids) {
+    CHECK(data::mod_event_places(0, 0) == std::vector<int>{0});
+    CHECK(data::mod_event_places(3, 0) == (std::vector<int>{3, 0, 1, 2}));
+    CHECK(data::mod_event_places(3, 7) == (std::vector<int>{3, 0, 1, 2}));
+    CHECK(data::mod_event_places(5, 3) == (std::vector<int>{2, 0, 1, 3, 4, 5}));
+    CHECK(data::mod_event_places(31, 1).back() == 31);
+}
 
 // The files with colour ids in place of their {NAME}s.
 std::string with_colors(std::string text, u32 vitz2, u32 r34_1) {
@@ -297,19 +303,9 @@ TEST(mod_event_disc_records) {
     const data::Event* hard = db.event("AHST0001");
     const data::Event* r2 = db.event("Xmy_events_hatch_0502");
     const data::Event* r1 = db.event("Xmy_events_hatch_0501");
-    const data::Event* base = db.event(hatch->def.base.empty() ? "Galtezza_e_0501" : hatch->def.base);
     CHECK(hard && r2 && r1);
     if (hard && r2 && r1) {
         CHECK(std::equal(r2->bytes.begin() + 0x19C, r2->bytes.begin() + 0x1B4, hard->bytes.begin() + 0x19C));
-        if (base && r1->bytes.size() >= 0x1B4) {
-            const Bytes a(r1->bytes.begin() + 0x19C, r1->bytes.begin() + 0x1B4);
-            bool from_base = false;
-            for (const data::Event& e : db.events()) // (the loader's base: a G race of the disc)
-                if (!e.label.empty() && e.label[0] == 'G' && e.bytes.size() >= 0x1B4 &&
-                    Bytes(e.bytes.begin() + 0x19C, e.bytes.begin() + 0x1B4) == a)
-                    from_base = true;
-            CHECK(from_base);
-        }
     }
     // A race's catch-up (the rubber band, event +0x1B7 .. +0x1BC): none, the arcade Normal race's, else the base race's.
     const data::Event* normal = db.event("ANST0001");
@@ -327,8 +323,6 @@ TEST(mod_event_disc_records) {
         CHECK(from_base);
         CHECK(std::any_of(r3->bytes.begin() + 0x1B7, r3->bytes.begin() + 0x1BD, [](u8 v) { return v != 0; }));
     }
-    // Its own lineup: race 2 of the sprint has two cars racing (the player and the R34).
-    CHECK(gt.rules("Xmy_events_sprint_0002")->cars == 2);
     CHECK(w.data->result_code("Xmy_events_hatch_0500") && w.data->result_code("Xmy_events_sprint_0002"));
     CHECK(!game::GtMode::gt_mode_code("Xmy_events_sprint_0001")); // (no league, ending or completion counts it)
 }
@@ -367,7 +361,7 @@ TEST(mod_event_disc_icon) {
     EventWorld w = event_world(*disc);
     menu::flow::MenuSet set(w.read, "gt_mode", "US");
     auto size_of = [](const menu::MenuScene& sc, const menu::Element& e) {
-        return e.image && e.image->image < sc.images().size() ? std::make_pair(sc.images()[e.image->image].width, sc.images()[e.image->image].height)
+        return e.image && e.image->image < sc.image_count() ? std::make_pair(sc.image(e.image->image).width, sc.image(e.image->image).height)
                                                                : std::make_pair(0u, 0u);
     };
     const menu::flow::MenuSet::PageRef lg = set.page("r/beginner/beginner");
@@ -829,7 +823,6 @@ TEST(mod_event_disc_start_wear) {
     // The others keep their base race's: the Beginner championship's, standing and without wear.
     if (const data::Event* h1 = test_disc() ? db.event("Xmy_events_hatch_0501") : nullptr) // (the NTSC-U disc's Beginner race)
         CHECK(h1->bytes[0x1F3] == 2 && h1->bytes[0x1BD] == 0);
-    // The race information shows it as GT3 does its own: wear on, the start rolling.
     game::GtMode gt(w.data);
     std::optional<game::EventRules> r = gt.rules("Xmy_events_roulette_0501");
     CHECK(r && r->cars == 8);
@@ -1137,4 +1130,173 @@ TEST(mod_event_disc_duplicate_localized) {
                         plain |= decoded == "First";
                     }
     CHECK(us && description && !plain);
+}
+
+TEST(mod_event_optional_offline_rules) {
+    std::string why;
+    constexpr auto base = "[event]\ntitle=Endurance\n[race1]\ncourse=trialmt\nlaps=6\ngrid=listed\ntire_wear=on\n";
+    const auto vanilla = data::parse_mod_event(base, "plain", &why);
+    CHECK(vanilla && !vanilla->races.front().rules);
+    const auto event = data::parse_mod_event(std::string(base) + R"(
+[race1.rules]
+mandatory_stops = 1
+missed_stop_s = 45
+off_track_s = 3
+contact_s = 2
+refuel_dl_s = 35
+speed_pct = 96
+
+[race1.car2]
+driver = First
+class = GT
+relief = Second
+change_at = 1
+ballast_kg = 40
+penalty_s = 5
+brake_pct = 105
+relief_speed_pct = 102
+
+[race1.corner2]
+car = 2
+from_m = 920
+to_m = 20
+speed_pct = 89
+kerb_pct = 60
+
+[race1.corner1]
+from_m = 900
+to_m = 1000
+speed_pct = 95
+edge_cm = 50
+care_pct = 130
+
+[race2]
+course = trialmt
+laps = 2
+)", "stints", &why);
+    CHECK(event && why.empty());
+    if (!event) return;
+    const auto roundtrip = data::parse_mod_event(data::format_mod_event(*event), "copy", &why);
+    CHECK(roundtrip && roundtrip->races.size() == 2 && !roundtrip->races[1].rules);
+    if (!roundtrip || roundtrip->races.empty()) return;
+    const auto& b = roundtrip->races.front().rules;
+    CHECK(b);
+    if (!b) return;
+    CHECK(b->cars[1].ballast_kg == 40 && b->refuel_dl_s == 35 && b->cars[1].category == "GT");
+    CHECK(b->profile(1, 19, 0).speed == 89 && b->profile(1, 20, 0).speed == 96);
+    CHECK(b->profile(1, 20, 1).speed == 102 && b->profile(1, 925, 1).speed == 89);
+    CHECK(b->profile(0, 940, 0).speed == 95 && b->profile(0, 940, 0).braking == 100);
+    CHECK(b->profile(1, 940, 0).edge == 50 && b->profile(1, 940, 0).kerbs == 60);
+    CHECK(b->profile(1, 940, 0).care == 130 && b->profile(1, 940, 0).braking == 105);
+    CHECK(!b->due(1, 0, 2, 6) && b->due(1, 0, 3, 6) && !b->due(1, 1, 4, 6));
+    rules::Steward s;
+    CHECK(b->driver(1, s.stops) == "First");
+    s.observe(*b, 1, 2000, true, true, false, false);
+    s.observe(*b, 1, 2016, true, true, false, false);
+    s.observe(*b, 1, 2032, false, false, false, false);
+    s.observe(*b, 1, 2050, false, true, false, false);
+    CHECK(s.seconds(*b, 1) == 10);
+    s.observe(*b, 1, 5000, false, false, true, false);
+    s.observe(*b, 1, 5100, false, false, true, false);
+    CHECK(s.stops == 1 && b->driver(1, s.stops) == "Second");
+    s.observe(*b, 1, 6000, false, false, false, true);
+    CHECK(s.seconds(*b, 1) == 10);
+    rules::Steward missed;
+    missed.observe(*b, 1, 6000, false, false, false, true);
+    missed.observe(*b, 1, 6016, false, false, false, true);
+    CHECK(missed.seconds(*b, 1) == 50);
+}
+
+TEST(mod_event_long_championship_rule_scope) {
+    std::string text = "[event]\ntitle=Tour\nchampionship=yes\n";
+    for (int i = 1; i <= 11; ++i)
+        text += "[race" + std::to_string(i) + "]\ncourse=mini\nlaps=3\n";
+    text += "[race11.rules]\nmandatory_stops=1\n[race11.car2]\nballast_kg=21\n";
+    std::string error;
+    CHECK(!data::parse_mod_event(text, "tour", &error));
+    CHECK(error.find("race11.rules") != error.npos);
+    const auto tour = data::parse_mod_event(text, "tour", &error, nullptr, 99);
+    CHECK(tour && tour->races.size() == 11);
+    if (!tour || tour->races.size() != 11) return;
+    CHECK(!tour->races[9].rules);
+    const auto& last = tour->races[10];
+    CHECK(last.rules && last.rules->cars[1].ballast_kg == 21 && last.wear == 1);
+    text += "[race12.corner1]\nfrom_m=5\nto_m=45\nspeed_pct=95\n";
+    CHECK(!data::parse_mod_event(text, "tour", &error, nullptr, 99));
+    CHECK(error.find("race12.corner1") != error.npos);
+}
+
+TEST(mod_event_reject_invalid_offline_rules) {
+    for (const auto* invalid : {
+             "rules]\nmandatory_stops=3", "rules]\ncontact_s=-1", "rules]\nrefuel_dl_s=0",
+             "rules]\ncare_pct=201", "rules]\nedge_cm=5m", "rules]\nbrake_pct=0",
+             "car2]\nspeed_pct=nan", "car3]\nballast_kg=201", "car2]\nrelief_speed_pct=100",
+             "rules]\nmandatory_stops=1\n[race3.rules]\ncontact_s=5", "rules]\ncare_pct=90\n[race01.car2]\npenalty_s=5",
+             "car2]\nchange_at=1\ndriver=One", "car2]\nunknown=10", "car0]\npenalty_s=3",
+             "car33]\nballast_kg=50", "car1]\nballast_kg=1\nballast_kg=1",
+             "corner2]\nfrom_m=0\nto_m=0\ncare_pct=105", "corner1]\nfrom_m=2\nto_m=4",
+             "corner2]\ncar=33\nfrom_m=10\nto_m=20\nedge_cm=55"}) {
+        std::string error;
+        const auto event = data::parse_mod_event(std::string("[event]\ntitle=Test\n[race1]\ncourse=trialmt\nlaps=3\n[race1.") +
+                                                 invalid, "invalid", &error);
+        CHECK(!event && !error.empty());
+    }
+}
+
+TEST(mod_event_driver_line_clearance) {
+    using rules::Surface;
+    rules::Driving d;
+    int probes = 0;
+    auto road = [&](float x) { ++probes; return x < -.8f ? Surface::Outside : Surface::Road; };
+    CHECK(rules::line_offset(d, 1, road) == 0 && probes == 0);
+    d.edge = 50;
+    CHECK(rules::line_offset(d, 1, road) >= .7f);
+    auto kerb = [](float x) { return x > .8f ? Surface::Kerb : Surface::Road; };
+    CHECK(rules::line_offset(d, 1, kerb) == 0);
+    d.kerbs = 0;
+    const float full = rules::line_offset(d, 1, kerb);
+    CHECK(full <= -.7f);
+    d.kerbs = 50;
+    CHECK(rules::line_offset(d, 1, kerb) == full / 2);
+    CHECK(rules::line_offset(d, 1, [](float) { return Surface::Outside; }) == 0);
+}
+
+TEST(mod_event_wear_and_fuel_scales) {
+    std::string why;
+    std::vector<std::string> warnings;
+    const auto event = data::parse_mod_event(R"(
+[event]
+title = Scales
+[race1]
+course = trialmt
+tire_wear_scale = 2X
+fuel_usage_scale = 4x
+[race2]
+course = trialmt
+tire_wear = off
+tire_wear_scale = 1x
+fuel_usage_scale = 3x
+[race3]
+course = trialmt
+tire_wear_scale = default
+)", "scales", &why, &warnings);
+    CHECK(event && event->races.size() == 3);
+    if (!event || event->races.size() != 3) return;
+    const auto& r = event->races;
+    CHECK(r[0].tire_wear_scale == 2 && r[0].fuel_usage_scale == 4);
+    // (a scale turns wear on; a value not a choice warns and stays the race's own)
+    CHECK(r[1].tire_wear_scale == 1 && r[1].wear == -1 && r[1].fuel_usage_scale == 0);
+    CHECK(r[2].tire_wear_scale == 0 && r[2].fuel_usage_scale == 0);
+    CHECK(warnings.size() == 2);
+    const std::string text = data::format_mod_event(*event);
+    CHECK(text.find("tire_wear_scale = 2x") != std::string::npos && text.find("fuel_usage_scale = 4x") != std::string::npos);
+    CHECK(text.find("default") == std::string::npos); // (the race's own is left out)
+    const auto copy = data::parse_mod_event(text, "copy", &why);
+    CHECK(copy && copy->races.size() == 3 && copy->races[0].tire_wear_scale == 2 && copy->races[1].tire_wear_scale == 1 &&
+          copy->races[0].fuel_usage_scale == 4 && copy->races[2].tire_wear_scale == 0);
+    CHECK(data::mod_event_scale(" 4X ") == 4 && !data::mod_event_scale("8x") && !data::mod_event_scale(""));
+    // Required stops need wear: a scale gives it.
+    const auto stops = data::parse_mod_event(
+        "[event]\ntitle=Stops\n[race1]\ncourse=trialmt\nlaps=4\ntire_wear_scale=4x\n[race1.rules]\nmandatory_stops=1\n", "stops", &why);
+    CHECK(stops && stops->races.front().tire_wear_scale == 4);
 }

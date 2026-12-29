@@ -134,15 +134,5 @@ def looks_like_type_name(s):
         return False
     c = s[0]
     if c.isdigit() or c in "QtPRCU":
-        d = demangle_type(s)
-        return d != s or (c.isdigit() and _len_ok(s))
+        return demangle_type(s) != s
     return False
-
-
-def _len_ok(s):
-    p = _P(s)
-    try:
-        n = p.number()
-    except ValueError:
-        return False
-    return len(s) == p.i + n

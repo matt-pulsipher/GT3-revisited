@@ -229,7 +229,6 @@ struct Source {
     // Its glyph in its atlas.
     int key() const { return which == FontFace::System ? system_key(system, glyph) : glyph; }
 };
-Source source(FontFace f, u32 cp);
 
 // Next code point of UTF-8 `s` at `i` (advances `i`); malformed -> '?'.
 u32 next_cp(std::string_view s, size_t& i) {

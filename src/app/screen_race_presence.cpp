@@ -1,22 +1,13 @@
 // The Discord status during a race (app/presence.h): the kind of run and the course, then the
 // player's car, lap and place.
 
+#include "app/gt_mode_titles.h"
 #include "app/presence.h"
 #include "app/screen_race_impl.h"
 #include "formats/text/charset.h"
 #include "net/session.h"
 
 namespace gt3r::race_screen {
-
-namespace {
-
-std::string ordinal(int n) {
-    const int t = n % 100;
-    const char* suffix = (t >= 11 && t <= 13) ? "th" : n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th";
-    return std::to_string(n) + suffix;
-}
-
-} // namespace
 
 std::string RaceScreen::run_label(bool* watching) const {
     const std::string& mode = launch_.request.mode;
@@ -29,7 +20,7 @@ std::string RaceScreen::run_label(bool* watching) const {
     else if (logger_mode_) kind = "Analyzer", watched = true;
     else if (theater_ || replaying_) kind = "Watching a replay", watched = true;
     else if (demo_) kind = "Watching a demonstration", watched = true;
-    else if (!license_event_.empty()) kind = "License test " + license_title(license_event_);
+    else if (!license_event_.empty()) kind = "License test " + license_test_label(license_event_);
     else if (two_player_) kind = "2P battle";
     else if (mode == "go_machine_test") kind = "Machine test";
     else if (championship())

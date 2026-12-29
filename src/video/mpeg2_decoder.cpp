@@ -90,10 +90,7 @@ void predict_plane(const u8* ref, u8* dst, int stride, int plane_h, int x, int y
 #pragma warning(disable : 4324)
 #endif
 struct Mpeg2Decoder::Impl {
-    explicit Impl(Mpeg2Decoder& owner) : d(owner) {
-        std::memcpy(intra_q, kDefaultIntraMatrix, 64);
-        std::memset(nonintra_q, 16, 64);
-    }
+    explicit Impl(Mpeg2Decoder& owner) : d(owner) {}
 
     Mpeg2Decoder& d;
 
@@ -110,7 +107,6 @@ struct Mpeg2Decoder::Impl {
     Bytes unit_buf;
 
     // --- sequence state ------------------------------------------------------
-    bool have_seq = false;
     bool mpeg2 = false; // sequence extension seen
     int width = 0, height = 0, mb_w = 0, mb_h = 0;
     u8 intra_q[64];    // raster order
@@ -268,7 +264,6 @@ struct Mpeg2Decoder::Impl {
         s.frame_rate_code = frc;
         s.frame_rate = kFrameRates[frc];
         s.bit_rate = rate * 400;
-        have_seq = true;
         mpeg2 = false; // until a sequence extension follows
     }
 
@@ -341,8 +336,7 @@ struct Mpeg2Decoder::Impl {
     // Called on the first slice of a picture, once all extensions are known.
     void begin_picture() {
         started = true;
-        decode_this = false;
-        bool ok = have_seq && mpeg2 && have_pic_ext && pic_structure == 3 &&
+        bool ok = d.seq_.valid && mpeg2 && have_pic_ext && pic_structure == 3 &&
                   (pic_type == kI || pic_type == kP || pic_type == kB);
         if (ok && pic_type == kP && bwd < 0) ok = false; // no reference yet
         if (ok && pic_type == kB) {
@@ -447,9 +441,7 @@ struct Mpeg2Decoder::Impl {
         }
         reset_dc();
         reset_pmv();
-        last_flags = 0;
-        int mb_x = -1;
-        bool first = true;
+        int mb_x = -1; // (before the slice's first macroblock)
         const VlcTable& mba = vlc_mb_address_increment();
         for (;;) {
             int inc = 0;
@@ -462,9 +454,8 @@ struct Mpeg2Decoder::Impl {
                 }
                 if (br.exhausted()) throw FormatError("MPEG-2: slice overrun");
             }
-            if (first) {
+            if (mb_x < 0) {
                 mb_x = inc - 1;
-                first = false;
             } else {
                 for (int k = 1; k < inc; ++k)
                     if (mb_x + k < mb_w) skipped_macroblock(mb_x + k, mb_y);
@@ -657,19 +648,15 @@ struct Mpeg2Decoder::Impl {
     static inline bool coefficient(BitReader& br, const DctTable& t, int& run, int& level) {
         const DctEntry& e = t.lookup(br.peek(16));
         if (!e.len) throw FormatError("MPEG-2: invalid DCT code");
-        if (e.run == kDctEob) {
-            br.skip(e.len);
-            return false;
-        }
+        br.skip(e.len);
+        if (e.run == kDctEob) return false;
         if (e.run == kDctEscape) {
-            br.skip(6);
             run = int(br.get(6));
             level = int(br.get(12));
             if (level >= 2048) level -= 4096;
             if ((level & 2047) == 0) throw FormatError("MPEG-2: invalid escape level");
             return true;
         }
-        br.skip(e.len);
         run = e.run;
         level = br.get1() ? -int(e.level) : int(e.level);
         return true;

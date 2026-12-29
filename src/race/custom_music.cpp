@@ -7,10 +7,12 @@
 #include "base/log.h"
 
 #include <SDL3/SDL_thread.h>
+#include <SDL3/SDL_time.h>
 #include <SDL3/SDL_timer.h>
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -134,11 +136,10 @@ void MusicLibrary::join() {
 void MusicLibrary::cancel() {
     join();
     stop_measuring();
-    take_measured();
-    if (list_dirty_) save_song_list();
+    save_measured();
     std::lock_guard lock(mutex_);
     result_.reset();
-    scanning_ = again_ = false;
+    scanning_ = again_ = open_all_ = false;
 }
 
 bool same_folder(const std::string& a, const std::string& b) {
@@ -163,7 +164,12 @@ bool MusicLibrary::set_folder(std::string folder) {
     return true;
 }
 
-void MusicLibrary::rescan() { start_scan(); }
+void MusicLibrary::rescan() {
+    open_all_ = true;
+    start_scan();
+}
+
+void MusicLibrary::look_again() { start_scan(); }
 
 void MusicLibrary::start_scan() {
     // A scan under way is told to stop and the new one starts when it has (poll): the game's
@@ -178,12 +184,13 @@ void MusicLibrary::start_scan() {
         std::lock_guard lock(mutex_);
         result_.reset();
     }
-    stop_ = false;
     scanning_ = true;
-    const std::string folder = folder_;
-    thread_ = std::thread([this, folder] {
+    std::vector<CustomSong> known;
+    if (!open_all_) known = songs_;
+    const std::optional<s64> now = clock_ ? std::optional<s64>(clock_()) : std::nullopt;
+    thread_ = std::thread([this, folder = folder_, known = std::move(known), now] {
         ScanInfo info;
-        std::vector<CustomSong> songs = scan(folder, info, &stop_);
+        std::vector<CustomSong> songs = scan(folder, info, &stop_, RacePlaylist::kMaxCustomSongs, known, now);
         std::lock_guard lock(mutex_);
         result_ = std::move(songs);
         result_info_ = info;
@@ -209,6 +216,7 @@ bool MusicLibrary::poll() {
         start_scan();
         return changed;
     }
+    open_all_ = false;
     return take(std::move(songs), info, false) || changed;
 }
 
@@ -226,7 +234,14 @@ bool MusicLibrary::take(std::vector<CustomSong> songs, const ScanInfo& info, boo
                          !std::equal(songs.begin(), songs.end(), songs_.begin(), [](const CustomSong& a, const CustomSong& b) {
                              return a.id == b.id && a.title == b.title && a.artist == b.artist && a.path == b.path;
                          });
+    const bool files_changed = changed || !std::equal(songs.begin(), songs.end(), songs_.begin(),
+                                                      [](const CustomSong& a, const CustomSong& b) { return a.file == b.file; });
     songs_ = std::move(songs);
+    {
+        std::lock_guard lock(measured_mutex_);
+        level_needed_ = !songs_.empty();
+    }
+    ensure_measuring(); // the disc's songs, for the first of them
     std::vector<u64> ids;
     ids.reserve(songs_.size());
     for (const CustomSong& s : songs_) ids.push_back(s.id);
@@ -258,7 +273,7 @@ bool MusicLibrary::take(std::vector<CustomSong> songs, const ScanInfo& info, boo
                      info_.unplayable, info_.broken);
     }
     // A scan of a folder that could be read: remembered for the next start.
-    if (!remembered && info_.found && (changed || list_dirty_ || !remembered_ || remembered_->folder != folder_))
+    if (!remembered && info_.found && (files_changed || list_dirty_ || !remembered_ || remembered_->folder != folder_))
         save_song_list();
     return changed;
 }
@@ -284,11 +299,17 @@ void MusicLibrary::save_playlist() const {
 
 // The song list file: a header line, the folder, the disc's level, then a song a line. Fields
 // are tab-separated, with \\, \t, \n and \r escaped. A song's loudness is "-" until measured
-// and "x" when it has none.
+// and "x" when it has none. Until the disc's level is known, a line has the loudness of each of
+// its songs measured so far (in full, so their mean comes out the same), "-" for the others.
+// After a song, its file as the scan read it (HostFileState, decimal); the check is a hash of this
+// and the song's line, so a damaged pair only means the file is opened again. A line of another
+// reader version (audio/music_file.h) isn't used; versions of the game without these lines pass over them.
 //   GT3R music songs 1
 //   folder <TAB> <folder>
 //   disc <TAB> <key> <TAB> <lufs or ->
+//   disc songs <TAB> <lufs or -> <TAB> ...
 //   <id, hex> <TAB> <lufs> <TAB> <peak> <TAB> <path> <TAB> <rel> <TAB> <title> <TAB> <artist>
+//   file <TAB> <reader version> <TAB> <size> <TAB> <modified> <TAB> <changed> <TAB> <number> <TAB> <check, hex>
 namespace {
 
 constexpr std::string_view kSongListHeader = "GT3R music songs 1";
@@ -337,10 +358,32 @@ std::optional<float> number(std::string_view s) {
     return v;
 }
 
+template <class T>
+std::optional<T> whole_number(std::string_view s) {
+    T v{};
+    const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+    if (ec != std::errc() || end != s.data() + s.size()) return std::nullopt;
+    return v;
+}
+
+// A "file" line's check: 64-bit FNV-1a over what the line and the song's hold.
+u64 file_check(const CustomSong& s) {
+    u64 h = 0xCBF29CE484222325ull;
+    const auto add = [&h](std::string_view text) {
+        for (char c : text) h = (h ^ u8(c)) * 0x100000001B3ull;
+        h *= 0x100000001B3ull; // (a zero byte: where the text ends)
+    };
+    add(s.path), add(s.title), add(s.artist);
+    for (u64 v : {s.id, s.file->size, u64(s.file->modified), u64(s.file->changed), s.file->number})
+        for (int i = 0; i < 64; i += 8) h = (h ^ u8(v >> i)) * 0x100000001B3ull;
+    return h;
+}
+
 } // namespace
 
 std::string MusicLibrary::song_list_text(const std::string& folder, const std::vector<CustomSong>& songs,
-                                         const std::string& disc_key, std::optional<float> disc_lufs) {
+                                         const std::string& disc_key, std::optional<float> disc_lufs,
+                                         const DiscMeasured& disc_measured) {
     std::string out(kSongListHeader);
     out += "\nfolder\t";
     put_field(out, folder);
@@ -349,6 +392,16 @@ std::string MusicLibrary::song_list_text(const std::string& folder, const std::v
     char num[64];
     if (disc_lufs) std::snprintf(num, sizeof(num), "\t%.2f\n", double(*disc_lufs));
     out += disc_lufs ? num : "\t-\n";
+    // (a song without a loudness, silent or unreadable, is tried again)
+    const auto known = [](const std::optional<float>& v) { return v && std::isfinite(*v); };
+    if (!disc_lufs && std::any_of(disc_measured.begin(), disc_measured.end(), known)) {
+        out += "disc songs";
+        for (const std::optional<float>& v : disc_measured) {
+            if (known(v)) std::snprintf(num, sizeof(num), "\t%.9g", double(*v));
+            out += known(v) ? num : "\t-";
+        }
+        out += '\n';
+    }
     for (const CustomSong& s : songs) {
         std::snprintf(num, sizeof(num), "%016llx\t", static_cast<unsigned long long>(s.id));
         out += num;
@@ -363,13 +416,20 @@ std::string MusicLibrary::song_list_text(const std::string& folder, const std::v
         out += '\t';
         put_field(out, s.artist);
         out += '\n';
+        if (!s.file) continue;
+        char line[160];
+        std::snprintf(line, sizeof(line), "file\t%d\t%llu\t%lld\t%lld\t%llu\t%016llx\n", kMusicReaderVersion,
+                      static_cast<unsigned long long>(s.file->size), static_cast<long long>(s.file->modified),
+                      static_cast<long long>(s.file->changed), static_cast<unsigned long long>(s.file->number),
+                      static_cast<unsigned long long>(file_check(s)));
+        out += line;
     }
     return out;
 }
 
 std::optional<MusicLibrary::SongList> MusicLibrary::parse_song_list(std::string_view text) {
     SongList list;
-    bool header = false;
+    bool header = false, after_song = false; // the line before was a song's
     for (size_t at = 0; at < text.size();) {
         size_t end = text.find('\n', at);
         if (end == std::string_view::npos) end = text.size();
@@ -382,11 +442,15 @@ std::optional<MusicLibrary::SongList> MusicLibrary::parse_song_list(std::string_
             continue;
         }
         const std::vector<std::string_view> f = split_tabs(line);
+        const bool its_file = std::exchange(after_song, false);
         if (f.size() == 2 && f[0] == "folder") {
             list.folder = field_text(f[1]);
         } else if (f.size() == 3 && f[0] == "disc") {
             list.disc_key = field_text(f[1]);
             list.disc_lufs = number(f[2]);
+        } else if (f.size() >= 2 && f[0] == "disc songs") {
+            list.disc_measured.clear();
+            for (size_t i = 1; i < f.size(); ++i) list.disc_measured.push_back(number(f[i]));
         } else if (f.size() == 7 && f[0].size() == 16 && list.songs.size() < RacePlaylist::kMaxCustomSongs) {
             CustomSong s;
             const std::string id(f[0]);
@@ -402,7 +466,17 @@ std::optional<MusicLibrary::SongList> MusicLibrary::parse_song_list(std::string_
             s.rel = field_text(f[4]);
             s.title = field_text(f[5]);
             s.artist = field_text(f[6]);
-            if (!s.path.empty()) list.songs.push_back(std::move(s));
+            if (!s.path.empty()) list.songs.push_back(std::move(s)), after_song = true;
+        } else if (its_file && f.size() == 7 && f[0] == "file" && whole_number<int>(f[1]) == kMusicReaderVersion) {
+            const auto size = whole_number<u64>(f[2]), number = whole_number<u64>(f[5]);
+            const auto modified = whole_number<s64>(f[3]), changed = whole_number<s64>(f[4]);
+            const std::string check(f[6]);
+            if (!size || !modified || !changed || !number) continue;
+            CustomSong& s = list.songs.back();
+            s.file = HostFileState{*size, *modified, *changed, *number};
+            char want[17];
+            std::snprintf(want, sizeof(want), "%016llx", static_cast<unsigned long long>(file_check(s)));
+            if (check != want) s.file.reset();
         }
     }
     if (!header) return std::nullopt;
@@ -420,27 +494,38 @@ void MusicLibrary::read_song_list() {
 void MusicLibrary::save_song_list() {
     // Only songs of a folder that was read: a folder that is gone keeps the list as it was.
     if (song_list_file_.empty() || !info_.found || !persistent_writes_) return;
-    const std::string text = song_list_text(folder_, songs_, disc_key_, disc_lufs_);
+    const std::string text = song_list_text(folder_, songs_, disc_key_, disc_lufs_, disc_measured_);
     if (!write_host_file(song_list_file_, ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size())))
         LOG_WARN("Could not save %s", song_list_file_.c_str());
-    remembered_ = SongList{folder_, {}, disc_key_, disc_lufs_};
-    list_dirty_ = false;
+    remembered_ = SongList{folder_, {}, disc_key_, disc_lufs_, disc_measured_};
+    list_dirty_ = disc_dirty_ = false;
+}
+
+void MusicLibrary::save_measured() {
+    take_measured();
+    if (list_dirty_ || disc_dirty_) save_song_list();
 }
 
 void MusicLibrary::set_disc_songs(std::string key, std::vector<StreamOpener> songs) {
     if (key == disc_key_ && (disc_lufs_ || measuring())) return;
     read_song_list();
     stop_measuring(); // its openers read the disc this replaces
+    save_measured();
+    disc_dirty_ = false;
     disc_key_ = std::move(key);
     disc_songs_ = std::move(songs);
     disc_measured_.assign(disc_songs_.size(), std::nullopt);
     disc_lufs_.reset();
-    if (remembered_ && remembered_->disc_key == disc_key_ && remembered_->disc_lufs) disc_lufs_ = remembered_->disc_lufs;
+    if (remembered_ && remembered_->disc_key == disc_key_) {
+        disc_lufs_ = remembered_->disc_lufs;
+        if (remembered_->disc_measured.size() == disc_songs_.size()) disc_measured_ = remembered_->disc_measured;
+    }
     {
         std::lock_guard lock(measured_mutex_);
         disc_work_.clear();
         if (!disc_lufs_)
-            for (size_t i = disc_songs_.size(); i-- > 0;) disc_work_.push_back(i); // (taken from the back)
+            for (size_t i = disc_songs_.size(); i-- > 0;) // (taken from the back)
+                if (!disc_measured_[i]) disc_work_.push_back(i);
     }
     ensure_measuring();
 }
@@ -469,6 +554,11 @@ float MusicLibrary::gain(const CustomSong& s) const {
     return std::min(g, 1.0f / (s.peak * bgm::kReplaySongVolume));
 }
 
+void MusicLibrary::set_away(bool away) {
+    away_ = away;
+    if (away) save_measured();
+}
+
 void MusicLibrary::racing() { racing_until_ = SDL_GetTicks() + 1500; }
 
 size_t MusicLibrary::measured() const {
@@ -477,11 +567,15 @@ size_t MusicLibrary::measured() const {
 
 bool MusicLibrary::measuring() const {
     std::lock_guard lock(measured_mutex_);
-    return worker_running_ || !wanted_.empty() || !disc_work_.empty();
+    return worker_running_ || work_waiting();
 }
 
 void MusicLibrary::stop_measuring() {
-    measure_stop_ = true;
+    {
+        std::lock_guard lock(measured_mutex_);
+        measure_stop_ = true;
+    }
+    measure_wake_.notify_all();
     if (measure_thread_.joinable()) measure_thread_.join();
     measure_stop_ = false;
     std::lock_guard lock(measured_mutex_);
@@ -492,7 +586,7 @@ void MusicLibrary::stop_measuring() {
 void MusicLibrary::ensure_measuring() {
     {
         std::lock_guard lock(measured_mutex_);
-        if (worker_running_ || (wanted_.empty() && disc_work_.empty())) return;
+        if (worker_running_ || !work_waiting()) return;
         worker_running_ = true;
     }
     if (measure_thread_.joinable()) measure_thread_.join(); // (it has finished)
@@ -517,7 +611,7 @@ void MusicLibrary::measure_loop() {
                 song = std::move(wanted_.front());
                 wanted_.pop_front();
                 measuring_id_ = song.first;
-            } else if (!disc_work_.empty()) {
+            } else if (work_waiting()) { // (a disc song, then)
                 if (SDL_GetTicks() < racing_until_.load()) {
                     wait = true;
                 } else {
@@ -532,7 +626,8 @@ void MusicLibrary::measure_loop() {
             }
         }
         if (wait) {
-            SDL_Delay(200);
+            std::unique_lock lock(measured_mutex_);
+            measure_wake_.wait_for(lock, std::chrono::milliseconds(200), [this] { return measure_stop_.load(); });
             continue;
         }
         std::optional<Loudness> l;
@@ -553,7 +648,7 @@ void MusicLibrary::measure_loop() {
     }
 }
 
-bool MusicLibrary::take_measured() {
+void MusicLibrary::take_measured() {
     std::vector<Measured> landed;
     {
         std::lock_guard lock(measured_mutex_);
@@ -561,8 +656,10 @@ bool MusicLibrary::take_measured() {
     }
     for (const Measured& m : landed) {
         if (m.disc) {
-            if (m.index < disc_measured_.size())
+            if (m.index < disc_measured_.size()) {
                 disc_measured_[m.index] = m.loudness ? float(m.loudness->lufs) : std::numeric_limits<float>::quiet_NaN();
+                disc_dirty_ = true;
+            }
             continue;
         }
         for (CustomSong& s : songs_)
@@ -589,7 +686,6 @@ bool MusicLibrary::take_measured() {
     }
     // Saved as songs land (one now and then); the disc's level when it is in.
     if (list_dirty_) save_song_list();
-    return !landed.empty();
 }
 
 namespace {
@@ -603,6 +699,27 @@ struct Walk {
     size_t limit;
     std::unordered_set<std::string> seen_folders, seen_files; // canonical paths
     std::unordered_set<u64> ids;
+    // Each folder is walked once, so only a link to a file reaches one twice: until the first such
+    // link the files' canonical paths (slow to ask for) aren't needed, and wait here.
+    bool file_links = false;
+    std::vector<fs::path> unresolved = {};
+
+    // Whether the file at `p` wasn't reached before; false too when it can't be resolved.
+    bool first_time(const fs::path& p, bool link, bool there) {
+        std::error_code ec;
+        if (link && !file_links) {
+            file_links = true;
+            for (const fs::path& u : unresolved)
+                if (const fs::path real = fs::canonical(u, ec); !ec) seen_files.insert(utf8(real));
+            unresolved.clear();
+        }
+        if (!file_links && there) {
+            unresolved.push_back(p);
+            return true;
+        }
+        const fs::path real = fs::canonical(p, ec);
+        return !ec && seen_files.insert(utf8(real)).second;
+    }
 
     bool stopped() const { return (stop && *stop) || info.capped; }
 
@@ -639,15 +756,15 @@ struct Walk {
                 if (unplayable_music_file(name)) ++info.unplayable;
                 continue;
             }
-            const u64 size = e.file_size(fe);
-            const fs::path real = fs::canonical(p, fe);
-            if (fe || !seen_files.insert(utf8(real)).second) continue; // the same file again (a second link to it)
+            CustomSong s;
+            s.path = utf8(p);
+            s.file = host_file_state(s.path);
+            const u64 size = s.file ? s.file->size : e.file_size(fe);
+            if (!first_time(p, entry.first, s.file.has_value())) continue; // the same file again (a second link to it)
             if (out.size() >= limit) { // one song more than the limit
                 info.capped = true;
                 return;
             }
-            CustomSong s;
-            s.path = utf8(p);
             const std::u8string rel = p.lexically_relative(root).generic_u8string();
             s.rel = std::string(rel.begin(), rel.end());
             s.id = custom_song_id(utf8(p.parent_path().filename()) + "/" + name, size);
@@ -663,7 +780,7 @@ struct Walk {
 } // namespace
 
 std::vector<CustomSong> MusicLibrary::scan(const std::string& folder, ScanInfo& info, const std::atomic<bool>* stop,
-                                           size_t limit) {
+                                           size_t limit, const std::vector<CustomSong>& known, std::optional<s64> now) {
     std::vector<CustomSong> out;
     info = ScanInfo{};
     if (folder.empty()) return out;
@@ -673,18 +790,32 @@ std::vector<CustomSong> MusicLibrary::scan(const std::string& folder, ScanInfo& 
     fs::directory_iterator probe(root, ec); // a folder that is there but can't be listed counts as missing
     if (ec) return out;
     info.found = true;
+    if (SDL_Time t = 0; !now && SDL_GetCurrentTime(&t)) now = t;
     Walk walk{root, stop, out, info, limit, {}, {}, {}};
     walk.folder(root, 0);
     if (stop && *stop) return info = ScanInfo{}, std::vector<CustomSong>{};
     std::sort(out.begin(), out.end(), [](const CustomSong& a, const CustomSong& b) { return less_folded(a.rel, b.rel); });
+    std::unordered_map<std::string_view, const CustomSong*> before;
+    for (const CustomSong& s : known)
+        if (s.file) before.emplace(s.path, &s);
     for (CustomSong& s : out) {
         if (stop && *stop) return info = ScanInfo{}, std::vector<CustomSong>{};
+        if (auto it = before.find(s.path); it != before.end() && it->second->file == s.file) {
+            s.title = it->second->title;
+            s.artist = it->second->artist;
+            continue;
+        }
+        ++info.opened;
         if (!music_file_decodes(s.path)) { // damaged, or another format under the name
             ++info.broken;
             s.id = 0;
             continue;
         }
-        MusicTags t = read_music_tags(s.path, music_file_type(s.path));
+        bool complete = false;
+        MusicTags t = read_music_tags(s.path, music_file_type(s.path), &complete);
+        // (no date at all, 1970, can't tell a change either)
+        if (s.file && (!complete || !now || s.file->modified <= 0 || std::max(s.file->modified, s.file->changed) > *now - kSettled))
+            s.file.reset();
         s.title = std::move(t.title);
         s.artist = std::move(t.artist);
         if (s.title.empty()) s.title = utf8(fs_path(s.path).stem());

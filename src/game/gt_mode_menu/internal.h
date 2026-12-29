@@ -194,10 +194,6 @@ inline bool starts(const std::string& s, const char* p) { return s.rfind(p, 0) =
 
 // --- common.cpp: helpers the files share.
 std::string cr(s64 v); // log lines
-// Menu money texts: the game's "Cr. %s" ("Cr. 14,660", credits_text) on the dealer pages,
-// the plain number next to a Cr. icon elsewhere.
-std::string cr_pre(s64 v);
-std::string cr_num(s64 v);
 std::string car_name(const GtMode& gt, const std::string& label);
 // Item name -> goods for the price widgets ("price_tbk_1") and shop items.
 int goods_of_item(const std::string& item);
@@ -251,12 +247,10 @@ int attract_idle_frames();
 std::optional<GameRequest> attract_demo();
 
 // --- presentations.cpp: race prize pages, license card, trophy, prize car, name entry.
-bool counter_done(const Show& sh);
 // Trophy: OK (and mess1) 15 frames after the count, and not before the bonus box's 60 frames.
 bool trophy_ok();
 // Prize car (car_get): the roulette still holds the controls; OK once it has given them back.
 bool car_get_holding();
-bool car_get_ok();
 // The car_get page opens: its roulette over the show's candidates (sizes from the database,
 // headings from the shared state).
 void start_car_get(Show& sh);
@@ -271,13 +265,16 @@ std::optional<menu::flow::GtModeHooks::Presentation> next_presentation();
 // Record name entry: Back Space, and the text box's cursor (-1 = no name entry).
 bool name_backspace();
 int name_cursor();
+// A record that made its ranking (`rank` >= 0) queues the name entry page for ranking `key`; returns `rank`.
+int queue_record_name(const std::string& key, int rank);
 constexpr size_t kRecordNameMax = 15; // a record's name: characters at most (gt_mode §17.1)
 
 // --- widget_text.cpp
 std::optional<std::string> widget_text(const std::string& page, const Element& e);
 
 // --- widget_art.cpp: image widgets filled from the page's hidden art, widget art hidden for code.
-void widget_draws(const MenuController& ctl, const Element& w, std::vector<menu::ElementDraw>& out);
+// Image widget `w` of page layer `layer_index`.
+void widget_draws(const MenuController& ctl, const Element& w, int layer_index, std::vector<menu::ElementDraw>& out);
 bool hide_art(const std::string& page, const Element& el);
 // The oil page's gauge `frames` frames into an oil change, step for step as the original's: 61
 // frames' wait, the oil drains by 0.01 of the cylinder a frame, 61 frames' wait, the new oil is
@@ -422,6 +419,9 @@ void arcade_prepare(GameRequest& r);
 std::string arcade_disabled(const std::string& page, const std::string& course, const std::string& entry);
 void arcade_entries(const std::string& page, const std::string& game, const std::string& car_class,
                     std::vector<std::string>& entries);
+// `entries` cut to those in `wanted`, in its order, each once; when none is wanted, cleared (or, with keep_if_none,
+// left as it is).
+void keep_in_order(std::vector<std::string>& entries, const std::vector<std::string>& wanted, bool keep_if_none);
 
 // --- save_backend.cpp: the save page's files and operations (menu/flow/save_page.h).
 std::vector<menu::flow::SavePage::File> save_page_files(menu::flow::SavePage::Mode m);

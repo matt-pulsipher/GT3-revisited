@@ -272,8 +272,7 @@ std::optional<std::string> RaceMusic::current_song() const {
 }
 
 std::optional<std::string> RaceMusic::take_song_change() {
-    if (!std::exchange(song_changed_, false) || at_ >= history_.size()) return std::nullopt;
-    return song_text(history_[at_].custom, history_[at_].id);
+    return std::exchange(song_changed_, false) ? current_song() : std::nullopt;
 }
 
 bool RaceMusic::can_play(const Played& song) const {
@@ -350,7 +349,6 @@ bool RaceMusic::skip(AudioEngine& audio, Vfs& vfs, int dir) {
     if (!now_playing(audio) || dir == 0) return false;
     const float v = level_.request(last_.music_on, last_.replay ? bgm::kReplaySongVolume : bgm::kRaceSongVolume);
     const bool resume = !last_.paused;
-    marked_request_ = race_piece_ = true;
     if (dir > 0) {
         play_race_song(audio, vfs, v, resume);
     } else {
@@ -404,8 +402,8 @@ void RaceMusic::follow_piece(AudioEngine& audio) {
     // replay cameras cut at the disc songs' pace rather than on their 2 s countdown.
     if (marked_request_ && audio.bgm().current() == bgm::kRace && (!t || !t->markers.any())) {
         const u64 seed = !history_.empty() ? history_[at_].id : 0;
-        fallback_ = fallback_markers(audio.music_length(), seed);
-        markers_.start(&fallback_);
+        const sound::MadsMarkers fallback = fallback_markers(audio.music_length(), seed);
+        markers_.start(&fallback);
         return;
     }
     markers_.start(marked_request_ && t ? &t->markers : nullptr);
@@ -417,15 +415,11 @@ void RaceMusic::step_markers(AudioEngine& audio) {
 }
 
 bool FinishCue::update(const std::vector<bool>& finished, int followed) {
-    for (size_t i = 0; i < finished.size(); ++i) {
-        const bool was = i < last_.size() && last_[i];
-        if (finished[i] && !was && int(i) == followed) heard_ = true;
-    }
+    const size_t i = size_t(followed);
+    if (followed >= 0 && i < finished.size() && finished[i] && !(i < last_.size() && last_[i])) heard_ = true;
     last_ = finished;
     return heard_;
 }
-
-float OpponentEngines::attenuation(float d) { return std::min(1.0f, 32.0f / std::max(d, 0.25f)); }
 
 float OpponentEngines::doppler(const sim::Vec3& dir, const sim::Vec3& v_src, const sim::Vec3& v_lis) {
     constexpr float c = 331.45f;

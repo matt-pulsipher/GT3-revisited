@@ -48,10 +48,7 @@ public:
         e.type = rd16(d_, b);
         e.flags = rd16(d_, b + 2);
         float f[5];
-        for (int i = 0; i < 5; ++i) {
-            u32 v = rd32(d_, b + 4 + i * 4);
-            std::memcpy(&f[i], &v, 4);
-        }
+        for (int i = 0; i < 5; ++i) f[i] = read_le<float>(d_, b + 4 + i * 4);
         e.x = f[0], e.y = f[1], e.z = f[2], e.w = f[3], e.h = f[4];
         size_t slots = b + 0x18;
         if (rd32(d_, slots) != 0) e.widget_class = str(ptr(ptr(slots)), 256);
@@ -60,10 +57,7 @@ public:
             u32 p = ptr(slots + 8);
             ImageRef r;
             r.image = rd32(d_, p);
-            for (int i = 0; i < 8; ++i) {
-                u32 v = rd32(d_, p + 4 + i * 4);
-                std::memcpy(&r.uv[i], &v, 4);
-            }
+            for (int i = 0; i < 8; ++i) r.uv[i] = read_le<float>(d_, p + 4 + i * 4);
             e.image = r;
         }
         if (rd32(d_, slots + 12) != 0) {

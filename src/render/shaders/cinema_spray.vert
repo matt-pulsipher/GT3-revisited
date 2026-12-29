@@ -27,7 +27,7 @@ layout(set = 1, binding = 0) uniform SprayRenderUBO {
     vec4 cam_up;      // xyz = camera up, w = 1/height
     vec4 cam_eye;     // xyz = eye pos, w = frame_dt
     vec4 sun_dir;     // xyz = sun dir, w = light_count
-    vec4 sun_color;   // rgb = linear sun radiance, w = time
+    vec4 sun_color;   // rgb = linear sun radiance, w unused
     vec4 sky_color;   // rgb = sky ambient, w = pass (0: mist, 1: drops)
     vec4 horizon_col; // rgb = horizon/ground bounce, w = night_flag
     vec4 light_pos[MAX_SPRAY_LIGHTS]; // xyz = pos, w = range
@@ -103,8 +103,7 @@ void main() {
     float base_r = p.phys.x;
     vec3 ax_r = u.cam_right.xyz;
     vec3 ax_u = u.cam_up.xyz;
-    float half_w = base_r;
-    float half_h = base_r;
+    float half_w, half_h;
 
     // At least about a pixel wide (in meters at this distance), so small particles do not shimmer.
     float px_world = clip.w * max(u.cam_right.w, u.cam_up.w) * 1.15;

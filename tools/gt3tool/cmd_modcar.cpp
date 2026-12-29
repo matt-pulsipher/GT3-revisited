@@ -1,7 +1,7 @@
 // gt3tool mod-car commands: check car definitions (mods/<id>/cars/*.ini, see
 // docs/MODDING.md "Adding cars") against the disc and test-drive them.
 //
-//   gt3tool <iso> modcar <file.ini | mod dir | mods dir> ...
+//   gt3tool modcar <iso> <file.ini | mod dir | mods dir> ...
 //
 // For each car: load errors and warnings, the resulting catalogue figures and
 // spec, then test drives on the game's own physics (the exact core) on the
@@ -24,8 +24,6 @@
 #include "sim/exact/race.h"
 #include "vfs/vfs.h"
 
-#include <SDL3/SDL_filesystem.h>
-
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -38,37 +36,20 @@ namespace {
 
 namespace ex = sim::exact;
 
-std::vector<std::string> list_dir(const std::string& dir) {
-    std::vector<std::string> out;
-    SDL_EnumerateDirectory(
-        dir.c_str(),
-        [](void* user, const char*, const char* name) {
-            static_cast<std::vector<std::string>*>(user)->push_back(name);
-            return SDL_ENUM_CONTINUE;
-        },
-        &out);
-    std::sort(out.begin(), out.end());
-    return out;
-}
-
 bool is_ini(const std::string& n) { return n.size() > 4 && to_lower(n.substr(n.size() - 4)) == ".ini"; }
 
 // A .ini file, a mod (has cars/), or a mods folder (holds mods).
 void collect(const std::string& path, std::vector<std::string>& out) {
-    if (path.rfind("disc:", 0) == 0) {
-        out.push_back(path);
-        return;
-    }
-    if (!host_is_directory(path)) {
+    if (path.rfind("disc:", 0) == 0 || !host_is_directory(path)) {
         out.push_back(path);
         return;
     }
     if (host_is_directory(path + "/cars")) {
-        for (const std::string& n : list_dir(path + "/cars"))
+        for (const std::string& n : list_host_dir(path + "/cars"))
             if (is_ini(n)) out.push_back(path + "/cars/" + n);
         return;
     }
-    for (const std::string& n : list_dir(path)) {
+    for (const std::string& n : list_host_dir(path)) {
         if (is_ini(n)) out.push_back(path + "/" + n);
         else if (host_is_directory(path + "/" + n + "/cars")) collect(path + "/" + n, out);
     }
@@ -169,7 +150,8 @@ double top_speed_kmh(const TestCourse& tc, const std::string& car, std::string& 
     return race->cars()[0].max_speed.host() * 3.6;
 }
 
-// Full throttle to 100 km/h down the straight, then `then` (the brake, or a lift-off) until the car stops or 25 s pass.
+// Full throttle to 100 km/h down the straight (at most 60 s), then `brake` (0: a lift-off) with `each` called every step
+// until it returns false or 25 s pass.
 template <class Each>
 void from_100(const TestCourse& tc, const std::string& car, float brake, Each&& each, std::string& err) {
     std::unique_ptr<race::RaceField> f = tc.run("M1000", car, false, err);

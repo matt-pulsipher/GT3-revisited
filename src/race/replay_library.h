@@ -29,8 +29,9 @@ struct ReplayEntry {
     std::string path, name; // full path / file name
     u64 size = 0;           // bytes
     u32 ticks = 0;
-    Replay header;          // everything but the inputs (header.inputs / inputs2 are empty)
-    bool too_old = false;   // a file of a version before 12: listed (it can be deleted), not played (header empty)
+    Replay header;          // Replay::parse_header: no inputs and no race record
+    bool too_old = false;   // a file before version 12 or without a race record: listed (it can be deleted), not
+                            // played (header empty)
 };
 
 // The folder's replays, newest first (unreadable files are skipped; those of older versions are listed as too_old).
@@ -46,7 +47,8 @@ bool rename_replay_file(const std::string& path, const std::string& comment);
 std::string replay_date(const ReplayEntry& e);
 std::string replay_size_text(u64 bytes);
 std::string replay_time_text(double seconds); // "-:--.---" when < 0
-// The file name shown: the comment, else the file's name without its extension.
+// The file name shown: the comment, else the save time from the file name's stamp ("2026/10/11 11:33"),
+// else the file's name without its extension.
 std::string replay_display_name(const ReplayEntry& e);
 
 } // namespace gt3r::race

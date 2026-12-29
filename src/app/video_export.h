@@ -77,6 +77,7 @@ struct VideoExportSettings {
     int camera = 0;      // the replay camera: the game's choices (VideoExportHost::cameras), 0 the first
     bool use_mp4() const { return mp4 && Mp4Writer::available(); }
     int width() const; // the height at the aspect, even
+    bool operator==(const VideoExportSettings&) const = default;
 
     // [video_export] in `c`: each value missing or not offered `defaults`'s (a height and an angle offered before: the
     // nearest, saved_height and saved_shutter). `cameras`: the game's replay cameras (replay_camera, lower case).
@@ -119,8 +120,7 @@ public:
 
 private:
     void step(VideoExportHost& host, int row, int dir);
-    bool shown(const VideoExportHost& host, int row) const { return row != kCamera || !host.cameras().empty(); }
-    int first_row(const VideoExportHost& host) const { return shown(host, kCamera) ? kCamera : kOutput; }
+    int first_row(const VideoExportHost& host) const { return host.cameras().empty() ? kOutput : kCamera; }
     VideoExportSettings settings_;
     int row_ = kRecord;
     race::SongSkipHold song_hold_;
@@ -188,7 +188,6 @@ private:
     bool step_done_ = true;  // this tick's renders drawn (or none): the replay may step
     bool frame_end_ = false; // this tick ends a frame
     bool at_end_ = false, finished_ = false, failed_ = false;
-    bool fresh_ = true;      // a frame's picture read (or none yet): the mean emptied as the next frame's first render is added
     bool any_ = false;       // the mean holds a render
     bool env_ok_ = false;
     bool preview_drawn_ = false; // the preview shown this app frame
@@ -213,7 +212,6 @@ public:
     bool start(const Start& s);
     const std::string& error() const { return error_; }
     const VideoExportSettings& settings() const { return plan_.settings(); }
-    const VideoExportPlan& plan() const { return plan_; }
     bool failed() const { return plan_.failed(); }
     void fail() { plan_.fail(); } // (the picture could not be read back)
     bool finished() const { return plan_.finished(); }
@@ -230,6 +228,8 @@ public:
     int begin_frame();
     std::optional<Render> next() { return plan_.next(); }
     void rendered(const Render& r, bool env_ok = true) { plan_.rendered(r, env_ok); }
+    // Memory to read the frame's picture into: an earlier frame's where there is one (PNG frames).
+    std::vector<u32> frame_buffer() { return png_.frame_buffer(); }
     // The frame's picture (read back after a Render with ends_frame): written. False: it failed (the export ends).
     bool push_frame(std::vector<u32> rgba, int width, int height);
 

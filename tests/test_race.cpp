@@ -39,6 +39,7 @@
 #include "race/interp.h"
 #include "race/lamp_glows.h"
 #include "race/occluder.h"
+#include "race/occlusion_history.h"
 #include "race/race_audio.h"
 #include "race/replay.h"
 #include "sim/exact/race_record.h"
@@ -74,6 +75,13 @@ using gt3r::test::test_disc;
 namespace {
 
 bool near(float a, float b, float eps = 1e-4f) { return std::fabs(a - b) <= eps; }
+
+// The largest difference between two matrices' elements.
+float diff(const render::Mat4& x, const render::Mat4& y) {
+    float d = 0;
+    for (int i = 0; i < 16; ++i) d = std::max(d, std::fabs(x.m[i] - y.m[i]));
+    return d;
+}
 
 // The disc's program data (the exact core's), loaded once.
 std::shared_ptr<const sim::exact::ProgramData> program() {
@@ -370,11 +378,6 @@ TEST(race_camera_shake) {
     CameraRig still, base;
     base.set_shake(false);
     render::Mat4 a = run(still, 60), b = run(base, 60);
-    auto diff = [](const render::Mat4& x, const render::Mat4& y) {
-        float d = 0;
-        for (int i = 0; i < 16; ++i) d = std::max(d, std::fabs(x.m[i] - y.m[i]));
-        return d;
-    };
     CHECK(diff(a, b) < 1e-5f); // no slip: no shake
     for (sim::WheelState& w : s.wheels) w.slip_angle = 0.3f, w.slip_ratio = 0.5f;
     CameraRig shaky, off, chase;
@@ -403,11 +406,6 @@ TEST(race_camera_look) {
     auto forward = [](const CameraRig& c) {
         const render::Mat4 v = c.view();
         return render::Vec3{-v.at(2, 0), -v.at(2, 1), -v.at(2, 2)};
-    };
-    auto diff = [](const render::Mat4& x, const render::Mat4& y) {
-        float d = 0;
-        for (int i = 0; i < 16; ++i) d = std::max(d, std::fabs(x.m[i] - y.m[i]));
-        return d;
     };
     CameraRig plain, in_car;
     run(plain, 0, 0, 150);
@@ -624,7 +622,7 @@ TEST(race_fixed_step) {
     // A long stall is clamped instead of spiralling.
     CHECK(f.advance(2.0, 8) == 8);
     CHECK(f.alpha() >= 0 && f.alpha() < 1);
-    // 1000 frames at 144 Hz give 60 ticks per second in total.
+    // 1440 frames (10 s) at 144 Hz give 60 ticks per second in total.
     FixedStep g(60.0);
     int ticks = 0;
     for (int i = 0; i < 1440; ++i) ticks += g.advance(1.0 / 144.0);
@@ -1182,9 +1180,6 @@ TEST(race_replay_demo_openings_disc) {
     }
 }
 
-// A race replay's first shot at Grand Valley (issue 306): the grid, 50 m before the line, is in
-// the start record 0 (from 397 m back), a telephoto of the grid from 125 m (its zoom fixed at
-// 22.904 by min = max), not a wide view.
 // Issue 306: a replay's opening shot on courses whose first record fixes the zoom (min = max):
 // Grand Valley's telephoto of the grid (zoom(0) = 0 there), Deep Forest's in both directions
 // (zoom(0) = 1 at ~105 m, which had zoomed far past the record's limit).
@@ -1213,8 +1208,9 @@ TEST(race_replay_start_shot_disc) {
 }
 
 TEST(race_audio_models) {
-    CHECK(OpponentEngines::attenuation(1) == 1.0f && OpponentEngines::attenuation(32) == 1.0f);
-    CHECK(near(OpponentEngines::attenuation(64), 0.5f) && near(OpponentEngines::attenuation(128), 0.25f));
+    // GT3: full volume within 32 m, then 32 / d.
+    CHECK(distance_gain(1, 0) == 1.0f && distance_gain(32, 0) == 1.0f);
+    CHECK(near(distance_gain(64, 0), 0.5f) && near(distance_gain(128, 0), 0.25f));
     // A source approaching the listener sounds higher, receding lower; still air = 1.
     sim::Vec3 dir{0, 0, 1}; // listener -> source
     CHECK(near(OpponentEngines::doppler(dir, {0, 0, 0}, {0, 0, 0}), 1.0f));
@@ -2461,7 +2457,8 @@ TEST(race_record_v4_entries) {
         return std::search(b.begin(), b.end(), p, p + 8) - b.begin();
     };
     const auto first = start(ids[0]), second = start(ids[1]);
-    b.erase(b.end() - 10, b.end() - 8); // (version 7's made grid byte and version 10's section byte, before the final hash)
+    // (version 7's made grid byte, version 10's section byte and version 11's traffic byte, before the final hash)
+    b.erase(b.end() - 11, b.end() - 8);
     b.erase(b.begin() + second + (second - first) - 1); // (each entry's last byte: whether it has overrides)
     b.erase(b.begin() + second - 1);
     const u32 v4 = 4;
@@ -2548,6 +2545,10 @@ TEST(race_replay_exact_record) {
     }
     CHECK(x.frames == 700 && x.pads[2].empty() && x.pads[1].size() == 700 && x.pads[0].size() == 700);
     const Bytes xb = x.serialize();
+    // An omitted trailing input stream and an explicitly empty one encode identically.
+    x.pads.pop_back();
+    CHECK(x.serialize() == xb);
+    x.pads.emplace_back();
     const ex::RaceRecord y = ex::RaceRecord::parse(xb);
     bool same = y.program == x.program && y.data == x.data && y.behaviour == x.behaviour && y.course == x.course && y.course_category == 2 && y.kind == x.kind && y.config == 3 &&
                 y.laps == 5 && y.start_type == -1 && y.countdown == 3 && y.battle_laps == 5 && y.battle_wear == 2 &&
@@ -3011,6 +3012,104 @@ TEST(race_occluder_car_body) {
     CHECK(!o.segment_blocked({5, 0.5f, -100}, {5, 0.5f, 100}));  // past its side
     CHECK(!o.segment_blocked({0, 2, -100}, {0, 2, 100}));        // over it
     CHECK(!o.segment_blocked({0, 0.5f, 1}, {0, 0.5f, 10}));      // through the glass only
+}
+
+// A car hides a lamp behind its wheels, where they stand, as behind its body: beside them, over them and short of
+// them the lamp shows.
+TEST(race_car_occluder_wheels) {
+    scene::Model car; // a narrow body, 0.6 m wide and 4 m long, its floor 0.2 m up: a car with open wheels
+    scene::Mesh& mesh = car.meshes.emplace_back();
+    const float x = 0.3f, z = 2.0f;
+    for (const auto& p : {std::array<float, 3>{-x, 0.2f, -z}, {x, 0.2f, -z}, {x, 0.9f, z}, {-x, 0.9f, z}}) {
+        scene::Vertex v{};
+        v.pos[0] = p[0], v.pos[1] = p[1], v.pos[2] = p[2];
+        mesh.vertices.push_back(v);
+    }
+    mesh.indices = {0, 1, 2, 0, 2, 3};
+    scene::Primitive pr;
+    pr.first_index = 0, pr.index_count = 6;
+    mesh.primitives.push_back(pr);
+    race::Occluder body;
+    body.add(car);
+    body.build();
+    // The car 100 m along x, turned half round: its left wheels at x = 100.7.
+    const render::Mat4 world = render::translate({100, 0, 0}) * render::rotate_y(3.14159265f);
+    race::CarOccluder bare(body, world), o(body, world);
+    const float r = 0.33f, w = 0.3f;
+    for (float wx : {-0.7f, 0.7f})
+        for (float wz : {-1.5f, 1.5f}) o.add_wheel(world * render::translate({wx, r, wz}), r, w);
+    auto lamp = [](const race::CarOccluder& c, float px, float py, float pz) { // from 40 m along z, to a lamp at pz
+        return c.segment_blocked({px, py, -40}, {px, py, pz});
+    };
+    CHECK(!lamp(bare, 100.7f, 0.33f, 5));
+    CHECK(lamp(o, 100.7f, 0.33f, 5) && lamp(o, 99.3f, 0.33f, 5)); // behind a wheel
+    CHECK(lamp(o, 100.84f, 0.6f, 5));
+    CHECK(!lamp(o, 100.86f, 0.33f, 5) && !lamp(o, 100.5f, 0.33f, 5)); // past its faces, outside and inside
+    CHECK(!lamp(o, 100.7f, 0.67f, 5));                                // over it
+    CHECK(!lamp(o, 100.7f, 0.33f, -2) && lamp(o, 100.7f, 0.33f, -1)); // in front of it, between the wheels
+    CHECK(lamp(o, 100, 0.5f, 5) && lamp(bare, 100, 0.5f, 5));         // behind the body
+    // Across the car: the round of the wheel, not its box.
+    CHECK(o.segment_blocked({90, 0.33f, 1.5f}, {110, 0.33f, 1.5f}));
+    CHECK(o.segment_blocked({90, 0.1f, 1.72f}, {110, 0.1f, 1.72f}));
+    CHECK(!o.segment_blocked({90, 0.05f, 1.75f}, {110, 0.05f, 1.75f}));
+    // From 900 m, a telephoto's view: to the centimetre still.
+    CHECK(o.segment_blocked({100.7f, 0.64f, -900}, {100.7f, 0.64f, 5}));
+    CHECK(!o.segment_blocked({100.7f, 0.68f, -900}, {100.7f, 0.68f, 5}));
+    CHECK(!o.segment_blocked({100.5f, 0.33f, -900}, {100.5f, 0.33f, 5}));
+    // A wheel steered by 30 degrees reaches further out, one raised 0.1 m further up.
+    race::CarOccluder turned(body, world);
+    turned.add_wheel(world * render::translate({-0.7f, r + 0.1f, 1.5f}) * render::rotate_y(0.5236f), r, w);
+    CHECK(lamp(turned, 100.95f, 0.43f, 5) && lamp(turned, 100.7f, 0.72f, 5));
+    CHECK(!lamp(turned, 100.7f, 0.05f, 5));
+}
+
+// The lamps' occlusion history: the mean of a cycle of grids while the light's surroundings hold still, this frame's
+// at once when a car covers or uncovers it whole, and one history for each car that shares the lamps' records.
+TEST(race_occlusion_history) {
+    race::OcclusionHistory h;
+    const render::Mat4 view; // (an eye that holds still)
+    const int light = 0, other = 0;
+    const auto frame = [&](const auto& grid) {
+        h.begin({0, 0, 0}, view);
+        return h.test(&light, 0, grid);
+    };
+    // An edge that only the grids shifted to the right pass: the mean of the cycle, the same every frame, though some
+    // frames' own grids are all covered.
+    const auto edge = [](const std::array<float, 2>& s) { return s[0] > 0 ? 1.0f / 3 : 0.0f; };
+    float mean = 0;
+    const int cycle = race::OcclusionHistory::kCycle;
+    for (int i = 0; i < cycle; ++i) mean += edge(h.shift(i)) / float(cycle);
+    CHECK(mean > 0 && mean < 1.0f / 3);
+    for (int i = 0; i < 24; ++i) {
+        const float f = frame(edge);
+        if (i >= cycle) CHECK(std::fabs(f - mean) < 1e-4f);
+    }
+    const auto open = [](const std::array<float, 2>&) { return 1.0f; };
+    const auto covered = [](const std::array<float, 2>&) { return 0.0f; };
+    CHECK(frame(covered) == 0.0f); // a car comes in front: hidden in the same frame
+    CHECK(frame(open) == 1.0f);    // and gone: back in the same frame
+    // The sun's (add): the cycle's mean.
+    h.begin({0, 0, 0}, view);
+    CHECK(h.add(&other, 1) == 1.0f);
+    h.begin({0, 0, 0}, view);
+    CHECK(h.add(&other, 0) == 0.5f);
+    // Two cars of one model, one hidden and one in sight: neither takes the other's.
+    for (int i = 0; i < 10; ++i) {
+        h.begin({0, 0, 0}, view);
+        CHECK(h.test(&light, 2, covered) == 0.0f);
+        CHECK(h.test(&light, 3, edge) < 0.5f);
+        CHECK(h.test(&light, 4, open) == 1.0f);
+    }
+    // More lights covered at once than kAhead: the first go out in that frame, the others in the next.
+    const int many = race::OcclusionHistory::kAhead + 3;
+    for (int i = 0; i < 10; ++i) {
+        h.begin({0, 0, 0}, view);
+        for (int c = 0; c < many; ++c) CHECK(h.test(&other, 10 + c, open) == 1.0f);
+    }
+    h.begin({0, 0, 0}, view);
+    for (int c = 0; c < many; ++c) CHECK((h.test(&other, 10 + c, covered) == 0.0f) == (c < race::OcclusionHistory::kAhead));
+    h.begin({0, 0, 0}, view);
+    for (int c = 0; c < many; ++c) CHECK(h.test(&other, 10 + c, covered) == 0.0f);
 }
 
 // The course occluder's tree answers as a test of every triangle: random rays and segments

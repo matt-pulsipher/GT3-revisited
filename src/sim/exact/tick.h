@@ -4,6 +4,7 @@
 // in the program's operation order, and the race step's phases for every car (tick, at the end).
 
 #include "base/game_random.h"
+#include "game/data/driver_profile.h"
 #include "sim/exact/car_record.h"
 #include "sim/exact/special.h"
 
@@ -41,6 +42,8 @@ const TireRecord& tire_record(const Params& p, int wheel, u8 surface);
 inline bool tcs_reads_axle(u8 layout, int axle, bool later = false) {
     return axle == 0 ? layout != 0 && layout != 5 && layout != 6 && !(later && layout == 7) : layout != 1;
 }
+// A stepless gearbox (the later builds' gearbox kinds 1 and 2, D +0x12; 0 on GT3's discs).
+inline bool stepless(const Driveline& d) { return u8(d.kind - 1) < 2; }
 // 0x1D8C00 / 0x1D8C80: an angle into [-pi, pi), and the wrapped difference a - b. NTSC-J's 0x1D8C00 adds or takes 2 pi until
 // the angle is inside (NTSC-U and PAL take whole turns at once beyond 3 pi, 0x1D8BA8).
 F angle_wrap(F a, Program p = Program::NtscU);
@@ -162,8 +165,6 @@ void set_brake(Car& c, F p);
 void pad_hud(Car& c, const PadFrame& f);
 // 0x1E4CB0: pad_controls, then the throttle into the engine's throttle and the brake pedal into every wheel.
 void pad_input(Car& c, const PadConstants& k, const PadFrame& f, u8 course_kind);
-// Phase 3's pad path: control source 0, and driver kind 0 or the hold counter running (the other cars take the AI paths).
-bool on_pad_path(const Car& c);
 // Phase 3 (0x1E4D38) for a car on the pad path (control source 0 and driver kind 0 or the hold counter running): the
 // full-throttle flag set, pad_hud, pad_input; the phase then runs the AI driver object's update (ai_update; driver_input below
 // is the whole phase).
@@ -199,6 +200,7 @@ struct StopZone {
 
 struct AiPlan {
     virtual ~AiPlan() = default;
+    virtual const rules::Driving* profile(const Car&) const { return nullptr; }
     virtual StopZone* stop_zone() { return nullptr; }                   // the later builds' stop zone (none: no such race)
     virtual F braking(Car& c) = 0;                                      // 0x1F7088: the point bookkeeping, the braking point and
                                                                         // the status byte; returns the throttle multiplier
@@ -214,6 +216,20 @@ struct AiPlan {
     virtual F lap_length() = 0;                                         // 0x18FA10
     virtual s32 stop_count() = 0;                                       // the pit stop line's (game line 4) point count
     virtual F stop_distance(s32 k) = 0;                                 // and its point k's distance as the loader left it
+    virtual F inside(const Car&) { return F(); }                        // not GT3's (field_traffic): ai_inside
+    virtual F road_shift(const Car&, F, F, F, F) { return F(); }        // not GT3's (AiRoom): ai_road_shift
+};
+// Ours, for the computer's drivers of a field bigger than GT3's six cars (RaceSetup::field_traffic). Two of GT3's habits only
+// show in a crowd or with wide cars: a driver adds 20 km/h to every corner's speed from its start, so a touch from a neighbour
+// sends it off the road; and its aim, up to 40 m ahead, cuts tight corners by 2 to 3 m, into the inside wall where the line
+// runs close to it. In such a field a driver takes a quarter of the 20 km/h, and one inside its line in a corner aims to the
+// outside by what it is past 1 m (AiPlan::inside). It also leaves the cars around it room: GT3's drivers lift only for a car
+// they will reach within 3 s or that is less than 2 m ahead, by half their throttle at most when it is not closing fast, and
+// two cars side by side on the same line both aim at that line's next point.
+struct AiRoom {
+    bool behind = false; // a car ahead on the path:
+    F speed;             // ... no faster than this (m/s)
+    F shift;             // the aim point this far to the right (m) for the cars alongside
 };
 // What the AI's step reads outside the car record.
 struct AiInputs {
@@ -225,6 +241,8 @@ struct AiInputs {
     u8 course_category = 0; // the course category byte (0x1F2F90: 2 dirt, where the wanted slip angle is not clamped)
     u8 start_speed = 0;     // the race-rule block's byte 0 (conductor + 0xE340), the start speed: 2002 Tokyo-Geneva's long
                             // start look-ahead is for a standing or slow start only
+    bool field_traffic = false; // ours: RaceSetup::field_traffic in a field bigger than six (AiRoom)
+    AiRoom room;
 };
 // 0x1F77B8: the steering command D +0x9C towards target by at most the steering rate times dt.
 void ai_steer(Car& c, F target);
@@ -233,12 +251,18 @@ void ai_park(Car& c);
 // 0x1F7810: the stop driver: steering slewed to target, no throttle, the brake on (kind 5: left), and once the car is at rest
 // (3-D speed < 0.25 km/h and angular speed < 3 deg/s) driver kind 8 (0x1E3E90) with the brake off.
 void ai_stop(Car& c, F target);
-// 0x1F8A00: the start hold's throttle (the hold count n: >= 13 a blip between 3/4 and 15/16 of the up-shift rpm, else a hold
-// around it), clutch request 0 [ai §10].
+// 0x1F8A00: the start hold's throttle (the hold count n: >= 13, 11 at 50 steps a second, a blip between 3/4 and 15/16
+// of the up-shift rpm, else a hold around it), clutch request 0 [ai §10].
 void ai_hold(Car& c, s32 n);
 // 0x1F6D70: the traffic step: the lane-change cooldown, a lane change when closing on a car ahead or with a car alongside, the
 // return to the main line, the throttle lift behind a car [ai §14.1].
 void ai_traffic(Car& c, AiPlan& plan);
+// Not GT3's (AiRoom): the room car i leaves the others. Behind a car on its path: the speed from which it can slow to
+// that car's within the gap, less 0.8 m and a hundredth of its speed. For a car alongside, or about to be: a metre
+// between them, now and where they both aim, each giving way.
+AiRoom ai_room(std::span<const Car> cars, size_t i, const AiCourse& k);
+// Not GT3's: as much of `shift` as keeps the car on the road at its aim (x, y) from it, `look` ahead on its line.
+F ai_road_shift(const Car& c, const AiCourse& k, const CourseQuery& course, F x, F y, F look, F shift);
 // 0x1F7AE0: the AI's decision: the aim point and heading error, the recovery state, steering, throttle and brake by mode,
 // traffic, the steering saturation's cut [ai §3, §5-§7].
 void ai_decide(Car& c, const AiInputs& in, AiPlan& plan);
@@ -294,7 +318,8 @@ void tcs(Car& c, const Aids& a);
 F tcs_lateral(F x, F a, F b);
 // 0x1E3338: 1 when the block's TCS gain is not 0.
 u8 tcs_on(const Aids& a);
-// 0x1E2CF8: 1 when channel A or D is enabled.
+// 0x1E2CF8: 1 when channel A or D is enabled (the later builds' Rule::Ascc: also C with its status switch, and E with it
+// and without e_quiet).
 u8 ascc_on(const Aids& a, const AsccSwitches& sw = {});
 // 0x1E3068: the brake pressures: the dirt cut, ASCC (with the tyres' braking slip targets), the ABS limit.
 void brakes(Car& c, const Aids& a, bool ascc, const AidInputs& in);
@@ -422,8 +447,9 @@ void brake_heat(Car& c, const BrakeHeatConsts& k);
 // Phase 9 (0x1DFD90): clears the pad feedback word.
 void clear_feedback(Car& c);
 
-// Phase 11 (0x1EC098): for every pair of the race's cars (in order, at most 8): the AI's zone cells and contact intensity,
-// the relative-position codes and slipstream factors (k), then each car's slipstream target [physics §5.1, §5.2; ai §14].
+// Phase 11 (0x1EC098): for every pair of the race's cars (in order; up to kMaxCars, GT3's own races at most 8): the AI's
+// zone cells and contact intensity, the relative-position codes and slipstream factors (k), then each car's slipstream
+// target [physics §5.1, §5.2; ai §14].
 void proximity(std::span<Car> cars, Proximity& k);
 // 0x1EBBC8: whether cars a and b see each other (both active, the same pit-surface bit, within 100 m and the height window),
 // with b's centre in a's frame (ua, va), a's in b's (ub, vb) and the centre distance.
@@ -616,8 +642,9 @@ void tyre_effects(Car& c, const EffectTables& t, u8 course_kind);
 void phase12_stub(Car& c);
 // 0x1DFC60: the engine sound levels F +0x4E4 .. +0x4E8 (scales: 0x49CFD8 + 0x64 .. + 0x70, built by 0x1DF4C0).
 void engine_sound(Car& c, const std::array<F, 4>& scales);
-// 0x1E0668, the car's draw mode: 3 for a car that is not a ghost; a ghost: 1 (not drawn) while both words are 0, else 0 (not
-// drawn) when it is CPU-controlled or driver kind 1, else 2 (translucent) [presentation.md]. x70: the conductor's +0x70
+// 0x1E0668, the car's draw mode: 3 for a car that is not a ghost; a ghost: 1 (not drawn) while both words are 0 (NTSC-J's
+// rules: while ghost_switch is 0, whatever x70), else 0 (not drawn) when it is CPU-controlled or driver kind 1, else 2
+// (translucent) [presentation.md]. x70: the conductor's +0x70
 // ([car +0] + 0x70); ghost_switch: the race's ghost switch +0x217A4 ([[car +0] + 0x3C] + 0x217A4, read only when x70 is 0).
 int draw_mode(const Car& c, u32 x70, u32 ghost_switch);
 // 0x1E06D8: for a ghost car (draw mode not 3), clears the tyre effects (pitch 1) and the engine sound levels.
@@ -699,9 +726,13 @@ bool ai_request_line(Car& c, const AiCourse& k, const WearParams& cp, int line, 
 // in a braking mode the status 2, else the braking distance to the next arc and the braking zone (mode 3 / 4, status 2),
 // the soft zone and status 1 [ai §4.3]. Returns the throttle multiplier: the soft zone's factor times the event's
 // throttle scale (not on the pit lane, line 3; 1 on the stop line).
-F ai_braking(Car& c, const AiCourse& k, const WearParams& cp, StopZone* zone = nullptr, const CourseQuery* course = nullptr);
+F ai_braking(Car& c, const AiCourse& k, const WearParams& cp, StopZone* zone = nullptr, const CourseQuery* course = nullptr,
+             const rules::Driving* profile = nullptr);
 // 0x1F7948: the look-ahead distance at forward speed v [ai §3] (the driver's look_min, look_max and look_speed).
 F ai_lookahead(const Driver& d, F v);
+// Not GT3's (AiInputs::field_traffic): how far the car is inside its line in an arc past 1 m (at most 3 m), signed as the way out: positive
+// to the car's right; 0 on a straight, on the line or outside it.
+F ai_inside(const Car& c, const AiCourse& k);
 // 0x1F7658: the target point of line `line` at the car's race distance + look (the stop line 4 by its own evaluation),
 // the look-ahead growing by 1 m while the target is nearer than 5 m (at most 9 times); (dx, dy) the target less the car's
 // position. Returns the look-ahead used. `missed` (optional) is set when a line evaluation found no span (the program then
@@ -711,7 +742,7 @@ F ai_target(const Car& c, const AiCourse& k, int line, int hint, F look, F& dx, 
 // to [0, 1].
 F ai_throttle_for(F v, F vt, F base, F gain, bool toward_zero = false); // (2002 Tokyo-Geneva's constants)
 // 0x1F7590: the throttle towards target speed vt (aiming 2 km/h below it, base 0.75), the brake at 1 when the throttle is 0
-// and the car is faster, the gearbox lock-out (12 ticks) at a part throttle [ai §4.4].
+// and the car is faster, the gearbox lock-out (12 ticks, 10 at 50 steps a second) at a part throttle [ai §4.4].
 void ai_speed_control(Car& c, F vt, F gain);
 // The AI's decisions' plan calls (AiPlan) on these ports: the AI course object k and the conductor's wear curve cp.
 class CoursePlan final : public AiPlan {
@@ -719,6 +750,10 @@ public:
     CoursePlan(const AiCourse& k, const WearParams& cp, StopZone* zone = nullptr, const CourseQuery* course = nullptr)
         : k_(k), cp_(cp), zone_(zone), course_(course) {}
     StopZone* stop_zone() override { return zone_; }
+    std::span<const rules::Driving> profiles;
+    const rules::Driving* profile(const Car& c) const override {
+        return size_t(c.index) < profiles.size() ? &profiles[size_t(c.index)] : nullptr;
+    }
     F braking(Car& c) override;
     F target(const Car& c, int line, int hint, F look, F& dx, F& dy) override;
     F line_heading(const Car& c, int line, int hint, F s) override;
@@ -727,6 +762,8 @@ public:
     void replan(Car& c) override;
     s32 lane_left(int line, int hint, F s) override;
     s32 lane_right(int line, int hint, F s) override;
+    F inside(const Car& c) override;
+    F road_shift(const Car& c, F x, F y, F look, F shift) override;
     F lap_length() override;
     s32 stop_count() override;
     F stop_distance(s32 k) override;
@@ -774,8 +811,8 @@ struct RaceInputs {
 };
 // Whether the race's build has the later builds' own routines of the race step (Rule::HybridStep and the three after it).
 inline bool later_step(const Car& c) { return !gt3_program(c.behaviour.rule(Rule::HybridStep)); }
-// The part of the step that is not ported, run in its place: `emit` for the tyre effect emitter 0x1A46C8 that 0x1DF150
-// hands car i's requests to (it draws the VU0 random register).
+// The caller's part of the step: `emit` for the tyre effect emitter 0x1A46C8 that 0x1DF150 hands car i's requests to (it
+// draws the VU0 random register; the race's is ExactRace::emit).
 using EmitHook = std::function<void(int i, const ChassisOutputs& out, Vu0Random& rng)>;
 // Phases 1-9 for every car, each phase for all cars before the next; `plan` is the AI's line evaluation and speed planning.
 void tick_until_collision(std::span<Car> cars, std::span<const CarInputs> in, const RaceInputs& race, AiPlan& plan);

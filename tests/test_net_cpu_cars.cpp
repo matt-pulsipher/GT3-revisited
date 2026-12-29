@@ -5,6 +5,7 @@
 // the disc (GT3R_DISC).
 
 #include "test_framework.h"
+#include "disc_fixtures.h"
 #include "exact_drive.h"
 
 #include "disc/core_image.h"
@@ -33,65 +34,11 @@ namespace ex = gt3r::sim::exact;
 
 namespace {
 
-data::CarDatabase* database() {
-    static data::CarDatabase db;
-    static bool tried = false, ok = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* d = test::test_disc()) ok = db.load(d->volume());
-    }
-    return ok ? &db : nullptr;
-}
-
-std::shared_ptr<const ex::ProgramData> program() {
-    static std::shared_ptr<const ex::ProgramData> d;
-    static bool tried = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* disc = test::test_disc())
-            if (std::optional<Bytes> core = disc->volume().read_program())
-                d = std::make_shared<const ex::ProgramData>(ex::ProgramData::load(CoreImage::decode(*core)));
-    }
-    return d;
-}
-
-std::optional<Bytes> course_file(const std::string& label) {
-    Disc* d = test::test_disc();
-    const Volume::Entry* e = d ? d->volume().find("courses/US/" + label) : nullptr;
-    if (!e) return std::nullopt;
-    return d->volume().read(*e);
-}
-
 // The arcade race's driver overrides for a skill, as the lobby takes them from the host's disc (A{E,N,H,P}ST0001).
 std::optional<std::array<u8, 16>> skill_driver(char skill) {
-    const data::Event* ev = database()->event(std::string("A") + skill + "ST0001");
+    const data::Event* ev = test::database()->event(std::string("A") + skill + "ST0001");
     if (!ev || ev->bytes.size() < 0x1F4) return std::nullopt;
     return ex::driver_overrides(ex::race_config(ev->bytes));
-}
-
-// A player's driver on the pad path: aim at the AI line ahead, full throttle below a speed that falls with the aim's angle,
-// the brake above it, a slow steering wave; or the race's AI (the test autopilot) when `ai`.
-ex::PadFrame line_driver(const ex::Car& c, const ex::RaceCourse& course, int step) {
-    ex::PadFrame f;
-    f.flags = 0x1F;
-    f.kind = 2;
-    ex::F dx, dy;
-    const int line = c.ai.line ? c.ai.line : 6;
-    ex::ai_target(c, course.ai, line, c.ai.next, ex::F(12.0f) + ex::F(0.6f) * c.speed, dx, dy);
-    const ex::F angle = test::heading_angle(c, dx, dy) + ex::F(0.05f) * ee::sin(ex::F(float(step) * 0.05f));
-    f.steer = s16(std::lround(std::clamp(angle.host() * 2.5f, -1.0f, 1.0f) * 4096.0f));
-    if (c.speed * ex::F(3.6f) < ee::max(ex::F(200.0f) - ex::F(260.0f) * ee::abs(angle), ex::F(10.0f))) f.throttle = 4096;
-    else f.brake = 2048;
-    return f;
-}
-
-sim::ControlInputs inputs_of(const ex::PadFrame& f) {
-    sim::ControlInputs in;
-    in.steer = -float(f.steer) / 4096.0f;
-    in.throttle = float(f.throttle) / 4096.0f;
-    in.brake = float(f.brake) / 4096.0f;
-    in.controller_kind = 2;
-    return in;
 }
 
 // A place on the grid: a player's car (its machine), or one of the host's CPU cars (machine -1) with its skill.
@@ -134,8 +81,8 @@ struct Options {
 };
 
 bool make_machine(Machine& m, const std::vector<Seat>& seats, int id, const Options& o) {
-    data::CarDatabase& db = *database();
-    std::optional<Bytes> file = course_file(o.course);
+    data::CarDatabase& db = *test::database();
+    std::optional<Bytes> file = test::course_file(o.course);
     if (!file) return false;
     Disc* disc = test::test_disc();
     Vfs vfs(&disc->volume());
@@ -173,7 +120,7 @@ bool make_machine(Machine& m, const std::vector<Seat>& seats, int id, const Opti
         cfg.remote.push_back(rm);
     }
     race::ExactFieldOptions x;
-    x.data = program();
+    x.data = test::program();
     x.course_file = std::make_shared<const Bytes>(*file);
     x.course = o.course;
     x.kind = ex::Conductor::BattleMP;
@@ -312,8 +259,8 @@ Result run(const std::vector<Seat>& seats, const Options& o, int max_steps = 60 
                 f.set_remote_ghost(opp, now < 3.0);
                 if (rc.has()) f.set_remote_pose(opp, rc.predict(now + dt));
             }
-            const ex::PadFrame frame = line_driver(m.race().cars()[0], m.race().course(), k);
-            f.player().step(inputs_of(frame), dt);
+            const ex::PadFrame frame = test::line_driver(m.race().cars()[0], m.race().course(), k, 0.05f); // (a slow steering wave)
+            f.player().step(test::inputs_of(frame), dt);
             std::copy_backward(m.inputs, m.inputs + net::kInputHistory - 1, m.inputs + net::kInputHistory);
             const ex::PadFrame& g = (*race::exact_frames_of(f))[0];
             m.inputs[0] = {g.flags, g.kind, g.shift, g.steer, g.throttle, g.brake, g.back, g.third};
@@ -395,7 +342,7 @@ Result run(const std::vector<Seat>& seats, const Options& o, int max_steps = 60 
 }
 
 bool have_disc() {
-    if (!database() || !program() || !course_file("trialmt")) {
+    if (!test::database() || !test::program() || !test::course_file("trialmt")) {
         std::printf("    skip: no disc (GT3R_DISC)\n");
         return false;
     }
@@ -408,13 +355,12 @@ bool have_disc() {
 // the client sees the CPU cars where the host has them, everyone takes the same finishes, no warnings.
 TEST(net_cpu_cars_race) {
     if (!have_disc()) return;
-    const std::vector<Seat> seats = {
+    std::vector<Seat> s = {
         {"skyline_gt_r_v_spec_ii_r34_99", 0, -1, 'H'}, {"supra_rz_97", 1, -1, 'N'}, {"r34_gtr_v_99", 2, 0},
         {"nsx_type_r_92", 3, -1, 'E'},                {"supra_rz_97", 4, 1},       {"r34_gtr_v_99", 5, -1, 'P'},
     };
-    std::vector<Seat> s = seats;
     for (Seat& x : s)
-        if (!database()->car(x.car)) x.car = "r34_gtr_v_99"; // (labels differ between releases: any car will do)
+        if (!test::database()->car(x.car)) x.car = "r34_gtr_v_99"; // (labels differ between releases: any car will do)
     Options o;
     o.loss_pct = 5;
     const Result r = run(s, o);

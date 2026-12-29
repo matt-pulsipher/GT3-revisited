@@ -7,6 +7,7 @@
 #include "menu/menu_text.h"
 #include "race/hud.h"
 #include "race/machine_test.h"
+#include "race/panel_frame.h"
 #include "race/time_text.h"
 #include "vfs/vfs.h"
 
@@ -20,33 +21,12 @@ namespace gt3r::race {
 
 namespace {
 
-constexpr float kMenuW = 640, kMenuH = 448;
-
-// Menu frame (640x448, y down) -> UI coordinates inside `dst`.
-struct Frame {
-    SDL_FRect dst;
-    float x(float mx) const { return dst.x + mx * dst.w / kMenuW; }
-    float y(float my) const { return dst.y + my * dst.h / kMenuH; }
-    float sx() const { return dst.w / kMenuW; }
-    float sy() const { return dst.h / kMenuH; }
-};
-
-// `game`: `s` is game text (a database name: escapes and JIS pairs, drawn as the game draws them).
-constexpr bool kGameText = true;
+using panel::Frame, panel::kGameText, panel::kMenuH, panel::kMenuW;
 
 void text(SDL_Renderer*, text::GameFonts& fonts, const Frame& f, float mx, float my, const std::string& s,
           const char* font, float scale_x, float scale_y, SDL_Color c, text::HAlign a, text::VAlign v = text::VAlign::Top,
           bool game = false) {
-    text::TextStyle st;
-    text::GameFont* g = fonts.resolve(font, st);
-    if (!g) return;
-    st.scale_x *= scale_x * f.sx();
-    st.scale_y *= scale_y * f.sy();
-    st.color = c;
-    st.align = a;
-    st.valign = v;
-    if (game) g->draw_game(f.x(mx), f.y(my), s, st);
-    else g->draw(f.x(mx), f.y(my), s, st);
+    panel::draw_text(fonts, f, mx, my, s, font, scale_x, scale_y, c, a, v, game);
 }
 
 // GS alpha in 0x80 units -> SDL's 0..255 (above 0x80 drawn as 0x80).
@@ -548,7 +528,6 @@ bool QuickMenu::load(const menu::flow::FileReader& read, SDL_Renderer* r, text::
     // "qm_gt_mt_4001" -> "qm_gt_mt_400" (the set name may end in digits itself).
     std::string set = pmb.substr(0, pmb.find('.'));
     if (!set.empty() && set.back() == '1') set.pop_back();
-    set_name_ = set;
     try {
         set_ = std::make_unique<menu::flow::MenuSet>(read, set, lang);
     } catch (const std::exception& e) {
@@ -577,7 +556,7 @@ bool QuickMenu::add_page_layout(const Vfs& vfs, SDL_Renderer* r, const std::stri
     const menu::MblFile& mbl = set_->flow();
     int mp = mbl.find_page(mbl_page);
     if (mp < 0 || !mbl.pages[size_t(mp)].unk40) return false;
-    std::string path = "menu/" + lang + "/" + set_name_ + std::to_string(mbl.pages[size_t(mp)].unk40) + ".pmb";
+    std::string path = menu::flow::MenuSet::pmb_path(lang, set_->name(), mbl.pages[size_t(mp)].unk40);
     try {
         inset_ = menu::MenuScene::load(vfs, path);
     } catch (const std::exception& e) {
@@ -592,7 +571,6 @@ bool QuickMenu::add_page_layout(const Vfs& vfs, SDL_Renderer* r, const std::stri
 }
 
 void QuickMenu::reopen_root(const std::string& focus_item) {
-    if (!ctl_) return;
     ctl_->open("root");
     if (!focus_item.empty()) ctl_->set_focus(focus_item);
 }
@@ -639,8 +617,7 @@ QuickMenu::Choice QuickMenu::update(u16 held, double dt) {
         acc_ -= 1.0 / 60.0;
         ++n;
         ++inset_age_;
-        Choice c = tick(held);
-        if (!c.empty() && out.empty()) out = c;
+        out = tick(held);
         if (!out.empty()) break; // the caller acts on it before the next frame
     }
     if (n >= 8) acc_ = 0;
@@ -668,11 +645,9 @@ bool QuickMenu::item_enabled(const std::string& item) const {
 bool QuickMenu::open_page(const std::string& name) {
     if (!ctl_) return false;
     if (name == "root") {
-        std::string f = ctl_->depth() == 0 ? focused() : std::string();
-        if (ctl_->depth() > 0 || !ctl_->has_page()) reopen_root(f);
+        if (ctl_->depth() != 0) reopen_root({});
         return true;
     }
-    if (!set_->page(name)) return false;
     return ctl_->popup(name);
 }
 
@@ -685,24 +660,24 @@ const std::string& QuickMenu::page() const {
 
 bool QuickMenu::busy() const { return ctl_ && ctl_->busy(); }
 
-std::string QuickMenu::link(const std::string& item) const {
-    if (!set_) return {};
+const menu::MblItem* QuickMenu::current_item(const std::string& item) const {
+    if (!set_) return nullptr;
     const menu::MblFile& mbl = set_->flow();
     int mp = mbl.find_page(page());
-    if (mp < 0) return {};
+    if (mp < 0) return nullptr;
     for (const menu::MblItem& it : mbl.pages[size_t(mp)].items)
-        if (it.name == item) return it.link;
-    return {};
+        if (it.name == item) return &it;
+    return nullptr;
+}
+
+std::string QuickMenu::link(const std::string& item) const {
+    const menu::MblItem* it = current_item(item);
+    return it ? it->link : std::string();
 }
 
 std::string QuickMenu::action(const std::string& item) const {
-    if (!set_) return {};
-    const menu::MblFile& mbl = set_->flow();
-    int mp = mbl.find_page(page());
-    if (mp < 0) return {};
-    for (const menu::MblItem& it : mbl.pages[size_t(mp)].items)
-        if (it.name == item) return it.action;
-    return {};
+    const menu::MblItem* it = current_item(item);
+    return it ? it->action : std::string();
 }
 
 QmColumn quick_menu_column(const menu::Element& e, int& row) {

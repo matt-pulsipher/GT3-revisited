@@ -6,6 +6,7 @@
 
 #include "base/config.h"
 #include "base/file.h"
+#include "base/parallel_for.h"
 #include "formats/clut_animation.h"
 #include "formats/model/car_model.h"
 #include "formats/model/gltf.h"
@@ -14,6 +15,7 @@
 #include "formats/pcsx2_textures.h"
 #include "formats/png_reader.h"
 #include "formats/png_writer.h"
+#include "formats/tex1_writer.h"
 #include "formats/texture_pack.h"
 #include "vfs/pcsx2_relister.h"
 #include "vfs/vfs.h"
@@ -21,10 +23,17 @@
 #define XXH_INLINE_ALL
 #include "../third_party/xxhash/xxhash.h"
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <new>
+#include <system_error>
+#include <thread>
 
 using namespace gt3r;
 
@@ -75,6 +84,48 @@ std::vector<u32> ramp(u32 w, u32 h) {
     return px;
 }
 
+// A Tex1 set of one T4 texture, 2^`log2` texels square, with texels and colours made from `seed`.
+Bytes square_set(u32 log2, u32 seed) {
+    const u32 side = 1u << log2, clut = 0xC0 + side * side / 2, width = std::max(1u, side / 64);
+    Bytes d(clut + 0x40, 0);
+    std::memcpy(&d[0], "Tex1", 4);
+    put32(d, 0x0C, u32(d.size()));
+    put16(d, 0x14, 1), put16(d, 0x16, 2);
+    put32(d, 0x18, 0x30), put32(d, 0x1C, 0x60);
+    put64(d, 0x30, u64(width) << 14 | 0x14ull << 20 | u64(log2) << 26 | u64(log2) << 30 | 1ull << 34 | 0x1000ull << 37 | 1ull << 61);
+    put32(d, 0x60, 0xC0), put16(d, 0x64, 0), d[0x66] = u8(width), d[0x67] = 0x14, put16(d, 0x68, u16(side)), put16(d, 0x6A, u16(side));
+    put32(d, 0x6C, clut), put16(d, 0x70, 0x1000), d[0x72] = 1, d[0x73] = 0, put16(d, 0x74, 8), put16(d, 0x76, 2);
+    u32 state = seed * 2654435761u + 1;
+    for (u32 i = 0xC0; i < d.size(); ++i) state = state * 1664525u + 1013904223u, d[i] = u8(state >> 24);
+    return d;
+}
+
+// Every file under `root` with its contents.
+std::unordered_map<std::string, Bytes> tree(const std::filesystem::path& root) {
+    std::unordered_map<std::string, Bytes> out;
+    for (const auto& e : std::filesystem::recursive_directory_iterator(root))
+        if (e.is_regular_file()) out[e.path().lexically_relative(root).generic_string()] = read_host_file(e.path().string()).value_or(Bytes());
+    return out;
+}
+
+// Game files whose pictures take very different times to encode, more of them than a dump keeps in memory, with textures that
+// come again, and one saved still and then animated while it may still be waiting.
+std::vector<std::pair<std::string, Bytes>> dump_files() {
+    Bytes still = synthetic_set(false);
+    put32(still, 0x104, 0x80102030u), put32(still, 0x108, 0x80405060u); // the animation's colours at its reset
+    std::vector<std::pair<std::string, Bytes>> files;
+    for (u32 f = 0; f < 12; ++f) {
+        Bytes file(16, 0);
+        auto add = [&file](const Bytes& set) { file.insert(file.end(), set.begin(), set.end()); };
+        for (u32 k = 0; k < 5; ++k) add(square_set(8, f * 16 + k)), add(square_set(3, f * 16 + k));
+        if (f) add(square_set(8, f * 16 - 16));
+        if (f == 3) add(still);
+        if (f == 3 || f == 7) add(synthetic_set(true));
+        files.emplace_back("cars/" + std::to_string(f % 11), std::move(file)); // (the last goes into the first one's folder)
+    }
+    return files;
+}
+
 std::string write_png(const std::filesystem::path& path, u32 w, u32 h, const std::vector<u32>& px) {
     std::filesystem::create_directories(path.parent_path());
     CHECK(write_host_file(path.string(), encode_png(w, h, px)));
@@ -86,6 +137,13 @@ struct PackScope {
     explicit PackScope(std::shared_ptr<const texture_pack::Pack> p) { texture_pack::set_pack(std::move(p)); }
     ~PackScope() { texture_pack::set_pack(nullptr); }
 };
+
+// The scanned mod with this id, or null.
+const ModInfo* mod(const Vfs& v, const std::string& which) {
+    for (const ModInfo& m : v.mods())
+        if (m.id == which) return &m;
+    return nullptr;
+}
 
 } // namespace
 
@@ -134,6 +192,49 @@ TEST(texture_pack_folders_and_mod_priority) {
     CHECK(!folder.find(0xCC));
 }
 
+// What a mod scan lists: files at any depth, through links to folders, a folder named like a picture still a folder.
+TEST(texture_pack_folder_listing) {
+    namespace fs = std::filesystem;
+    const auto root = test::temp_dir("tp-listing");
+    const Bytes any(3, 1);
+    const auto put = [&](const fs::path& p) {
+        fs::create_directories(p.parent_path());
+        CHECK(write_host_file(p.string(), any));
+    };
+    const auto textures = root / "mods" / "m" / "textures", files = root / "mods" / "m" / "files";
+    put(textures / "b" / "c" / "x-0000000000000001.png");
+    put(textures / "a-0000000000000002.png");
+    put(textures / "d-0000000000000003.png" / "e-0000000000000004.png");
+    put(textures / "notes.txt");
+    put(files / "crs" / "one.bin");
+    put(files / "two.bin");
+    put(root / "elsewhere" / "f-0000000000000005.png");
+    std::vector<std::pair<u64, std::string>> want = {{2, "a-0000000000000002.png"},
+                                                     {1, "b/c/x-0000000000000001.png"},
+                                                     {4, "d-0000000000000003.png/e-0000000000000004.png"}};
+    std::error_code ec; // (Windows makes links only for those allowed to)
+    fs::create_directory_symlink(root / "elsewhere", textures / "linked", ec);
+    if (!ec) {
+        fs::create_symlink(root / "elsewhere" / "f-0000000000000005.png", textures / "link-0000000000000006.png");
+        fs::create_directory_symlink(root / "elsewhere", files / "linked");
+        fs::create_symlink(root / "nowhere", textures / "gone-0000000000000007.png");
+        want.insert(want.end(), {{7, "gone-0000000000000007.png"},
+                                 {6, "link-0000000000000006.png"},
+                                 {5, "linked/f-0000000000000005.png"}});
+    }
+    for (auto& [key, path] : want) path = textures.string() + "/" + path;
+    CHECK(texture_pack::pictures_in(textures.string()) == want);
+    CHECK(texture_pack::pictures_in((root / "nowhere").string()).empty());
+    Vfs vfs(nullptr);
+    vfs.scan_mods((root / "mods").string(), nullptr);
+    std::vector<std::string> listed = {"crs/one.bin", "two.bin"};
+    if (!ec) listed.insert(listed.begin() + 1, "linked/f-0000000000000005.png");
+    CHECK(vfs.mods().size() == 1 && vfs.mods()[0].files == listed);
+    // Each entry as the system describes it when asked.
+    for (const auto& dir : {textures, files, root})
+        for (const HostName& e : host_dir_names(dir.string())) CHECK(e.dir == host_is_directory((dir / e.name).string()));
+}
+
 TEST(texture_pack_replaces_decoded_sets) {
     const Bytes set = synthetic_set(true);
     const std::vector<u64> keys = texture_pack::keys_of_set(set);
@@ -161,6 +262,128 @@ TEST(texture_pack_replaces_decoded_sets) {
 
 // Cars (Options::gs_mip_levels): a texture whose TEX1 has MXL 0 is sampled from its full-size image
 // only, as the GS samples it; MXL > 0 keeps its mips, and so does a texture pack's picture.
+// A set of 8x8 textures, each of a colour of its own, and a pack of pictures for them: found through for_each_picture.
+TEST(texture_pack_replaces_a_large_set) {
+    tex1::Source source;
+    for (u32 i = 0; i < 40; ++i) {
+        tex1::Texture t;
+        t.psm = u32(Psm::CT32), t.width = 8, t.height = 8, t.tex0 = 1ull << 34;
+        t.texels.assign(64, 0x80000000u | (i + 1) * 0x010203u);
+        source.textures.push_back(std::move(t));
+    }
+    const Bytes set = tex1::write_tex1(source);
+    const std::vector<u64> keys = texture_pack::keys_of_set(set);
+    CHECK(keys.size() == 40);
+    std::vector<scene::Texture> plain, packed;
+    gtm1::decode_texture_set(set, plain, "t", 0, nullptr, false);
+
+    const auto dir = test::temp_dir("tp-large-set");
+    auto pack = std::make_shared<texture_pack::Pack>();
+    for (u32 i = 0; i < 40; ++i) {
+        const std::string path = (dir / (texture_pack::key_name(keys[i]) + ".png")).string();
+        if (i % 5 == 1) continue; // no picture
+        if (i % 5 == 2) CHECK(write_host_file(path, Bytes(100, u8(i)))); // not a PNG
+        else if (i % 5 != 3) write_png(path, 16 + i, 24, std::vector<u32>((16 + i) * 24, 0xFF000000u | i));
+        CHECK(pack->add_file(keys[i], path)); // (i % 5 == 3: its file is missing)
+    }
+    PackScope scope(pack);
+    for (int again = 0; again < 2; ++again) {
+        packed.clear();
+        gtm1::decode_texture_set(set, packed, "t");
+        CHECK(packed.size() == 40);
+        for (u32 i = 0; i < packed.size(); ++i) {
+            const bool replaced = i % 5 == 0 || i % 5 == 4;
+            CHECK(packed[i].name == plain[i].name);
+            CHECK(packed[i].width == (replaced ? 16 + i : 8) && packed[i].height == (replaced ? 24u : 8u));
+            CHECK(packed[i].rgba == (replaced ? scene::Texels((16 + i) * 24, 0xFF000000u | i) : plain[i].rgba));
+            CHECK(packed[i].nearest == (!replaced && plain[i].nearest));
+        }
+    }
+}
+
+// Helpers take a large picture only while there is room for it; the callers go ahead on their own, as without helpers.
+TEST(texture_pack_pictures_in_hand_are_bounded) {
+    const auto dir = test::temp_dir("tp-in-hand");
+    for (const u32 height : {2048u, 4096u}) { // (a helper has room for the first, if any)
+        const std::string path = write_png(dir / "large.png", 4096, height, std::vector<u32>(4096 * height, 0xFF102030u));
+        texture_pack::Pack pack; // (one file under many keys: a picture each)
+        for (u64 k = 0; k < 24; ++k) pack.add_file(k, path);
+        texture_pack::pictures_in_hand();
+        std::atomic<int> right{0};
+        parallel_for(3, 3, [&](size_t caller) { // (cars are built on several threads)
+            texture_pack::for_each_picture(8, [&](size_t k) {
+                const auto image = pack.find(caller * 8 + k);
+                if (image && image->width == 4096 && image->rgba.back() == 0xFF102030u) ++right;
+            });
+        });
+        CHECK(right == 24);
+        const texture_pack::PicturesInHand hand = texture_pack::pictures_in_hand();
+        const u64 one = 8ull * 4096 * height + (1 << 20);
+        CHECK(hand.most <= 3 * one + (height == 2048 ? hand.limit : 0));
+        CHECK(texture_pack::pictures_in_hand().most == 0); // (all given back)
+    }
+}
+
+// Every picture is tried, even when all helpers give up for want of room before the caller has had a turn.
+TEST(texture_pack_for_each_picture_leaves_none_out) {
+    if (!texture_pack::pictures_in_hand().helpers) return;
+    const u8 head[] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 16, 0, 0, 0, 16, 0};
+    const std::string path = (test::temp_dir("tp-no-room") / "4096x4096.png").string(); // (nothing after its size)
+    CHECK(write_host_file(path, Bytes(std::begin(head), std::end(head))));
+    texture_pack::Pack pack;
+    for (u64 k = 0; k < 24; ++k) pack.add_file(k, path);
+    int left_out = 0;
+    for (int round = 0; round < 500; ++round) {
+        std::vector<std::atomic<int>> tries(24);
+        texture_pack::for_each_picture(tries.size(), [&](size_t k) {
+            if (tries[k]++) return;
+            try {
+                pack.find(k);
+            } catch (const std::exception&) { // (too short; a helper without room throws something else)
+            }
+        });
+        for (const auto& t : tries) left_out += t == 0;
+    }
+    CHECK(left_out == 0);
+}
+
+// What fails beside helpers is done again by the caller alone; an error there is the caller's.
+TEST(texture_pack_for_each_picture_does_failures_again) {
+    const unsigned helpers = texture_pack::pictures_in_hand().helpers;
+    const std::thread::id caller = std::this_thread::get_id();
+    std::vector<std::atomic<int>> tries(20);
+    std::atomic<bool> alone{true};
+    if (helpers) {
+        texture_pack::for_each_picture(tries.size(), [&](size_t k) {
+            if (++tries[k] == 1 && k % 3 != 1) throw std::bad_alloc();
+            if (tries[k] == 2 && std::this_thread::get_id() != caller) alone = false;
+        });
+        for (size_t k = 0; k < tries.size(); ++k) CHECK(tries[k] == (k % 3 != 1 ? 2 : 1));
+        CHECK(alone);
+    }
+    std::string error;
+    try {
+        texture_pack::for_each_picture(20, [&](size_t k) {
+            if (k == 7 || k == 12) throw FormatError("picture " + std::to_string(k));
+        });
+    } catch (const FormatError& e) {
+        error = e.what();
+    }
+    CHECK(error == "picture 7");
+    CHECK(texture_pack::pictures_in_hand().helpers == helpers); // (all given back)
+    // However many ask at once, the threads at work are the callers and the helpers they share.
+    std::atomic<int> now{0}, most{0};
+    parallel_for(6, 6, [&](size_t) {
+        texture_pack::for_each_picture(30, [&](size_t) {
+            const int n = ++now;
+            for (int m = most; n > m && !most.compare_exchange_weak(m, n);) {}
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            --now;
+        });
+    });
+    CHECK(most <= 6 + int(helpers) && helpers <= 4);
+}
+
 TEST(texture_set_mip_levels_follow_tex1) {
     Bytes set = synthetic_set(false);
     std::vector<scene::Texture> t;
@@ -250,12 +473,56 @@ TEST(texture_pack_dump_names_by_key) {
     texture_pack::Dump mixed(root2.string());
     CHECK(mixed.add_file("courses/US/still", look_alike, &ok) == 1 && ok);
     CHECK(mixed.add_file("courses/US/lit", animated, &ok) == 0 && ok);
+    CHECK(mixed.finish());
     const std::string base = "set0-0", tail = "-" + texture_pack::key_name(anim_key) + ".png";
     CHECK(!read_host_file((root2 / "courses/US/still" / (base + tail)).string()).has_value());
     CHECK(read_host_file((root2 / "courses/US/still" / (base + "-anim" + tail)).string()).has_value());
     CHECK(texture_pack::dump_reads("cars/day/am0006"));
     CHECK(!texture_pack::dump_reads("stream/akasaka_full.pss"));
     CHECK(!texture_pack::dump_reads("bgm/demo_a01.ads"));
+}
+
+TEST(texture_pack_dump_is_the_same_with_helpers) {
+    const std::vector<std::pair<std::string, Bytes>> files = dump_files();
+    const u64 anim_key = texture_pack::keys_of_set(synthetic_set(true))[0], blocked = texture_pack::keys_of_set(square_set(8, 33))[0];
+    // Whole; with a picture that cannot be written; with the still picture that cannot be; stopped before the end.
+    for (int run = 0; run < 4; ++run) {
+        std::unordered_map<std::string, Bytes> expected;
+        size_t saved = 0;
+        for (unsigned helpers : {0u, 1u, 3u}) {
+            const auto root = test::temp_dir("tp-dump-helpers");
+            if (run == 1) std::filesystem::create_directories(root / "cars/2" / ("set2-0-" + texture_pack::key_name(blocked) + ".png"));
+            if (run == 2) std::filesystem::create_directories(root / "cars/3" / ("set11-0-" + texture_pack::key_name(anim_key) + ".png"));
+            bool ok = true;
+            size_t total = 0;
+            {
+                texture_pack::Dump dump(root.string(), helpers);
+                for (size_t f = 0; f < (run == 3 ? 5 : files.size()); ++f) total += dump.add_file(files[f].first, files[f].second, &ok);
+                if (run != 3) ok = dump.finish() && ok, total = dump.saved();
+            }
+            const std::unordered_map<std::string, Bytes> got = tree(root);
+            CHECK(ok == (run == 0 || run == 3));
+            CHECK(got.count("textures.txt") == (run != 3));
+            CHECK(got.size() == total + (run != 3));
+            CHECK(got.count("cars/3/set11-0-anim-" + texture_pack::key_name(anim_key) + ".png") == (run != 2));
+            if (!helpers) expected = got, saved = total;
+            CHECK(got == expected && total == saved);
+        }
+        CHECK(saved == (run == 0 ? 121u : run == 3 ? 51u : 120u));
+    }
+}
+
+TEST(texture_pack_dump_says_when_nothing_can_be_written) {
+    const std::vector<std::pair<std::string, Bytes>> files = dump_files();
+    const std::string file = (test::temp_dir("tp-dump-refused") / "a file").string();
+    CHECK(write_host_file(file, ByteSpan()));
+    for (unsigned helpers : {0u, 3u}) {
+        texture_pack::Dump dump(file, helpers); // (its folders would be inside a file)
+        bool ok = true;
+        for (const auto& [path, data] : files) dump.add_file(path, data, &ok);
+        CHECK(!ok); // (known before the end)
+        CHECK(!dump.finish() && dump.saved() == 0);
+    }
 }
 
 TEST(glb_export_round_trip) {
@@ -790,8 +1057,8 @@ TEST(texture_pack_pcsx2_registration_and_priority) {
     // A pack keeps its picture count while it is off.
     vfs.scan_mods(mods.string(), nullptr);
     vfs.set_mod_enabled(id, false);
-    for (const ModInfo& m : vfs.mods())
-        if (m.id == id) CHECK(m.texture_count() == 1);
+    const auto off = std::find_if(vfs.mods().begin(), vfs.mods().end(), [&](const ModInfo& m) { return m.id == id; });
+    CHECK(off != vfs.mods().end() && off->texture_count() == 1);
 }
 
 TEST(texture_pack_pcsx2_saved_listing) {
@@ -806,12 +1073,6 @@ TEST(texture_pack_pcsx2_saved_listing) {
     CHECK(!id.empty());
     if (id.empty()) return;
     const std::string mod_root = (mods / id).string(), folder = (root / "external").string() + "/textures/SCUS-97328/replacements";
-    auto mod = [&](const Vfs& v, const std::string& which) -> const ModInfo* {
-        for (const ModInfo& m : v.mods())
-            if (m.id == which) return &m;
-        return nullptr;
-    };
-
     // The first scan lists the pack and keeps the list; a mod's own replacements folder keeps none.
     Vfs vfs(nullptr);
     vfs.scan_mods(mods.string(), nullptr);
@@ -868,11 +1129,6 @@ TEST(texture_pack_mod_off_listed_when_turned_on) {
     const std::string id = texture_pack::register_pcsx2_pack(mods.string(), (root / "external").string(), "SCUS-97328", error);
     CHECK(!id.empty());
     if (id.empty()) return;
-    auto mod = [&](const Vfs& v, const std::string& which) -> const ModInfo* {
-        for (const ModInfo& m : v.mods())
-            if (m.id == which) return &m;
-        return nullptr;
-    };
     IniDocument config;
     config.set("mods", "own", "off");
     config.set("mods", id, "off");

@@ -2,6 +2,7 @@
 
 #include "base/file.h"
 #include "base/config.h"
+#include "disc/disc.h"
 #include "platform/document_tree.h"
 #include "formats/png_reader.h"
 #include "formats/png_writer.h"
@@ -31,22 +32,12 @@ std::vector<u32> cut(const scene::Texture& t, const Tex1::Region& r) {
     return out;
 }
 
-// Files under `dir` (any depth), by name.
+// Files under `dir` (up to 16 folders deep), by name.
 void files_in(const std::string& dir, int depth, std::vector<std::pair<std::string, std::string>>& out) {
     if (depth > 16) return;
-    std::vector<std::string> names;
-    SDL_EnumerateDirectory(
-        dir.c_str(),
-        [](void* user, const char*, const char* name) {
-            static_cast<std::vector<std::string>*>(user)->push_back(name);
-            return SDL_ENUM_CONTINUE;
-        },
-        &names);
-    std::sort(names.begin(), names.end());
-    for (const std::string& name : names) {
-        const std::string path = dir + "/" + name;
-        if (host_is_directory(path)) files_in(path, depth + 1, out);
-        else out.emplace_back(name, path);
+    for (const HostName& e : host_dir_names(dir)) {
+        if (e.dir) files_in(dir + "/" + e.name, depth + 1, out);
+        else out.emplace_back(e.name, dir + "/" + e.name);
     }
 }
 
@@ -232,18 +223,11 @@ void collect_pictures(const std::string& dir, int depth, std::vector<std::pair<s
         return;
     }
 #endif
-    std::vector<std::string> names;
-    SDL_EnumerateDirectory(dir.c_str(), [](void* out, const char*, const char* name) {
-        static_cast<std::vector<std::string>*>(out)->emplace_back(name);
-        return SDL_ENUM_CONTINUE;
-    }, &names);
-    std::sort(names.begin(), names.end());
-    for (const auto& filename : names) {
-        if (ends_with_png(filename)) {
-            if (auto name = pcsx2_lookup_name(filename)) out.emplace_back(std::move(*name), dir + "/" + filename);
-        } else {
-            const std::string path = dir + "/" + filename;
-            if (host_is_directory(path)) collect_pictures(path, depth + 1, out);
+    for (const HostName& e : host_dir_names(dir)) {
+        if (ends_with_png(e.name)) {
+            if (auto name = pcsx2_lookup_name(e.name)) out.emplace_back(std::move(*name), dir + "/" + e.name);
+        } else if (e.dir) {
+            collect_pictures(dir + "/" + e.name, depth + 1, out);
         }
     }
 }
@@ -321,17 +305,16 @@ std::string register_pcsx2_pack(const std::string& mods, const std::string& pick
             suffix = rel + "replacements";
             break;
         }
+    const auto end = root.find_last_of("/\\");
+    const std::string name = root.substr(end == std::string::npos ? 0 : end + 1);
     if (suffix.empty()) {
-        const size_t slash = root.find_last_of("/\\");
-        if (to_lower(root.substr(slash == std::string::npos ? 0 : slash + 1)) == "replacements" && host_is_directory(root))
+        if (to_lower(name) == "replacements" && host_is_directory(root))
             suffix = ".";
         else {
             error = "Choose a PCSX2 pack folder with a replacements folder.";
             return {};
         }
     }
-    const auto end = root.find_last_of("/\\");
-    const std::string name = root.substr(end == std::string::npos ? 0 : end + 1);
     std::string stem = "pcsx2_";
     for (unsigned char c : name)
         if (stem.size() < 60) stem += std::isalnum(c) ? char(std::tolower(c)) : '_';
@@ -357,6 +340,21 @@ std::string register_pcsx2_pack(const std::string& mods, const std::string& pick
 
 namespace {
 
+// The widen_pcsx2_alpha mode (0-2) that turns `reference`, a region's pixels as PCSX2 names them, into the texture's
+// own pixels there (`base`, `stride` wide); 3: none does.
+int alpha_mode(const std::vector<u32>& reference, const u32* base, u32 stride, const Tex1::Region& region) {
+    int alpha = 0;
+    for (; alpha < 3; ++alpha) {
+        bool matches = true;
+        for (u32 y = 0; y < region.height && matches; ++y)
+            for (u32 x = 0; x < region.width && matches; ++x)
+                matches = widen_pcsx2_alpha(reference[size_t(y) * region.width + x], alpha) ==
+                    base[size_t(y + region.y) * stride + x + region.x];
+        if (matches) break;
+    }
+    return alpha;
+}
+
 std::shared_ptr<const Image> lookup_set_picture(const Pack& pack, const Tex0& tex0, const Clamp& clamp,
                                                const GsMemory* gs, u64 native_key, Pcsx2Name& name) {
     if (gs && pack.has_pcsx2()) name = name_of(tex0, clamp, *gs);
@@ -367,6 +365,11 @@ std::shared_ptr<const Image> lookup_set_picture(const Pack& pack, const Tex0& te
 }
 
 } // namespace
+
+bool has_picture_for(const Pack& pack, const Tex1& set, size_t index, const GsMemory* gs, u64 native_key, const Tex0& tex0) {
+    return pack.contains(native_key) ||
+           (gs && pack.has_pcsx2() && pack.contains_pcsx2(name_of(tex0, set.textures[index].clamp, *gs).name));
+}
 
 std::shared_ptr<const Image> replacement_for_set(const Pack& pack, const Tex1& set, size_t index, const GsMemory* gs,
                                                 const u32* base, u64 native_key, const Tex0* effective_tex0) {
@@ -381,18 +384,7 @@ std::shared_ptr<const Image> replacement_for_set(const Pack& pack, const Tex1& s
     // A PCSX2 picture that does not fit the texture gives way to a native one of a lower priority.
     const auto native = [&] { return pack.find(native_key); };
     const Tex1::Region& region = n.part;
-    if (!region.width || !region.height || region.x + region.width > width || region.y + region.height > height)
-        return native();
-    const auto reference = pcsx2_pixels(tex0, *gs, region);
-    int alpha = 0;
-    for (; alpha < 3; ++alpha) {
-        bool matches = true;
-        for (u32 y = 0; y < region.height && matches; ++y)
-            for (u32 x = 0; x < region.width && matches; ++x)
-                matches = widen_pcsx2_alpha(reference[size_t(y) * region.width + x], alpha) ==
-                    base[size_t(y + region.y) * width + x + region.x];
-        if (matches) break;
-    }
+    const int alpha = alpha_mode(pcsx2_pixels(tex0, *gs, region), base, width, region);
     if (alpha == 3) return native();
     const double sx = double(raw->width) / region.width, sy = double(raw->height) / region.height;
     const auto w = std::max(1l, std::lround(width * sx)), h = std::max(1l, std::lround(height * sy));
@@ -439,14 +431,7 @@ std::optional<Tex1::Image> pcsx2_ui_picture(const Tex1& set, const GsMemory& gs,
     // A PCSX2 picture that does not fit the texture gives way to a native one of a lower priority.
     if (n.part.x != region.x || n.part.y != region.y || n.part.width != region.width || n.part.height != region.height)
         return cropped(pack->find(native_key));
-    const auto base = set.decode(gs, i);
-    const auto reference = pcsx2_pixels(texture.tex0, gs, region);
-    int alpha = 0;
-    for (; alpha < 3; ++alpha) {
-        if (std::equal(reference.begin(), reference.end(), base.rgba.begin(),
-                       [&](u32 px, u32 orig) { return widen_pcsx2_alpha(px, alpha) == orig; }))
-            break;
-    }
+    const int alpha = alpha_mode(pcsx2_pixels(texture.tex0, gs, region), full.data(), width, region);
     if (alpha == 3) return cropped(pack->find(native_key));
     Tex1::Image out;
     out.original_width = region.width;
@@ -521,12 +506,7 @@ std::optional<Pcsx2Index::Match> Pcsx2Index::find_name(const std::string& name) 
     return std::nullopt;
 }
 
-std::string pcsx2_serial(const std::string& serial) {
-    std::string out;
-    for (char c : serial)
-        if (c != '.') out += c == '_' ? '-' : c;
-    return out;
-}
+std::string pcsx2_serial(const std::string& serial) { return short_serial(serial); }
 
 std::string dump_folder(const std::string& serial) {
     return "texture-dump/" + (serial.empty() ? std::string("disc") : pcsx2_serial(serial));

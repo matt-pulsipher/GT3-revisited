@@ -36,7 +36,8 @@ std::string hex64(u64 v) {
     return b;
 }
 
-// Strings are written as-is with spaces and '%' escaped, "-" for empty.
+} // namespace
+
 std::string esc(const std::string& s) {
     if (s.empty()) return "-";
     std::string o;
@@ -52,6 +53,8 @@ std::string esc(const std::string& s) {
     }
     return o == "-" ? "%2D" : o;
 }
+
+namespace {
 
 std::string unesc(const std::string& s) {
     if (s == "-") return {};
@@ -149,24 +152,14 @@ namespace ps2save {
 void wr32(Bytes& b, size_t o, u32 v) { std::memcpy(&b[o], &v, 4); }
 void wr16(Bytes& b, size_t o, u16 v) { std::memcpy(&b[o], &v, 2); }
 void wr64(Bytes& b, size_t o, u64 v) { std::memcpy(&b[o], &v, 8); }
-float rdf(ByteSpan d, size_t o) {
-    float f;
-    u32 v = rd32(d, o);
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 void wrf(Bytes& b, size_t o, float f) {
     u32 v;
     std::memcpy(&v, &f, 4);
     wr32(b, o, v);
 }
 
-std::string label_of(const data::CarDatabase& db, data::TableId t, u64 code) {
-    if (!code) return {};
-    for (ByteSpan r : db.table(t).records)
-        if (rd64(r, 0) == code) return db.label(code);
-    return db.label(code);
-}
+std::string label_of(const data::CarDatabase& db, u64 code) { return code ? db.label(code) : std::string(); }
 
 // Ranking records (license 0x154, time trial 0x2A4, records 0x300) keep a 32-byte block per
 // entry that the original encodes from the run after the name entry (30 characters, I: the
@@ -203,7 +196,7 @@ std::vector<RankEntry> read_ranking(ByteSpan d, size_t r, bool speed, const data
         RankEntry e;
         e.value = speed ? double(v) * 1e-5 * 3.6 : v / 1000.0;
         e.name = fixed_str(d, r + 0x30 + 16 * k, 16);
-        e.car = label_of(db, data::TableId::Car, rd64(d, r + 0xF0 + 8 * k));
+        e.car = label_of(db, rd64(d, r + 0xF0 + 8 * k));
         e.stamp = rd32(d, r + 0x150 + 4 * k);
         e.code = read_code(d, r + 0x180 + 32 * k);
         out.push_back(std::move(e));
@@ -490,9 +483,10 @@ GameState load_from_text(const std::string& text) {
             c.car = unesc(label), c.wheel = unesc(wheel), c.origin = unesc(origin);
             s.garage.push_back(std::move(c));
             car = &s.garage.back();
-        } else if (key == "parts") {
-            need(car != nullptr);
-            for (u64& p : car->parts) {
+        } else if (key == "parts" || key == "sparts") { // (a garage car's, the last setting file's)
+            const bool garage = key == "parts";
+            need(garage ? car != nullptr : !s.setting_files.empty());
+            for (u64& p : garage ? car->parts : s.setting_files.back().parts) {
                 std::string h;
                 need(bool(l >> h));
                 p = std::stoull(h, nullptr, 16);
@@ -513,13 +507,6 @@ GameState load_from_text(const std::string& text) {
             need(bool(l >> label >> f.day >> f.ref_final));
             f.car = unesc(label);
             s.setting_files.push_back(std::move(f));
-        } else if (key == "sparts") {
-            need(!s.setting_files.empty());
-            for (u64& p : s.setting_files.back().parts) {
-                std::string h;
-                need(bool(l >> h));
-                p = std::stoull(h, nullptr, 16);
-            }
         } else if (key == "sinfo") {
             need(!s.setting_files.empty());
             SettingFile& f = s.setting_files.back();
@@ -560,14 +547,10 @@ GameState load_from_text(const std::string& text) {
             need(bool(l >> h) && h.size() % 2 == 0);
             s.ps2_options.clear();
             for (size_t i = 0; i < h.size(); i += 2) s.ps2_options.push_back(u8(std::stoi(h.substr(i, 2), nullptr, 16)));
-        } else if (key == "fcomment") {
+        } else if (key == "fcomment" || key == "player") {
             std::string n;
             need(bool(l >> n));
-            s.file_comment = unesc(n);
-        } else if (key == "player") {
-            std::string n;
-            need(bool(l >> n));
-            s.player_name = unesc(n);
+            (key == "fcomment" ? s.file_comment : s.player_name) = unesc(n);
         } else if (key == "trophyflags") {
             need(bool(l >> s.trophy_flags));
         } else if (key == "arcade") {
@@ -781,7 +764,7 @@ void write_settings(Bytes& p, size_t o, sim::CarSettings st) {
 // Car setup record (0x1D0) <-> car label, parts, settings.
 void decode_car_equipments(ByteSpan r, const data::CarDatabase& db, std::string& car, std::array<u64, 27>& parts,
                sim::CarSettings& st, int& ref_final) {
-    car = label_of(db, data::TableId::Car, rd64(r, 0));
+    car = label_of(db, rd64(r, 0));
     for (int k = 0; k < 26; ++k) {
         int slot = part_slot(kEqSlotTables[k]);
         if (slot >= 0) parts[size_t(slot)] = rd64(r, 0x18 + 8 * size_t(k));
@@ -831,15 +814,9 @@ Bytes ps2save::close_payload(Bytes p, u16 major, u16 minor) {
 
 GarageCar ps2save::read_garage_car(ByteSpan r, const data::CarDatabase& db) {
     GarageCar c;
-    c.car = label_of(db, data::TableId::Car, rd64(r, 0));
+    decode_car_equipments(r, db, c.car, c.parts, c.settings, c.ref_final);
     c.color = s32(rd32(r, 0x0C));
-    for (int k = 0; k < 26; ++k) {
-        int slot = part_slot(kEqSlotTables[k]);
-        if (slot >= 0) c.parts[size_t(slot)] = rd64(r, 0x18 + 8 * size_t(k));
-    }
-    c.wheel = rd64(r, 0xE8) ? label_of(db, data::TableId::Wheel, rd64(r, 0xE8)) : std::string();
-    read_settings(r, db, c.parts, c.settings);
-    c.ref_final = s32(rd32(r, 0x1AC));
+    c.wheel = label_of(db, rd64(r, 0xE8));
     for (int b = 0; b < 87; ++b)
         if (r[0x1D0 + size_t(b >> 3)] & (1 << (b & 7))) c.owned.set(size_t(b));
     c.cond.odometer_m = double(rd32(r, 0x1D0 + 0x0C)) * 2;
@@ -868,19 +845,12 @@ int disc_paint(const GarageCar& c, const GtData& data) {
 void ps2save::write_garage_car(Bytes& p, size_t o, const GarageCar& c, const GtData& data) {
     const data::CarDatabase& db = data.db;
     const int paint = disc_paint(c, data);
-    wr64(p, o, db::id_hash(c.car));
+    encode_eq(p, o, c.car, c.parts, c.settings, c.ref_final, db);
     // The paint's carcolor.db id, then its place in the model's list. The race's color draw (0x176C28) looks the id up and
     // does not check the result: an id the disc does not have ends in a null read, a crash on the console (issue 308).
     wr32(p, o + 0x08, data.color_id(c.car, paint));
     wr32(p, o + 0x0C, u32(paint));
-    if (const data::Car* car = db.car(c.car); car && car->bytes.size() > 0xF1) wr16(p, o + 0x10, car->bytes[0xF1]);
-    for (int k = 0; k < 26; ++k) {
-        int slot = part_slot(kEqSlotTables[k]);
-        if (slot >= 0) wr64(p, o + 0x18 + 8 * size_t(k), c.parts[size_t(slot)]);
-    }
     wr64(p, o + 0xE8, c.wheel.empty() ? 0 : db::id_hash(c.wheel));
-    write_settings(p, o, c.settings);
-    wr32(p, o + 0x1AC, u32(c.ref_final));
     for (int b = 0; b < 87; ++b)
         if (c.owned.test(size_t(b))) p[o + 0x1D0 + size_t(b >> 3)] |= u8(1 << (b & 7));
     wr32(p, o + 0x1D0 + 0x0C, u32(c.cond.odometer_m / 2));
@@ -910,15 +880,7 @@ Bytes export_ps2_setting(const SettingFile& f, const GtData& data) {
 
 GameState import_ps2_save(ByteSpan file, const GtData& data) {
     if (data.game == GameKind::Concept) return import_concept_ps2_save(file, data);
-    if (file.size() < kHeader) throw FormatError("GAMEDATA: too short");
-    u32 hsize = rd32(file, 0), psize = rd32(file, 4);
-    u16 major = rd16(file, 0x0A);
-    if (major != kMajor) throw FormatError("GAMEDATA: unsupported version " + std::to_string(major));
-    if (size_t(hsize) + psize > file.size()) throw FormatError("GAMEDATA: truncated");
-    ByteSpan stored = file.subspan(hsize, psize);
-    if (crc32(stored) != rd32(file, 0x0C)) throw FormatError("GAMEDATA: CRC mismatch");
-    Bytes p(stored.begin(), stored.end());
-    for (u8& b : p) b = u8(~b);
+    const Bytes p = open_payload(file, kMajor, "GAMEDATA");
     ByteSpan d(p);
     const data::CarDatabase& db = data.db;
 
@@ -955,9 +917,7 @@ GameState import_ps2_save(ByteSpan file, const GtData& data) {
         s.garage.push_back(std::move(c));
     }
     for (u32 i = 0; i < nwheels; ++i, o += kWheelRec) {
-        ByteSpan r = d.subspan(o, kWheelRec);
-        std::string name;
-        for (size_t k = 4; k < kWheelRec && r[k]; ++k) name.push_back(char(r[k]));
+        const std::string name = fixed_str(d, o + 4, kWheelRec - 4);
         if (!name.empty()) s.wheels.push_back(name); // entry 0: the stock-wheel placeholder
     }
     for (int i = 0; i < kLicenseCount * kTestsPerLicense; ++i) {
@@ -1170,17 +1130,7 @@ Bytes export_ps2_save(const GameState& s, const GtData& data) {
         Bytes opt = s.ps2_options.size() == kOptions ? s.ps2_options : default_ps2_options(data);
         std::memcpy(&p[o], opt.data(), kOptions);
     }
-    for (u8& b : p) b = u8(~b);
-    size_t total = (kHeader + psize + 0x3F) & ~size_t(0x3F);
-    Bytes f(total, 0);
-    wr32(f, 0, u32(kHeader));
-    wr32(f, 4, u32(psize));
-    wr16(f, 8, gamedata_minor(data.region));
-    wr16(f, 0x0A, kMajor);
-    wr32(f, 0x0C, crc32(p));
-    std::memcpy(&f[0x10], "Base", 4);
-    std::memcpy(&f[kHeader], p.data(), psize);
-    return f;
+    return close_payload(std::move(p), kMajor, gamedata_minor(data.region));
 }
 
 Ps2ReplayPad ps2_replay_pad(ByteSpan o) {

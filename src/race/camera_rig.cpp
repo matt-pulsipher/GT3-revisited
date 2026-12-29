@@ -90,8 +90,6 @@ void CameraRig::next_mode() {
         size_t i = 0;
         while (i < customs_.size() && customs_[i].id != custom_id_) ++i;
         custom_from(i < customs_.size() ? i + 1 : customs_.size());
-    } else if (mode_ == CameraMode::Bumper) {
-        set_mode(CameraMode::Chase);
     } else if (mode_ == CameraMode::Chase && !gt3_views_) {
         set_mode(CameraMode::ChaseFar);
     } else if (mode_ == CameraMode::Chase || mode_ == CameraMode::ChaseFar) {
@@ -162,6 +160,7 @@ void CameraRig::snap(const sim::VehicleState& s) {
     lag_time_ = 0;
     chase_height_ = s.position.y;
     snapped_ = true;
+    ++snaps_;
     last_cut_.reset(); // (the eye jumps)
 }
 
@@ -180,11 +179,26 @@ void CameraRig::clear_free_view() {
 
 void CameraRig::update(const sim::VehicleState& s, const sim::VehicleSetup& setup, const PadState& pad, double dt) {
     if (free_) return; // (photo mode: the view is set_free_view's)
+    modded_ = false;
     place(s, setup, pad, dt);
     // The listener's motion for the sounds' Doppler: the eye's displacement, restarted at a cut.
     const std::pair<Shot, int> cut{shot(), director_ ? director_->cut_serial() : -1};
     if (dt > 0) eye_velocity_ = last_cut_ == cut ? (eye_ - last_eye_) * float(1.0 / dt) : render::Vec3{};
     last_eye_ = eye_, last_cut_ = cut;
+}
+
+const char* CameraRig::mod_view() const {
+    if (intro_) return "start";
+    switch (mode_) {
+    case CameraMode::Chase: return "chase";
+    case CameraMode::ChaseFar: return "far_chase";
+    case CameraMode::Bumper: return "bumper";
+    case CameraMode::Roof: return "roof";
+    case CameraMode::Custom: return "custom";
+    case CameraMode::Orbit: return "orbit";
+    case CameraMode::Tv: return replay_car_mount_ ? "onboard" : "trackside";
+    default: return "other";
+    }
 }
 
 CameraSound CameraRig::sound_kind() const {
@@ -358,30 +372,28 @@ void CameraRig::place(const sim::VehicleState& s, const sim::VehicleSetup& setup
         break;
     }
     case CameraMode::ChaseFar: {
-        bool far = mode_ == CameraMode::ChaseFar;
-        float dist = (far ? 7.5f : 4.6f) + setup.length * 0.5f;
-        float height = far ? 2.4f : 1.55f;
+        float dist = 7.5f + setup.length * 0.5f;
+        float height = 2.4f;
         // Look back and the look around turn it round the car.
         const float turn = chase_yaw_ + (look_back_ ? kPi : -look_);
         render::Vec3 back{std::sin(turn), 0, std::cos(turn)};
         render::Vec3 base{pos.x, chase_height_, pos.z};
         eye_ = base + back * dist + render::Vec3{0, height, 0};
-        render::Vec3 target = base + render::Vec3{0, far ? 1.0f : 0.85f, 0} - back * 2.5f;
+        render::Vec3 target = base + render::Vec3{0, 1.0f, 0} - back * 2.5f;
         view_ = render::look_at(eye_, target, {0, 1, 0});
-        fovy_ = far ? 0.72f : 0.78f;
+        fovy_ = 0.72f;
         break;
     }
     case CameraMode::Roof: {
-        bool roof = true;
-        sim::Vec3 local = roof ? sim::Vec3{0, setup.height + 0.2f, 0.2f} : sim::Vec3{0, 0.62f, -setup.length * 0.5f + 0.15f};
+        sim::Vec3 local{0, setup.height + 0.2f, 0.2f};
         eye_ = rv(s.position + rotate(s.orientation, local));
         // Look back and the look around turn it about the car's up axis, as in-car.
         const float turn = look_back_ ? kPi : look_;
         render::Vec3 f = fwd;
         if (turn != 0) f = fwd * std::cos(turn) + render::normalize(render::cross(fwd, up)) * std::sin(turn);
-        render::Vec3 target = eye_ + f * 10.0f - up * (roof ? 0.9f : 0.25f);
+        render::Vec3 target = eye_ + f * 10.0f - up * 0.9f;
         view_ = render::look_at(eye_, target, up);
-        fovy_ = roof ? 0.85f : 0.9f;
+        fovy_ = 0.85f;
         break;
     }
     case CameraMode::Custom: {
@@ -406,7 +418,7 @@ void CameraRig::place(const sim::VehicleState& s, const sim::VehicleSetup& setup
         const render::Vec3 r = render::normalize(render::cross(f, u));
         // Look back and the look around turn the camera round the car's up axis through the
         // driver's eye: a chase-like camera goes round the car, a hood camera looks behind (its
-        // car is left out then: CameraRig::hides_car).
+        // car fades out when the body blocks the view: CameraRig::body_blocks_view).
         const render::Mat4 turn = render::rotate_y(-(look_back_ ? kPi : look_));
         render::Vec3 d, du;
         c->axes(d, du);
@@ -483,7 +495,6 @@ void CameraRig::place(const sim::VehicleState& s, const sim::VehicleSetup& setup
                 eye_ = rv(o.position + rotate(o.orientation, {0, 0.62f, -length * 0.5f + 0.15f}));
                 view_ = render::look_at(eye_, eye_ + of * 10.0f - ou * 0.25f, ou);
                 fovy_ = 0.9f;
-                focus_ = 100.0f;
                 replay_car_mount_ = true;
                 // An on-board mount: GT3's passes skip the car the camera rides (the eye is inside its nose).
                 replay_on_board_ = true;
@@ -542,8 +553,7 @@ void CameraRig::place(const sim::VehicleState& s, const sim::VehicleSetup& setup
         view_ = render::look_at(eye_, target, {0, 1, 0});
         focus_ = render::length(target - eye_);
         // Zoom so the car keeps a similar size on screen.
-        float dist = render::length(target - eye_);
-        fovy_ = std::clamp(2.0f * std::atan(6.0f / std::max(dist, 1.0f)) / tv_[size_t(best)].zoom, 0.08f, 0.9f);
+        fovy_ = std::clamp(2.0f * std::atan(6.0f / std::max(focus_, 1.0f)) / tv_[size_t(best)].zoom, 0.08f, 0.9f);
         break;
     }
     default: break;
@@ -640,6 +650,7 @@ CameraCar CameraRig::camera_car(const sim::VehicleState& s, const sim::VehicleSe
     c.pitch = pitch_of(s.orientation);
     c.front = c.rear = setup.length * 0.5f;
     c.half_width = setup.width * 0.5f;
+    c.below = q, c.height = setup.height;
     const sim::Quat& o = s.orientation;
     c.body = render::translate(c.pos) * render::rotate_quat(o.w, o.x, o.y, o.z);
     return c;

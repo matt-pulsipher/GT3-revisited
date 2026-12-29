@@ -1,9 +1,9 @@
 #version 450
 // Ray-traced shadows for CinemaPass (tier3 + rt_mode >= 1):
 //   - o_sun_sh (RGBA8): sun visibility (r), contact darkening (g), course shade attenuation (b), 1.0 (a).
-//     Traces soft sun-disc rays against car BLASes (preserving the course's baked static shadows).
-//   - o_light_vis (RG32UI): 48-bit per-pixel visibility mask for active tile spotlights (headlights, brake/tail
-//     lamps) traced against both cars and course geometry (barriers, walls, pillars, bridges).
+//     Traces soft sun-disc rays (four at high quality, else one); which receivers trace course scenery: section 1.
+//   - o_light_vis (RG32UI): 48-bit per-pixel visibility mask for active tile lights (headlights, brake/tail
+//     lamps, streetlamps); which lights trace course scenery: section 2.
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 struct RtNode {
@@ -49,11 +49,10 @@ layout(set = 2, binding = 0) uniform RtShadowUBO {
     vec4 proj_info;     // x: tan_x, y: tan_y, z: out_w, w: out_h
     vec4 sun_dir_world; // xyz: normalized toward sun, w: sun_softness
     vec4 flags;         // x: do_sun, y: do_lights, z: is_half_res (1=half_dn/linear, 0=aux_dn/revZ), w: full_w
-    vec4 extra;         // x: full_h, y: high_quality (1 = 2 sun samples + streetlamp shadows), z: car_shade_count, w: light_count
+    vec4 extra;         // x: full_h, y: high_quality (1 = 4 sun samples, else 1), z: car_shade_count, w: light_count
     vec4 car_shade[6];  // xyz: car pos, w: course shade 0..1
     vec4 light_pos[kMaxLights]; // xyz: world pos, w: range
     vec4 light_dir[kMaxLights]; // xyz: world aim dir, w: cos_outer
-    vec4 light_col[kMaxLights]; // rgb: color, w: cos_inner
     uvec4 tlas_roots;           // x: car_tlas_root, y: shadow_tlas_root (kInvalidRoot if empty)
 } u;
 
@@ -350,7 +349,7 @@ void main() {
         imageStore(o_sun_sh, px, sun_out);
     }
 
-    // 2. Ray-traced headlight, brake-lamp and streetlamp shadows against BOTH cars and course scenery.
+    // 2. Ray-traced headlight, brake-lamp and streetlamp shadows.
     uvec2 vis_mask = uvec2(0xFFFFFFFFu, 0xFFFFFFFFu);
     if (do_lights) {
         vis_mask = lmask;

@@ -46,8 +46,8 @@ u32 F(float v) { return ps2f::from_host(v); }
 
 void setv(Ee& ee, int r, float x, float y, float z, float w) { ee.vf[size_t(r)] = {F(x), F(y), F(z), F(w)}; }
 
-void expect_v(DiffContext& ctx, const char* what, int r, float x, float y, float z, float w) {
-    const std::array<u32, 4> want{F(x), F(y), F(z), F(w)};
+void expect_bits(DiffContext& ctx, const char* what, int r, u32 x, u32 y, u32 z, u32 w) {
+    const std::array<u32, 4> want{x, y, z, w};
     const auto& got = ctx.ee.vf[size_t(r)];
     bool ok = got == want;
     std::string msg = std::string(what) + " vf" + std::to_string(r);
@@ -60,16 +60,8 @@ void expect_v(DiffContext& ctx, const char* what, int r, float x, float y, float
     ctx.check(ok, msg);
 }
 
-void expect_bits(DiffContext& ctx, const char* what, int r, u32 x, u32 y, u32 z, u32 w) {
-    const std::array<u32, 4> want{x, y, z, w};
-    const auto& got = ctx.ee.vf[size_t(r)];
-    bool ok = got == want;
-    std::string msg = std::string(what) + " vf" + std::to_string(r);
-    if (!ok) {
-        msg += ": got";
-        for (u32 g : got) msg += " " + hex32(g);
-    }
-    ctx.check(ok, msg);
+void expect_v(DiffContext& ctx, const char* what, int r, float x, float y, float z, float w) {
+    expect_bits(ctx, what, r, F(x), F(y), F(z), F(w));
 }
 
 void expect_u(DiffContext& ctx, const char* what, u64 got, u64 want) {
@@ -98,7 +90,7 @@ SELF_TEST(vu0_matrix_vector, "VMULAx/VMADDAy/VMADDAz/VMADDw 4x4 matrix * vector"
     setv(ee, 5, 1, 2, 3, 1);
     run_code(ee, {vmulax(5, 1), vmadday(5, 2), vmaddaz(5, 3), vmaddw(XYZW, 6, 4, 5)});
     expect_v(ctx, "mat*vec", 6, 11, 24, 39, 1);
-    expect_v(ctx, "acc via vf0 w", 5, 1, 2, 3, 1);
+    expect_v(ctx, "source vector kept", 5, 1, 2, 3, 1);
 }
 
 SELF_TEST(vu0_dest_mask, "only dest-enabled lanes are written") {
@@ -218,6 +210,7 @@ SELF_TEST(vu0_lqi_sqi, "VLQI/VSQI/VLQD/VSQD with VI increment") {
     put_quad(ee, 3, F(5), F(6), F(7), F(8));
     ee.vi[1] = 2;
     ee.vi[2] = 8;
+    put_quad(ee, 9, F(-1), F(-2), F(-3), F(-4)); // (z and w stay: the last store writes x and y only)
     // VLQI vf1,(vi1++) ; VLQI vf2,(vi1++) ; VSQI vf1,(vi2++) ; VSQI.xy vf2,(vi2++)
     run_code(ee, {sp2(XYZW, 1, 1, 0x34), sp2(XYZW, 2, 1, 0x34), sp2(XYZW, 2, 1, 0x35), sp2(X | Y, 2, 2, 0x35)});
     expect_v(ctx, "lqi 1", 1, 1, 2, 3, 4);
@@ -226,7 +219,7 @@ SELF_TEST(vu0_lqi_sqi, "VLQI/VSQI/VLQD/VSQD with VI increment") {
     expect_u(ctx, "vi2", ee.vi[2], 10);
     auto q8 = get_quad(ee, 8), q9 = get_quad(ee, 9);
     ctx.check(q8 == std::array<u32, 4>{F(1), F(2), F(3), F(4)}, "sqi stored quad 8");
-    ctx.check(q9[0] == F(5) && q9[1] == F(6), "sqi.xy stored quad 9 xy");
+    ctx.check(q9 == std::array<u32, 4>{F(5), F(6), F(-3), F(-4)}, "sqi.xy stored quad 9 xy");
     // VLQD vf3,(--vi1): vi1 4 -> 3, loads quad 3.
     run_code(ee, {sp2(XYZW, 3, 1, 0x36)});
     expect_v(ctx, "lqd", 3, 5, 6, 7, 8);
@@ -255,8 +248,8 @@ SELF_TEST(vu0_moves, "QMTC2/QMFC2/CTC2/CFC2") {
     expect_bits(ctx, "qmtc2", 5, 0x3F800000, 0x40000000, 0x40800000, 0x41000000);
     expect_u(ctx, "qmfc2 lo", ee.gpr[t0].lo, ee.gpr[a0].lo);
     expect_u(ctx, "qmfc2 hi", ee.gpr[t0].hi, ee.gpr[a0].hi);
-    expect_u(ctx, "vf0 qmfc2 w", ee.gpr[t1].hi >> 32, 0x3F800000);
-    expect_u(ctx, "vf0 qmfc2 xyz", ee.gpr[t1].lo, 0);
+    expect_u(ctx, "vf0 qmfc2 zw", ee.gpr[t1].hi, u64(0x3F800000) << 32);
+    expect_u(ctx, "vf0 qmfc2 xy", ee.gpr[t1].lo, 0);
 
     ee.gpr[a1].lo = 0x1234;
     ee.gpr[a2].lo = 0xFFFFFFFF80000001ull;
@@ -275,7 +268,6 @@ SELF_TEST(vu0_moves, "QMTC2/QMFC2/CTC2/CFC2") {
 
 SELF_TEST(vu0_clamp_flags, "PS2 float clamping and MAC/status flags") {
     Ee& ee = ctx.ee;
-    setv(ee, 1, 0, 0, 0, 0);
     ee.vf[1] = {0x7F7FFFFF, 0x7F7FFFFF, 0x3F800000, 0x00000000};
     ee.vf[2] = {0x7F7FFFFF, 0xFF7FFFFF, 0xBF800000, 0x3F800000};
     run_code(ee, {vmul(XYZW, 3, 1, 2), cfc2(v0, 17), cfc2(v1, 16)});
@@ -300,7 +292,6 @@ SELF_TEST(vu0_integer, "VIADD/VISUB/VIADDI/VIAND/VIOR/VMFIR/VMTIR/ILWR/ISWR") {
     expect_u(ctx, "vior", ee.vi[7], 5 | 7);
     // VMFIR sign extends; VMTIR takes the low 16 bits of the chosen lane.
     ee.vi[1] = 0xFFFE;
-    setv(ee, 9, 0, 0, 0, 0);
     ee.vf[9] = {0x11112222, 0x33334444, 0x55556666, 0x77778888};
     run_code(ee, {sp2(XYZW, 2, 1, 0x3D), sp2f(0, 2, 8, 9, 0x3C)  /* MTIR vi8 = vf9.z */});
     expect_bits(ctx, "mfir", 2, 0xFFFFFFFE, 0xFFFFFFFE, 0xFFFFFFFE, 0xFFFFFFFE);
@@ -363,10 +354,10 @@ SELF_TEST(vu0_random_unit, "VRINIT/VRGET/VRNEXT/VRXOR and trap on VCALLMS") {
     bool trapped = false;
     try {
         run_code(ee, {co(0, 0, 0, 0, 0x38)});  // VCALLMS
-    } catch (const EeTrap&) {
-        trapped = true;
+    } catch (const EeTrap& e) {
+        trapped = e.kind == TrapKind::Unimplemented && e.pc == kSelfCode;
     }
-    ctx.check(trapped, "VCALLMS traps");
+    ctx.check(trapped, "VCALLMS traps as Unimplemented");
 }
 
 } // namespace gt3r::diff

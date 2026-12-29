@@ -53,7 +53,7 @@ struct GtrcRecord {
     float start = 0, end = 0, duration = 0;
     u32 mount = 0;
     float zoom_min = 1, zoom_max = 100;
-    float dissolve = 0; // +0x64: seconds of dissolve at the cut to it (modes 0, 2, 3)
+    float dissolve = 0; // +0x64: seconds of dissolve at the cut away from it (a mode 3 record takes 1 s)
     // +0x1C: the shot's camera flag 0x2000 (DesignerCamera::vf13 0x202344, > 0.0): the heat haze
     // lenses on courses with Env0 flag 0x20 (presentation §L6). 0.0 or 1.0 on the disc.
     float haze = 0;
@@ -239,6 +239,8 @@ public:
     // `search_first` (the attract demo's change every 300 frames, mode 2's manual change)
     // searches at once, the current record included.
     void car_changed(double manual_seconds, bool search_first);
+    // A course shot chosen by an offline broadcast. Revalidate its stretch on the actual cut.
+    void request_record(int record) { requested_ = record; }
     // After it, mode 2's TOP / AUTO switch to another car: searches at once when it ends the
     // shot or the car is far off the view (off_view).
     void target_switched() { switched_ = true; }
@@ -267,7 +269,7 @@ public:
     // A new shot of modes 0, 2, 3 since the last call: the aim's move is over.
     bool take_aim_cut() { return std::exchange(aim_cut_, false); }
     // Mode 2's on-board cut on the partner's car, in its first 3 s (180 frames).
-    bool onboard_cut() const { return onboard_ && on_partner_ && onboard_time_ < kOnboardCutSeconds - 1e-6; }
+    bool onboard_cut() const { return on_partner() && camera_fresh(); }
     // The course camera's shot (or turn on board) is under 3 s (180 frames) old: mode 2's
     // TOP / AUTO waits (presentation §G3).
     bool camera_fresh() const { return armed_time_ < kOnboardCutSeconds - 1e-6; }
@@ -409,11 +411,12 @@ private:
     int state() const;
     Shot evaluate(const GtrcRecord& r, float D, const render::Vec3& car, double dt, const Pair* pair = nullptr);
     // (`car`: a new shot leaves the settled aim in it)
-    Shot update_shot(float s, int lap, render::Vec3& car, double dt, float aspect, const Pair* pair);
+    Shot update_shot(float s, int lap, render::Vec3& car, double dt, const Pair* pair);
 
     const GtrcScript* s_;
     int mode_ = 0;
     GameRandom rng_;
+    int requested_ = -1;
     int cur_ = -1, k_ = 0;     // the course camera's record (kept by mode 1's procedural cuts); mode 1's variant
     CourseCameraAim aim_;      // the course shot's aim and zoom (the camera operator)
     bool aim_restart_ = true;  // the next course-shot frame is a shot's first
@@ -433,7 +436,6 @@ private:
     int k0_ = 0;               // the car's lap variant at the cut
     bool onboard_ = false, on_partner_ = false; // turned on board (the in-car view, or mode 2's cut)
     bool turned_ = false;      // turned on board since the set-up (a later turn has no dissolve)
-    double onboard_time_ = 0;
     bool run_out_ = false;     // the shot ran out at its last evaluation
     float last_t_ = 0, last_D_ = 0;
     bool backwards_ = false;

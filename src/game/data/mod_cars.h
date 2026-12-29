@@ -22,10 +22,6 @@
 #include <string_view>
 #include <vector>
 
-namespace gt3r {
-class Vfs;
-}
-
 namespace gt3r::text {
 class JisTable;
 }

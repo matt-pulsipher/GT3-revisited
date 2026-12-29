@@ -165,10 +165,7 @@ void VideoExportSetup::step(VideoExportHost& host, int row, int dir) {
         break;
     default: return;
     }
-    const bool same = before.mp4 == s.mp4 && before.fps == s.fps && before.height == s.height && before.wide == s.wide &&
-                      before.shutter == s.shutter && before.samples == s.samples && before.reflections == s.reflections &&
-                      before.sound == s.sound && before.music == s.music && before.camera == s.camera;
-    if (same) return host.menu_sound(VideoExportHost::Sound::Disabled); // (at the list's end)
+    if (before == s) return host.menu_sound(VideoExportHost::Sound::Disabled); // (at the list's end)
     host.menu_sound(VideoExportHost::Sound::Cursor);
     host.settings_changed(s);
 }
@@ -360,7 +357,7 @@ std::optional<VideoExportPlan::Render> VideoExportPlan::next() {
     r.index = j;
     r.sample = race::photo_sample(race::photo_sample_in_time(j, n), n, race::PhotoShutter{0.0f, shutter_ticks_});
     r.sample.t = tick_t_[size_t(j - tick_first_)];
-    r.reset_first = fresh_;
+    r.reset_first = j == 0;
     r.first_in_tick = j == tick_first_;
     const bool last_here = j + 1 >= tick_end_ || drawn_ + 1 >= batch_;
     r.quiet = !last_here;
@@ -380,7 +377,6 @@ std::optional<VideoExportPlan::Render> VideoExportPlan::next() {
 
 void VideoExportPlan::rendered(const Render& r, bool env_ok) {
     if (r.mode != render::DrawOptions::Accumulate::Add) return;
-    if (r.reset_first) fresh_ = false;
     if (r.env) env_ok_ = env_ok;
     any_ = true;
     queued_ = r.wait_gpu ? 0 : queued_ + 1;
@@ -391,9 +387,7 @@ void VideoExportPlan::rendered(const Render& r, bool env_ok) {
 void VideoExportPlan::frame_written() {
     ++done_;
     // The next frame: the mean emptied as its first render is added (until then the preview keeps this one).
-    fresh_ = true;
     sub_ = 0, next_ = 0, tick_first_ = tick_end_ = 0;
-    tick_t_.clear();
     step_done_ = true;
     if (at_end_) finished_ = true;
 }

@@ -141,7 +141,6 @@ const PlanSite kPlanSites[] = {
 };
 struct PlanCall {
     PlanKind kind{};
-    u32 ra = 0;
     u64 a[4]{};
     u32 f12 = 0, f13 = 0;
     u32 car = 0;          // the record the call works on (0: none)
@@ -328,18 +327,17 @@ int pad_read_car_reg() { return sim::concept_program(program()) ? 16 : 17; }
 
 // The pit box heading the spawn hold turns to (0x1F2F08 -> 0x1F9E10: the AI course's stop line at the car's pit box F +0x4DE),
 // built from our AI course (Built::ai) and read only where the hold's mode needs it; its difference from the original's AI
-// course object (ti::mem_pit_box_heading) goes to `bad`. A variant (Call::vary) gets the original's.
-ee::F box_heading(Ee& e, u32 car, const ex::Car& c, std::string& bad, bool vary = false) {
+// course object (ti::mem_pit_box_heading) goes to `bad`.
+ee::F box_heading(Ee& e, u32 car, const ex::Car& c, std::string& bad) {
     if (c.hold < (ex::pal_rate(c) ? 25 : 30) || c.hold >= (ex::pal_rate(c) ? 225 : 270)) return {}; // spawn_offset's mode 2
     const ee::F ours = ex::pit_box_heading(ti::built().ai, c.pit_box), theirs = ti::mem_pit_box_heading(e, e.r32(car + 4), c.pit_box);
-    if (vary) return theirs;
     ++g_cover["spawn hold: the pit box heading"];
     if (ours.bits != theirs.bits && bad.empty()) bad = rh::fmt("pit box %d heading 0x%08X vs 0x%08X", c.pit_box, ours.bits, theirs.bits);
     return ours;
 }
 ee::F box_heading(const Call& call, const ex::Car& c) {
     std::string bad;
-    const ee::F r = box_heading(*call.ee, call.car, c, bad, call.vary);
+    const ee::F r = box_heading(*call.ee, call.car, c, bad);
     call.differ(bad);
     return r;
 }
@@ -414,7 +412,6 @@ ex::CourseOut course_out_rule(Ee& ee, u32 car, std::string& bad) {
 ex::CourseOut course_out_rule(const Call& call) {
     std::string bad;
     const ex::CourseOut r = course_out_rule(*call.ee, call.car, bad);
-    if (call.vary) return ti::mem_course_out(*call.ee, call.ee->r32(call.car + 4), r);
     call.differ(bad);
     return r;
 }
@@ -2237,8 +2234,8 @@ struct Stats {
 // the original called directly on it and ours on the changed mirror.
 // The base conductor's course-out rule (virtual 40, 0x1DA020) called directly on a copy of each car's record, in the races
 // whose conductor has it: the flag, the control source and the course-out ticks in their states, the lap progress in, at
-// and around the pit stretch (and below half a lap), every pair of wheel counts; ours (ex::course_out) must leave the same
-// record.
+// and around the pit stretch (and below half a lap), wheel counts of 0 to 4 at random (the first count is 4 in the first six
+// of a car's 12 cases, the second in every third case); ours (ex::course_out) must leave the same record.
 void run_course_out(Ee& ee, Rng& rng, Stats& s, u32 cond, int ncars, u32 copy, const std::string& where) {
     const u32 vt = ee.r32(cond + race_setup::kK8 + k_off(0x63A8)), e40 = vt + 8 * u32(conductor_slot(40));
     if (ee.r32(e40 + 4) != pa(0x001DA020)) return;
@@ -2332,14 +2329,19 @@ void run_rank_direct(Ee& ee, Rng& rng, Stats& gs, Stats& rs, u32 cond, int ncars
         ++gs.calls, ++gs.active;
         if (!d.empty() && ++gs.bad == 1) gs.first = where + rh::fmt(" case %d: ", k) + d;
         std::vector<ex::Car> ranked = cars;
+        // The first difference of the ranking (the order words, then every car) from ours.
+        const auto ranking_difference = [&] {
+            std::string r;
+            for (int i = 0; i < ncars && r.empty(); ++i)
+                if (const s32 t = s32(ee.r32(cond + cond_off(0xE388) + 4 * u32(i))); t != order[size_t(i)]) r = rh::fmt("order [%d]: %d vs %d", i, order[size_t(i)], t);
+            for (int i = 0; i < ncars && r.empty(); ++i)
+                if (std::string di = ce::first_difference(ranked[size_t(i)], ce::read_car(ee, race_setup::car_addr(cond, i))); !di.empty())
+                    r = rh::fmt("car %d: ", i) + di;
+            return r;
+        };
         ee.call(fn3, {Arg::ptr(self)}, 10'000'000);
         ex::race_ranking(ranked, order, kind);
-        d.clear();
-        for (int i = 0; i < ncars && d.empty(); ++i)
-            if (const s32 t = s32(ee.r32(cond + cond_off(0xE388) + 4 * u32(i))); t != order[size_t(i)]) d = rh::fmt("order [%d]: %d vs %d", i, order[size_t(i)], t);
-        for (int i = 0; i < ncars && d.empty(); ++i)
-            if (std::string di = ce::first_difference(ranked[size_t(i)], ce::read_car(ee, race_setup::car_addr(cond, i))); !di.empty())
-                d = rh::fmt("car %d: ", i) + di;
+        d = ranking_difference();
         int done = 0;
         for (const ex::Car& c : cars) done += c.finished;
         ++g_cover[done == 0 ? "ranking direct: none finished" : done == ncars ? "ranking direct: all finished" : "ranking direct: some finished"];
@@ -2354,12 +2356,7 @@ void run_rank_direct(Ee& ee, Rng& rng, Stats& gs, Stats& rs, u32 cond, int ncars
         ranked = cars, order = shuffled;
         ee.call(pa(0x001F24C0), {Arg::ptr(cond)}, 10'000'000);
         ex::race_ranking(ranked, order, ex::Conductor::FreePractice);
-        d.clear();
-        for (int i = 0; i < ncars && d.empty(); ++i)
-            if (const s32 t = s32(ee.r32(cond + cond_off(0xE388) + 4 * u32(i))); t != order[size_t(i)]) d = rh::fmt("order [%d]: %d vs %d", i, order[size_t(i)], t);
-        for (int i = 0; i < ncars && d.empty(); ++i)
-            if (std::string di = ce::first_difference(ranked[size_t(i)], ce::read_car(ee, race_setup::car_addr(cond, i))); !di.empty())
-                d = rh::fmt("car %d: ", i) + di;
+        d = ranking_difference();
         ++g_cover["ranking direct: free practice's (by best lap)"];
         ++rs.calls, ++rs.active;
         if (!d.empty() && ++rs.bad == 1) rs.first = where + rh::fmt(" case %d (0x1F24C0): ", k) + d;
@@ -2738,6 +2735,17 @@ struct Follower {
         put_frame(f, s16(std::lround(steer * 4096)), th, br, 0);
     }
 };
+
+// The follower on the AI's race line (race_tick_exact's #follow), else (fewer than 4 points) on the road's center line of
+// `course`.
+void follow_line(Follower& f, const Bytes& course) {
+    for (const ex::AiPoint& q : ti::built().ai.lines[0]) f.line.push_back({double(q.x.host()), double(q.y.host())});
+    if (f.line.size() < 4) {
+        const course::CourseFile cf = course::CourseFile::parse(course);
+        for (const course::Vec3& q : course::Road::parse(cf.section(course, 28)).centre_line()) f.line.push_back({q.x, -q.z});
+    }
+}
+
 const std::vector<rh::Scenario>& placed_drives() {
     auto drive = [](const char* name, double kmh, int ticks, void (*pad)(int, int, u8*)) {
         rh::Scenario s{name, 3.0, 0, kmh, kmh, 0.0, 0, 0};
@@ -2767,10 +2775,10 @@ const std::vector<rh::Scenario>& placed_drives() {
 // The race step's vehicle phases as one (sim::exact::tick_until_collision / tick_after_collision) for every car of the race,
 // against the original's whole step: all cars are snapshotted at phase 1's first call, our phases 1-9 run from there and
 // must match every car at the collision step's call; the cars are snapshotted again after it, our phases 11-13 run from
-// there and must match every car, the proximity matrices and the VU0 random register at the end of phase 13. What the step
-// does that is not ported comes from the original's run: phase 3's AI paths (the changes its call made to the record) and
-// the AI driver object's update on the pad path, the tyre effect emitter's draws of the random register (its value after
-// each car's 0x1DF150), the conductor's answers in the wear flags (taps).
+// there and must match every car, the proximity matrices and the VU0 random register at the end of phase 13. Phase 3
+// runs the ported plan on our course setup's AI course object (CoursePlan), or with GT3R_TICK_AI_TAPE on the original's
+// plan calls (TapePlan). The tyre effect emitter's draws of the random register come from the original's run (its value
+// after each car's 0x1DF150); the conductor's pit answers (taps) are compared with the built inputs.
 // The free run ghost's extra step (0x1F1400 runs the race step in its second entry mode, a1 = 1, inside the race flow of the
 // outer step: its call at 0x1F14A4 returns to 0x1F14AC): the depth (the checks of the outer step ignore the nested one's
 // probes) and what it changed (every car, the queue's posts, the pit events), which ours apply at their ghost_step hook.
@@ -2976,12 +2984,7 @@ public:
             for (int i = 0; i < n_; ++i) pre_[size_t(i)] = ce::read_car(ee, car(i));
             zone_ = read_zone(ee, cond_);
             carrying_ = carry_ > 0 && mine_.size() == size_t(n_);
-            if (carrying_)
-                for (int i = 0; i < n_; ++i) {
-                    ex::Car c = mine_[size_t(i)];
-                    ce::copy_changed(c, base_[size_t(i)], pre_[size_t(i)]);
-                    pre_[size_t(i)] = c;
-                }
+            carry(pre_);
         });
         guarded(e, pa(0x001E4D38), [this](Ee& ee) {
             if (!on_ || u32(ee.gpr[31].lo) != pa(0x001F3B6C)) return;
@@ -3000,12 +3003,7 @@ public:
         guarded(e, pa(0x001F3D00), [this](Ee& ee) { // both collision calls return here
             if (!on_) return;
             for (int i = 0; i < n_; ++i) mid_[size_t(i)] = ce::read_car(ee, car(i));
-            if (carrying_)
-                for (int i = 0; i < n_; ++i) {
-                    ex::Car c = mine_[size_t(i)];
-                    ce::copy_changed(c, base_[size_t(i)], mid_[size_t(i)]);
-                    mid_[size_t(i)] = c;
-                }
+            carry(mid_);
             prox_.resize(0x140);
             ee.read_bytes(cond_ + kProxSlip, prox_.data(), 0x140);
             vr_mid_ = ee.vr;
@@ -3079,6 +3077,17 @@ private:
     }
     mutable ex::PassBy pass_by_{};
     mutable ex::GapMatrix gaps_{};
+
+    // While carrying: each of `records` (the original's, just read) replaced by ours (mine_) with the original's changes since
+    // base_ copied in.
+    void carry(std::vector<ex::Car>& records) const {
+        if (carrying_)
+            for (int i = 0; i < n_; ++i) {
+                ex::Car c = mine_[size_t(i)];
+                ce::copy_changed(c, base_[size_t(i)], records[size_t(i)]);
+                records[size_t(i)] = c;
+            }
+    }
 
     void compare(Ee& ee, Stats& s, const std::vector<ex::Car>& ours, std::string extra) {
         ++s.calls, ++s.active;
@@ -3195,7 +3204,6 @@ private:
     ex::RaceFlow flow_state_;
     std::vector<s32> order_;
     std::vector<u8> hit_, hit43_;
-    bool rolling_ = false;
     size_t first_ = 0, queue0_ = 0, pev0_ = 0, flow_tape0_ = 0, rec0_ = 0;
     std::unique_ptr<PitIn> pit_in_;
 
@@ -3215,7 +3223,6 @@ private:
             hit_[size_t(i)] = ee.r32(body + 0x43C) != 0 || ee.r32(body + 0x440) != 0;
             hit43_[size_t(i)] = ee.r32(body + 0x43C) != 0;
         }
-        rolling_ = true; // the step's first entry mode: virtual 13 runs
         first_ = program() == Program::NtscJ ? ee.g32(23) : ee.r32(sp + 4); // the loop's first position (NTSC-J's step: $s7)
         queue0_ = ee.r32(ee.r32(cond_) + 0x84 + queue_count_off());
         pev0_ = g_pit_events.size(), flow_tape0_ = tape->size(), rec0_ = g_rec_calls.size();
@@ -3229,14 +3236,15 @@ private:
         f.in = flow_in_;
         f.flow = &flow_state_;
         f.order = order_, f.hit = hit_, f.hit_43c = hit43_;
-        f.first = first_, f.mode_start = rolling_;
+        f.first = first_, f.mode_start = true; // the step's first entry mode: virtual 13 runs
         f.pit = pit_in_->pit;
         std::vector<ex::RaceEvent> events;
         std::vector<ex::PitEvent> pit_events;
         f.events = &events, f.pit_events = &pit_events;
         size_t ghost_next = 0;
         f.ghost_step = [&] {
-            if (ghost_next < g_ghost_steps.size()) apply_ghost_step(g_ghost_steps[ghost_next++], ours, &events, &pit_events);
+            const size_t i = ghost_next++;
+            if (i < g_ghost_steps.size()) apply_ghost_step(g_ghost_steps[i], ours, &events, &pit_events);
         };
         std::string extra;
         pit_in_->check_lap(extra);
@@ -3268,21 +3276,7 @@ private:
                     if (pit_events[k].type != g_pit_events[pev0_ + k].type || pit_events[k].car != g_pit_events[pev0_ + k].car)
                         extra = rh::fmt("pit event %zu", k);
         }
-        ++flow.calls, ++flow.active;
-        std::string d;
-        for (int i = 0; i < n_ && d.empty(); ++i)
-            if (std::string di = ce::first_difference(ours[size_t(i)], ce::read_car(ee, car(i))); !di.empty()) d = rh::fmt("car %d: ", i) + di;
-        if (d.empty()) d = extra;
-        if (!d.empty() && ++flow.bad == 1) flow.first = *scenario + ": " + d;
-        if (carrying_) {
-            ++carried.calls, ++carried.active;
-            if (!d.empty() && ++carried.bad == 1) carried.first = *scenario + ": " + d;
-            if (!d.empty()) carry_ = 0, carrying_ = false;
-            else {
-                mine_ = ours;
-                for (int i = 0; i < n_; ++i) base_[size_t(i)] = ce::read_car(ee, car(i));
-            }
-        }
+        compare(ee, flow, ours, std::move(extra));
     }
 };
 
@@ -3307,30 +3301,8 @@ public:
             flow_ = ee.r8(K_ + k_off(0x37AC)), scale_ = ee::F::raw(ee.r32(K_ + k_off(0x37B0)));
             on_ = true;
         });
-        e.add_probe(pa(0x001F3AB8), [this](Ee& ee) { // after the accumulators (the race-flow byte set)
-            if (!on_) return;
-            on_ = false;
-            std::vector<ex::Car> ours = pre_;
-            const ti::Built& b = ti::built();
-            const bool run = ex::race_flow_gate(ours, b.flow, b.flow_scale);
-            // (the flag's register: GT3's $s1, NTSC-J's $s3; a later build's is the one its gate tests here)
-            const bool theirs = ee.g32(sim::concept_program(program()) ? int(ee.r32(ee.cur_pc) >> 21 & 31) : race_step_reg(17)) != 0;
-            std::string extra = run != theirs ? rh::fmt("the step runs: %d vs %d", run, theirs) : std::string();
-            if (extra.empty() && (b.flow != flow_ || b.flow_scale.bits != scale_.bits))
-                extra = rh::fmt("race flow %u 0x%08X vs %u 0x%08X", b.flow, b.flow_scale.bits, flow_, scale_.bits);
-            compare(ee, gate, ours, extra, true);
-        });
-        e.add_probe(pa(0x001F3AC8), [this](Ee& ee) { // the race-flow byte clear: the step runs
-            if (!on_) return;
-            on_ = false;
-            std::vector<ex::Car> ours = pre_;
-            const ti::Built& b = ti::built();
-            const bool run = ex::race_flow_gate(ours, b.flow, b.flow_scale);
-            std::string extra = run ? std::string() : "the step runs: 0 vs 1";
-            if (extra.empty() && (b.flow != flow_ || b.flow_scale.bits != scale_.bits))
-                extra = rh::fmt("race flow %u 0x%08X vs %u 0x%08X", b.flow, b.flow_scale.bits, flow_, scale_.bits);
-            compare(ee, gate, ours, extra, false);
-        });
+        e.add_probe(pa(0x001F3AB8), [this](Ee& ee) { check_gate(ee, true); });  // after the accumulators (the race-flow byte set)
+        e.add_probe(pa(0x001F3AC8), [this](Ee& ee) { check_gate(ee, false); }); // the race-flow byte clear: the step runs
         e.add_probe(pa(0x001F3EAC), [this](Ee& ee) { // after the race flow's hooks
             band_pre_.clear(), order_.clear();
             for (int i = 0; i < n_; ++i) band_pre_.push_back(ce::read_car(ee, car(i))), order_.push_back(s32(ee.r32(cond_ + cond_off(0xE388) + 4 * u32(i))));
@@ -3412,6 +3384,22 @@ private:
     std::map<s32, long> modes_;
 
     u32 car(int i) const { return race_setup::car_addr(cond_, i); }
+    // The race-flow gate on our records against the step's; `set`: the race-flow byte set (the step's flag read), else the
+    // step runs.
+    void check_gate(Ee& ee, bool set) {
+        if (!on_) return;
+        on_ = false;
+        std::vector<ex::Car> ours = pre_;
+        const ti::Built& b = ti::built();
+        const bool run = ex::race_flow_gate(ours, b.flow, b.flow_scale);
+        // (the flag's register: GT3's $s1, NTSC-J's $s3; a later build's is the one its gate tests here)
+        const bool theirs = !set || ee.g32(sim::concept_program(program()) ? int(ee.r32(ee.cur_pc) >> 21 & 31) : race_step_reg(17)) != 0;
+        std::string extra = run != theirs ? rh::fmt("the step runs: %d vs %d", run, theirs) : std::string();
+        if (extra.empty() && (b.flow != flow_ || b.flow_scale.bits != scale_.bits))
+            extra = rh::fmt("race flow %u 0x%08X vs %u 0x%08X", b.flow, b.flow_scale.bits, flow_, scale_.bits);
+        compare(ee, gate, ours, extra, set);
+    }
+
     void compare(Ee& ee, Stats& s, const std::vector<ex::Car>& ours, std::string extra, bool active) {
         ++s.calls;
         if (active) ++s.active;
@@ -3816,9 +3804,8 @@ public:
                 if (++direct.bad == 1) direct.first = where + ": the original's virtual " + std::to_string(vf) + ": " + x.what();
                 continue;
             }
-            const std::string label = where + rh::fmt(" case %d (virtual %d, car %d)", k, vf, i);
             std::string* keep_scenario = scenario;
-            std::string tmp = label;
+            std::string tmp = where + rh::fmt(" case %d (virtual %d, car %d)", k, vf, i);
             scenario = &tmp;
             finish(ee, direct, [&](std::vector<ex::Car>& cars, ex::RaceFlow& flow, std::vector<ex::RaceEvent>& events, const ex::RaceFlowHooks& hooks) {
                 switch (vf) {
@@ -3944,7 +3931,8 @@ private:
         hooks.stop_drive = [&](ex::Car& c, int) { apply(c, Group::stop); };
         size_t ghost_next = ghost0_;
         hooks.ghost_step = [&] {
-            if (ghost_next < g_ghost_steps.size()) apply_ghost_step(g_ghost_steps[ghost_next++], cars_, &events, nullptr);
+            const size_t i = ghost_next++;
+            if (i < g_ghost_steps.size()) apply_ghost_step(g_ghost_steps[i], cars_, &events, nullptr);
         };
         try {
             run(cars_, flow, events, hooks);
@@ -4008,6 +3996,93 @@ private:
     }
 };
 
+// The CPU races' setup_original_race `before_init`: the battles' race info words (+8 the battle's laps, the race's; +0xC
+// tyre wear: its setting 2 when set; +0x14 the catch-up setting 1 or 2), the data logger's (`logger` 1 recording, 2 playing)
+// and the free run conductor's race object (race info + 0x3C; its virtual 22 and pad hook ask it for the second input
+// device, RaceSolitaire::vf27 0x187548 with 0x100: none here).
+auto cpu_race_before_init(ex::Conductor kind, int laps, int logger, s32 battle_wear, s32 battle_catchup) {
+    return [=](Ee& e, const race_setup::OrigRace& o) {
+        e.w32(o.info + 0xC, u32(battle_wear)), e.w32(o.info + 0x14, u32(battle_catchup));
+        if (kind == ex::Conductor::Battle2P || kind == ex::Conductor::BattleMP) e.w32(o.info + 8, u32(laps));
+        if (logger) {
+            logger_tables(e, o);
+            e.w32(o.info + 0x70, 1), e.w32(o.info + 0x74, logger == 1 ? 1 : 0);
+        }
+        if (kind != ex::Conductor::FreeRun) return;
+        const u32 obj = e.alloc(race_object_size(), 64), vt = e.alloc(0x100);
+        e.w32(obj, vt), e.w32(obj + 4, o.info);
+        e.w32(vt + 8 * 27 + 4, pa(0x00187548));
+        free_run_recorders(e, obj);
+        e.w32(o.info + 0x3C, obj);
+    };
+}
+
+// The labels of a comma-separated event list ("-": none): empty ones kept, none after a trailing comma.
+std::vector<std::string> event_labels(const std::string& events) {
+    std::vector<std::string> out;
+    for (size_t pos = 0; events != "-" && pos < events.size();) {
+        size_t end = events.find(',', pos);
+        if (end == std::string::npos) end = events.size();
+        out.push_back(events.substr(pos, end - pos));
+        pos = end + 1;
+    }
+    return out;
+}
+
+// The seeded race (a GT mode race with tyre wear): start states racing would not reach, written to the original's records
+// before the first tick: the engine condition counters in every segment of the condition curve, tyre wear in every segment
+// of the wear curve, the HUD message timer F +0x51D running (and at 0xFF, which stays) and the spawn hold F +0x536.
+constexpr const char* kSeededEvent = "Gturbo_h_0001";
+void seed_start_states(Ee& ee, const race_setup::OrigRace& race) {
+    const float condition[6][2] = {{-400000, -200000}, {-150000, -50000}, {100000, 50000}, {550000, -99999}, {700000, 300000}, {0, 0}};
+    const float wear[3][4] = {{-30000, -20000, -5000, 0}, {20000, 40000, 100000, 150000}, {180000, 209000, 210000, 250000}};
+    for (int i = 0; i < race.ncars && i < 6; ++i) {
+        const u32 C = race_setup::car_addr(race.cond, i), F = C + ce::kF;
+        ee.wf(C + car_off(0x1380), condition[i][0]), ee.wf(C + car_off(0x1384), condition[i][1]);
+        for (u32 w = 0; i < 3 && w < 4; ++w) ee.wf(C + ce::kWheel0 + ce::kWheelSize * w + 0xA0, wear[i][w]);
+        if (i < 2) ee.w8(F + f_off(0x51D), i == 0 ? 45 : 0xFF);
+        if (i == 2) ee.w16(F + f_off(0x536), 30);
+    }
+}
+
+// GT3R_CARHIT_SWEEP=1 with a wall lane (`walls`): the 50 side swipes into the wall, each named in `scenario`, then run.
+template <class Run> void wall_sweep(bool walls, std::string& scenario, Run run) {
+    if (rh::env_num("GT3R_CARHIT_SWEEP", 0) == 0 || !walls) return;
+    for (double deg : {3.0, 5.0, 7.0, 9.0, 12.0})
+        for (double along : {-3.0, -1.5, 0.0, 1.5, 3.0})
+            for (double kmh : {80.0, 110.0}) {
+                scenario = rh::fmt("sweep %.0f deg, %.1f m, %.0f km/h", deg, along, kmh);
+                run(rh::Scenario{"sweep", -1.0, deg, kmh, kmh, along, 0.555, 0.555, true});
+            }
+}
+
+// The pad manoeuvres' frames and record writes for tick k + 1 (race_tick_exact's g_after_tick; the run goes on: true).
+bool manoeuvre_pads(Ee& e, int k) {
+    struct Pad {
+        int from; // the first tick of this frame
+        s16 steer;
+        u16 throttle, brake, back, hand; // +8, +0xA, +0xC (the reverse axis), +0xE (handbrake)
+    };
+    static const Pad pads[2][8] = {
+        {{0, 0, 1229, 0, 0, 0}, {60, 0, 0, 4096, 0, 0}, {220, 0, 0, 0, 4096, 0}, {400, 4096, 0, 0, 4096, 0}, {460, 4096, 0, 0, 0, 4096},
+         {520, 0, 0, 4096, 0, 0}, {-1, 0, 0, 0, 0, 0}, {-1, 0, 0, 0, 0, 0}},
+        {{0, 0, 1229, 0, 0, 0}, {30, 0, 0, 0, 0, 4096}, {70, 0, 0, 4096, 0, 0}, {200, 0, 0, 0, 0, 0}, {420, 0, 0, 0, 4096, 0},
+         {600, -4096, 0, 0, 4096, 0}, {660, -4096, 0, 0, 0, 4096}, {720, 0, 0, 4096, 0, 0}},
+    };
+    const int n = k + 1; // the tick the frames are for
+    for (int i = 0; i < 2; ++i)
+        for (const Pad& p : pads[i])
+            if (p.from == n) {
+                u8* f = rh::g_frame[i];
+                std::memcpy(f + 4, &p.steer, 2), std::memcpy(f + 8, &p.throttle, 2), std::memcpy(f + 0xA, &p.brake, 2);
+                std::memcpy(f + 0xC, &p.back, 2), std::memcpy(f + 0xE, &p.hand, 2);
+            }
+    const u32 F1 = rh::g_car[1] + ce::kF;
+    if (n == 200) e.w8(F1 + f_off(0x534), 8);
+    if (n == 300) e.w8(F1 + f_off(0x534), 0), e.w16(F1 + f_off(0x536), 120);
+    return true;
+}
+
 } // namespace
 
 DIFF_TEST_ALL(race_tick_exact, "Vehicle tick phases of the race step 0x1F39D8 (two cars, pad input, contact, walls) vs sim::exact, bit for bit") {
@@ -4035,15 +4110,21 @@ DIFF_TEST_ALL(race_tick_exact, "Vehicle tick phases of the race step 0x1F39D8 (t
             }
         return true;
     };
+    // A port named by GT3R_TICK_ONLY (any port, so a name absent from this disc's program still counts as named).
+    bool named = !filter;
+    auto selected = [&](const char* name) {
+        if (filter && std::string(name).find(filter) == std::string::npos) return false;
+        return named = true;
+    };
     std::vector<const Port*> ports;
     for (const Port& p : kPorts) {
-        if (filter && std::string(p.name).find(filter) == std::string::npos) continue;
+        if (!selected(p.name)) continue;
         if (later_key(p.fn.ntsc_u) && !sim::concept_program(program())) continue; // (a later build's own routine)
         if (in_program(p.name, {p.fn, p.site, p.taps[0], p.taps[1]})) ports.push_back(&p);
     }
     std::vector<const RacePort*> race_ports;
     for (const RacePort& p : kRacePorts)
-        if ((!filter || std::string(p.name).find(filter) != std::string::npos) && in_program(p.name, {p.fn, p.site}))
+        if (selected(p.name) && in_program(p.name, {p.fn, p.site}))
             race_ports.push_back(&p);
     if (!absent.empty()) ctx.note("ports not in the disc's program (" + std::string(sim::exact::program_name(program())) + "): " + absent);
     std::vector<Stats> stats(ports.size()), race_stats(race_ports.size());
@@ -4104,7 +4185,6 @@ DIFF_TEST_ALL(race_tick_exact, "Vehicle tick phases of the race step 0x1F39D8 (t
         c.vr = ee.vr;
         c.tap = {};
         c.tapped = {};
-        c.vary = false;
         c.course = ground.get();
         c.out.clear();
     };
@@ -4128,6 +4208,8 @@ DIFF_TEST_ALL(race_tick_exact, "Vehicle tick phases of the race step 0x1F39D8 (t
     step.query = &query_ptr; // (the "#sparks" races' emission: the road under the car)
     const bool check_flow = !filter || std::string("race flow").find(filter) != std::string::npos;
     const bool check_course_out = !filter || std::string("phase 12 course_out").find(filter) != std::string::npos;
+    if (!named && !check_step && !check_flow && !check_course_out)
+        ctx.check(false, std::string("GT3R_TICK_ONLY=") + filter + ": no port or check of that name");
     Stats course_out_direct, gaps_direct, rank_direct;
     rh::g_install = [&](Ee& e) {
         // The free run ghost's extra step: the depth up first (every probe after sees it), down last (end of g_install).
@@ -4177,7 +4259,7 @@ DIFF_TEST_ALL(race_tick_exact, "Vehicle tick phases of the race step 0x1F39D8 (t
                 const PlanSite& ps = kPlanSites[s];
                 if (u32(ee.gpr[31].lo) != ps.ra) return;
                 PlanCall c;
-                c.kind = ps.kind, c.ra = ps.ra;
+                c.kind = ps.kind;
                 for (int i = 0; i < 4; ++i) c.a[i] = ee.a(i);
                 c.f12 = ee.fpr[12], c.f13 = ee.fpr[13];
                 c.t0 = u32(ee.g64(8)), c.t1 = u32(ee.g64(9));
@@ -4328,30 +4410,19 @@ DIFF_TEST_ALL(race_tick_exact, "Vehicle tick phases of the race step 0x1F39D8 (t
         scenario = rh::fmt("%d %s", si, sc.name);
         run(sc, sc.wall ? hs.wl : hs.ln);
     }
-    for (const rh::Scenario& sc : rh::tick_scenarios()) {
-        const int si = idx++;
-        if (only >= 0 && si != only) continue;
-        scenario = rh::fmt("%d %s", si, sc.name);
-        run(sc, hs.ln);
-    }
-    for (const rh::Scenario& sc : rh::pad_scenarios()) { // varying pad input
-        const int si = idx++;
-        if (only >= 0 && si != only) continue;
-        scenario = rh::fmt("%d %s", si, sc.name);
-        run(sc, hs.ln);
-    }
+    for (const std::vector<rh::Scenario>* list : {&rh::tick_scenarios(), &rh::pad_scenarios()}) // (the second: varying pad input)
+        for (const rh::Scenario& sc : *list) {
+            const int si = idx++;
+            if (only >= 0 && si != only) continue;
+            scenario = rh::fmt("%d %s", si, sc.name);
+            run(sc, hs.ln);
+        }
     for (const rh::Scenario& sc : placed_drives()) {
         if (only >= 0) break;
         scenario = sc.name;
         run(sc, hs.ln);
     }
-    if (rh::env_num("GT3R_CARHIT_SWEEP", 0) != 0 && hs.wl.ok)
-        for (double deg : {3.0, 5.0, 7.0, 9.0, 12.0})
-            for (double along : {-3.0, -1.5, 0.0, 1.5, 3.0})
-                for (double kmh : {80.0, 110.0}) {
-                    scenario = rh::fmt("sweep %.0f deg, %.1f m, %.0f km/h", deg, along, kmh);
-                    run(rh::Scenario{"sweep", -1.0, deg, kmh, kmh, along, 0.555, 0.555, true}, hs.wl);
-                }
+    wall_sweep(hs.wl.ok, scenario, [&](const rh::Scenario& sc) { run(sc, hs.wl); });
     // Both cars rolling back at 30 km/h, side by side, on full throttle: the rims spin up forwards while the hubs still
     // move backwards (slip ratios below -1).
     if (only < 0) {
@@ -4364,31 +4435,7 @@ DIFF_TEST_ALL(race_tick_exact, "Vehicle tick phases of the race step 0x1F39D8 (t
     // brake, is held at rest with the brake off by driver kind 8 (as the stop driver leaves a car, physics §9.4) and then by
     // the spawn counter (120, as the free-practice pit start sets it), then reverses and swings round at full right lock.
     if (rh::env_num("GT3R_TICK_MANOEUVRES", 1) != 0 && only < 0) {
-        struct Pad {
-            int from; // the first tick of this frame
-            s16 steer;
-            u16 throttle, brake, back, hand; // +8, +0xA, +0xC (the reverse axis), +0xE (handbrake)
-        };
-        static const Pad pads[2][8] = {
-            {{0, 0, 1229, 0, 0, 0}, {60, 0, 0, 4096, 0, 0}, {220, 0, 0, 0, 4096, 0}, {400, 4096, 0, 0, 4096, 0}, {460, 4096, 0, 0, 0, 4096},
-             {520, 0, 0, 4096, 0, 0}, {-1, 0, 0, 0, 0, 0}, {-1, 0, 0, 0, 0, 0}},
-            {{0, 0, 1229, 0, 0, 0}, {30, 0, 0, 0, 0, 4096}, {70, 0, 0, 4096, 0, 0}, {200, 0, 0, 0, 0, 0}, {420, 0, 0, 0, 4096, 0},
-             {600, -4096, 0, 0, 4096, 0}, {660, -4096, 0, 0, 0, 4096}, {720, 0, 0, 4096, 0, 0}},
-        };
-        rh::g_after_tick = [&](Ee& e, int k) {
-            const int n = k + 1; // the tick the frames are for
-            for (int i = 0; i < 2; ++i)
-                for (const Pad& p : pads[i])
-                    if (p.from == n) {
-                        u8* f = rh::g_frame[i];
-                        std::memcpy(f + 4, &p.steer, 2), std::memcpy(f + 8, &p.throttle, 2), std::memcpy(f + 0xA, &p.brake, 2);
-                        std::memcpy(f + 0xC, &p.back, 2), std::memcpy(f + 0xE, &p.hand, 2);
-                    }
-            const u32 F1 = rh::g_car[1] + ce::kF;
-            if (n == 200) e.w8(F1 + f_off(0x534), 8);
-            if (n == 300) e.w8(F1 + f_off(0x534), 0), e.w16(F1 + f_off(0x536), 120);
-            return true;
-        };
+        rh::g_after_tick = manoeuvre_pads;
         scenario = "pad manoeuvres";
         rh::Extents ext;
         rh::Run o = rh::run_original(ctx.ee, hs.db, hs.gtar, *hs.ev, hs.course_file, hs.car, *hs.trk, hs.ln,
@@ -4446,7 +4493,6 @@ DIFF_TEST_ALL(race_tick_exact, "Vehicle tick phases of the race step 0x1F39D8 (t
             make_ground(hs.course_file);
         }
     }
-    // Whole CPU races, each after a start hold of GT3R_TICK_HOLD frames (default 60; the cars held on the grid).
     const char* default_events =
         "Gsunday_e_0003,Gevolution_e_0001,Ggtworld_n_1010,Dr_tahitimaze_0001,Gsunday_e_0002,Gspider_e_0001,G_4wd_e_0001,demo_wet,Dr_swiss_0001,"
         "Ggtworld_h_1004/worn,Dr_smokymt_0001+pad,demo_wet+pad,Gturbo_h_0001,"
@@ -4487,28 +4533,8 @@ DIFF_TEST_ALL(race_tick_exact, "Vehicle tick phases of the race step 0x1F39D8 (t
     const int from_start = int(rh::env_num("GT3R_TICK_FROM_START", 60));
     Stats start_records;
     long missed_start_wheels = 0; // wheels starting off the road (their ground records' stack words taken from the original's)
-    // The seeded race (a GT mode race with tyre wear): start states racing would not reach, written to the original's records
-    // before the first tick: the engine condition counters in every segment of the condition curve, tyre wear in every segment
-    // of the wear curve, the HUD message timer F +0x51D running (and at 0xFF, which stays) and the spawn hold F +0x536.
-    const std::string seeded = "Gturbo_h_0001";
-    auto seed = [&](const race_setup::OrigRace& race) {
-        const float condition[6][2] = {{-400000, -200000}, {-150000, -50000}, {100000, 50000}, {550000, -99999}, {700000, 300000}, {0, 0}};
-        const float wear[3][4] = {{-30000, -20000, -5000, 0}, {20000, 40000, 100000, 150000}, {180000, 209000, 210000, 250000}};
-        for (int i = 0; i < race.ncars && i < 6; ++i) {
-            const u32 C = race_setup::car_addr(race.cond, i), F = C + ce::kF;
-            ctx.ee.wf(C + car_off(0x1380), condition[i][0]);
-            ctx.ee.wf(C + car_off(0x1384), condition[i][1]);
-            for (u32 w = 0; i < 3 && w < 4; ++w) ctx.ee.wf(C + ce::kWheel0 + ce::kWheelSize * w + 0xA0, wear[i][w]);
-            if (i < 2) ctx.ee.w8(F + f_off(0x51D), i == 0 ? 45 : 0xFF);
-            if (i == 2) ctx.ee.w16(F + f_off(0x536), 30);
-        }
-    };
     bool device_busy = false; // a CPU car's input device had a frame for the pad read (+pad races hand the others an empty one)
-    for (size_t pos = 0; events != "-" && pos < events.size();) {
-        size_t end = events.find(',', pos);
-        if (end == std::string::npos) end = events.size();
-        std::string label = events.substr(pos, end - pos);
-        pos = end + 1;
+    for (std::string label : event_labels(events)) {
         // "%<car label>" (any number): cars after the event's own entries (a later build's special cars among others).
         std::vector<std::string> extra_cars;
         for (size_t at; (at = label.rfind('%')) != std::string::npos; label.erase(at)) extra_cars.insert(extra_cars.begin(), label.substr(at + 1));
@@ -4575,8 +4601,9 @@ DIFF_TEST_ALL(race_tick_exact, "Vehicle tick phases of the race step 0x1F39D8 (t
         // "#ghost" (free run): a second car, the ghost (F +0x3EA, driven by the AI), put back on the best lap's start by the lap
         // handlers once the first lap is done.
         if (const size_t at = label.find("#ghost"); at != std::string::npos) ghost = true, label.erase(at, 6);
-        // "#follow": car 0's pad follows the road's centre line (follow_frame), for the length of a "#finish" race; "#pod" the
-        // same with the pod race's stops on the odd laps (a later build's pod race: Follower::pod).
+        // "#follow": car 0's pad follows the course's AI line 0, else the road's center line (Follower), for
+        // GT3R_TICK_FOLLOW_SECONDS (240 s); "#pod" the same with the pod race's stops on the odd laps (a later build's pod
+        // race: Follower::pod).
         bool pod_stops = false;
         if (const size_t at = label.find("#pod"); at != std::string::npos) follow = pod_stops = true, label.erase(at, 4);
         // "#leaves": the same over a later build's leaf ground (road triangles with flag 0x20: Autumn Ring's verges), so the
@@ -4625,26 +4652,9 @@ DIFF_TEST_ALL(race_tick_exact, "Vehicle tick phases of the race step 0x1F39D8 (t
                    (kind != ex::Conductor::SinglePlayer ? std::string(", ") + ex::conductor_name(kind) + " conductor" : std::string()) +
                    (logger == 1 ? ", the data logger recording" : logger == 2 ? ", the data logger playing" : "") +
                    (scrape ? ", sparks, car 0 scraping" : spark_race ? ", sparks" : "");
-        // The battles' race info words (+8 the battle's laps, the race's; +0xC tyre wear: its setting 2 when set; +0x14 the catch-up
-        // setting 1 or 2), and the free
-        // run conductor's race object (race info + 0x3C; its virtual 22 and pad hook ask it for the second input device,
-        // RaceSolitaire::vf27 0x187548 with 0x100: none here).
         const s32 battle_wear = kind == ex::Conductor::Battle2P ? 1 : 0;
         const s32 battle_catchup = kind == ex::Conductor::Battle2P ? 1 : kind == ex::Conductor::BattleMP ? 2 : 0;
-        auto before_init = [&](Ee& e, const race_setup::OrigRace& o) {
-            e.w32(o.info + 0xC, u32(battle_wear)), e.w32(o.info + 0x14, u32(battle_catchup));
-            if (kind == ex::Conductor::Battle2P || kind == ex::Conductor::BattleMP) e.w32(o.info + 8, u32(laps));
-            if (logger) {
-                logger_tables(e, o);
-                e.w32(o.info + 0x70, 1), e.w32(o.info + 0x74, logger == 1 ? 1 : 0);
-            }
-            if (kind != ex::Conductor::FreeRun) return;
-            const u32 obj = e.alloc(race_object_size(), 64), vt = e.alloc(0x100);
-            e.w32(obj, vt), e.w32(obj + 4, o.info);
-            e.w32(vt + 8 * 27 + 4, pa(0x00187548));
-            free_run_recorders(e, obj);
-            e.w32(o.info + 0x3C, obj);
-        };
+        const auto before_init = cpu_race_before_init(kind, laps, logger, battle_wear, battle_catchup);
         if (!race_setup::setup_original_race(ctx.ee, hs.db, hs.gtar, *ev, course, labels, laps, start_hold, race, err, before_init,
                                              race_setup::kConductors[size_t(kind)])) {
             ctx.check(false, scenario + ": " + err);
@@ -4771,7 +4781,7 @@ DIFF_TEST_ALL(race_tick_exact, "Vehicle tick phases of the race step 0x1F39D8 (t
             ti::built().flow = 1, ti::built().flow_scale = ee::F(0.37f);
         }
         phase12_race_settings(ctx.ee, race.cond, race.ncars, race_index++);
-        if (label == seeded) seed(race);
+        if (label == kSeededEvent) seed_start_states(ctx.ee, race);
         const u32 copy = ctx.ee.alloc(ce::kCarSize, 64);
         try {
             for (; t < start_hold + (worn ? worn_ticks : follow ? follow_ticks : finish || ai0 ? finish_ticks : ai_ticks); ++t) {
@@ -4991,7 +5001,9 @@ DIFF_TEST_ALL(race_tick_exact, "Vehicle tick phases of the race step 0x1F39D8 (t
 // ---- the whole race as one object (race_exact_lockstep) ---------------------------------------------------------------------
 // sim::exact::ExactRace (src/sim/exact/race.h) against the original's race, side by side: the original set up from the disc
 // with its own code (race_setup.h), ours from the same setup made from our own data (RaceCourse from our parse of the course
-// file, each car's StartEntry from our database, start_cars), nothing copied from the original's memory. Both are fed the same
+// file, each car's StartEntry from our database, start_cars); from the original's memory only the race info's settings, the
+// time records, the licence's times and the entries' inputs (lockstep_setup), and at the start the ground words of wheels
+// starting off the road (ce::take_missed_ground). Both are fed the same
 // pad frames (each car's frame as the original's phase 3 had it) and the same start countdown (race info + 0x5C, which the
 // harness drives); the scenario's own changes to the original between steps (race_tick_exact's CPU race pokes, its end-of-run
 // calls, the pad races' placement and record writes, the body flags) are made to ours as the same field changes. After every
@@ -5108,7 +5120,6 @@ public:
         }
         if (race_->size() != n_) {
             fail(rh::fmt("our race has %d cars, the original's %d", race_->size(), n_));
-            race_.reset();
             return false;
         }
         ++races, ++conductors[ex::conductor_name(setup.kind)];
@@ -5118,7 +5129,6 @@ public:
             missed_ground += ce::take_missed_ground(race_->cars()[size_t(i)], last_[size_t(i)]); // (a start off the road)
             if (const std::string d = ce::first_difference(race_->cars()[size_t(i)], last_[size_t(i)]); !d.empty()) {
                 fail(rh::fmt("start, car %d: ", i) + d);
-                race_.reset();
                 return false;
             }
         }
@@ -5126,7 +5136,6 @@ public:
         last_bodies_ = collide_exact::read_bodies(ee, cm_, walls_);
         if (const std::string d = collide_exact::first_difference(race_->bodies(), last_bodies_); !d.empty()) {
             fail("start, bodies: " + d);
-            race_.reset();
             return false;
         }
         t_ = 0;
@@ -5320,7 +5329,7 @@ public:
         if (stopped) ctx.note(rh::fmt("%ld races stopped at an unported path: ", stopped) + stops);
         if (missed_ground) ctx.note(rh::fmt("%ld wheels started off the road (a grid slot past the course's table)", missed_ground));
         ctx.check(bad == 0, "race lockstep: " + first);
-        ctx.check(races > 0, "race lockstep: no race ran");
+        ctx.check(races > 0 && steps > 0, "race lockstep: no race step compared");
     }
 
 private:
@@ -5404,8 +5413,9 @@ ex::RaceSetup lockstep_setup(Ee& ee, u32 cond, const rh::HitSetup& hs, const dat
 }
 
 // The race information's frame 0x17A5E8 (the start countdown, before every race step) against race_info_frame, called
-// directly on a race information object: every start type with seconds 0 and 3, a start request in the middle of a countdown,
-// the timer; its countdown display 0x1A96B8 stubbed. Each frame's start words (+0x50 .. +0x68) and queue posts compared.
+// directly on a race information object: start types -1 to 3 and 7 with seconds 0 or 3 (types 0 and 2 with both), a start
+// request in the middle of a countdown, the timer; its countdown display 0x1A96B8 stubbed. Each frame's start words
+// (+0x50 .. +0x68) and queue posts compared.
 void check_countdown(DiffContext& ctx, long& frames, std::string& first) {
     Ee& ee = ctx.ee;
     ee.hle(0x001A96B8, [](Ee&) {}, "countdown display (stubbed)");
@@ -5452,9 +5462,10 @@ void check_countdown(DiffContext& ctx, long& frames, std::string& first) {
 
 // The CPU races of race_tick_exact (every conductor, pad cars, wear and the pit lane, the race-flow gate, the rubber band's
 // modes, the rolling start, finishes, its pokes) and its two-car pad races on race_hits' placements (contact, walls, the pad
-// scenarios, the pit lane run) as whole races in lockstep. Options: GT3R_LOCK_EVENTS (race_tick_exact's labels and tags;
-// default its list; "-" none), GT3R_LOCK_PAD=0 (no pad races), GT3R_TICK_AI_SECONDS / GT3R_TICK_WORN_SECONDS /
-// GT3R_TICK_FINISH_SECONDS / GT3R_TICK_HOLD / GT3R_CARHIT_TICKS / GT3R_CARHIT_SWEEP as there.
+// scenarios, the pit lane run) as whole races in lockstep. Options: GT3R_LOCK_EVENTS (race_tick_exact's labels and some of
+// its tags; default a list of its own: most of its races and two ghost runs; "-" none), GT3R_LOCK_PAD=0 (no pad races),
+// GT3R_TICK_AI_SECONDS / GT3R_TICK_WORN_SECONDS / GT3R_TICK_FINISH_SECONDS / GT3R_TICK_HOLD / GT3R_CARHIT_TICKS /
+// GT3R_CARHIT_SWEEP as there.
 DIFF_TEST(race_exact_lockstep, "Whole races as sim::exact::ExactRace (built from our own data) vs the original's races, every step, bit for bit") {
     rh::HitSetup hs;
     if (!rh::load_hit_setup(ctx, hs)) return;
@@ -5479,13 +5490,8 @@ DIFF_TEST(race_exact_lockstep, "Whole races as sim::exact::ExactRace (built from
     const int worn_ticks = int(rh::env_num("GT3R_TICK_WORN_SECONDS", 120) * 60);
     const int finish_ticks = int(rh::env_num("GT3R_TICK_FINISH_SECONDS", 150) * 60);
     const int start_hold = int(rh::env_num("GT3R_TICK_HOLD", 90));
-    const std::string seeded = "Gturbo_h_0001";
     int race_index = 0;
-    for (size_t pos = 0; events != "-" && pos < events.size();) {
-        size_t end = events.find(',', pos);
-        if (end == std::string::npos) end = events.size();
-        std::string label = events.substr(pos, end - pos);
-        pos = end + 1;
+    for (std::string label : event_labels(events)) {
         // race_tick_exact's tags
         ex::Conductor kind = ex::Conductor::SinglePlayer;
         bool alone = false;
@@ -5550,20 +5556,7 @@ DIFF_TEST(race_exact_lockstep, "Whole races as sim::exact::ExactRace (built from
                                      (logger == 1 ? ", the data logger recording" : logger == 2 ? ", the data logger playing" : "");
         const s32 battle_wear = kind == ex::Conductor::Battle2P ? 1 : 0;
         const s32 battle_catchup = kind == ex::Conductor::Battle2P ? 1 : kind == ex::Conductor::BattleMP ? 2 : 0;
-        auto before_init = [&](Ee& e, const race_setup::OrigRace& o) {
-            e.w32(o.info + 0xC, u32(battle_wear)), e.w32(o.info + 0x14, u32(battle_catchup));
-            if (kind == ex::Conductor::Battle2P || kind == ex::Conductor::BattleMP) e.w32(o.info + 8, u32(laps));
-            if (logger) {
-                logger_tables(e, o);
-                e.w32(o.info + 0x70, 1), e.w32(o.info + 0x74, logger == 1 ? 1 : 0);
-            }
-            if (kind != ex::Conductor::FreeRun) return;
-            const u32 obj = e.alloc(race_object_size(), 64), vt = e.alloc(0x100);
-            e.w32(obj, vt), e.w32(obj + 4, o.info);
-            e.w32(vt + 8 * 27 + 4, 0x00187548);
-            free_run_recorders(e, obj);
-            e.w32(o.info + 0x3C, obj);
-        };
+        const auto before_init = cpu_race_before_init(kind, laps, logger, battle_wear, battle_catchup);
         race_setup::OrigRace race;
         std::string err;
         if (!race_setup::setup_original_race(ctx.ee, hs.db, hs.gtar, *ev, course, labels, laps, start_hold, race, err, before_init,
@@ -5623,17 +5616,7 @@ DIFF_TEST(race_exact_lockstep, "Whole races as sim::exact::ExactRace (built from
             lock.race()->set_flow_byte(1), lock.race()->set_time_scale(ee::F(0.37f));
         }
         phase12_race_settings(e, race.cond, race.ncars, ri);
-        if (label == seeded) {
-            const float condition[6][2] = {{-400000, -200000}, {-150000, -50000}, {100000, 50000}, {550000, -99999}, {700000, 300000}, {0, 0}};
-            const float wear[3][4] = {{-30000, -20000, -5000, 0}, {20000, 40000, 100000, 150000}, {180000, 209000, 210000, 250000}};
-            for (int i = 0; i < race.ncars && i < 6; ++i) {
-                const u32 C = race_setup::car_addr(race.cond, i), F = C + ce::kF;
-                e.wf(C + car_off(0x1380), condition[i][0]), e.wf(C + car_off(0x1384), condition[i][1]);
-                for (u32 w = 0; i < 3 && w < 4; ++w) e.wf(C + ce::kWheel0 + ce::kWheelSize * w + 0xA0, wear[i][w]);
-                if (i < 2) e.w8(F + f_off(0x51D), i == 0 ? 45 : 0xFF);
-                if (i == 2) e.w16(F + f_off(0x536), 30);
-            }
-        }
+        if (label == kSeededEvent) seed_start_states(e, race);
         frame_fn = [&](int i, int t, u8* f) {
             if (worn) f[0] = 0x1F, f[1] = 2;
             if (!pad || i != 0) return;
@@ -5708,43 +5691,12 @@ DIFF_TEST(race_exact_lockstep, "Whole races as sim::exact::ExactRace (built from
             scenario = sc.name;
             run(sc, hs.ln, *hs.trk, ticks);
         }
-        if (rh::env_num("GT3R_CARHIT_SWEEP", 0) != 0 && hs.wl.ok)
-            for (double deg : {3.0, 5.0, 7.0, 9.0, 12.0})
-                for (double along : {-3.0, -1.5, 0.0, 1.5, 3.0})
-                    for (double kmh : {80.0, 110.0}) {
-                        scenario = rh::fmt("sweep %.0f deg, %.1f m, %.0f km/h", deg, along, kmh);
-                        run(rh::Scenario{"sweep", -1.0, deg, kmh, kmh, along, 0.555, 0.555, true}, hs.wl, *hs.trk, ticks);
-                    }
+        wall_sweep(hs.wl.ok, scenario, [&](const rh::Scenario& sc) { run(sc, hs.wl, *hs.trk, ticks); });
         scenario = "rolling back on full throttle";
         run(rh::Scenario{"rolling back", 3.0, 0, -30, -30, 0.0, 1.0, 1.0}, hs.ln, *hs.trk, ticks);
         // race_tick_exact's pad manoeuvres (the frames and the record writes of its g_after_tick, after ours)
         if (rh::env_num("GT3R_TICK_MANOEUVRES", 1) != 0) {
-            struct Pad {
-                int from;
-                s16 steer;
-                u16 throttle, brake, back, hand;
-            };
-            static const Pad pads[2][8] = {
-                {{0, 0, 1229, 0, 0, 0}, {60, 0, 0, 4096, 0, 0}, {220, 0, 0, 0, 4096, 0}, {400, 4096, 0, 0, 4096, 0}, {460, 4096, 0, 0, 0, 4096},
-                 {520, 0, 0, 4096, 0, 0}, {-1, 0, 0, 0, 0, 0}, {-1, 0, 0, 0, 0, 0}},
-                {{0, 0, 1229, 0, 0, 0}, {30, 0, 0, 0, 0, 4096}, {70, 0, 0, 4096, 0, 0}, {200, 0, 0, 0, 0, 0}, {420, 0, 0, 0, 4096, 0},
-                 {600, -4096, 0, 0, 4096, 0}, {660, -4096, 0, 0, 0, 4096}, {720, 0, 0, 4096, 0, 0}},
-            };
-            rh::g_after_tick = [&](Ee& e, int k) {
-                if (!lock.exit(ctx)) return false;
-                const int nk = k + 1;
-                for (int i = 0; i < 2; ++i)
-                    for (const Pad& p : pads[i])
-                        if (p.from == nk) {
-                            u8* f = rh::g_frame[i];
-                            std::memcpy(f + 4, &p.steer, 2), std::memcpy(f + 8, &p.throttle, 2), std::memcpy(f + 0xA, &p.brake, 2);
-                            std::memcpy(f + 0xC, &p.back, 2), std::memcpy(f + 0xE, &p.hand, 2);
-                        }
-                const u32 F1 = rh::g_car[1] + ce::kF;
-                if (nk == 200) e.w8(F1 + f_off(0x534), 8);
-                if (nk == 300) e.w8(F1 + f_off(0x534), 0), e.w16(F1 + f_off(0x536), 120);
-                return true;
-            };
+            rh::g_after_tick = [&](Ee& e, int k) { return lock.exit(ctx) && manoeuvre_pads(e, k); };
             scenario = "pad manoeuvres";
             run(rh::Scenario{"manoeuvres", 1.0, 0, 60, 60, 0.0, 0.3, 0.3}, hs.ln, *hs.trk, 780);
             rh::g_after_tick = [&](Ee&, int) { return lock.exit(ctx); };
@@ -5776,7 +5728,6 @@ DIFF_TEST(race_exact_lockstep, "Whole races as sim::exact::ExactRace (built from
                 run_ev = gv, run_course = &file;
                 scenario = "pad race: the pit lane";
                 if (lane.ok && trk) run(rh::Scenario{"pit lane", 0.0, 0, 60, 60, std::nan(""), 0.3, 0.3}, lane, *trk, ticks);
-                run_ev = hs.ev, run_course = &hs.course_file;
             }
         }
         rh::g_install = nullptr;
@@ -5871,8 +5822,7 @@ struct OrigSolo {
 OrigSolo build_solo(Ee& e, u32 info, u32 cond, bool free_run, const std::vector<u8>* memory, bool ghost_empty) {
     OrigSolo s;
     s.pools = e.alloc(2 * ex::kRecordPool, 64);
-    const std::vector<u8> zero(2 * ex::kRecordPool, 0);
-    e.write_bytes(s.pools, ByteSpan(memory ? memory->data() : zero.data(), zero.size()));
+    if (memory) e.write_bytes(s.pools, ByteSpan(memory->data(), 2 * ex::kRecordPool));
     e.w32(kRecPoolBase, s.pools), e.w32(kRecPoolSize, ex::kRecordPool);
     const u32 status = e.alloc(0x30000, 16); // the game's status: the Options menu's Ghost on
     e.w32(status + 0x2FF38 + 0x28, 1);
@@ -5970,11 +5920,7 @@ DIFF_TEST(race_ghost_exact, "The solo modes' ghosts on the original's own record
     auto fail = [&](const std::string& d) {
         if (++bad == 1) first = d;
     };
-    for (size_t pos = 0; events != "-" && pos < events.size();) {
-        size_t end = events.find(',', pos);
-        if (end == std::string::npos) end = events.size();
-        std::string label = events.substr(pos, end - pos);
-        pos = end + 1;
+    for (std::string label : event_labels(events)) {
         ex::Conductor kind = ex::Conductor::TimeTrial;
         if (const size_t at = label.find('@'); at != std::string::npos) {
             const std::string m = label.substr(at + 1);
@@ -6053,12 +5999,7 @@ DIFF_TEST(race_ghost_exact, "The solo modes' ghosts on the original's own record
                 fail(scenario + ": our setup: " + x.what());
                 break;
             }
-            // the follower on the AI's race line (race_tick_exact's #follow), else the road's centre line
-            for (const ex::AiPoint& q : ti::built().ai.lines[0]) follower.line.push_back({double(q.x.host()), double(q.y.host())});
-            if (follower.line.size() < 4) {
-                const course::CourseFile cf = course::CourseFile::parse(course);
-                for (const course::Vec3& q : course::Road::parse(cf.section(course, 28)).centre_line()) follower.line.push_back({q.x, -q.z});
-            }
+            follow_line(follower, course);
             phase12_race_settings(e, race.cond, race.ncars, 0);
             bool ok = true;
             const long bad0 = lock.bad;
@@ -6114,6 +6055,7 @@ DIFF_TEST(race_ghost_exact, "The solo modes' ghosts on the original's own record
                      "extra steps); %ld differing",
                      runs, recordings, ghost_steps, ghost_reads, restarts, extra, bad));
     ctx.check(bad == 0, first);
+    ctx.check(lock.bad == 0, lock.first);
     ctx.check(runs > 0, "no run");
 }
 
@@ -6144,11 +6086,7 @@ DIFF_TEST(analyzer_replay_exact, "GT3's Analyzer race (tracks A and B in one rac
     auto fail = [&](const std::string& d) {
         if (++bad == 1) first = d;
     };
-    for (size_t pos = 0; events != "-" && pos < events.size();) {
-        size_t end = events.find(',', pos);
-        if (end == std::string::npos) end = events.size();
-        std::string label = events.substr(pos, end - pos);
-        pos = end + 1;
+    for (std::string label : event_labels(events)) {
         ex::Conductor kind = ex::Conductor::TimeTrial;
         if (const size_t at = label.find('@'); at != std::string::npos) {
             const std::string m = label.substr(at + 1);
@@ -6164,13 +6102,6 @@ DIFF_TEST(analyzer_replay_exact, "GT3's Analyzer race (tracks A and B in one rac
         const Bytes course = ctx.disc->volume().read(*cfe);
         const int laps = ex::race_config(ByteSpan(ev->bytes.data(), ev->bytes.size()))[1];
         Ee& e = ctx.ee;
-        auto line_of = [&](Follower& f) {
-            for (const ex::AiPoint& q : ti::built().ai.lines[0]) f.line.push_back({double(q.x.host()), double(q.y.host())});
-            if (f.line.size() < 4) {
-                const course::CourseFile cf = course::CourseFile::parse(course);
-                for (const course::Vec3& q : course::Road::parse(cf.section(course, 28)).centre_line()) f.line.push_back({q.x, -q.z});
-            }
-        };
         // ---- runs A and B: the original's recordings (and ours of the same frames, checked) ----
         std::array<std::vector<u8>, 2> recording; // the original's pool 0 after each run
         bool ok = true;
@@ -6210,7 +6141,7 @@ DIFF_TEST(analyzer_replay_exact, "GT3's Analyzer race (tracks A and B in one rac
                 fail(scenario + ": our setup: " + x.what()), ok = false;
                 break;
             }
-            line_of(follower);
+            follow_line(follower, course);
             phase12_race_settings(e, race.cond, race.ncars, 0);
             for (int t = 0; t < start_hold + run_ticks && ok; ++t) {
                 e.w32(race.info + 0x5C, u32(std::max(0, start_hold - t)));
@@ -6391,6 +6322,7 @@ DIFF_TEST(analyzer_replay_exact, "GT3's Analyzer race (tracks A and B in one rac
                      passes, pass_steps, jumps, jump_steps, drifted, bad));
     if (!drift_note.empty()) ctx.note("after the jumps, the motion against the pass's at the same frame: " + drift_note);
     ctx.check(bad == 0, first);
+    ctx.check(lock.bad == 0, lock.first);
     ctx.check(passes > 0, "no pass");
 }
 
@@ -6441,10 +6373,12 @@ DIFF_TEST(race_exact_demos, "The disc's demo runs on sim::exact::ExactRace vs th
             ctx.check(false, code + ": " + derr);
             continue;
         }
+        // The demo's recorder block (after the replay header's mode word: u32 frames, u32 bytes, the bit stream) for the
+        // original's AutomobileControlRecord::Recorder (the input device + 0xCC: +0 the bit stream, +0x38 the block).
+        const u32 hdr = rd32(demo_file, 0), blen = rd32(demo_file, 4);
+        Bytes body(blen);
+        for (u32 i = 0; i < blen; ++i) body[i] = u8(~demo_file[hdr + i]);
         if (std::getenv("GT3R_DEMO_DUMP")) { // (the replay header's car record past its equipment, and the header's words)
-            const u32 hdr = rd32(demo_file, 0), len = rd32(demo_file, 4);
-            Bytes body(len);
-            for (u32 i = 0; i < len; ++i) body[i] = u8(~demo_file[hdr + i]);
             std::string line = code + " hdr:";
             for (u32 o = 0; o < 0x100; o += 4) line += rh::fmt(" %X:%08X", o, rd32(body, o));
             line += "\n car+1D0:";
@@ -6469,11 +6403,6 @@ DIFF_TEST(race_exact_demos, "The disc's demo runs on sim::exact::ExactRace vs th
         const s32 seconds = ev->bytes.size() > 0x1F3 ? s32(ev->bytes[0x1F2]) : 0;
         const std::string scenario = rh::fmt("demo %s (%s, %zu frames, %s, start type %d)", code.c_str(), ex::conductor_name(kind),
                                              demo->size(), demo->automatic ? "AT" : "MT", start_type);
-        // The demo's recorder block (after the replay header's mode word: u32 frames, u32 bytes, the bit stream) for the
-        // original's AutomobileControlRecord::Recorder (the input device + 0xCC: +0 the bit stream, +0x38 the block).
-        const u32 hdr = rd32(demo_file, 0), blen = rd32(demo_file, 4);
-        Bytes body(blen);
-        for (u32 i = 0; i < blen; ++i) body[i] = u8(~demo_file[hdr + i]);
         u32 human = 0, check = 0;
         auto recorder = [&](Ee& e, u32 r, u32 block) {
             e.w32(r, block + 8), e.w32(r + 0x38, block);

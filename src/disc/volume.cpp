@@ -32,11 +32,14 @@ void Volume::read_toc(u8 part) {
     Bytes toc = file_.read_at(p.base, toc_size);
     const size_t first = entries_.size();
     walk(toc, 0x14, "", 0, part);
-    // A path the set already has stays the earlier volume's.
-    std::vector<Entry> kept(entries_.begin(), entries_.begin() + ptrdiff_t(first));
-    for (size_t i = first; i < entries_.size(); ++i)
-        if (!index_.count(entries_[i].path)) index_[entries_[i].path] = kept.size(), kept.push_back(std::move(entries_[i]));
-    entries_ = std::move(kept);
+    // Compact only this part, keeping the first entry for a path across the whole set.
+    size_t kept = first;
+    for (size_t i = first; i < entries_.size(); ++i) {
+        if (!index_.try_emplace(entries_[i].path, kept).second) continue;
+        if (kept != i) entries_[kept] = std::move(entries_[i]);
+        ++kept;
+    }
+    entries_.resize(kept);
 }
 
 std::string Volume::node_name(ByteSpan toc, u32 offset) {
@@ -98,8 +101,7 @@ Bytes Volume::read_raw(const Entry& e) const {
 }
 
 Bytes Volume::read(const Entry& e) const {
-    Bytes raw = read_raw(e);
-    return e.compressed ? inflate_gzip(raw, e.size) : raw;
+    return e.compressed ? inflate_gzip(read_raw(e), e.size) : read_raw(e);
 }
 
 void Volume::read_range(const Entry& e, u64 offset, void* out, size_t len) const {

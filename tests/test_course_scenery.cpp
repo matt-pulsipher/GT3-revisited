@@ -167,26 +167,25 @@ TEST(course_scenery_textures) {
             static const scene::Texture none;
             return p && p->texture >= 0 ? m.textures[size_t(p->texture)] : none;
         };
-        auto flags = [&](const scene::Primitive* p) { return p ? p->flags : ~0u; };
         const scene::Mesh* mesh = nullptr;
         const scene::Primitive* p = primitive_at(m, 0, &mesh);
-        CHECK(p && worst(small, texture(p)) == 0 && (flags(p) & scene::kDoubleSided) && !(flags(p) & (scene::kAlphaBlend | scene::kAlphaTest)));
+        CHECK(p && worst(small, texture(p)) == 0 && (p->flags & scene::kDoubleSided) && !(p->flags & (scene::kAlphaBlend | scene::kAlphaTest)));
         if (p) {
             const scene::Vertex& v = mesh->vertices[mesh->indices[p->first_index]];
             CHECK(v.color == 0xFFFFFFFF);
         }
         p = primitive_at(m, 1);
-        CHECK(p && worst(smooth, texture(p)) <= 16 && texture(p).clamp_u && texture(p).clamp_v && !(flags(p) & scene::kDoubleSided));
+        CHECK(p && worst(smooth, texture(p)) <= 16 && texture(p).clamp_u && texture(p).clamp_v && !(p->flags & scene::kDoubleSided));
         p = primitive_at(m, 2);
-        CHECK(p && worst(holes, texture(p)) <= 1 && (flags(p) & scene::kAlphaTest) && !(flags(p) & scene::kAlphaBlend) && std::fabs(p->alpha_ref - 0.5f) < 0.01f);
+        CHECK(p && worst(holes, texture(p)) <= 1 && (p->flags & scene::kAlphaTest) && !(p->flags & scene::kAlphaBlend) && std::fabs(p->alpha_ref - 0.5f) < 0.01f);
         p = primitive_at(m, 3);
-        CHECK(p && (flags(p) & scene::kAlphaBlend) && (flags(p) & scene::kNoDepthWrite));
+        CHECK(p && (p->flags & scene::kAlphaBlend) && (p->flags & scene::kNoDepthWrite));
         p = primitive_at(m, 4, &mesh);
         CHECK(p && p->texture < 0 && mesh->vertices[mesh->indices[p->first_index]].color == rgb(188, 127, 0));
         p = primitive_at(m, 5);
         CHECK(p && texture(p).width == 1024 && texture(p).height == 8);
         p = primitive_at(m, 6);
-        CHECK(p && texture(p).width == 64 && texture(p).rgba.data()[0] == rgb(40, 160, 40) && !(flags(p) & scene::kAlphaTest));
+        CHECK(p && texture(p).width == 64 && texture(p).rgba.data()[0] == rgb(40, 160, 40) && !(p->flags & scene::kAlphaTest));
         p = primitive_at(m, 7, &mesh);
         CHECK(p != nullptr);
         for (u32 i = 0; p && i < p->index_count; ++i) {
@@ -195,7 +194,7 @@ TEST(course_scenery_textures) {
             CHECK(std::fabs(v.uv[0] - (2 * v0 + 0.5f)) < 1e-5f && std::fabs(v.uv[1] - (-4 * u0 + 0.25f)) < 1e-5f);
         }
         p = primitive_at(m, 8, &mesh);
-        CHECK(p && !(flags(p) & scene::kVertexColor2x) && worst(small, texture(p)) == 0 && mesh->vertices[mesh->indices[p->first_index]].color == 0xFFFFFFFF);
+        CHECK(p && !(p->flags & scene::kVertexColor2x) && worst(small, texture(p)) == 0 && mesh->vertices[mesh->indices[p->first_index]].color == 0xFFFFFFFF);
         // The see-through quad last; every set within the GS's addresses; the wide picture kept for a texture pack.
         CHECK(!m.meshes.empty() && !m.meshes.back().primitives.empty() && (m.meshes.back().primitives[0].flags & scene::kAlphaBlend));
         std::array<const scene::Model*, kSlotCount> sources{};
@@ -213,7 +212,7 @@ TEST(course_scenery_textures) {
     } catch (const FormatError& e) {
         why = e.what();
     }
-    CHECK(why.find("\"grass\" is a JPEG") != std::string::npos);
+    CHECK(why.find("\"grass\" is a JPEG") != std::string::npos && why.find("export with PNG pictures") != std::string::npos);
 }
 
 // The sets hold the game's largest at most: pictures go into as many sets as they need, each drawn with its own.

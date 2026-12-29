@@ -200,17 +200,19 @@ Bytes encode_pads(const std::vector<PadFrame>& pads, u32 frames) {
     return std::move(w.out);
 }
 
-std::vector<PadFrame> decode_pads(ByteSpan b, u32 frames) {
+// `keep` false: the stream is checked to its end all the same, and no frame is returned.
+std::vector<PadFrame> decode_pads(ByteSpan b, u32 frames, bool keep = true) {
     Reader r(b);
     std::vector<PadFrame> out;
-    out.reserve(frames);
+    if (keep) out.reserve(frames);
     PadFrame f;
-    while (out.size() < frames) {
+    for (u32 t = 0; t < frames;) {
         const u8 mask = r.get<u8>();
         if (!mask) {
             const u32 run = r.var();
-            if (run == 0 || run > frames - out.size()) throw FormatError("race record: bad frame run");
-            out.insert(out.end(), run, f);
+            if (run == 0 || run > frames - t) throw FormatError("race record: bad frame run");
+            if (keep) out.insert(out.end(), run, f);
+            t += run;
             continue;
         }
         if (mask & 1) f.flags = r.get<u8>();
@@ -222,7 +224,8 @@ std::vector<PadFrame> decode_pads(ByteSpan b, u32 frames) {
         if (mask & 64) f.back = r.get<u16>();
         if (mask & 128) f.third = r.get<u16>();
         f.clutch = clutch_frame(f) ? r.get<u8>() : 0;
-        out.push_back(f);
+        if (keep) out.push_back(f);
+        ++t;
     }
     if (!r.at_end()) throw FormatError("race record: frames past the end");
     return out;
@@ -365,6 +368,31 @@ std::shared_ptr<const SoloRecorders> get_free_run_v2(Reader& r, const Behaviour&
 
 constexpr char kMagic[4] = {'X', 'R', 'C', 'D'};
 
+// The setup fields a record keeps as the race has them (RaceRecord::setup and RaceRecord::of copy them both ways).
+template <class To, class From>
+void copy_setup_fields(To& to, const From& from) {
+    to.course_category = from.course_category;
+    to.kind = from.kind;
+    to.config = from.config;
+    to.laps = from.laps;
+    to.start_type = from.start_type, to.countdown = from.countdown;
+    to.battle_laps = from.battle_laps, to.battle_wear = from.battle_wear, to.handicap = from.handicap;
+    to.battle_catchup = from.battle_catchup;
+    to.replay = from.replay, to.unjudged = from.unjudged, to.locked = from.locked;
+    to.logger = from.logger, to.logger_record = from.logger_record;
+    to.session = from.session;
+    to.records = from.records;
+    to.licence_times = from.licence_times;
+    to.speed_unit = from.speed_unit;
+    to.ghost_switch = from.ghost_switch;
+    to.effects = from.effects;
+    to.info = from.info, to.conductor = from.conductor, to.course_addr = from.course_addr, to.road_addr = from.road_addr;
+    to.made_grid = from.made_grid, to.field_traffic = from.field_traffic;
+    to.section = from.section, to.section_start = from.section_start, to.section_finish = from.section_finish;
+    to.recorders = from.recorders, to.ghost_car = from.ghost_car, to.external_ghost = from.external_ghost;
+    to.sparks = from.sparks;
+}
+
 } // namespace
 
 void apply_change(ExactRace& race, const RaceChange& c) {
@@ -400,27 +428,10 @@ void apply_change(ExactRace& race, const RaceChange& c) {
 RaceSetup RaceRecord::setup(const ProgramData& d, const data::CarDatabase& db, std::shared_ptr<const RaceCourse> c) const {
     RaceSetup s;
     s.data = &d, s.db = &db, s.course = std::move(c);
-    s.course_category = course_category;
-    s.kind = kind;
-    s.config = config;
-    s.laps = laps;
-    s.start_type = start_type, s.countdown = countdown;
-    s.battle_laps = battle_laps, s.battle_wear = battle_wear, s.handicap = handicap, s.battle_catchup = battle_catchup;
-    s.replay = replay, s.unjudged = unjudged, s.locked = locked;
-    s.logger = logger, s.logger_record = logger_record;
-    s.session = session;
-    s.records = records;
-    s.licence_times = licence_times;
-    s.speed_unit = speed_unit;
-    s.ghost_switch = ghost_switch;
+    copy_setup_fields(s, *this);
     s.rules = &rules;
+    s.behavior = behavior;
     s.entries = entries;
-    s.effects = effects;
-    s.info = info, s.conductor = conductor, s.course_addr = course_addr, s.road_addr = road_addr;
-    s.made_grid = made_grid;
-    s.section = section, s.section_start = section_start, s.section_finish = section_finish;
-    s.recorders = recorders, s.ghost_car = ghost_car, s.external_ghost = external_ghost;
-    s.sparks = sparks;
     return s;
 }
 
@@ -428,28 +439,11 @@ RaceRecord RaceRecord::of(const RaceSetup& s, std::string course_label) {
     RaceRecord r;
     if (s.data) r.program = s.data->fingerprint(), r.behaviour = s.data->behaviour();
     r.course = std::move(course_label);
-    r.course_category = s.course_category;
-    r.kind = s.kind;
-    r.config = s.config;
-    r.laps = s.laps;
-    r.start_type = s.start_type, r.countdown = s.countdown;
-    r.battle_laps = s.battle_laps, r.battle_wear = s.battle_wear, r.handicap = s.handicap, r.battle_catchup = s.battle_catchup;
-    r.replay = s.replay, r.unjudged = s.unjudged, r.locked = s.locked;
-    r.logger = s.logger, r.logger_record = s.logger_record;
-    r.session = s.session;
-    r.records = s.records;
-    r.licence_times = s.licence_times;
-    r.speed_unit = s.speed_unit;
-    r.ghost_switch = s.ghost_switch;
+    copy_setup_fields(r, s);
     r.rules = s.rules ? *s.rules : race_config(s.event);
-    r.effects = s.effects;
-    r.info = s.info, r.conductor = s.conductor, r.course_addr = s.course_addr, r.road_addr = s.road_addr;
-    r.made_grid = s.made_grid;
-    r.section = s.section, r.section_start = s.section_start, r.section_finish = s.section_finish;
+    if (s.kind == Conductor::SinglePlayer) r.behavior = s.behavior;
     r.entries = s.entries;
     r.pads.assign(s.entries.size(), {});
-    r.recorders = s.recorders, r.ghost_car = s.ghost_car, r.external_ghost = s.external_ghost;
-    r.sparks = s.sparks;
     return r;
 }
 
@@ -492,7 +486,7 @@ PadFrame RaceRecord::pad(int i, u32 t) const {
 Bytes RaceRecord::serialize() const {
     Writer w;
     w.bytes(ByteSpan(reinterpret_cast<const u8*>(kMagic), 4));
-    w.put<u32>(kVersion);
+    w.put<u32>(behavior ? kEventVersion : kVersion);
     w.put<u64>(program);
     w.put<u64>(data);
     w.put<u8>(u8(behaviour.rules));
@@ -517,8 +511,10 @@ Bytes RaceRecord::serialize() const {
     w.put<u8>(u8(entries.size()));
     for (const StartEntry& e : entries) put_entry(w, e);
     w.put<u32>(frames);
+    // Keep both alternatives lvalues: a temporary empty vector would copy each present stream as well.
+    const std::vector<PadFrame> empty;
     for (size_t i = 0; i < entries.size(); ++i) {
-        const Bytes b = encode_pads(i < pads.size() ? pads[i] : std::vector<PadFrame>{}, frames);
+        const Bytes b = encode_pads(i < pads.size() ? pads[i] : empty, frames);
         w.var(u32(b.size()));
         w.bytes(b);
     }
@@ -557,15 +553,17 @@ Bytes RaceRecord::serialize() const {
     w.put<u8>(u8(made_grid));
     w.put<u8>(section ? 1 : 0);
     if (section) w.put<u32>(std::bit_cast<u32>(section_start)), w.put<u32>(std::bit_cast<u32>(section_finish));
+    w.put<u8>(field_traffic ? 1 : 0);
+    if (behavior) w.str(behavior->source.serialize());
     w.put<u64>(final_hash);
     return std::move(w.out);
 }
 
-RaceRecord RaceRecord::parse(ByteSpan data) {
+RaceRecord RaceRecord::parse(ByteSpan data, bool keep_pads) {
     Reader rd(data);
     if (std::memcmp(rd.bytes(4).data(), kMagic, 4) != 0) throw FormatError("not a race record");
     const u32 version = rd.get<u32>();
-    if (version < 1 || version > kVersion) throw FormatError("race record version " + std::to_string(version) + " is not supported");
+    if (version < 1 || version > kEventVersion) throw FormatError("race record version " + std::to_string(version) + " is not supported");
     RaceRecord r;
     r.program = rd.get<u64>();
     r.data = rd.get<u64>();
@@ -604,7 +602,7 @@ RaceRecord RaceRecord::parse(ByteSpan data) {
     if (r.frames > 60u * 60 * 60 * 24) throw FormatError("race record: bad frame count");
     for (u8 i = 0; i < n; ++i) {
         const u32 len = rd.var();
-        std::vector<PadFrame> p = decode_pads(rd.bytes(len), r.frames);
+        std::vector<PadFrame> p = decode_pads(rd.bytes(len), r.frames, keep_pads);
         while (!p.empty() && same(p.back(), PadFrame{})) p.pop_back(); // (empty frames past a stream's end)
         r.pads.push_back(std::move(p));
     }
@@ -683,6 +681,16 @@ RaceRecord RaceRecord::parse(ByteSpan data) {
         if (!(r.section_start >= 0 && r.section_start <= 1 && r.section_finish >= 0 && r.section_finish <= 1))
             throw FormatError("race record: bad section");
     }
+    if (version >= 11) r.field_traffic = rd.get<u8>() != 0;
+    if (version >= kEventVersion) {
+        const u32 size = rd.var();
+        if (r.kind != Conductor::SinglePlayer || size > 128 * 1024) throw FormatError("race record: invalid event");
+        const auto bytes = rd.bytes(size);
+        std::string why;
+        const auto doc = IniDocument::parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), size));
+        r.behavior = gt3r::rules::read(doc, "", why);
+        if (!r.behavior) throw FormatError("race record: invalid event rules " + why);
+    }
     r.final_hash = rd.get<u64>();
     if (!rd.at_end()) throw FormatError("race record: bytes past the end");
     return r;
@@ -701,6 +709,15 @@ u64 race_hash(const ExactRace& race) {
         store_image(c, image.data());
         mix(image.data(), image.size());
         if (has_later(c)) word(c.later.ratio.bits), mix(c.later.special.data(), c.later.special.size()); // (never on GT3's discs)
+    }
+    if (const auto* book = race.behavior()) {
+        const std::string rules = book->source.serialize();
+        mix(rules.data(), rules.size());
+        for (size_t i = 0; i < race.cars().size(); ++i) {
+            const auto& a = race.steward(i);
+            word(u32(a.stops)), word(u32(a.penalties)), word(u32(a.contact_until_ms));
+            word(a.off), word(a.touching), word(a.finished), word(a.servicing);
+        }
     }
     // (GT3's 8 places of the order; a bigger field's every car: a race of 8 cars or fewer hashes as before)
     const size_t places = std::max(kGt3Cars, race.cars().size());

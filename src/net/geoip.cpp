@@ -1,8 +1,11 @@
 #include "net/geoip.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <fstream>
+#include <system_error>
+#include <utility>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -12,13 +15,12 @@
 #include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
+#include <sys/stat.h>
 #endif
 
 namespace gt3r::net {
 
 namespace {
-
-constexpr u8 kMapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
 
 u64 be(const u8* p, int n) {
     u64 v = 0;
@@ -90,7 +92,7 @@ bool GeoIp::add(std::string_view line, std::vector<V4>& v4, std::vector<V6>& v6)
     u8 a[16], b[16];
     int fa = parse_ip(field(line.substr(0, c1)), a), fb = parse_ip(field(line.substr(c1 + 1, c2 - c1 - 1)), b);
     if (!fa || fa != fb || cc.size() != 2 || cc[0] < 'A' || cc[0] > 'Z' || cc[1] < 'A' || cc[1] > 'Z') return false;
-    if (fa == 6 && !std::memcmp(a, kMapped, 12) && !std::memcmp(b, kMapped, 12)) { // ::ffff:a.b.c.d
+    if (fa == 6 && !std::memcmp(a, kV4Mapped, 12) && !std::memcmp(b, kV4Mapped, 12)) { // ::ffff:a.b.c.d
         std::memmove(a, a + 12, 4);
         std::memmove(b, b + 12, 4);
         fa = 4;
@@ -153,12 +155,70 @@ std::string GeoIp::country(const Address& a) const {
     if (!a.valid()) return "";
     u8 ip[16];
     a.ip16(ip);
-    if (!std::memcmp(ip, kMapped, 12)) {
+    if (!std::memcmp(ip, kV4Mapped, 12)) {
         const V4* r = find(v4_, u32(be(ip + 12, 4)));
         return r ? std::string(r->cc, 2) : "";
     }
     const V6* r = find(v6_, be(ip, 8));
     return r ? std::string(r->cc, 2) : "";
+}
+
+std::optional<GeoIpFile::FileId> GeoIpFile::file_id(const std::string& path) {
+#ifdef _WIN32
+    (void)path;
+    return std::nullopt;
+#else
+    struct stat st {};
+    if (::stat(path.c_str(), &st) != 0) return std::nullopt;
+#ifdef __APPLE__
+    const timespec &written = st.st_mtimespec, &changed = st.st_ctimespec;
+#else
+    const timespec &written = st.st_mtim, &changed = st.st_ctim;
+#endif
+    return FileId{s64(st.st_dev),     s64(st.st_ino),     s64(st.st_size),    s64(written.tv_sec),
+                  s64(written.tv_nsec), s64(changed.tv_sec), s64(changed.tv_nsec)};
+#endif
+}
+
+GeoIpFile::Read GeoIpFile::read(const std::string& path) {
+    Read r;
+    r.id = file_id(path);
+    r.ok = r.list.load(path, &r.error);
+    return r;
+}
+
+void GeoIpFile::take(Read r) {
+    if (r.ok) {
+        list_ = std::move(r.list);
+        id_ = r.id;
+        log_("geoip: " + std::to_string(list_.ranges()) + " ranges from " + path_);
+    } else {
+        log_("geoip: " + r.error + (list_.ranges() ? " (kept the previous list)" : " (countries show as \"\?\?\")"));
+    }
+}
+
+void GeoIpFile::load() { take(read(path_)); }
+
+void GeoIpFile::reload() {
+    if (loading()) {
+        again_ = true;
+        return;
+    }
+    if (std::optional<FileId> id = file_id(path_); id && id == id_) {
+        log_("geoip: " + std::to_string(list_.ranges()) + " ranges from " + path_ + " (unchanged)");
+        return;
+    }
+    try {
+        reading_ = std::async(std::launch::async, read, path_);
+    } catch (const std::system_error&) { // the system has no thread to give
+        load();
+    }
+}
+
+void GeoIpFile::poll() {
+    if (!loading() || reading_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    take(reading_.get());
+    if (std::exchange(again_, false)) reload();
 }
 
 } // namespace gt3r::net

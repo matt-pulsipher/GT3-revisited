@@ -47,8 +47,10 @@ struct RaceRecord {
     // car's electric drive (Car::ev), which the car's record image does not hold. 7: up to kMaxCars cars and the made grid
     // (RaceSetup::made_grid). 8: the made grid of today's races (MadeGrid::On). 9: frames with the clutch pedal (ours,
     // PadFrame::clutch), in the pads and in the recorders' recordings. 10: the point-to-point section (ours,
-    // RaceSetup::section). Records are always written as the newest.
-    static constexpr u32 kVersion = 10;
+    // RaceSetup::section). 11: RaceSetup::field_traffic. 12 adds offline event rules only to records that use them.
+    static constexpr u32 kVersion = 11;
+    static constexpr u32 kEventVersion = 12;
+    gt3r::rules::Options behavior;
 
     // ---- the program and the course ----
     u64 program = 0;        // ProgramData::fingerprint of the program the race ran on
@@ -73,6 +75,7 @@ struct RaceRecord {
     u32 info = 0, conductor = 0, course_addr = 0;
     u32 road_addr = 0; // (version 2)
     MadeGrid made_grid = MadeGrid::Off; // (version 7; version 8: MadeGrid::On) RaceSetup::made_grid
+    bool field_traffic = false;         // (version 11) RaceSetup::field_traffic
     bool section = false;               // (version 10) RaceSetup::section
     float section_start = 0, section_finish = 0;
     std::vector<StartEntry> entries;
@@ -117,17 +120,18 @@ struct RaceRecord {
     PadFrame pad(int i, u32 t) const;
 
     Bytes serialize() const;
-    // Throws FormatError.
-    static RaceRecord parse(ByteSpan data);
+    // Throws FormatError. `keep_pads` false: the same files are refused, and the cars' streams come back empty (a replay
+    // list's check of a record it does not play).
+    static RaceRecord parse(ByteSpan data, bool keep_pads = true);
 };
 
 // The player's recording of a run (its run_recording; for a record from before version 3, its car 0's frames recorded as the
 // player's device records them, every frame).
 std::vector<u8> run_recording_of(const RaceRecord& r);
 
-// A hash of everything a race step leaves that the next one reads or the game shows: every car's record, the collision
-// bodies, the race order, the race flow's clock and end countdown, the VU0 random register, the start words, the sparks (in a
-// race with spark points). Two runs with the same hash after the same frame are the same race (to the hash's 64 bits).
+// A hash of what a race step leaves of the race: every car's record (and a later build's own words), the race order, the
+// race flow's clock, end countdown and result, the VU0 random register, the start words, the sparks (in a race with spark
+// points). Two runs that differ there after the same frame hash differently (to the hash's 64 bits).
 u64 race_hash(const ExactRace& race);
 
 // Steps a race from a record: before frame t its changes, then its pads.

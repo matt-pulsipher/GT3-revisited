@@ -101,7 +101,6 @@ void gear(const Equipment& eq, S& s, const Rec& r) { // 0x232E18
     for (u32 i = 0; i < 8; ++i) s.h(0xB6 + 2 * i, u16(eq.word(0xF0 + 4 * i)));
     s.h(0xC6, u16(eq.word(0x110)));
     s.b(0xCB, sb(eq, 0x114));
-    s.b(0xCA, 0);
     s.b(0xC8, r.b(0x11));
 }
 // ... the later builds' (Rule::GearSpec, Concept 2001 Tokyo 0x235498): also the record's gearbox kind.
@@ -160,9 +159,7 @@ void tire_block(S& s, u32 o, const Rec& c, const Rec& f) {
     for (u32 i = 0; i < 12; ++i) s.b(o + 0x5F + i, c.b(0x46 + i));
     for (u32 i = 0; i < 10; ++i) s.b(o + 0x4B + i, f.b(0x08 + i));
     s.b(o + 0x57, f.b(0x12)), s.b(o + 0x58, f.b(0x13));
-    s.b(o + 0x5D, 0);
     s.b(o + 0x59, f.b(0x14));
-    s.b(o + 0x5B, 0), s.b(o + 0x5C, 0);
 }
 
 // 0x233198 / 0x2332A0: the three compound blocks of a tyre part (table 28 front, 29 rear) and its size (table 25).
@@ -390,16 +387,10 @@ bool course_tires(const data::CarDatabase& db, Equipment& eq, u8 category) {
     if (category == 2) { // 0x2366D8, unless both are dirt tyres already (0x2345A8)
         if (front != 12 || rear != 12) want = 12;
     } else if (category == 1) { // 0x236798, unless both are wet tyres already (0x236600): the front's stage + 13
-        auto wet = [](s32 s) { return u32(s - 13) < 12; };
-        if (!(wet(front) && wet(rear)) && front < 12) want = front + 13;
+        if (front < 12) want = front + 13; // (a wet front, 13 to 24, fails this already)
     }
     if (want < 0) return false;
-    // 0x236668: both tyres or neither.
-    const u64 f = tire_for_stage(db, TableId::FrontTire, eq.car, want);
-    const u64 r = f ? tire_for_stage(db, TableId::RearTire, eq.car, want) : 0;
-    if (!r) return false;
-    eq.part[size_t(TableId::FrontTire)] = f, eq.part[size_t(TableId::RearTire)] = r;
-    return true;
+    return force_tire_stage(db, eq, want); // 0x236668: both tyres or neither
 }
 
 bool force_tire_stage(const data::CarDatabase& db, Equipment& eq, s32 stage) {
@@ -435,7 +426,6 @@ void build_spec(const data::CarDatabase& db, const ProgramData& d, Equipment& eq
     }
     // 0x2325B8
     s.b(0xA6, 100);
-    s.b(0xA7, 0);
     s.h(0xA4, 1000);
     auto rec = [&](TableId t) { return Rec{db.record(t, eq.part[size_t(t)])}; };
     auto has = [&](TableId t) { return eq.part[size_t(t)] != 0; };
@@ -473,7 +463,8 @@ void build_spec(const data::CarDatabase& db, const ProgramData& d, Equipment& eq
     for (s32 i = s.b(0x71); i < 16; ++i) s.b(0x72 + u32(i), 0xFF), s.h(0x82 + 2 * u32(i), 0);
     if (eq.word(0x1B8) != 0) s.h(0xA2, u16(eq.word(0x1B8)));
     s.b(0x0F, 9);
-    // (Rule::SpecBuild: the later builds give the two cars their program names a special kind, special.h)
+    // (Rule::SpecBuild: the later builds give the cars their program names a special kind, each build its own list:
+    // special.h)
     if (!gt3_program(d.behaviour().rule(Rule::SpecBuild)))
         if (const u8 kind = special_kind(d, eq.car)) s.b(0x11, kind);
     // 0x1DA308's fix-ups [physics §6.3]
@@ -488,7 +479,6 @@ void build_spec(const data::CarDatabase& db, const ProgramData& d, Equipment& eq
         for (u32 i = 0; i < 6; ++i) s.b(0xFD + i, steer_x(i)), s.b(0x103 + i, steer_y(i));
     }
     if (s.b(0xF5) == 0) { // curve C's last x
-        s.b(0xEF, 6);
         for (u32 i = 0; i < 6; ++i) s.b(0xF0 + i, steer_x(i)), s.b(0xF6 + i, steer_y(i));
     }
     if (mode == 2)

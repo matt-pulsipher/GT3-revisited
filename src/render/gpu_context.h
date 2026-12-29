@@ -32,6 +32,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -39,6 +40,8 @@
 namespace gt3r::render {
 
 struct CinemaPipelines;
+struct CinemaRtPipelines;
+using RtPipelineMaker = SDL_GPUComputePipeline* (*)(SDL_GPUDevice* dev, int index);
 class ModShaders;     // render/mod_shaders.h
 struct ModShaderPass;
 
@@ -146,7 +149,7 @@ struct PipelineKey {
     // With plain: the hot path without uv_region, fade, sheen, tint, forced alpha, 5-bit quantization or HDR:
     // model.frag's FAST variant (1 sampler, 48-byte FastFragmentUniforms).
     bool fast_plain = false;
-    // With plain + fast_plain: same lean fast path with region_uv (FAST + FAST_UVR, 64-byte UBO).
+    // With plain + fast_plain: same lean fast path with region_uv (FAST + FAST_UVR).
     bool fast_uvr = false;
     // Constant alpha 0 write (WetRoad's frame-alpha clear quad): alpha_zero_frag (0 samplers, 0 UBOs).
     bool alpha_zero = false;
@@ -176,8 +179,14 @@ struct WarmDevice; // render/warm_keys.h
 // How far warm_pipelines is with its list.
 struct WarmProgress {
     int done = 0, total = 0;
+    u64 generation = 0; // a sample-count change replaces the list, even if the old one was skipped
     bool ready() const { return done >= total; }
 };
+
+// How many shaders or pipelines a device makes at once. Metal on a Mac: half the processor's cores, 6 at most. SDL's Metal
+// backend keeps nothing between the two calls and Metal's device takes them from any thread. One at a time on a phone or a
+// tablet, and on every other driver (SDL_GetGPUDeviceDriver).
+unsigned gpu_build_threads(std::string_view driver, bool mobile, unsigned cores);
 
 struct GpuOptions {
     int msaa = 4;       // 1, 2, 4 or 8; clamped to what the device supports
@@ -279,11 +288,21 @@ public:
     // Starts building those passes' shaders and pipelines on a background thread, once (later calls do
     // nothing): when a setting that uses them is on at startup or is switched on, so they are ready
     // before a race needs them. cinema_pipelines(): null until they are built (and when they cannot be).
-    void prepare_cinema();
+    // `ray_tracing`: then the ray tracing's as well, on the same thread after them, or alone when they are there.
+    void prepare_cinema(bool ray_tracing = false);
     const CinemaPipelines* cinema_pipelines() const {
         return cinema_ready_.load(std::memory_order_acquire) ? cinema_.get() : nullptr;
     }
     bool cinema_ready() const { return cinema_pipelines() != nullptr; }
+    // The ray tracing's pipelines: null until they are built. cinema_rt_failed: the device cannot make them (logged; not
+    // tried again).
+    const CinemaRtPipelines* cinema_rt_pipelines();
+    bool cinema_rt_failed() const { return cinema_rt_state_.load(std::memory_order_acquire) == RtState::Failed; }
+    // Whether a frame that wants ray tracing waits for its pipelines: a run that records or measures frames needs each of
+    // them traced. The game turns it off for a player, whose race goes on with the shadow maps until they are built.
+    void wait_for_ray_tracing(bool on) { cinema_rt_wait_ = on; }
+    // Tests: what makes each ray tracing pipeline (before prepare_cinema).
+    void set_rt_pipeline_maker(RtPipelineMaker make) { cinema_rt_make_ = make; }
     // Ray tracing chosen ([video] ray_tracing with Full lighting): the models loaded while it is on keep the triangles
     // their ray tracing trees are built from (GpuModel::rt_blas); with it off they keep none. Set by the game before it
     // loads a race's models.
@@ -337,20 +356,25 @@ public:
     SDL_GPUShader* create_shader(const ShaderCode& code, bool vertex, Uint32 samplers, Uint32 uniform_buffers);
 
     SDL_GPUGraphicsPipeline* pipeline(const PipelineKey& key);
+    size_t pipeline_count(); // those made at this sample count, on any thread
     u64 pipeline_generation() const { return pipelines_gen_.load(std::memory_order_acquire); }
-    // Creates the pipelines races and menus draw with on a background thread, ahead of their
+    // Creates the pipelines races and menus draw with in the background (gpu_build_threads), ahead of their
     // first use: one takes ~65 ms on a Galaxy A15 (Mali), a stutter the first time each blend /
     // cull / write combination appears in a session. Not on OpenGL ES (its objects belong to
     // the context, on the main thread). The list is render/warm_keys.h's. A new sample count builds it again.
     void warm_pipelines();
-    // (ready when nothing is built ahead). The shader mods' passes (set_mod_shaders) count with them.
+    // Includes shader mods and the optional rendering passes when requested. Ready when nothing is built ahead.
     WarmProgress warm_progress() const;
+    // First-use builds after the 3D list finished, across the run. A sweep checks this on the drawing thread.
+    u64 warm_misses() const { return warm_misses_; }
     // Shader mods (render/mod_shaders.h): the passes drawn over each 3D view's finished picture, from now on. They are
     // compiled on a thread (on SDL_GPU their pipelines built there too); the same list again changes nothing.
     void set_mod_shaders(std::vector<ModShaderPass> passes);
     ModShaders* mod_shaders() { return mod_shaders_.get(); }
     static int warm_test_delay_ms(); // GT3R_SHADER_WAIT (testing): each pipeline built ahead takes this long at least
     // no_mips: the full-size image only (GS MXL 0), linear, no anisotropy.
+    // How often the samplers were made anew (set_anisotropy): what keeps one makes itself anew with them.
+    u64 sampler_generation() const { return sampler_generation_; }
     SDL_GPUSampler* sampler(bool clamp_u, bool clamp_v, bool no_mips = false) const {
         return samplers_[(clamp_u ? 1 : 0) | (clamp_v ? 2 : 0) | (no_mips ? 4 : 0)];
     }
@@ -385,6 +409,29 @@ public:
     void frame_presented(bool measure = true);
     // The frames presented so far: the last one's serial.
     u64 frame_serial() const { return frame_serial_; }
+
+    // The game says that its 3D scene stands still (a paused race): for the frame being drawn, so it says so again each
+    // frame. Each View3D then keeps what it drew its pictures from and, while all of it stays the same, shows the last
+    // picture again without drawing it (View3D::unchanged). Off unless the game asks.
+    // Every kStillNs one frame is drawn and uploaded as if the game had not asked, whatever is the same: a change that
+    // nothing here saw is in the picture by then. Never in a headset (the head moves), on OpenGL ES or with shader mods.
+    static constexpr u64 kStillNs = 500'000'000;
+    void set_scene_still(u64 now_ns = SDL_GetTicksNS());
+    bool scene_still() const { return scene_still_; }
+    // A View3D showed its last picture again. shown_again: the last presented frame had one.
+    void note_shown_again() { showing_again_ = true; }
+    bool shown_again() const { return shown_again_; }
+    // From the first picture shown again until the frame after the game stops asking: the frames' times say nothing of
+    // what the scene costs to draw, so the game's dynamic resolution and car detail do not judge them.
+    bool holding_scene() const { return holding_scene_; }
+    // The pictures that View3Ds draw for other passes to sample (reflection cubes, offscreen buffers): each drawing has a
+    // number of its own. 0: not such a picture.
+    void note_target_drawn(SDL_GPUTexture* t) { target_drawings_[t] = ++target_drawing_; }
+    void forget_target(SDL_GPUTexture* t) { target_drawings_.erase(t); }
+    u64 target_drawing(SDL_GPUTexture* t) const {
+        const auto it = target_drawings_.find(t);
+        return it != target_drawings_.end() ? it->second : 0;
+    }
 
     // GPU frame times without waiting for the GPU (the device test, render/device_test_run.h): the frames overlap as in
     // the game, the CPU working on the next while the GPU draws the ones before. A fence follows each presented frame's
@@ -445,8 +492,14 @@ private:
     void next_block_format(); // hw_compressed_format_: the next one offered after it, or None
     void release_samplers();
     SDL_GPUGraphicsPipeline* create_pipeline(const PipelineKey& key);
-    bool build_pipeline(const PipelineKey& key); // into pipelines_ unless there; true when built
+    enum class Built { Made, There, Failed };
+    // Into pipelines_ unless there. A failure is kept too when `last`; otherwise it is Failed, to be made again.
+    Built build_pipeline(const PipelineKey& key, bool last);
     WarmDevice warm_device() const;
+    // work(i, last), which makes a shader or a pipeline, for every i < n: on this thread as long as the driver has them kept,
+    // then on gpu_build_threads from the first it has to compile. One that fails there (false) is made once more on this
+    // thread, alone; `last`: no more tries follow. Returns when all are done.
+    template <class Work> void build_each(size_t n, const Work& work) const;
     void stop_warming();
     void release_pipelines();
 
@@ -502,6 +555,12 @@ private:
     std::unordered_map<u64, SDL_GPUGraphicsPipeline*> pipelines_;
     bool keep_msaa_pipelines_ = false;
     u64 frame_serial_ = 0, frame_first_submit_ns_ = 0, ray_traced_frames_ = 0;
+    bool scene_still_ = false, showing_again_ = false, shown_again_ = false;
+    bool still_asked_ = false, still_asked_before_ = false, holding_scene_ = false; // (this frame, the one before)
+    u64 sampler_generation_ = 0;
+    u64 still_drawn_ns_ = 0; // set_scene_still's last frame drawn whatever is the same
+    std::unordered_map<SDL_GPUTexture*, u64> target_drawings_; // note_target_drawn
+    u64 target_drawing_ = 0;
     // time_frames: the fences waited on by timing_thread_, and the frames it timed.
     struct FrameFence {
         u64 serial = 0, start_ns = 0, done_ns = 0;
@@ -516,17 +575,27 @@ private:
     u64 timing_last_done_ns_ = 0; // (the thread's: the frame before's fence)
     std::string device_text_;
     std::unordered_map<int, std::unordered_map<u64, SDL_GPUGraphicsPipeline*>> msaa_pipelines_; // by SDL_GPUSampleCount
-    std::mutex pipelines_mutex_; // pipelines_ (warm_pipelines' thread adds to it)
+    std::mutex pipelines_mutex_; // pipelines_ (warm_pipelines' threads add to it)
     std::atomic<u64> pipelines_gen_{1};
     std::thread warm_thread_;
     std::atomic<bool> warm_stop_{false};
     std::atomic<int> warm_done_{0}, warm_total_{0}; // warm_progress
+    u64 warm_misses_ = 0;
     bool warm_ = false; // warm_pipelines was asked for (again after an MSAA change)
     std::unique_ptr<CinemaPipelines> cinema_; // prepare_cinema's, built by cinema_thread_
     std::unique_ptr<ModShaders> mod_shaders_; // set_mod_shaders
     std::thread cinema_thread_;
     std::atomic<bool> cinema_ready_{false}, cinema_stop_{false};
     void stop_cinema(); // waits for cinema_thread_ (stopping it) and releases cinema_
+    enum class RtState { None, Ready, Failed };
+    std::unique_ptr<CinemaRtPipelines> cinema_rt_; // cinema_thread_'s until Ready
+    RtPipelineMaker cinema_rt_make_ = nullptr;     // (null: CinemaRtPipelines::make)
+    std::atomic<RtState> cinema_rt_state_{RtState::None};
+    bool cinema_rt_wait_ = true;
+    std::mutex cinema_mutex_; // the two below
+    bool cinema_rt_asked_ = false; // guarded by cinema_mutex_
+    std::atomic<bool> cinema_building_{false}; // includes requested ray tracing, even when started later
+    void build_cinema(bool passes); // cinema_thread_: the passes' pipelines, then the ray tracing's when asked for
     struct TextureKey {
         u32 width, height;
         u64 hash[2]; // two independent 64-bit hashes of the texels
@@ -540,6 +609,8 @@ private:
     };
     std::map<TextureKey, SDL_GPUTexture*> textures_by_key_;
     std::map<SDL_GPUTexture*, SharedTexture> shared_textures_;
+    // The texture of `key`: the shared one (with one more holder), else make()'s, shared when made.
+    SDL_GPUTexture* shared_texture(const TextureKey& key, auto make);
 };
 
 // `texture` (w x h, GpuContext::kColorFormat) as a texture of the context's 2D renderer, drawn
@@ -577,6 +648,12 @@ private:
 // After submits besides the frame's own (uploads, texture creation): waits for the GPU when
 // the process's PendingGpuWork says so (one GPU device per process).
 void note_gpu_submits(SDL_GPUDevice* device, u32 submits, u64 bytes = 0);
+
+// Counts the changes to what models and textures hold on the GPU: every Uploader's copies and every GpuModel update that
+// is not the same contents again. The game calls note_gpu_change() when the GPU's contents are in doubt (the app back
+// from the background). While gpu_changes() stands still, so do they (View3D::unchanged).
+void note_gpu_change();
+u64 gpu_changes();
 
 // Batches buffer/texture uploads into one command buffer and one transfer buffer:
 //   Uploader up(device); auto* vb = up.buffer(VERTEX, data, size); ...; up.submit();
@@ -623,6 +700,8 @@ private:
     };
     u32 stage(const void* data, u32 size);
     void flush_if_full(size_t incoming);
+    // A sampled 2D texture of `compressed_`'s block format (else kColorFormat); null when it could not be made.
+    SDL_GPUTexture* new_texture(u32 width, u32 height, u32 levels, bool compressed);
     // Flush staged uploads before a single transfer buffer grows unboundedly (e.g. multi-2K/4K
     // mod car textures), while still batching normal models into one submit.
     static constexpr size_t kFlushBytes = 32u << 20;

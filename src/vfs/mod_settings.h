@@ -11,6 +11,7 @@ class IniDocument;
 // Retain the source for an exact comparison when saving, including comments.
 struct ModSetting {
     std::string name, value, note;
+    bool operator==(const ModSetting&) const = default;
     bool valid(std::string_view text) const;
     bool at_default() const;
     bool integer = false;
@@ -25,6 +26,12 @@ struct ModSetting {
     float uniform() const;
     void slide(double fraction);
 };
+// The earlier browser spelling remains readable. The rules section is never an option.
+inline std::optional<std::string_view> option_id(std::string_view section) {
+    if (section.starts_with("settings.") && section != "settings.requires") return section.substr(9);
+    if (section.starts_with("setting.")) return section.substr(8);
+    return {};
+}
 // The editor, runtime and updater share the same schema and validation.
 std::vector<ModSetting> mod_options(const IniDocument& ini);
 struct ModSettings {

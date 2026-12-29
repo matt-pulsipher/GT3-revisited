@@ -13,6 +13,8 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace gt3r;
@@ -226,6 +228,7 @@ TEST(device_test_unsafe_values_are_never_used) {
         s.measured(d(st->values));
         if (++n >= 60) break;
     }
+    CHECK(!s.next()); // (finished within the 60 steps)
     const Result r = s.result();
     CHECK(value(r.values, "car_detail") == "high");
     CHECK(value(r.values, "msaa") == "1");
@@ -416,6 +419,7 @@ Result run_rt(Search& search, const RtDevice& d, std::vector<std::string>* order
         search.measured(d(st->values));
         if (++n >= 30) break;
     }
+    CHECK(!search.next()); // (finished within the 30 steps)
     return search.result();
 }
 
@@ -460,6 +464,7 @@ TEST(device_test_ray_tracing_not_tried_when_stock_misses) {
     std::vector<std::string> order;
     const Result r = run_rt(s, d, &order);
     for (const std::string& w : order) CHECK(w.find("ray tracing") == std::string::npos);
+    CHECK(order.size() >= 2 && order[0] == "best" && order[1] == "msaa 2"); // (the levers after stock)
     CHECK(r.trials.empty());
     CHECK(r.trial == -1);
     CHECK(value(r.values, "ray_tracing") == "off");
@@ -536,6 +541,7 @@ struct RunnerRig {
     double now = 0, cpu = 3, gpu = 7;
     std::function<double(int)> gpu_at;                // the GPU's time at a final pass (its number), else `gpu`
     std::function<double(const Values&)> gpu_with;    // ... with a mix
+    std::function<std::pair<double, double>(uint64_t)> frame_times; // (CPU, GPU) of each frame (its serial), else `cpu`, `gpu`
     std::function<void(double)> advance_scale;        // the game's controller, only during settling and final passes
     Values values;
     bool as_game = false, low_floor = false;
@@ -554,13 +560,14 @@ struct RunnerRig {
         double behind = 0;
         std::vector<std::pair<uint64_t, double>> in_flight;
         for (int i = 0; i < 200000; ++i) {
+            ++serial;
+            if (frame_times) std::tie(cpu, gpu) = frame_times(serial);
             const double g = runner->as_game() && gpu_at ? gpu_at(rewinds) : gpu_with ? gpu_with(values) : gpu;
             const double frame = std::max(cpu, g) + 0.5;
             now += frame, behind += frame;
             const int steps = int(behind / (1000.0 / 60));
             behind -= steps * (1000.0 / 60);
             place += steps;
-            ++serial;
             const bool done = runner->frame(serial, cpu + steps * 0.5, {place, steps, steps * 0.5});
             in_flight.emplace_back(serial, g); // known two frames later
             while (in_flight.size() > 2) {
@@ -580,8 +587,8 @@ struct RunnerRig {
 } // namespace
 
 TEST(device_test_runner_pairs_late_gpu_times) {
-    // The GPU's times arrive frames after their frames' CPU times (the frames overlap): each block still pairs a
-    // frame's two, and frames of the step before are left out.
+    // The GPU's times arrive frames after their frames' CPU times (the frames overlap). Every frame takes the same
+    // times here, so the next test checks the pairing.
     RunnerRig rig(plan(), "device_test_runner.ini");
     const FileState st = rig.run();
     CHECK(st.status == FileState::Status::Done && st.result);
@@ -595,6 +602,17 @@ TEST(device_test_runner_pairs_late_gpu_times) {
     // Two passes of 5 s: the race went back to the section's start before each, and nowhere else.
     CHECK(rig.rewinds == 2);
     CHECK(st.result->stats.frames > 1200 && st.result->stats.frames < 1400);
+}
+
+TEST(device_test_runner_pairs_each_frame_with_its_gpu_time) {
+    // Frames alternate CPU-bound and GPU-bound, 8.5 ms on the longer side with the race step's 0.5 ms of CPU time:
+    // each frame paired with its own GPU time takes 9 ms with the allowance, paired with a neighbor's 3 or 9 ms.
+    RunnerRig rig(plan(), "device_test_runner_alternating.ini");
+    rig.frame_times = [](uint64_t serial) { return serial % 2 ? std::pair{2.0, 8.5} : std::pair{8.0, 2.0}; };
+    const FileState st = rig.run();
+    CHECK(st.status == FileState::Status::Done && st.result);
+    if (!st.result) return;
+    CHECK(std::fabs(st.result->stats.frame_avg - 9.0) < 1e-3);
 }
 
 TEST(device_test_result_takes_the_place_of_hand_set_values) {

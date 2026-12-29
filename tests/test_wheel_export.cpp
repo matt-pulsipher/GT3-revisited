@@ -2,6 +2,7 @@
 // (Vfs::WheelDirs). The synthetic tests run everywhere; the disc test needs $GT3R_DISC (any region).
 
 #include "test_framework.h"
+#include "text_file.h"
 
 #include "base/file.h"
 #include "disc/disc.h"
@@ -22,10 +23,7 @@ using namespace gt3r::test;
 
 namespace {
 
-bool write_text(const std::filesystem::path& p, std::string_view text) {
-    std::filesystem::create_directories(p.parent_path());
-    return write_host_file(p.generic_string(), ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size()));
-}
+using test::write_text;
 
 std::string read_text(const std::filesystem::path& p) {
     const std::optional<Bytes> b = read_host_file(p.generic_string());
@@ -123,7 +121,7 @@ TEST(stock_wheel_export_disc) {
     auto vfs = std::make_shared<Vfs>(&vol);
     vfs->scan_mods(mods.generic_string(), nullptr);
     size_t cars = 0, sellable = 0;
-    std::string rim, maker;
+    std::string rim;
     for (const data::Car& c : db.cars()) {
         const std::string m = db.model_of(c);
         if (m.empty() || c.label.rfind("sample", 0) == 0) continue;
@@ -131,7 +129,7 @@ TEST(stock_wheel_export_disc) {
         CHECK(!db.record(data::TableId::Wheel, m)); // (the shop does not sell it)
         if (!data::can_export_stock_wheel(*vfs, m)) continue;
         ++sellable;
-        if (rim.empty()) rim = m, maker = c.maker;
+        if (rim.empty()) rim = m;
     }
     std::printf("    %zu of %zu cars have stock wheels to sell\n", sellable, cars);
     CHECK(cars > 100 && sellable + 2 >= cars); // (every model but the test car pd0006)
@@ -171,7 +169,7 @@ TEST(stock_wheel_export_disc) {
     auto tile = [&](const char* page) -> const menu::MenuImage* {
         const menu::flow::MenuSet::PageRef r = set.page(page);
         const int i = r ? hidden_image(r.layout(), label) : -1;
-        return i >= 0 && size_t(i) < r.scene->images().size() ? &r.scene->images()[size_t(i)] : nullptr;
+        return i >= 0 && size_t(i) < r.scene->image_count() ? &r.scene->image(size_t(i)) : nullptr;
     };
     const menu::MenuImage* shop_tile = tile("at/ws/ws_mod_claudemotors");
     const menu::MenuImage* garage_tile = tile("hm/hm_wheel");
@@ -181,6 +179,5 @@ TEST(stock_wheel_export_disc) {
         // (the rim's texture: not one flat colour)
         CHECK(std::any_of(shop_tile->rgba.begin(), shop_tile->rgba.end(), [&](u32 v) { return v != shop_tile->rgba[0]; }));
     }
-    (void)maker;
 }
 

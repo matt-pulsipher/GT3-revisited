@@ -25,6 +25,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -155,6 +156,25 @@ void write(const std::filesystem::path& p, const Bytes& b) {
     std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size()));
 }
 
+// A WAV header with `format`, `bits` and `channels` around `data`.
+Bytes wav_of(u16 format, u16 channels, u32 rate, u16 bits, const Bytes& data) {
+    Bytes b;
+    put(b, "RIFF");
+    put32(b, u32(36 + data.size()));
+    put(b, "WAVEfmt ");
+    put32(b, 16);
+    put16(b, format);
+    put16(b, channels);
+    put32(b, rate);
+    put32(b, rate * channels * bits / 8);
+    put16(b, u16(channels * bits / 8));
+    put16(b, bits);
+    put(b, "data");
+    put32(b, u32(data.size()));
+    b.insert(b.end(), data.begin(), data.end());
+    return b;
+}
+
 std::string utf8(const std::filesystem::path& p) {
     const std::u8string s = p.u8string();
     return std::string(s.begin(), s.end());
@@ -257,8 +277,10 @@ TEST(music_file_wav_stream) {
     CHECK(l && l->read(buf.data(), 600) == 600 && buf[0] == 0 && l->position_seconds() < 0.03);
     CHECK(read_music_tags(utf8(p), MusicFileType::Wav).title == "Looped");
     CHECK(!open_music_file(utf8(test::temp_path("missing.wav")), false));
-    write(test::temp_path("bad.mp3"), bytes_of("not an mp3 at all"));
-    CHECK(!open_music_file(utf8(test::temp_path("bad.mp3")), false));
+    const std::filesystem::path bad = test::temp_path("bad.mp3");
+    write(bad, bytes_of("not an mp3 at all"));
+    CHECK(std::filesystem::exists(bad));
+    CHECK(!open_music_file(utf8(bad), false));
 }
 
 // A file's own loop: a WAV's smpl chunk, a FLAC's or Ogg's LOOPSTART with LOOPLENGTH or LOOPEND. The part
@@ -563,6 +585,7 @@ TEST(music_scan_moves_and_missing_folder) {
     CHECK(lib.find(two) && lib.find(two)->rel == "Rock/Album/two.wav");
     // The folder goes (a drive unplugged): no songs, the playlist and its file as they were.
     const std::optional<Bytes> saved = read_host_file(list_file);
+    CHECK(saved.has_value());
     std::filesystem::rename(d, d.parent_path() / "music_scan_moves_away");
     lib.rescan();
     CHECK(settle(lib) && lib.songs().empty() && !lib.folder_found());
@@ -579,6 +602,7 @@ TEST(music_scan_moves_and_missing_folder) {
     later.set_playlist_file(list_file);
     later.set_folder(utf8(d / "nowhere"));
     CHECK(settle(later) && later.songs().empty() && !later.folder_found());
+    CHECK(later.playlist() == lib.playlist());
 }
 
 // A two-channel 997 Hz sine at `amp` of full scale, `seconds` long, at 16 kHz.
@@ -589,19 +613,7 @@ Bytes sine_wav(double seconds, double amp) {
         const s16 v = s16(std::lround(amp * 32767.0 * std::sin(2 * 3.141592653589793 * 997.0 * f / rate)));
         put16(data, u16(v)), put16(data, u16(v));
     }
-    Bytes b;
-    put(b, "RIFF");
-    put32(b, u32(36 + data.size()));
-    put(b, "WAVE");
-    put(b, "fmt ");
-    put32(b, 16);
-    put16(b, 1), put16(b, 2);
-    put32(b, rate), put32(b, rate * 4);
-    put16(b, 4), put16(b, 16);
-    put(b, "data");
-    put32(b, u32(data.size()));
-    b.insert(b.end(), data.begin(), data.end());
-    return b;
+    return wav_of(1, 2, rate, 16, data);
 }
 
 // Polls until the scan and the measuring are done (and their results taken in).
@@ -683,6 +695,138 @@ TEST(music_song_list_remembered) {
     CHECK(rough && rough->songs.size() == 1 && rough->songs[0].path == "/m/x.wav");
 }
 
+// Only new and changed files are opened, at the next start and back in the app, and the songs are
+// always those of a scan that opens every file. The player's Rescan opens them all.
+TEST(music_scan_opens_changed_files) {
+    namespace fs = std::filesystem;
+    const fs::path d = test::temp_dir("music_scan_changed");
+    const auto tagged = [](const char* title) { return wav(10, 1, 8000, {{"INAM", title}, {"IART", "Band"}}); };
+    write(d / "a.wav", tagged("One"));
+    write(d / "Album" / "b.wav", tagged("Two"));
+    write(d / "Album" / "c.wav", wav(10, 1, 8000));
+    write(d / "broken.mp3", bytes_of("not an mp3 at all"));
+    const s64 start = host_file_state(utf8(d / "a.wav"))->modified;
+    s64 now = start; // the scans' clock
+    const auto later = [&] { now += 3600'000'000'000; };
+    const std::string list_file = utf8(test::temp_path("scan_changed.txt"));
+    const auto same_as_full = [&](const MusicLibrary& lib) {
+        MusicLibrary::ScanInfo info;
+        const std::vector<race::CustomSong> full = MusicLibrary::scan(utf8(d), info);
+        CHECK(lib.broken() == info.broken && info.opened == full.size() + info.broken);
+        return std::equal(full.begin(), full.end(), lib.songs().begin(), lib.songs().end(),
+                          [](const race::CustomSong& a, const race::CustomSong& b) {
+                              return a.id == b.id && a.path == b.path && a.rel == b.rel && a.title == b.title && a.artist == b.artist;
+                          });
+    };
+    const auto open = [&](MusicLibrary& lib) {
+        lib.set_song_list_file(list_file);
+        lib.set_clock([&now] { return now; });
+        lib.set_folder(utf8(d));
+        lib.poll(); // (the remembered songs)
+        CHECK(settle(lib) && same_as_full(lib));
+        return lib.opened();
+    };
+    const auto again = [&](MusicLibrary& lib) {
+        lib.look_again();
+        CHECK(settle(lib) && same_as_full(lib));
+        return lib.opened();
+    };
+    {
+        MusicLibrary lib;
+        CHECK(open(lib) == 4);
+        CHECK(again(lib) == 4); // written just now: a later change might not show
+        later();
+        CHECK(again(lib) == 4);
+        CHECK(again(lib) == 1); // the broken one: tried every time
+    }
+    MusicLibrary lib;
+    CHECK(open(lib) == 1); // the next start
+    // Another title of the same length: the same size. (The waits: a file system's clock may tick every 16 ms.)
+    SDL_Delay(20);
+    write(d / "a.wav", tagged("Uno"));
+    CHECK(again(lib) == 2 && song_at(lib, "a.wav")->title == "Uno");
+    CHECK(again(lib) == 1);
+    // The same with its old date put back, as tag editors can. (Windows: only where the drive keeps the last change.)
+    const fs::file_time_type date = fs::last_write_time(d / "a.wav");
+    const std::optional<HostFileState> before = host_file_state(utf8(d / "a.wav"));
+    SDL_Delay(20);
+    write(d / "a.wav", tagged("Due"));
+    fs::last_write_time(d / "a.wav", date);
+    const std::optional<HostFileState> after = host_file_state(utf8(d / "a.wav"));
+    CHECK(before && after && before->size == after->size && before->number == after->number);
+    if (before && after && before->changed != after->changed) CHECK(again(lib) == 2 && song_at(lib, "a.wav")->title == "Due");
+    // One more song, one gone, one moved, one put in another's place.
+    write(d / "Album" / "d.wav", tagged("Four"));
+    fs::remove(d / "Album" / "c.wav");
+    fs::rename(d / "Album" / "b.wav", d / "b.wav");
+    write(d / "new.wav", tagged("Tre"));
+    fs::rename(d / "new.wav", d / "a.wav");
+    again(lib);
+    CHECK(lib.songs().size() == 3 && song_at(lib, "a.wav")->title == "Tre" && song_at(lib, "b.wav")->title == "Two");
+    CHECK(again(lib) == 1);
+    // Asked for by the player: every file, also when the app comes back meanwhile.
+    lib.rescan();
+    CHECK(settle(lib) && lib.opened() == 4 && same_as_full(lib));
+    lib.rescan();
+    lib.look_again();
+    CHECK(settle(lib) && lib.opened() == 4);
+    CHECK(again(lib) == 1);
+    // A list by a version that doesn't know the files' lines: read once, then remembered.
+    const std::optional<Bytes> saved = read_host_file(list_file);
+    CHECK(saved.has_value());
+    std::string old;
+    for (size_t at = 0; saved && at < saved->size();) {
+        const auto line_end = std::find(saved->begin() + std::ptrdiff_t(at), saved->end(), u8('\n'));
+        const std::string line(saved->begin() + std::ptrdiff_t(at), line_end);
+        at += line.size() + 1;
+        if (!line.starts_with("file\t")) old += line + '\n';
+    }
+    CHECK(write_host_file(list_file, bytes_of(old)));
+    MusicLibrary upgraded;
+    CHECK(open(upgraded) == 4 && read_host_file(list_file) == saved);
+    CHECK(again(upgraded) == 1);
+}
+
+// The files' lines of the song list: kept in full, used only for the song before them and only
+// undamaged.
+TEST(music_song_list_files) {
+    race::CustomSong a;
+    a.id = 0x0123456789ABCDEFull, a.path = "/m/a\tb.wav", a.rel = "a\tb.wav", a.title = "T\n", a.artist = "Band";
+    a.file = HostFileState{~0ull, -5, INT64_MAX, 1ull << 63};
+    race::CustomSong b = a, c = a;
+    b.id = 2, b.path = "/m/b.wav", b.file.reset();
+    c.id = 3, c.path = "/m/c.wav", c.file = HostFileState{1, 2, 0, 0};
+    const auto parse = [](std::string_view text) { return MusicLibrary::parse_song_list(text)->songs; };
+    const std::string text = MusicLibrary::song_list_text("/m/", {a, b, c}, "", {});
+    std::vector<race::CustomSong> back = parse(text);
+    CHECK(back.size() == 3 && back[0].file == a.file && !back[1].file && back[2].file == c.file);
+    // Any one byte of the songs and their files changed, or cut short there: never another
+    // file's state with a title it doesn't belong to.
+    const size_t from = text.find("0123456789abcdef");
+    CHECK(from != std::string::npos);
+    const auto holds = [&](const std::string& t) {
+        for (const race::CustomSong& s : parse(t)) {
+            if (!s.file) continue;
+            const race::CustomSong& o = s.id == a.id ? a : c;
+            if (s.id != o.id || s.path != o.path || s.title != o.title || s.artist != o.artist || s.file != o.file) return false;
+        }
+        return true;
+    };
+    for (size_t i = from; i < text.size(); ++i) {
+        for (const char ch : {'0', '9', 'x', '\t', '\n', '\\', char(text[i] ^ 1)}) {
+            std::string t = text;
+            t[i] = ch;
+            CHECK(holds(t));
+        }
+        CHECK(holds(text.substr(0, i)));
+        CHECK(holds(text.substr(0, i) + text.substr(i + 1)));
+    }
+    // A song's line gone: its file's isn't the song's before it.
+    const size_t line_c = text.find("0000000000000003");
+    back = parse(text.substr(0, line_c) + text.substr(text.find('\n', line_c) + 1));
+    CHECK(back.size() == 2 && back[0].file == a.file && !back[1].file);
+}
+
 // Loudness: the disc's race songs measured (their mean), then the folder's; a song plays at the
 // disc's loudness over its own, from -20 to +12 dB, capped by its peak; songs not measured play
 // at 1; both are remembered, the disc's with its key only.
@@ -733,6 +877,104 @@ TEST(music_loudness_gain) {
     again.set_disc_songs("another disc", {});
     CHECK(!again.disc_loudness());
     CHECK(settle(again));
+}
+
+// The disc's songs are only for leveling the player's: none is opened until the folder has a song
+// (at the start or added later). Stopped early (the game closed or sent to the background), the
+// measuring goes on after the songs it finished, to the same saved list as one run's; what it
+// finished is used for that disc only.
+TEST(music_disc_songs_measured_when_needed) {
+    struct Endless final : MusicStream { // never done: its measuring ends when told to stop
+        u32 sample_rate() const override { return 48000; }
+        u32 channels() const override { return 1; }
+        u64 total_frames() const override { return 0; }
+        size_t read(s16* out, size_t frames) override {
+            SDL_Delay(1);
+            std::fill(out, out + std::min<size_t>(frames, 64), s16(0));
+            return std::min<size_t>(frames, 64);
+        }
+        double position_seconds() const override { return 0; }
+    };
+    constexpr int kSongs = 5;
+    auto opened = std::make_shared<std::array<std::atomic<int>, kSongs>>();
+    auto disc = [&](int endless) {
+        std::vector<MusicLibrary::StreamOpener> songs;
+        for (int i = 0; i < kSongs; ++i)
+            songs.push_back([opened, i, endless]() -> std::unique_ptr<MusicStream> {
+                ++(*opened)[size_t(i)];
+                if (i == endless) return std::make_unique<Endless>();
+                if (i == 1) return nullptr; // one that can't be read has no part in the level
+                return open_music_memory(std::make_shared<const Bytes>(sine_wav(1.0, 0.03 + 0.047 * i)), MusicFileType::Wav, false);
+            });
+        return songs;
+    };
+    auto counts = [&] {
+        std::vector<int> n;
+        for (std::atomic<int>& c : *opened) n.push_back(c.exchange(0));
+        return n;
+    };
+    const std::vector<int> none(kSongs, 0), each(kSongs, 1);
+    const std::filesystem::path d = test::temp_dir("music_when_needed");
+    const std::string whole_file = utf8(test::temp_path("when_needed_whole.txt")), file = utf8(test::temp_path("when_needed.txt"));
+    std::optional<float> level;
+    {
+        MusicLibrary lib;
+        lib.set_song_list_file(whole_file);
+        lib.set_folder(utf8(d));
+        lib.set_disc_songs("disc", disc(-1));
+        CHECK(wait_measured(lib) && !lib.measuring() && !lib.disc_loudness() && counts() == none);
+        write(d / "mine.wav", sine_wav(1.0, 0.5)); // added while the game runs
+        lib.rescan();
+        CHECK(wait_measured(lib) && lib.has_songs() && counts() == each);
+        level = lib.disc_loudness();
+        CHECK(level.has_value());
+        lib.set_disc_songs("disc", disc(-1)); // the mods read again: known already
+        CHECK(!lib.measuring() && counts() == none);
+    }
+    auto wait_opened = [&](MusicLibrary& lib, int song) {
+        for (int i = 0; i < 4000 && (*opened)[size_t(song)] == 0; ++i) lib.poll(), SDL_Delay(5);
+        return (*opened)[size_t(song)] == 1;
+    };
+    {
+        MusicLibrary lib;
+        lib.set_song_list_file(file);
+        lib.set_folder(utf8(d));
+        lib.set_disc_songs("disc", disc(3));
+        CHECK(wait_opened(lib, 3));
+        lib.set_away(true); // a phone may end the game from here on
+        const std::optional<Bytes> b = read_host_file(file);
+        const auto list = b ? MusicLibrary::parse_song_list(std::string_view(reinterpret_cast<const char*>(b->data()), b->size()))
+                            : std::nullopt;
+        CHECK(list && !list->disc_lufs && list->disc_measured.size() == kSongs);
+        if (list && list->disc_measured.size() == kSongs)
+            CHECK(list->disc_measured[0] && !list->disc_measured[1] && list->disc_measured[2] && !list->disc_measured[3] &&
+                  !list->disc_measured[4]);
+        lib.cancel();
+        CHECK(!lib.disc_loudness() && read_host_file(file) == b);
+        CHECK(counts() == (std::vector<int>{1, 1, 1, 1, 0}));
+    }
+    {
+        MusicLibrary other; // another disc: all of its songs
+        const std::string copy = utf8(test::temp_path("when_needed_other.txt"));
+        CHECK(write_host_file(copy, *read_host_file(file)));
+        other.set_song_list_file(copy);
+        other.set_folder(utf8(d));
+        other.set_disc_songs("another disc", disc(-1));
+        CHECK(wait_measured(other) && counts() == each && other.disc_loudness() == level);
+    }
+    {
+        MusicLibrary lib; // the disc closed and opened again, in one run
+        lib.set_song_list_file(file);
+        lib.set_folder(utf8(d));
+        lib.set_disc_songs("disc", disc(4));
+        CHECK(wait_opened(lib, 4));
+        lib.set_disc_songs({}, {});
+        CHECK(counts() == (std::vector<int>{0, 1, 0, 1, 1})); // the one without a loudness is tried again
+        lib.set_disc_songs("disc", disc(-1));
+        CHECK(wait_measured(lib) && counts() == (std::vector<int>{0, 0, 0, 0, 1}));
+        CHECK(lib.disc_loudness() == level); // to the bit
+    }
+    CHECK(read_host_file(file) == read_host_file(whole_file));
 }
 
 // Long lists: L2 / R2 move the cursor a window of rows (and carry a lifted song so far); a drag
@@ -801,6 +1043,37 @@ TEST(music_want_measured) {
     }
 }
 
+// Quitting while the measuring waits (a race runs, the game is away) doesn't last until its next look. The quickest
+// of a few tries counts: a busy computer slows some of them, a wait of its 200 ms all.
+TEST(music_cancel_ends_measuring_wait) {
+    const std::filesystem::path d = test::temp_dir("music_cancel");
+    write(d / "song.wav", sine_wav(0.6, 0.1));
+    MusicLibrary lib;
+    lib.set_folder(utf8(d));
+    CHECK(settle(lib) && lib.songs().size() == 1);
+    lib.set_away(true);
+    const auto bytes = std::make_shared<const Bytes>(sine_wav(3.0, 0.1));
+    std::atomic<int> opened{0};
+    const MusicLibrary::StreamOpener song = [&] {
+        ++opened;
+        return open_music_memory(bytes, MusicFileType::Wav, false);
+    };
+    Uint64 quickest = 1000;
+    for (int i = 0; i < 10 && quickest >= 100; ++i) {
+        lib.set_disc_songs("disc " + std::to_string(i), {song});
+        SDL_Delay(20); // (the thread is waiting)
+        CHECK(lib.measuring());
+        const Uint64 start = SDL_GetTicks();
+        lib.cancel();
+        quickest = std::min(quickest, SDL_GetTicks() - start);
+    }
+    CHECK(quickest < 100);
+    CHECK(opened == 0 && !lib.disc_loudness());
+    lib.set_away(false); // measured after all
+    lib.set_disc_songs("disc", {song});
+    CHECK(wait_measured(lib) && opened == 1 && lib.disc_loudness());
+}
+
 // No access to the folder (Android's permission taken back): the library reads none, which keeps
 // the playlist and its file. same_folder sees through "..", and needs both folders there.
 TEST(music_no_folder_and_same_folder) {
@@ -843,6 +1116,16 @@ TEST(music_scan_links_and_permissions) {
     std::vector<race::CustomSong> songs = MusicLibrary::scan(utf8(d), info);
     CHECK(songs.size() == 2);
     if (songs.size() == 2) CHECK(songs[0].rel == "Linked folder/linked.wav" && songs[1].rel == "own.wav");
+    // Links to a file walked before them and to one walked after them: each file once, where it is first reached.
+    write(d / "A" / "before.wav", wav(13, 1, 8000));
+    fs::create_directories(d / "B");
+    fs::create_symlink(d / "A" / "before.wav", d / "B" / "one.wav", ec);
+    fs::create_symlink(d / "own.wav", d / "B" / "two.wav", ec);
+    songs = MusicLibrary::scan(utf8(d), info);
+    CHECK(songs.size() == 3 && info.broken == 0);
+    if (songs.size() == 3)
+        CHECK(songs[0].rel == "A/before.wav" && songs[1].rel == "B/two.wav" && songs[2].rel == "Linked folder/linked.wav");
+    fs::remove_all(d / "A"), fs::remove_all(d / "B");
     write(d / "Locked" / "secret.wav", wav(12, 1, 8000));
     fs::permissions(d / "Locked", fs::perms::none, ec);
     std::error_code probe;
@@ -863,24 +1146,6 @@ TEST(music_file_odd_files) {
         size_t n = 0;
         for (size_t got; (got = s.read(buf.data(), 1024)) > 0 && n < 10'000'000;) n += got;
         return n;
-    };
-    // A WAV header with `format`, `bits` and `channels` around `data`.
-    auto wav_of = [](u16 format, u16 channels, u32 rate, u16 bits, const Bytes& data) {
-        Bytes b;
-        put(b, "RIFF");
-        put32(b, u32(36 + data.size()));
-        put(b, "WAVEfmt ");
-        put32(b, 16);
-        put16(b, format);
-        put16(b, channels);
-        put32(b, rate);
-        put32(b, rate * channels * bits / 8);
-        put16(b, u16(channels * bits / 8));
-        put16(b, bits);
-        put(b, "data");
-        put32(b, u32(data.size()));
-        b.insert(b.end(), data.begin(), data.end());
-        return b;
     };
     struct Case {
         u16 format, channels;
@@ -917,7 +1182,7 @@ TEST(music_file_odd_files) {
     }
     CHECK(!opens({}, MusicFileType::Wav) && !opens({}, MusicFileType::Mp3) && !opens({}, MusicFileType::Flac));
     CHECK(!opens(bytes_of("RIFF"), MusicFileType::Wav) && !opens(Bytes(4096, 0), MusicFileType::Mp3));
-    // The tiny MP3 (Xing header: its length known) and FLAC; a WAV named .mp3 doesn't open as one.
+    // The tiny MP3 (Xing header: its length known) and FLAC; a WAV opened as an MP3 doesn't crash.
     const Bytes mp3(test::kTinyMp3, test::kTinyMp3 + sizeof test::kTinyMp3), flac(test::kTinyFlac, test::kTinyFlac + sizeof test::kTinyFlac);
     std::unique_ptr<MusicStream> m = opens(mp3, MusicFileType::Mp3);
     CHECK(m && m->sample_rate() == 22050 && m->channels() == 1);
@@ -927,7 +1192,7 @@ TEST(music_file_odd_files) {
     }
     std::unique_ptr<MusicStream> f = opens(flac, MusicFileType::Flac);
     CHECK(f && f->sample_rate() == 8000 && f->channels() == 1 && f->total_frames() == 800 && frames(*f) == 800);
-    CHECK(!opens(wav(10, 1, 8000), MusicFileType::Mp3) || true); // (dr_mp3 may find a frame in anything: no crash)
+    (void)opens(wav(10, 1, 8000), MusicFileType::Mp3); // (dr_mp3 may find a frame in anything)
     CHECK(!opens(mp3, MusicFileType::Flac) && !opens(flac, MusicFileType::Wav));
     // Truncated in the middle: fewer frames, no crash; a big ID3 tag (cover art) first: skipped.
     {
@@ -1194,7 +1459,8 @@ TEST(race_music_next_race_song) {
             make(music, race::MusicSource::Custom);
             const std::string first = run(music);
             music.stop(audio);
-            CHECK(first != "-" && run(music) != first);
+            const std::string second = run(music);
+            CHECK(first != "-" && second != "-" && second != first);
             music.stop(audio);
         }
         {
@@ -1346,17 +1612,16 @@ TEST(input_chord_capture_and_fire) {
     CHECK(again.actions(0).of(PadAction::NextSong).size() == 1 && again.actions(1).of(PadAction::NextSong).empty());
 }
 
-// Chords on a controller (SDL's virtual gamepad): buttons together, a trigger, a stick direction;
-// captured from the presses until all are let go, firing once when all are down, named as the
-// controller names them.
-TEST(input_chord_gamepad) {
+// Runs `body` with player 1 on a new virtual "Test Pad" (SDL's virtual gamepad) of three buttons, the ones in
+// `buttons`, and every axis; `frame` pumps the controller's events into `in` and steps it 1/60 s.
+void with_test_pad(u32 buttons, const std::function<void(InputManager& in, SDL_Joystick* pad, const std::function<void()>& frame)>& body) {
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) SKIP("no SDL gamepad subsystem");
     SDL_VirtualJoystickDesc desc;
     SDL_INIT_INTERFACE(&desc);
     desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
     desc.name = "Test Pad";
-    desc.nbuttons = 3; // in mask order: south, back, right shoulder
-    desc.button_mask = (1u << SDL_GAMEPAD_BUTTON_SOUTH) | (1u << SDL_GAMEPAD_BUTTON_BACK) | (1u << SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+    desc.nbuttons = 3;
+    desc.button_mask = buttons;
     desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
     desc.axis_mask = (1u << SDL_GAMEPAD_AXIS_COUNT) - 1;
     const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
@@ -1366,11 +1631,25 @@ TEST(input_chord_gamepad) {
         InputManager in;
         in.set_device_filter(0, desc.name); // player 1 on it, whatever else is connected or connects
         in.set_background(true); // no window has the focus here
-        auto frame = [&] {
+        body(in, pad, [&] {
             SDL_UpdateJoysticks();
             for (SDL_Event e; SDL_PollEvent(&e);) in.handle_event(e);
             in.update(1.0 / 60);
-        };
+        });
+        in.set_background(false);
+        SDL_CloseJoystick(pad);
+    }
+    if (id) SDL_DetachVirtualJoystick(id);
+    SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+}
+
+// Chords on a controller (SDL's virtual gamepad): buttons together, a trigger, a stick direction;
+// captured from the presses until all are let go, firing once when all are down, named as the
+// controller names them.
+TEST(input_chord_gamepad) {
+    // in mask order: south, back, right shoulder
+    const u32 buttons = (1u << SDL_GAMEPAD_BUTTON_SOUTH) | (1u << SDL_GAMEPAD_BUTTON_BACK) | (1u << SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+    with_test_pad(buttons, [](InputManager& in, SDL_Joystick* pad, const std::function<void()>& frame) {
         frame();
         CHECK(in.device_name(0) == "Test Pad");
         auto button = [&](int b, bool down) { SDL_SetJoystickVirtualButton(pad, b, down); };
@@ -1428,11 +1707,7 @@ TEST(input_chord_gamepad) {
         frame();
         CHECK(!in.action_pressed(0, PadAction::NextSong));
         button(1, false), button(2, false);
-        in.set_background(false);
-        SDL_CloseJoystick(pad);
-    }
-    if (id) SDL_DetachVirtualJoystick(id);
-    SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    });
 }
 
 // A chord that is down takes its inputs from the pads (issue 322): RB + D-pad Left skips a song
@@ -1440,28 +1715,9 @@ TEST(input_chord_gamepad) {
 // taken until it is let go, whichever goes first; an input pressed before the chord was complete
 // reaches the pads until then.
 TEST(input_chord_takes_its_inputs) {
-    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) SKIP("no SDL gamepad subsystem");
-    SDL_VirtualJoystickDesc desc;
-    SDL_INIT_INTERFACE(&desc);
-    desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
-    desc.name = "Test Pad";
-    desc.nbuttons = 3; // in mask order: back, right shoulder, d-pad left
-    desc.button_mask = (1u << SDL_GAMEPAD_BUTTON_BACK) | (1u << SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) |
-                       (1u << SDL_GAMEPAD_BUTTON_DPAD_LEFT);
-    desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
-    desc.axis_mask = (1u << SDL_GAMEPAD_AXIS_COUNT) - 1;
-    const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
-    SDL_Joystick* pad = id ? SDL_OpenJoystick(id) : nullptr;
-    CHECK(pad != nullptr);
-    if (pad) {
-        InputManager in;
-        in.set_device_filter(0, desc.name);
-        in.set_background(true);
-        auto frame = [&] {
-            SDL_UpdateJoysticks();
-            for (SDL_Event e; SDL_PollEvent(&e);) in.handle_event(e);
-            in.update(1.0 / 60);
-        };
+    // in mask order: back, right shoulder, d-pad left
+    const u32 buttons = (1u << SDL_GAMEPAD_BUTTON_BACK) | (1u << SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) | (1u << SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+    with_test_pad(buttons, [](InputManager& in, SDL_Joystick* pad, const std::function<void()>& frame) {
         auto button = [&](int b, bool down) { SDL_SetJoystickVirtualButton(pad, b, down); };
         auto stick = [&](Sint16 v) { SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_LEFTX, v); };
         auto left = [&] { return in.race_pad(0).down(PadButton::Left) || in.pad(0).down(PadButton::Left); };
@@ -1515,11 +1771,7 @@ TEST(input_chord_takes_its_inputs) {
         CHECK(steer() < -0.9f && !in.action_pressed(0, PadAction::PreviousSong));
         stick(0);
         frame();
-        in.set_background(false);
-        SDL_CloseJoystick(pad);
-    }
-    if (id) SDL_DetachVirtualJoystick(id);
-    SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    });
 }
 
 // The driving layout's song buttons: hidden without custom music unless shown in the editor,
@@ -1555,12 +1807,18 @@ TEST(touch_song_buttons) {
     t.configure(on);
     const TouchControls::Widget next = song_button(TouchAction::NextSong), prev = song_button(TouchAction::PreviousSong);
     CHECK(!next.hidden && prev.x < next.x && next.w > 0);
+    CHECK(!prev.hidden && prev.w > 0);
     CHECK(t.finger_down(1, next.x, next.y, 1));
     t.update(1.0 / 60, 0);
     CHECK(t.action_pressed(TouchAction::NextSong) && !t.action_pressed(TouchAction::PreviousSong));
     t.update(1.0 / 60, 0);
     CHECK(!t.action_pressed(TouchAction::NextSong)); // held: once
     t.finger_up(1);
+    t.update(1.0 / 60, 0);
+    CHECK(t.finger_down(3, prev.x, prev.y, 1));
+    t.update(1.0 / 60, 0);
+    CHECK(t.action_pressed(TouchAction::PreviousSong) && !t.action_pressed(TouchAction::NextSong));
+    t.finger_up(3);
     t.update(1.0 / 60, 0);
     // A finger from the pause button sliding onto it.
     const TouchControls::Widget* pause = nullptr;

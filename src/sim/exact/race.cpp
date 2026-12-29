@@ -18,13 +18,6 @@ namespace cx = collide::exact;
 
 const F kZero = F::raw(0), kHalf = F::raw(0x3F000000), kOne = F::raw(0x3F800000);
 
-// A post to the race's event queue {type, word, priority}.
-RaceEvent post(s32 type, s32 word, s32 prio) {
-    RaceEvent e;
-    e.type = type, e.car = word, e.arg = prio;
-    return e;
-}
-
 // The conductors whose virtual 12 is the all-bodies step (0x1F3918: walls and car contact); the base conductor's
 // (0x1F3950) steps each body against the walls only.
 bool all_bodies(Conductor k) {
@@ -206,8 +199,23 @@ ExactRace::ExactRace(const RaceSetup& s) {
         if (racing_line_point(r, f.section_start, sx, sy) && racing_line_point(r, f.section_start + f.section_length, fx, fy))
             section_marks_ = SectionMarks{sx.host(), -sy.host(), fx.host(), -fy.host()};
     }
+    std::array<int, kMaxCars> ballast;
+    if (s.behavior && s.kind == Conductor::SinglePlayer) {
+        behavior_ = s.behavior;
+        stewards_.resize(n);
+        profiles_.resize(n);
+        for (size_t i = 0; i < n; ++i) {
+            ballast[i] = behavior_->cars[i].ballast_kg;
+            if (behavior_->required(int(i))) {
+                if (!pit_in_.pit_lines) throw std::runtime_error("mandatory stops require a course with a pit lane");
+                pit_in_.service_always = true;
+            }
+        }
+        r.ballast_kg = std::span<const int>(ballast.data(), n);
+    }
     const StartResult sr = start_cars(r, s.entries);
     cars_.resize(n);
+    field_traffic_ = s.field_traffic && n > 6;
     for (size_t i = 0; i < n; ++i) {
         cars_[i].behaviour = how, cars_[i].ev = electric_drive(s.db, s.entries[i].eq);
         load_image(cars_[i], sr.records[i].data()), cars_[i].later = sr.later[i];
@@ -238,11 +246,10 @@ ExactRace::ExactRace(const RaceSetup& s) {
         rec_ = *s.recorders, ghost_car_ = s.ghost_car, external_ghost_ = s.external_ghost;
         rec_->set_layout(later_store(how)); // (the program's store layout: Rule::RecordStore)
     }
-    // RacePS2Base::vf9: the sparks' reset (0x19EFF8).
+    // RacePS2Base::vf9: the sparks (their reset, 0x19EFF8, is the pool's construction: Sparks::Sparks).
     spark_points_ = s.sparks;
     spark_points_.resize(n);
     for (const std::vector<SparkPoint>& p : spark_points_) sparks_on_ = sparks_on_ || !p.empty();
-    sparks_.reset();
     sparks_.set_rules(how); // (the build's spark constants and emission: Rule::SparkEmit)
     // The later builds' leaves in the same pool (the particle manager is the race's with its particle systems: `effects`).
     if (effects_) sparks_.set_leaves(how);
@@ -266,19 +273,19 @@ void race_info_frame(RaceInfoStart& info, std::vector<RaceEvent>& events, int st
         info.start = 0;
         switch (info.start_type) {
         case -1: // 0x17A6BC
-            events.push_back(post(0x14, 0x14, 0));
+            events.push_back(race_event(0x14, 0x14, 0));
             info.seconds = 0;
             break;
         case 0: // 0x17A638
-            if (info.seconds != 0) events.push_back(post(2, 0, 0));
+            if (info.seconds != 0) events.push_back(race_event(2, 0, 0));
             break;
         case 1: // 0x17A65C
             info.seconds = 4;
-            events.push_back(post(2, 0, 0)), events.push_back(post(0x14, 0x1B, 0));
+            events.push_back(race_event(2, 0, 0)), events.push_back(race_event(0x14, 0x1B, 0));
             break;
         case 2: // 0x17A68C
             info.seconds = 10;
-            events.push_back(post(2, 0, 0)), events.push_back(post(0x14, 0x12, 0));
+            events.push_back(race_event(2, 0, 0)), events.push_back(race_event(0x14, 0x12, 0));
             break;
         case 3: info.seconds = 0; break; // 0x17A6D0
         default: break;
@@ -286,10 +293,10 @@ void race_info_frame(RaceInfoStart& info, std::vector<RaceEvent>& events, int st
         info.start_count = steps * info.seconds;
     }
     if (info.start_count != 0) {
-        if (--info.start_count == 0) events.push_back(post(4, 0, 0));
+        if (--info.start_count == 0) events.push_back(race_event(4, 0, 0));
     } else if (info.timer_on != 0 && --info.timer == 0) {
         info.timer_on = 0;
-        events.push_back(post(7, 0, 0));
+        events.push_back(race_event(7, 0, 0));
     }
 }
 
@@ -517,6 +524,39 @@ void ExactRace::race_step(std::span<const PadFrame> pads) {
     run(pads, 0);
 }
 
+// Drive the title's own pit and AI controllers. Human input, pit-lane driving and
+// post-finish control stay native. The profile is recomputed from scratch each step.
+void ExactRace::prepare_drivers(CoursePlan& plan) {
+    for (size_t i = 0; i < cars_.size(); ++i) {
+        Car& c = cars_[i];
+        profiles_[i] = {};
+        if (!c.control || c.finished || c.driver_kind > 1 || c.ghost) continue;
+        const int services = stewards_[i].stops;
+        profiles_[i] = behavior_->profile(int(i), c.f3e4.host(), services);
+        if (behavior_->due(int(i), services, int(c.laps) - int(c.lap_base), flow_in_.laps)) c.x535 |= 8;
+    }
+    plan.profiles = profiles_;
+}
+
+void ExactRace::observe_event() {
+    if (info_.start_count > 0) return;
+    std::array<bool, kMaxCars> touch{};
+    for (const auto& hit : car_contacts_) {
+        if (size_t(hit.struck) < touch.size()) touch[size_t(hit.struck)] = true;
+        if (size_t(hit.striker) < touch.size()) touch[size_t(hit.striker)] = true;
+    }
+    for (size_t i = 0; i < cars_.size(); ++i) {
+        const Car& c = cars_[i];
+        const bool pit = c.driver_kind >= 2 && c.driver_kind <= 4;
+        const bool off = !pit && !dirt_course(category_) &&
+                         std::all_of(c.g.begin(), c.g.end(), [](const Ground& g) {
+                             return g.miss || g.material == 2 || g.material == 3 || g.material == 4;
+                         });
+        stewards_[i].observe(*behavior_, int(i), int(flow_.clock / 3), off, touch[i],
+                             c.driver_kind == 3 && c.hold > 0, c.finished != 0);
+    }
+}
+
 void ExactRace::run(std::span<const PadFrame> pads, int mode) {
     pit_in_.flow = &flow_in_, pit_in_.rules = &cfg_;
     // (the later builds' special car 1: its rival from the pass-by states and the gap matrices the last step left)
@@ -542,6 +582,7 @@ void ExactRace::run(std::span<const PadFrame> pads, int mode) {
             k.ai.hit_x = 0, k.ai.hit_front = b.front, k.ai.hit_rear = b.rear;
             k.ai.course_category = category_;
             k.ai.start_speed = cfg_[0];
+            if (field_traffic_) k.ai.field_traffic = true, k.ai.room = ai_room(cars_, i, course_->ai);
             k.mark_flagged = pits;
             k.box_heading = pit_box_heading(course_->ai, c.pit_box);
             // 0x1E0668 reads the switch only with +0x70 clear; NTSC-J's (0x1DE040) reads only the switch
@@ -553,14 +594,16 @@ void ExactRace::run(std::span<const PadFrame> pads, int mode) {
         const std::span<const CarInputs> ins(in.data() + first, n - first);
         const std::span<Car> run_cars = std::span<Car>(cars_).subspan(first);
         CoursePlan plan(course_->ai, race_.prep.wear, &flow_.zone, course_->query.get());
+        if (behavior_) prepare_drivers(plan);
         tick_until_collision(run_cars, ins, race_, plan);
         collide(first);
         tick_after_collision(run_cars, ins, race_, mode == 0 ? &prox_ : nullptr, rng_,
                              [this, first](int i, const ChassisOutputs& o, Vu0Random&) { emit(i + int(first), o); });
         flow_after(plan, pads, mode);
+        if (behavior_ && !mode) observe_event();
     }
     // 0x1F2B18: the race's end countdown (event 1 at its end).
-    if (flow_.end_count != 0 && --flow_.end_count == 0) events_.push_back(post(1, 0, 0));
+    if (flow_.end_count != 0 && --flow_.end_count == 0) events_.push_back(race_event(1, 0, 0));
     // 0x1F59B0: the pass-by states (the later builds' special car 1 reads them in the next step).
     pass_by_step(pass_, prox_, int(cars_.size()), flow_in_.behaviour.pal_rate());
 }

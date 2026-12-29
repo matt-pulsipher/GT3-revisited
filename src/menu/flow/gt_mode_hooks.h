@@ -37,7 +37,7 @@ struct GtModeHooks {
     std::function<std::vector<std::string>()> take_event_sounds;
     // Confirm intercept: a popup page to open instead of running the item.
     std::function<std::string(const std::string& page, const MblItem& item)> intercept;
-    // Enable predicate for items (disabled items refuse confirm).
+    // Enable predicate for items (disabled items refuse confirm; multi items are not asked).
     std::function<bool(const std::string& page, const MblItem& item)> enabled;
     // Items a page's list leaves out altogether (MenuController::listed).
     std::function<bool(const std::string& page, const MblItem& item)> listed;
@@ -170,8 +170,8 @@ using GtModeWidgetDrawer = std::function<void(App& app, SDL_Renderer* r, const E
                                               MenuCanvas* canvas)>;
 // The decoded image of `e` in `scene`, or null.
 inline const MenuImage* element_image(const MenuScene* scene, const Element& e) {
-    if (!scene || !e.image || e.image->image >= scene->images().size()) return nullptr;
-    const MenuImage& img = scene->images()[e.image->image];
+    if (!scene || !e.image || e.image->image >= scene->image_count()) return nullptr;
+    const MenuImage& img = scene->image(e.image->image);
     return img.rgba.empty() ? nullptr : &img;
 }
 void set_gt_mode_widget_drawer(GtModeWidgetDrawer d);

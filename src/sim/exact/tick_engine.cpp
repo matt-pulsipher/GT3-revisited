@@ -110,7 +110,7 @@ void pedal_engage(Car& c) {
 } // namespace
 
 // (not an electric car, whose motor is never disconnected, nor the later builds' stepless gearboxes)
-bool pedal_clutch(const Car& c) { return c.pedal.on != 0 && style_of(c) == 1 && !c.ev.on && !(u8(c.p.d.kind - 1) < 2); }
+bool pedal_clutch(const Car& c) { return c.pedal.on != 0 && style_of(c) == 1 && !c.ev.on && !stepless(c.p.d); }
 
 F pedal_clutch_capacity(const Car& c) { return (c.pedal.engage * F::raw(0x3FC00000)) * c.torque_wot; } // (1.5)
 
@@ -152,8 +152,6 @@ F driven_axle_speed(const Car& c) {
     }
 }
 
-// A stepless gearbox (the later builds' kinds 1 and 2: D +0x12).
-static bool stepless(const Driveline& d) { return u8(d.kind - 1) < 2; }
 // The gear whose ratio stands between the engine and the wheels: a stepless gearbox of kind 2 (the later builds'; the
 // kind is their Rule::Driveline's, 0 on GT3's discs) keeps its second ratio from the second gear on, the ratio word doing
 // the rest.
@@ -385,10 +383,7 @@ void engine_speed(Car& c, const Hybrid& h) {
                 c.omega = ws;
             }
         }
-        if (s == 3 && c.clutch_wheel <= ee::int_to_f(e.idle) * kRpmToW) {
-            c.clutch = 0;
-            s = 0;
-        }
+        if (s == 3 && c.clutch_wheel <= ee::int_to_f(e.idle) * kRpmToW) c.clutch = 0;
         if (s == 2 && F::raw(0x3F400000) < c.brake_pedal) {
             if (w < ee::int_to_f(s32(e.idle) + 500) * kRpmToW) c.clutch = 0;
             else if (c.speed < kKmh10 && -kKmh10 < c.speed) c.clutch = 0;

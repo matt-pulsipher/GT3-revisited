@@ -124,7 +124,8 @@ struct RtModelSource {
     bool has_nodes = false;
 };
 
-// Built bottom-level acceleration structure for one GpuModel (built lazily on first RT use).
+// Built bottom-level acceleration structure for one GpuModel (built on a worker thread when the model loads with ray
+// tracing chosen; uploaded when first traced).
 struct RtModelBlas {
     uint64_t id = 0;
     std::vector<RtGpuNode> nodes;

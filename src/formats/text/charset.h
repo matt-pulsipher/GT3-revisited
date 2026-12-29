@@ -75,7 +75,8 @@ inline std::string game_text_to_utf8(std::string_view s, const JisTable* jis) {
 }
 // Game text for our own screens' Latin font (UTF-8): the full-width forms the names use for ASCII
 // as ASCII, their dashes and middle dot as '-' and the ideographic space as a space (a car's
-// "V-spec" is one of those dashes); other characters outside Latin-1 / Latin Extended-A as '?'.
+// "V-spec" is one of those dashes); other characters outside Latin-1 / Latin Extended-A and the
+// U+2013..U+2026 punctuation (dashes, quotes, ellipsis) as '?'.
 std::string game_text_for_ui(std::string_view s, const JisTable* jis);
 
 // Game text's characters: a byte below 0x80 is one, every other byte starts a two-byte one

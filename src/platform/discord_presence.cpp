@@ -1,6 +1,7 @@
 #include "platform/discord_presence.h"
 
 #include "base/log.h"
+#include "platform/device_test_process.h"
 
 #include <algorithm>
 #include <chrono>
@@ -186,11 +187,11 @@ std::vector<std::string> socket_paths(const std::function<const char*(const char
 
 namespace {
 
-// The string value of the first "key" in a JSON object from `from` on (no unescaping beyond \"
-// and \\; "" when it is not a string).
-std::string string_value(std::string_view json, std::string_view key, size_t from = 0) {
+// The string value of the first "key" in a JSON object (no unescaping beyond \" and \\; "" when
+// it is not a string).
+std::string string_value(std::string_view json, std::string_view key) {
     std::string pat = "\"" + std::string(key) + "\"";
-    size_t at = json.find(pat, from);
+    size_t at = json.find(pat);
     if (at == std::string_view::npos) return "";
     at = json.find(':', at + pat.size());
     if (at == std::string_view::npos) return "";
@@ -239,33 +240,6 @@ std::string url_desktop_entry(std::string_view scheme, std::string_view name, st
 
 #if GT3R_DISCORD
 namespace {
-
-// This executable's path ("" unknown).
-std::string own_executable() {
-#if defined(_WIN32)
-    std::wstring w(MAX_PATH, L'\0');
-    for (;;) {
-        const DWORD n = GetModuleFileNameW(nullptr, w.data(), DWORD(w.size()));
-        if (n == 0) return {};
-        if (n < w.size()) {
-            w.resize(n);
-            break;
-        }
-        w.resize(w.size() * 2);
-    }
-    const int len = WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), nullptr, 0, nullptr, nullptr);
-    if (len <= 0) return {};
-    std::string out(size_t(len), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), out.data(), len, nullptr, nullptr);
-    return out;
-#elif defined(__linux__)
-    char buf[4096];
-    const ssize_t n = readlink("/proc/self/exe", buf, sizeof buf);
-    return n > 0 && size_t(n) < sizeof buf ? std::string(buf, size_t(n)) : std::string();
-#else
-    return {};
-#endif
-}
 
 [[maybe_unused]] bool digits_only(std::string_view s) {
     return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; });
@@ -334,8 +308,8 @@ std::string launch_command() {
     if (const char* appimage = std::getenv("APPIMAGE"); appimage && *appimage) return "\"" + std::string(appimage) + "\"";
     if (const char* flatpak = std::getenv("FLATPAK_ID"); flatpak && *flatpak) return "flatpak run " + std::string(flatpak);
 #endif
-#if GT3R_DISCORD
-    const std::string exe = own_executable();
+#if GT3R_DISCORD && (defined(_WIN32) || defined(__linux__))
+    const std::string exe = own_executable_path();
     return exe.empty() ? std::string() : "\"" + exe + "\"";
 #else
     return {};
@@ -348,7 +322,7 @@ bool register_launch(std::string_view app_id) {
     const std::string command = launch_command();
     if (command.empty()) return false;
     const std::wstring key = L"Software\\Classes\\discord-" + wide(std::string(app_id));
-    const std::string exe = own_executable();
+    const std::string exe = own_executable_path();
     return set_value(HKEY_CURRENT_USER, key, nullptr, L"URL:Run game " + wide(std::string(app_id)) + L" protocol") &&
            set_value(HKEY_CURRENT_USER, key, L"URL Protocol", L"") &&
            set_value(HKEY_CURRENT_USER, key + L"\\DefaultIcon", nullptr, wide(exe)) &&
@@ -373,7 +347,7 @@ bool register_url_scheme(std::string_view scheme, std::string_view name) {
     const std::wstring key = L"Software\\Classes\\" + wide(std::string(scheme));
     return set_value(HKEY_CURRENT_USER, key, nullptr, L"URL:" + wide(std::string(name)) + L" join link") &&
            set_value(HKEY_CURRENT_USER, key, L"URL Protocol", L"") &&
-           set_value(HKEY_CURRENT_USER, key + L"\\DefaultIcon", nullptr, wide(own_executable())) &&
+           set_value(HKEY_CURRENT_USER, key + L"\\DefaultIcon", nullptr, wide(own_executable_path())) &&
            set_value(HKEY_CURRENT_USER, key + L"\\shell\\open\\command", nullptr, wide(command + " \"%1\""));
 #elif GT3R_DISCORD && defined(__linux__)
     if (!scheme_text(scheme)) return false;
@@ -401,6 +375,18 @@ struct DiscordPresence::Shared {
     bool connected = false;
     std::string status = "Starting";
     std::thread thread;
+#if GT3R_DISCORD && !defined(_WIN32)
+    int wake[2] = {-1, -1}; // a pipe: stop() writes to it, which ends the thread's wait on Discord's socket
+    Shared() {
+        if (::pipe(wake) != 0) wake[0] = wake[1] = -1; // (none: a wait lasts its time)
+        for (int fd : wake)
+            if (fd >= 0) fcntl(fd, F_SETFD, FD_CLOEXEC);
+    }
+    ~Shared() {
+        for (int fd : wake)
+            if (fd >= 0) ::close(fd);
+    }
+#endif
 };
 
 #if GT3R_DISCORD
@@ -449,6 +435,7 @@ public:
             addr.sun_family = AF_UNIX;
             std::copy(path.begin(), path.end(), addr.sun_path);
             if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == 0) {
+                fcntl(fd, F_SETFL, O_NONBLOCK); // write() and read() wait with poll
                 fd_ = fd;
                 return true;
             }
@@ -469,6 +456,11 @@ public:
         buf_.clear();
     }
 
+    // The presence whose stop() ends a wait on Discord early (none: a wait lasts its time).
+    DiscordPresence::Shared* stop = nullptr;
+
+    // Sends a frame. A Discord app that has stopped reading is waited for until stop(), or 200 ms without `stop`
+    // (Windows: until it reads).
     bool write(discord::Op op, std::string_view json) {
         std::vector<u8> f = discord::frame(op, json);
 #if defined(_WIN32)
@@ -483,6 +475,11 @@ public:
             ssize_t n = ::send(fd_, f.data() + off, f.size() - off, 0);
 #endif
             if (n < 0 && errno == EINTR) continue;
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) { // no room
+                pollfd p[2] = {{fd_, POLLOUT, 0}, {stop ? stop->wake[0] : -1, POLLIN, 0}};
+                if ((::poll(p, 2, stop ? -1 : 200) < 0 && errno == EINTR) || p[0].revents) continue;
+                return false;
+            }
             if (n <= 0) return false;
             off += size_t(n);
         }
@@ -509,20 +506,26 @@ public:
             DWORD avail = 0;
             if (!PeekNamedPipe(h_, nullptr, 0, nullptr, &avail, nullptr)) return -1;
             if (avail == 0) {
-                Sleep(DWORD(std::min(left, 20)));
+                const auto nap = std::chrono::milliseconds(std::min(left, 20));
+                if (!stop) {
+                    std::this_thread::sleep_for(nap);
+                } else {
+                    std::unique_lock<std::mutex> lock(stop->mu);
+                    if (stop->cv.wait_for(lock, nap, [&] { return stop->quit; })) return 0;
+                }
                 continue;
             }
             DWORD got = 0;
             if (!ReadFile(h_, tmp, std::min<DWORD>(avail, sizeof tmp), &got, nullptr) || got == 0) return -1;
             buf_.insert(buf_.end(), tmp, tmp + got);
 #else
-            pollfd p{fd_, POLLIN, 0};
-            int r = ::poll(&p, 1, left);
+            pollfd p[2] = {{fd_, POLLIN, 0}, {stop ? stop->wake[0] : -1, POLLIN, 0}}; // (-1: passed over)
+            int r = ::poll(p, 2, left);
             if (r < 0 && errno == EINTR) continue;
             if (r < 0) return -1;
-            if (r == 0) return 0;
+            if (p[0].revents == 0) return 0; // the time is up, or stop()
             ssize_t got = ::recv(fd_, tmp, sizeof tmp, 0);
-            if (got < 0 && errno == EINTR) continue;
+            if (got < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
             if (got <= 0) return -1;
             buf_.insert(buf_.end(), tmp, tmp + got);
 #endif
@@ -546,6 +549,7 @@ void set_status(DiscordPresence::Shared& s, bool connected, const char* text) {
 
 void run(std::shared_ptr<DiscordPresence::Shared> s, std::string app_id, bool register_launch) {
     Pipe pipe;
+    pipe.stop = s.get();
     bool connected = false;
     Clock::time_point next_try{}, last_send{};
     bool sent_any = false;
@@ -567,7 +571,6 @@ void run(std::shared_ptr<DiscordPresence::Shared> s, std::string app_id, bool re
     for (;;) {
         {
             std::unique_lock<std::mutex> lock(s->mu);
-            if (s->quit) break;
             if (!connected) s->cv.wait_until(lock, std::max(next_try, Clock::now()), [&] { return s->quit; });
             if (s->quit) break;
         }
@@ -630,7 +633,7 @@ void run(std::shared_ptr<DiscordPresence::Shared> s, std::string app_id, bool re
         }
         if (r == 1) {
             if (op == discord::Op::Ping) {
-                pipe.write(discord::Op::Pong, json);
+                if (!pipe.write(discord::Op::Pong, json)) hang_up("Disconnected");
             } else if (op == discord::Op::Close) {
                 LOG_INFO("Discord: closed (%s)", discord::error_message(json).c_str());
                 hang_up("Disconnected");
@@ -650,6 +653,7 @@ void run(std::shared_ptr<DiscordPresence::Shared> s, std::string app_id, bool re
     }
 
     if (connected) { // leave the profile as it was
+        pipe.stop = nullptr;
         pipe.write(discord::Op::Frame, discord::activity_json(std::nullopt, pid, ++nonce));
         discord::Op op{};
         std::string json;
@@ -689,6 +693,9 @@ void DiscordPresence::stop() {
         s_->quit = true;
     }
     s_->cv.notify_all();
+#if GT3R_DISCORD && !defined(_WIN32)
+    if (s_->wake[1] >= 0) (void)!::write(s_->wake[1], "", 1);
+#endif
     if (s_->thread.joinable()) s_->thread.join();
     s_.reset();
     app_id_.clear();

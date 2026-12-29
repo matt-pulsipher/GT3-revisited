@@ -4,6 +4,7 @@
 // (Race screen code map: docs/dev/RACE.md.)
 
 #include "app/screen_race_impl.h"
+#include "app/overlay_draw.h"
 #include "base/flight_recorder.h"
 #include "base/frame_clock.h"
 
@@ -17,7 +18,7 @@ Replay RaceScreen::finished_recording() const {
     if (run_replay_) return *run_replay_;
     Replay r = recorder_.replay();
     r.final_position = vehicle_->state().position;
-    // What the theater's info panels show, and the car itself (replay format v6).
+    // What the theater's info panels show, and the car itself (replay format v7).
     r.kind = replay_kind();
     r.laps = int(lap_times_.size());
     double sum = 0;
@@ -202,14 +203,17 @@ void RaceScreen::draw_replay_items(App& app, Ui& ui, const SDL_FRect& rect) {
     d.countdown = d.finish_t = -1;
     d.four_three = original_res_;
     const SDL_FRect* vp = original_res_ ? &rect : nullptr;
-    if (const u8 it = replay_settings_.items) {
+    d.items = replay_settings_.items;
+    const auto commands = prepare_overlays(app, ui, d);
+    if (const u8 it = d.items) {
         HudData items = d;
         items.items = it;
         items.intro_title.clear();
         hud_.draw(ui.renderer(), items, vp);
-        draw_event_icons(app, 0); // a gap's car picture
+        if (d.items & kItemTimes) draw_event_icons(app, 0); // a gap's car picture
     }
     hud_.draw_title(ui.renderer(), d, vp);
+    overlay::render(ui, commands);
 }
 
 // A field replay's HUD reads the car the cameras follow (presentation §D9): GT3's race display
@@ -228,7 +232,6 @@ void RaceScreen::followed_car_hud(HudData& d) {
         d.lap = li.started ? li.laps + 1 : 0;
         d.lap_time = li.current;
         d.best_lap = li.entry_best;
-        d.wrong_way = li.wrong_way;
     }
     d.total_time = li.finished ? li.entry_total : li.entry_total + std::max(0.0, d.lap_time);
     if (car < 0) return;
@@ -241,7 +244,6 @@ void RaceScreen::followed_car_hud(HudData& d) {
     d.speed_kmh = s.speed_kmh;
     d.rpm = s.engine_rpm;
     d.gear = s.gear;
-    d.rev_limiter = s.rev_limiter;
     d.rev_limit_rpm = su.rev_limit_rpm;
     d.shift_rpm = su.upshift_rpm > 0 ? su.upshift_rpm : su.rev_limit_rpm - 500;
     d.has_turbo = su.has_turbo;
@@ -316,6 +318,7 @@ bool RaceScreen::long_title(float start_speed) const {
 void RaceScreen::apply_replay_settings(App& app, const ReplaySettings& rs) {
     const bool mode_changed = rs.mode != replay_settings_.mode;
     const bool target_changed = mode_changed || rs.current_target() != replay_settings_.current_target();
+    if (target_changed) overlay_manual_ = true;
     replay_settings_ = rs;
     replay_settings_.save(app.config());
     app.save_config();
@@ -342,7 +345,7 @@ void RaceScreen::restart_director() {
     cut_clock_.setup(replay_settings_.level, attract_ || backdrop_ ? 0.0f : replay_settings_.music_cuts);
     cut_acc_ = 0;
     last_shot_ = -2;
-    start_dissolve(0.5f);
+    dissolve_.start(0.5f);
     begin_replay_focus();
 }
 
@@ -369,7 +372,7 @@ void RaceScreen::update_camera_manager(double dt) {
     cut_acc_ += dt * 60.0;
     for (int i = 0; cut_acc_ >= 1.0 - 1e-9 && i < 12; ++i) {
         cut_acc_ -= 1.0;
-        step_dissolve();
+        dissolve_.step();
         if (app_) music_.step_markers(app_->audio());
         const MusicMarkers* m = &music_.markers();
         const int mode = director_.view_mode();
@@ -425,17 +428,13 @@ void RaceScreen::avant_garde_frame() {
                                   field && view_settings().current_target() == ReplayFocus::Auto,
                                   cut_clock_.shot_length(), request, hold, u32(frame_clock::counter()));
     if (field) follow(cut.car, cut.pair ? focus_.partner(cut.car) : -1, 1);
-    if (cut.dissolve > 0) start_dissolve(cut.dissolve);
+    if (cut.dissolve > 0) dissolve_.start(cut.dissolve);
     if (debug_)
         LOG_INFO("avant-garde cut: request %d x %.2f car %d procedural %d dissolve %.1f", request,
                  cut_clock_.shot_length(), cut.car, director_.procedural_shot().kind, cut.dissolve);
 }
 
 bool RaceScreen::start_hold() const { return field_ ? field_->race_time() < 0 : tt_hold_ > 0; }
-
-void RaceScreen::start_dissolve(float seconds) { dissolve_.start(seconds); }
-
-void RaceScreen::step_dissolve() { dissolve_.step(); }
 
 // The pad during a replay (presentation §G3; the original's race input maps only Up, Down,
 // Left, Right, Cross, Circle, L1 and R1 there). View modes 0, 3 and 2 with TARGET MANUAL: Up /
@@ -447,6 +446,8 @@ void RaceScreen::step_dissolve() { dissolve_.step(); }
 // layout's actions: a trigger bound to accelerate is still R2 here.
 void RaceScreen::replay_pad(const MenuInput& m) {
     const ReplaySettings& vs = view_settings();
+    if (m.pressed(PadButton::Cross) || m.pressed(PadButton::Up) || m.pressed(PadButton::Down))
+        overlay_manual_ = true;
     if (vs.mode == 1) {
         if (m.pressed(PadButton::Cross) || m.pressed(PadButton::Circle) || m.pressed(PadButton::L1) ||
             m.pressed(PadButton::R1))
@@ -529,7 +530,14 @@ void RaceScreen::follow(int car, int partner, int frames) {
 }
 
 // One 60 Hz frame of the followed car's logic by view mode (presentation §G3).
+bool RaceScreen::can_direct_overlay() const {
+    return !online_ && (replaying_ || demo_replay()) && !two_player_ && !overlay_manual_ && !driver_view_ &&
+           !seeking_ && !start_hold() && view_settings().mode != 1 && camera_.mode() == CameraMode::Tv &&
+           gtrc_ && !gtrc_->records.empty() && app_ && app_->overlays.director();
+}
+
 void RaceScreen::step_replay_focus() {
+    if (overlay_follow_ && !overlay_manual_ && app_ && app_->overlays.director()) return;
     const ReplaySettings& vs = view_settings();
     const int target = vs.current_target();
     const std::vector<ReplayFocus::Car> cars = focus_cars();
@@ -572,17 +580,15 @@ void RaceScreen::step_replay_focus() {
         if (((attract_ && !race_preview_) || backdrop_) && ++attract_car_frames_ > 299 && director_.shot_gate()) {
             next = ReplayFocus::next_car(followed, 1, n);
             attract_car_frames_ = 0;
-            manual = true;
         }
         if (step != 0) next = ReplayFocus::next_car(followed, step, n);
         if (next >= 0 && next != followed) {
             follow(next, -1, 15);
             focus_.set_hold(next, 15);
-            if (manual) { // a 1 s dissolve (presentation §G16), and a new shot when the car is outside this one
-                director_.car_changed(step != 0 ? 15.0 / 60.0 : 0.0, step == 0);
-                if (start_hold()) director_.reset();
-                start_dissolve(1.0f);
-            }
+            // a 1 s dissolve (presentation §G16), and a new shot when the car is outside this one
+            director_.car_changed(step != 0 ? 15.0 / 60.0 : 0.0, step == 0);
+            if (start_hold()) director_.reset();
+            dissolve_.start(1.0f);
         }
         return;
     }
@@ -661,6 +667,7 @@ void RaceScreen::update_race_camera(const PadState& pad, double dt) {
         if (v) camera_.set_replay_mounts(&v->mounts());
         bind_camera_car(camera_, camera_car_, v);
         camera_.update(fs, field_->opponent_setup(replay_focus_), pad, dt);
+        mod_camera(fs, field_->opponent_setup(replay_focus_), replay_focus_ + 2);
         return;
     }
     camera_.set_track_distance(track_->distance_of(render_state_.position));
@@ -668,6 +675,39 @@ void RaceScreen::update_race_camera(const PadState& pad, double dt) {
     if (car_visual_) camera_.set_replay_mounts(&car_visual_->mounts());
     bind_camera_car(camera_, camera_car_, car_visual_.get());
     camera_.update(render_state_, vehicle_->setup(), pad, dt);
+    mod_camera(render_state_, vehicle_->setup(), 1);
+}
+
+// Camera mods (docs/OVERLAYS.md, on_camera): offline single-view races, replays and watched races. The
+// change is the picture's only: the camera's own state and the simulation never see it.
+void RaceScreen::mod_camera(const sim::VehicleState& s, const sim::VehicleSetup& setup, int focus) {
+    if (!app_ || online_ || two_player_ || editor_ || benchmark_ || preview_ || backdrop_ || camera_.free_view() ||
+        !app_->overlays.camera_active()) {
+        mod_camera_cut_ = true;
+        return;
+    }
+    const race::CameraCar car = CameraRig::camera_car(s, setup);
+    // GT3's frustum on a 4:3 screen is (4:3 x kPixelAspect) wide per unit of height.
+    constexpr float kWidth = 4.0f / 3.0f * CameraRig::kPixelAspect;
+    overlay::Camera c;
+    c.view = camera_.mod_view();
+    c.mode = replaying_ ? overlay::Mode::Replay : demo_replay() || attract_ ? overlay::Mode::Watch : overlay::Mode::Drive;
+    // A new shot, or the camera snapped to the car (a seek, restart or respawn), starts the mod's view again.
+    c.cut = mod_camera_cut_ || camera_.shot() != mod_camera_shot_ || camera_.snaps() != mod_camera_snaps_;
+    mod_camera_cut_ = false, mod_camera_shot_ = camera_.shot(), mod_camera_snaps_ = camera_.snaps();
+    c.time = (field_ ? field_->race_time() : race_time_) - (1.0 - step_.alpha()) * step_.step();
+    c.eye = camera_.eye(), c.view_matrix = camera_.view();
+    c.fov = 2 * std::atan(std::tan(camera_.fovy() * 0.5f) * kWidth);
+    c.focus = focus;
+    c.body = car.body;
+    c.box_lo = {-car.half_width, -car.below, -car.front}, c.box_hi = {car.half_width, car.height - car.below, car.rear};
+    c.velocity = car.velocity;
+    c.has_wheels = true;
+    for (size_t i = 0; i < 4; ++i)
+        c.wheels[i] = {s.wheels[i].suspension - setup.wheels[i].static_suspension, s.wheels[i].grounded};
+    overlay::CameraPose out;
+    if (app_->overlays.camera(c, out))
+        camera_.set_mod_pose({out.eye, out.view, 2 * std::atan(std::tan(out.fov * 0.5f) / kWidth)});
 }
 
 // View mode 1's look (presentation §G6) belongs to its cuts (ReplayDirector::roll_look); our
@@ -684,7 +724,7 @@ void RaceScreen::update_shot_filter() {
     const int shot = 1000 + camera_.tv_index();
     if (shot == last_shot_) return;
     last_shot_ = shot;
-    if (director_.roll_look()) start_dissolve(0.5f);
+    if (director_.roll_look()) dissolve_.start(0.5f);
 }
 
 // The grade pass (presentation §G6): in a replay or demonstration only for a shot with levels
@@ -747,7 +787,8 @@ u32 RaceScreen::replay_frame() const {
 }
 
 // Everything tick() carries from one race step to the next on this screen, as a keyframe keeps it: the replay's inputs,
-// the clocks, the lap timer and lap bookkeeping, the event display, the finish, the pylons, the brake lamps' history.
+// the clocks, the lap timer and lap bookkeeping, the event display, the finish, the pylons, the brake lamps' history, the
+// course's animations, the heat haze, the cars' turbo sounds.
 #define GT3R_SCRUB_STATE(X)                                                                                                  \
     X(player_) X(last_in_) X(last_in2_) X(prev_) X(title_clock_) X(mark_timer_) X(replay_run_ended_)                        \
     X(replay_license_posted_) X(tt_hold_) X(race_time_) X(lap_begin_tick_) X(lap_ticks_) X(was_started_) X(odometer_m_)    \
@@ -755,7 +796,7 @@ u32 RaceScreen::replay_frame() const {
     X(demo_logged_) X(finished_) X(finish_position_) X(finished2_) X(finish_position2_) X(p1_won_) X(p2_won_)             \
     X(event_display_) X(lap_lists_) X(passing_) X(best_splits_) X(pending_info_) X(event_icon_car_) X(session_best_ms_)    \
     X(brake_lamps_) X(pylon_hit_) X(last_count_) X(flying_runup_) X(solo_result_done_) X(car_dirt_)             \
-    X(replay_finish_) X(practice_pole_car_) X(weather_t_)
+    X(replay_finish_) X(practice_pole_car_) X(weather_t_) X(haze_)
 
 struct RaceScreen::ScrubState {
 #define GT3R_SCRUB_MEMBER(m) decltype(RaceScreen::m) m;
@@ -763,6 +804,8 @@ struct RaceScreen::ScrubState {
 #undef GT3R_SCRUB_MEMBER
     std::shared_ptr<const race::RaceTrack::LapState> lap;
     std::vector<race::Pylons::Body> pylons;
+    CourseAnimations anims;
+    std::vector<CarExtraSounds::State> turbos; // the players' cars, then the opponents'
 };
 
 void RaceScreen::capture_replay_keyframe() {
@@ -773,9 +816,12 @@ void RaceScreen::capture_replay_keyframe() {
     k.field = exact_snapshot(*f);
     if (!k.field) return;
     k.screen = scrub_state();
-    const size_t bytes = exact_snapshot_bytes(*k.field) + sizeof(ScrubState);
+    const size_t bytes = exact_snapshot_bytes(*k.field) + sizeof(ScrubState) + k.screen->pylons.size() * sizeof(race::Pylons::Body) +
+                         k.screen->haze_.particles().size() * sizeof(HeatHaze::Particle);
     const u32 stride_before = keyframes_.stride();
-    keyframes_.put(frame, std::move(k), bytes);
+    const size_t counted = keyframe_limit_.counted(bytes);
+    dropped_keyframes_.before_put(keyframes_, frame, counted);
+    if (!keyframes_.put(frame, std::move(k), counted)) return;
     if (keyframes_.size() == 1 || keyframes_.size() % 20 == 0 || keyframes_.stride() != stride_before)
         LOG_INFO("Replay: keyframe at step %u, %.2f MiB; %zu keyframes, %.1f MiB in all (every %u steps, at most %.0f MiB)",
                  frame, double(bytes) / 1048576.0, keyframes_.size(), double(keyframes_.bytes()) / 1048576.0,
@@ -789,6 +835,9 @@ std::shared_ptr<const RaceScreen::ScrubState> RaceScreen::scrub_state() const {
 #undef GT3R_SCRUB_SAVE
     s->lap = track_->lap_state();
     s->pylons = pylons_.bodies();
+    s->anims = course_animations();
+    s->turbos = {extra_.state(), extra2_.state()};
+    for (const OpponentSound& o : opp_sound_) s->turbos.push_back(o.extra.state());
     return s;
 }
 
@@ -798,18 +847,16 @@ void RaceScreen::set_scrub_state(const ScrubState& s) {
 #undef GT3R_SCRUB_LOAD
     if (s.lap) track_->set_lap_state(*s.lap);
     pylons_.set_bodies(s.pylons);
+    set_course_animations(s.anims);
+    extra_.set_state(s.turbos[0]), extra2_.set_state(s.turbos[1]);
+    for (size_t i = 0; i < opp_sound_.size() && i + 2 < s.turbos.size(); ++i) opp_sound_[i].extra.set_state(s.turbos[i + 2]);
 }
 
-void RaceScreen::restore_replay_keyframe(App& app, const ReplayKeyframe& k) {
-    (void)app;
+void RaceScreen::restore_replay_keyframe(const ReplayKeyframe& k) {
     RaceField* f = exact_field();
     if (!f || !k.field || !k.screen || !exact_restore(*f, *k.field)) return;
     set_scrub_state(*k.screen);
     smoke_.clear();
-    // The course's animations at the keyframe's time (the steps after it move them on as a replay does).
-    const float hold_s = float(field_ ? std::max(0.0, -field_->race_time()) : tt_hold_);
-    restart_course_animations(hold_s);
-    if (const u32 t = exact_playback_frame(*f); t > 0 && replay_.tick_hz > 0) animate_course(float(double(t) / replay_.tick_hz));
 }
 
 #undef GT3R_SCRUB_STATE
@@ -820,7 +867,6 @@ struct RaceScreen::SectionStart {
     std::shared_ptr<const race::ExactFieldSnapshot> field;
     std::shared_ptr<const ScrubState> screen;
     std::shared_ptr<const TyreSmoke::State> smoke;
-    CourseAnimations anims;
     CameraRig camera;
     sim::VehicleState render_state;
 };
@@ -830,10 +876,7 @@ void RaceScreen::note_section_step() {
     const RaceField* f = exact_field();
     if (!f) return;
     section_start_ = std::make_shared<SectionStart>(SectionStart{
-        exact_live_snapshot(*f), scrub_state(), smoke_.state(),
-        {course_scene_ ? course_scene_->animation_state() : CourseScene::AnimationState{}, wet_.clut_animations().state(),
-         billboards_.clut_animations().state()},
-        camera_, render_state_});
+        exact_live_snapshot(*f), scrub_state(), smoke_.state(), camera_, render_state_});
 }
 
 void RaceScreen::back_to_section_start() {
@@ -843,19 +886,10 @@ void RaceScreen::back_to_section_start() {
     set_scrub_state(*s.screen);
     smoke_.set_state(*s.smoke);
     vol_spray_.clear();
-    if (course_scene_) course_scene_->set_animation_state(s.anims.course);
-    wet_.clut_animations().set_state(s.anims.wet);
-    billboards_.clut_animations().set_state(s.anims.billboards);
     camera_ = s.camera;
     render_state_ = s.render_state;
     step_.reset();
     section_place_ = render::device_test::Runner::kLeadSteps;
-}
-
-void RaceScreen::request_seek(u32 target_tick) {
-    const RaceField* f = exact_field();
-    if (!f) return;
-    scrubber_.request(target_tick, exact_playback_frames(*f));
 }
 
 // A seek has reached its frame: the views, the camera and the effects start from it.
@@ -874,6 +908,10 @@ void RaceScreen::land_seek(App& app) {
         last_shot_ = -2;
     }
     update_race_camera(PadState{}, 0.0);
+    if (scrubber_.transport().paused()) { // (a held replay's dissolve does not run on: no earlier picture stays over the frame landed on)
+        update_shot_filter();
+        dissolve_ = {};
+    }
     scrub_quiet(app); // (the sounds start again from the new frame once the replay plays on)
 }
 
@@ -940,7 +978,7 @@ bool RaceScreen::update_replay_scrub(App& app, const MenuInput& m, double dt) {
             }
             void capture() { s.capture_replay_keyframe(); }
             bool restore(const ReplayKeyframe& k) {
-                s.restore_replay_keyframe(app, k);
+                s.restore_replay_keyframe(k);
                 return true;
             }
             void restart() {} // (frame 0 is always kept)
@@ -964,7 +1002,6 @@ void RaceScreen::render_replay_scrub(Ui& ui) {
     const RaceField* f = exact_field();
     if (!f || !scrub_allowed() || quick_) return timeline.forget();
     const u32 total = exact_playback_frames(*f);
-    if (total == 0) return timeline.forget();
     const race::ReplayTransport& scrub = scrubber_.transport();
     if (!scrub.bar_visible() && !scrubber_.seek().active()) {
         timeline.forget();

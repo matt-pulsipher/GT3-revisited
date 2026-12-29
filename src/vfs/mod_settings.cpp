@@ -53,17 +53,18 @@ void ModSetting::slide(double fraction) {
 
 std::vector<ModSetting> mod_options(const IniDocument& ini) {
     std::vector<ModSetting> result;
-    std::set<std::string> uniforms;
+    std::set<std::string> uniforms, ids;
     if (auto existing = ini.find("shader.parameters"))
         for (const auto& [k, v] : existing->entries)
             uniforms.insert(k);
     for (const auto& section : ini.sections()) {
-        if (!section.name.starts_with("setting.")) continue;
+        const auto id = option_id(section.name);
+        if (!id) continue;
         ModSetting f;
-        f.name = section.name.substr(8);
+        f.name = *id;
         auto bad = [&] { throw FormatError("Invalid mod setting: " + section.name.substr(0, 64)); };
-        if (result.size() >= 32 || f.name.empty() || f.name.size() > 48 ||
-            f.name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") != f.name.npos)
+        if (result.size() >= 32 || f.name.empty() || f.name.size() > 48 || !ids.insert(f.name).second ||
+            f.name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != f.name.npos)
             bad();
         std::map<std::string, std::string> props;
         for (auto& [k, v] : section.entries) {
@@ -77,10 +78,12 @@ std::vector<ModSetting> mod_options(const IniDocument& ini) {
                                   uniforms.size() > render::kModShaderMaxParams))
             bad();
         auto type = props["type"];
-        if (type == "toggle")
+        if (type == "toggle") {
             f.kind = Kind::Toggle;
-        else if (type == "slider") {
+            props.try_emplace("default", "off");
+        } else if (type == "slider") {
             f.kind = Kind::Slider;
+            props.try_emplace("step", "1");
             if (!numeric(props["min"], f.minimum) || !numeric(props["max"], f.maximum) || !numeric(props["step"], f.step) ||
                 f.minimum >= f.maximum || f.step < 1e-6)
                 bad();
@@ -188,7 +191,7 @@ struct Document {
                         section = trim(line.substr(1, close - 1));
                         const size_t end = raw.data() - text.data() + raw.size();
                         if (section == "mod") priority_at = end;
-                        if (section.starts_with("setting.") && !custom.emplace(section.substr(8), Span{end, 0}).second)
+                        if (auto id = option_id(section); id && !custom.emplace(*id, Span{end, 0}).second)
                             throw FormatError("Duplicate setting section.");
                     }
                 }
@@ -198,7 +201,8 @@ struct Document {
             if (eq == line.npos) continue;
             auto key = trim(line.substr(0, eq));
             bool priority = section == "mod" && key == "priority";
-            bool option = section.starts_with("setting.") && key == "value";
+            auto id = option_id(section);
+            bool option = id && key == "value";
             if (!priority && !option && (section != "shader.parameters" || !render::mod_shader_param_name_ok(key))) continue;
             auto value = trim(line.substr(eq + 1));
             auto marker = value.find_first_of(";#");
@@ -207,7 +211,7 @@ struct Document {
                              marker == value.npos ? "" : std::string(trim(value.substr(marker + 1, 160))), priority};
             Span span{size_t(number.data() - text.data()), number.size()};
             if (option) {
-                custom.at(section.substr(8)) = span;
+                custom.at(*id) = span;
             } else if (priority) {
                 if (spans[0].at != text.npos || !field.valid(number)) throw FormatError("Check the priority in mod.ini.");
                 settings.fields[0] = field;

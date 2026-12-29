@@ -6,6 +6,7 @@
 
 #include "base/flight_recorder.h"
 #include "base/log.h"
+#include "base/parallel_for.h"
 #include "platform/render_scale.h"
 #include "render/guard_band.h"
 #include "render/mod_shaders.h"
@@ -180,6 +181,26 @@ bool GpuContext::open_gles(SDL_Window* window, const GpuOptions& options) {
 #endif
 }
 
+unsigned gpu_build_threads(std::string_view driver, bool mobile, unsigned cores) {
+    if (driver != "metal" || mobile) return 1;
+    return std::clamp(cores / 2, 1u, 6u); // (cores 0: not known)
+}
+
+template <class Work>
+void GpuContext::build_each(size_t n, const Work& work) const {
+    constexpr Uint64 kCompiled = SDL_NS_PER_MS; // (kept by the driver: about 0.02 ms on an M1 Max; compiled: from 2 ms)
+    const char* driver = SDL_GetGPUDeviceDriver(device_);
+    const unsigned threads = gpu_build_threads(driver ? driver : "", platform::is_mobile(), std::thread::hardware_concurrency());
+    size_t done = 0;
+    for (Uint64 took = 0; done < n && (threads < 2 || took < kCompiled); ++done) {
+        const Uint64 start = SDL_GetTicksNS();
+        work(done, true);
+        took = SDL_GetTicksNS() - start;
+    }
+    if (const size_t again = parallel_for_retry(n - done, threads, [&](size_t i, bool last) { return work(done + i, last); }))
+        LOG_INFO("3D renderer: %zu of %zu failed among others; made again alone", again, n);
+}
+
 namespace {
 
 SDL_GPUTextureFormat sdl_block_format(BlockFormat fmt) {
@@ -209,33 +230,44 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
     if (!open) return false;
     if (renderer_ && SDL_GetRenderWindow(renderer_)) SDL_SetRenderVSync(renderer_, options.vsync ? 1 : 0);
 
-    vs_ = make_shader(Stage::Vertex);
-    vs_clipped_ = make_shader(Stage::ClippedVertex);
-    vs_fast_ = make_shader(Stage::FastVertex);
-    vs_depth_ = make_shader(Stage::DepthVertex);
-    fs_ = make_shader(Stage::Fragment);
-    fs_plain_ = make_shader(Stage::PlainFragment);
-    fs_opaque_ = make_shader(Stage::OpaqueFragment);
-    fs_fast_plain_ = make_shader(Stage::FastPlainFragment);
-    fs_fast_opaque_ = make_shader(Stage::FastOpaqueFragment);
-    fs_fast_uvr_ = make_shader(Stage::FastUvrFragment);
-    fs_fast_uvr_opaque_ = make_shader(Stage::FastUvrOpaqueFragment);
-    fs_post_ = make_shader(Stage::PostFragment);
-    fs_env_ = make_shader(Stage::EnvReflFragment);
-    fs_filter_ = make_shader(Stage::FilterFragment);
-    fs_resample_ = make_shader(Stage::ResampleFragment);
-    fs_fx_ = make_shader(Stage::FxFragment);
-    fs_no_color_ = make_shader(Stage::NoColorFragment);
-    fs_alpha_fill_ = make_shader(Stage::AlphaFillFragment);
-    fs_alpha_zero_ = make_shader(Stage::AlphaZeroFragment);
-    fs_present_grade_ = make_shader(Stage::PresentGradeFragment);
-    if (!vs_ || !vs_clipped_ || !vs_fast_ || !vs_depth_ || !fs_ || !fs_plain_ || !fs_opaque_ || !fs_fast_plain_ ||
-        !fs_fast_opaque_ || !fs_fast_uvr_ || !fs_fast_uvr_opaque_ || !fs_post_ || !fs_env_ || !fs_filter_ ||
-        !fs_resample_ || !fs_fx_ || !fs_no_color_ || !fs_alpha_fill_ || !fs_alpha_zero_ || !fs_present_grade_)
-        return false;
-    vs_copy_ = make_shader(Stage::CopyVertex);
-    fs_copy_ = make_shader(Stage::CopyFragment);
-    if (!gles_) fs_half_ = make_shader(Stage::HalfFragment);
+    // Metal compiles these from source on the first start. A small one first, which tells whether it has to (build_each);
+    // then the slowest, so that no thread is left with one of those at the end.
+    static constexpr struct {
+        SDL_GPUShader* GpuContext::*shader;
+        Stage stage;
+        bool needed; // (without the others, spin_copies and half_samples are off)
+    } kShaders[] = {
+        {&GpuContext::fs_no_color_, Stage::NoColorFragment, true},
+        {&GpuContext::fs_, Stage::Fragment, true},
+        {&GpuContext::fs_fx_, Stage::FxFragment, true},
+        {&GpuContext::fs_copy_, Stage::CopyFragment, false},
+        {&GpuContext::fs_half_, Stage::HalfFragment, false},
+        {&GpuContext::fs_plain_, Stage::PlainFragment, true},
+        {&GpuContext::fs_opaque_, Stage::OpaqueFragment, true},
+        {&GpuContext::fs_fast_plain_, Stage::FastPlainFragment, true},
+        {&GpuContext::fs_fast_uvr_, Stage::FastUvrFragment, true},
+        {&GpuContext::fs_post_, Stage::PostFragment, true},
+        {&GpuContext::fs_env_, Stage::EnvReflFragment, true},
+        {&GpuContext::fs_filter_, Stage::FilterFragment, true},
+        {&GpuContext::fs_resample_, Stage::ResampleFragment, true},
+        {&GpuContext::fs_present_grade_, Stage::PresentGradeFragment, true},
+        {&GpuContext::fs_fast_opaque_, Stage::FastOpaqueFragment, true},
+        {&GpuContext::fs_fast_uvr_opaque_, Stage::FastUvrOpaqueFragment, true},
+        {&GpuContext::vs_, Stage::Vertex, true},
+        {&GpuContext::vs_clipped_, Stage::ClippedVertex, true},
+        {&GpuContext::vs_fast_, Stage::FastVertex, true},
+        {&GpuContext::vs_depth_, Stage::DepthVertex, true},
+        {&GpuContext::vs_copy_, Stage::CopyVertex, false},
+        {&GpuContext::fs_alpha_fill_, Stage::AlphaFillFragment, true},
+        {&GpuContext::fs_alpha_zero_, Stage::AlphaZeroFragment, true},
+    };
+    build_each(std::size(kShaders), [&](size_t i, bool) {
+        if (gles_ && kShaders[i].stage == Stage::HalfFragment) return true;
+        this->*kShaders[i].shader = make_shader(kShaders[i].stage);
+        return this->*kShaders[i].shader != nullptr;
+    });
+    for (const auto& s : kShaders)
+        if (s.needed && !(this->*s.shader)) return false;
 
     stencil_ = stencil_supported_ = false;
     if (!gles_)
@@ -425,6 +457,8 @@ bool GpuContext::create_samplers() {
 }
 
 void GpuContext::release_samplers() {
+    ++sampler_generation_;
+    note_gpu_change();
     for (SDL_GPUSampler*& s : samplers_) {
         if (s) SDL_ReleaseGPUSampler(device_, s);
         s = nullptr;
@@ -597,25 +631,61 @@ bool GpuContext::cinema_supported() const {
            (SDL_GetGPUShaderFormats(device_) & (SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL)) != 0;
 }
 
-void GpuContext::prepare_cinema() {
-    if (cinema_ || !cinema_supported()) return;
-    cinema_ = std::make_unique<CinemaPipelines>();
-    cinema_stop_ = false;
-    cinema_thread_ = std::thread([this] {
-        const u64 t0 = SDL_GetTicksNS();
-        if (cinema_->build(*this, cinema_stop_)) {
-            cinema_ready_.store(true, std::memory_order_release);
-            LOG_INFO("Optional rendering passes' pipelines built in %.0f ms", double(SDL_GetTicksNS() - t0) / 1e6);
+void GpuContext::prepare_cinema(bool ray_tracing) {
+    if (!cinema_supported()) return;
+    const bool passes = !cinema_;
+    {
+        std::lock_guard lock(cinema_mutex_);
+        if (!passes && (!ray_tracing || cinema_rt_asked_)) return;
+        cinema_rt_asked_ = ray_tracing;
+        if (cinema_building_) return; // (it takes them next)
+        cinema_building_ = true;
+    }
+    if (cinema_thread_.joinable()) cinema_thread_.join(); // (done with the passes' own)
+    if (passes) cinema_ = std::make_unique<CinemaPipelines>();
+    cinema_thread_ = std::thread([this, passes] { build_cinema(passes); });
+}
+
+void GpuContext::build_cinema(bool passes) {
+    u64 t0 = SDL_GetTicksNS();
+    if (passes && cinema_->build(*this, cinema_stop_)) {
+        cinema_ready_.store(true, std::memory_order_release);
+        LOG_INFO("Optional rendering passes' pipelines built in %.0f ms", double(SDL_GetTicksNS() - t0) / 1e6);
+    }
+    {
+        std::lock_guard lock(cinema_mutex_);
+        if (!cinema_rt_asked_ || !cinema_ready_) {
+            cinema_building_ = false;
+            return;
         }
-    });
+    }
+    t0 = SDL_GetTicksNS();
+    cinema_rt_ = std::make_unique<CinemaRtPipelines>();
+    if (cinema_rt_->build(device_, cinema_stop_, cinema_rt_make_ ? cinema_rt_make_ : CinemaRtPipelines::make)) {
+        cinema_rt_state_.store(RtState::Ready, std::memory_order_release);
+        LOG_INFO("Ray tracing pipelines built in %.0f ms", double(SDL_GetTicksNS() - t0) / 1e6);
+    } else if (!cinema_stop_) {
+        cinema_rt_state_.store(RtState::Failed, std::memory_order_release);
+        LOG_WARN("Ray tracing: the device could not make its pipelines; drawn without it");
+    }
+    cinema_building_ = false;
+}
+
+const CinemaRtPipelines* GpuContext::cinema_rt_pipelines() {
+    if (cinema_rt_wait_ && cinema_rt_state_ == RtState::None && cinema_thread_.joinable()) cinema_thread_.join();
+    return cinema_rt_state_.load(std::memory_order_acquire) == RtState::Ready ? cinema_rt_.get() : nullptr;
 }
 
 void GpuContext::stop_cinema() {
     cinema_stop_ = true;
     if (cinema_thread_.joinable()) cinema_thread_.join();
     cinema_ready_ = false;
+    cinema_building_ = cinema_rt_asked_ = false;
     if (cinema_) cinema_->release(device_);
     cinema_.reset();
+    if (cinema_rt_) cinema_rt_->release(device_);
+    cinema_rt_.reset();
+    cinema_rt_state_ = RtState::None;
 }
 
 std::vector<int> GpuContext::msaa_levels() const {
@@ -693,20 +763,28 @@ void GpuContext::warm_pipelines() {
     LOG_INFO("3D pipelines to warm: %zu", keys.size());
     warm_thread_ = std::thread([this, keys = std::move(keys)] {
         const u64 t0 = SDL_GetTicksNS();
-        int made = 0;
-        for (const PipelineKey& k : keys) {
-            if (warm_stop_) return;
-            made += build_pipeline(k);
+        std::atomic<int> made{0};
+        build_each(keys.size(), [&](size_t i, bool last) { // (in the list's order)
+            if (warm_stop_) return true;
+            const Built built = build_pipeline(keys[i], last);
+            if (built == Built::Failed) return false; // (counted once it is made again)
+            made += built == Built::Made;
             if (const int ms = warm_test_delay_ms()) SDL_Delay(Uint32(ms));
             ++warm_done_;
-        }
-        LOG_INFO("3D pipelines warmed: %d in %.0f ms", made, double(SDL_GetTicksNS() - t0) / 1e6);
+            return true;
+        });
+        if (warm_stop_) return;
+        LOG_INFO("3D pipelines warmed: %d in %.0f ms", made.load(), double(SDL_GetTicksNS() - t0) / 1e6);
     });
 }
 
 WarmProgress GpuContext::warm_progress() const {
     const int total = warm_total_;
-    WarmProgress p{std::min(warm_done_.load(), total), total};
+    WarmProgress p{std::min(warm_done_.load(), total), total, pipeline_generation()};
+    if (cinema_) {
+        ++p.total;
+        if (!cinema_building_) ++p.done;
+    }
     if (mod_shaders_) {
         const WarmProgress m = mod_shaders_->progress();
         p.done += m.done, p.total += m.total;
@@ -730,25 +808,38 @@ int GpuContext::warm_test_delay_ms() {
     return ms;
 }
 
-bool GpuContext::build_pipeline(const PipelineKey& key) { // (canonical: warm_keys)
+GpuContext::Built GpuContext::build_pipeline(const PipelineKey& key, bool last) { // (canonical: warm_keys)
     const u64 packed = key.pack();
     {
         std::lock_guard lock(pipelines_mutex_);
-        if (pipelines_.count(packed)) return false;
+        if (pipelines_.count(packed)) return Built::There;
     }
     SDL_GPUGraphicsPipeline* p = create_pipeline(key);
+    if (!p && !last) return Built::Failed;
     std::lock_guard lock(pipelines_mutex_);
     if (!pipelines_.emplace(packed, p).second && p) SDL_ReleaseGPUGraphicsPipeline(device_, p); // built meanwhile
-    return true;
+    return Built::Made;
+}
+
+size_t GpuContext::pipeline_count() {
+    std::lock_guard lock(pipelines_mutex_);
+    return pipelines_.size();
 }
 
 SDL_GPUGraphicsPipeline* GpuContext::pipeline(const PipelineKey& wanted) {
     const PipelineKey key = canonical_key(wanted, warm_device());
     const u64 packed = key.pack();
+    bool missed;
     {
         std::lock_guard lock(pipelines_mutex_);
         auto it = pipelines_.find(packed);
         if (it != pipelines_.end()) return it->second;
+        missed = warm_ && warm_done_.load() == warm_total_.load();
+    }
+    // A draw can beat the worker after Skip. Only a miss against the finished list proves a gap.
+    if (missed) {
+        ++warm_misses_;
+        LOG_WARN("3D pipeline missing from warm-up (key %011llx)", static_cast<unsigned long long>(packed));
     }
     // Not warmed: built here, on the render thread, which stalls the frame (~200 ms per
     // pipeline on some phone GPUs).
@@ -793,9 +884,8 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     SDL_GPUColorTargetDescription color{};
     color.format = key.hdr ? kHdrFormat : (key.accum ? accum_format_ : kColorFormat);
     SDL_GPUColorTargetBlendState& b = color.blend_state;
-    // Never write alpha: the target is cleared to opaque and must stay opaque, otherwise
-    // translucent texels (e.g. car paint layers, alpha-tested foliage) leak into the
-    // composited view and into screenshots.
+    // RGB only unless the key asks for alpha (below): the view is cleared to opaque and stays opaque, otherwise
+    // translucent texels (car paint layers, alpha-tested foliage) leak into the composited view and screenshots.
     b.enable_color_write_mask = true;
     b.color_write_mask = SDL_GPU_COLORCOMPONENT_R | SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
     if (key.coverage) b.color_write_mask |= SDL_GPU_COLORCOMPONENT_A;
@@ -920,7 +1010,6 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     }
     if (key.depth_reset) { // the depth alone, whatever is there (GT3's Z resets)
         b.enable_blend = false;
-        b.enable_color_write_mask = true;
         b.color_write_mask = 0;
     }
 
@@ -1042,17 +1131,8 @@ SDL_GPUTexture* GpuContext::acquire_texture(Uploader& up, u32 w, u32 h, const u3
     if (out_compressed) *out_compressed = use_comp;
     // A 128-bit content key over the texels.
     const std::array<u64, 2> hash = known ? *known : texel_hash(rgba, size_t(w) * h);
-    TextureKey key{w, h, {hash[0], hash[1]}, use_comp, use_comp ? u8(0) : coverage_ref};
-    if (auto it = textures_by_key_.find(key); it != textures_by_key_.end()) {
-        ++shared_textures_[it->second].holders;
-        return it->second;
-    }
-    SDL_GPUTexture* t = up.texture_rgba(w, h, rgba, true, use_comp, out_compressed, coverage_ref);
-    if (t) {
-        textures_by_key_[key] = t;
-        shared_textures_[t] = {key, 1};
-    }
-    return t;
+    const TextureKey key{w, h, {hash[0], hash[1]}, use_comp, use_comp ? u8(0) : coverage_ref};
+    return shared_texture(key, [&] { return up.texture_rgba(w, h, rgba, true, use_comp, out_compressed, coverage_ref); });
 }
 
 SDL_GPUTexture* GpuContext::acquire_prepared(Uploader& up, const PreparedTexture& p, const u32* rgba, bool compress, bool* out_compressed) {
@@ -1060,12 +1140,16 @@ SDL_GPUTexture* GpuContext::acquire_prepared(Uploader& up, const PreparedTexture
         return acquire_texture(up, p.width, p.height, rgba, &p.hash, compress, out_compressed, p.coverage_ref);
     if (p.width == 0 || p.height == 0) return nullptr;
     if (out_compressed) *out_compressed = p.compressed;
-    TextureKey key{p.width, p.height, {p.hash[0], p.hash[1]}, p.compressed, p.compressed ? u8(0) : p.coverage_ref};
+    const TextureKey key{p.width, p.height, {p.hash[0], p.hash[1]}, p.compressed, p.compressed ? u8(0) : p.coverage_ref};
+    return shared_texture(key, [&] { return up.texture_prepared(p, rgba, out_compressed); });
+}
+
+SDL_GPUTexture* GpuContext::shared_texture(const TextureKey& key, auto make) {
     if (auto it = textures_by_key_.find(key); it != textures_by_key_.end()) {
         ++shared_textures_[it->second].holders;
         return it->second;
     }
-    SDL_GPUTexture* t = up.texture_prepared(p, rgba, out_compressed);
+    SDL_GPUTexture* t = make();
     if (t) {
         textures_by_key_[key] = t;
         shared_textures_[t] = {key, 1};
@@ -1191,6 +1275,13 @@ void note_gpu_submits(SDL_GPUDevice* device, u32 submits, u64 bytes) {
     if (pending_gpu_work().add(submits, bytes)) SDL_WaitForGPUIdle(device);
 }
 
+namespace {
+std::atomic<u64> g_gpu_changes{1}; // (uploads may be sent from a worker thread)
+} // namespace
+
+void note_gpu_change() { g_gpu_changes.fetch_add(1, std::memory_order_relaxed); }
+u64 gpu_changes() { return g_gpu_changes.load(std::memory_order_relaxed); }
+
 void GpuContext::release_unpresented_memory() {
     const char* driver = gles() ? nullptr : driver_name();
     if (!driver || std::strcmp(driver, "vulkan") != 0) return;
@@ -1207,9 +1298,23 @@ void GpuContext::release_unpresented_memory() {
     }
 }
 
+void GpuContext::set_scene_still(u64 now_ns) {
+#if GT3R_XR
+    if (xr_) return;
+#endif
+    if (gles_ || mod_shaders_ || still_asked_) return;
+    still_asked_ = true;
+    if (still_drawn_ns_ && now_ns - still_drawn_ns_ < kStillNs) scene_still_ = true;
+    else still_drawn_ns_ = now_ns;
+}
+
 void GpuContext::frame_presented(bool measure) {
     pending_gpu_work().frame_presented();
     ++frame_serial_;
+    scene_still_ = false;
+    shown_again_ = std::exchange(showing_again_, false);
+    holding_scene_ = shown_again_ || (holding_scene_ && (still_asked_ || still_asked_before_));
+    still_asked_before_ = std::exchange(still_asked_, false);
     if (!timing_) return;
     if (!measure) {
         frame_first_submit_ns_ = 0;
@@ -1385,25 +1490,30 @@ std::vector<u32> half_size(const u32* rgba, u32 w, u32 h) {
     return out;
 }
 
-SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipmaps, bool compress, bool* compressed, u8 coverage_ref) {
-    if (compressed) *compressed = false;
-    if (w == 0 || h == 0) return nullptr;
-    const bool use_comp = will_compress(w, h, mipmaps, compress);
+SDL_GPUTexture* Uploader::new_texture(u32 w, u32 h, u32 levels, bool compressed) {
     SDL_GPUTextureCreateInfo ti{};
     ti.type = SDL_GPU_TEXTURETYPE_2D;
-    ti.format = use_comp ? sdl_block_format(compressed_) : GpuContext::kColorFormat;
+    ti.format = compressed ? sdl_block_format(compressed_) : GpuContext::kColorFormat;
     ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
     ti.width = w;
     ti.height = h;
     ti.layer_count_or_depth = 1;
-    ti.num_levels = mipmaps ? mip_levels(w, h) : 1;
+    ti.num_levels = levels;
     SDL_GPUTexture* tex = SDL_CreateGPUTexture(device_, &ti);
+    if (tex) note_gpu_submits(device_, 1); // Vulkan: a submit that sets the texture's layout
+    return tex;
+}
+
+SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipmaps, bool compress, bool* compressed, u8 coverage_ref) {
+    if (compressed) *compressed = false;
+    if (w == 0 || h == 0) return nullptr;
+    const bool use_comp = will_compress(w, h, mipmaps, compress);
+    SDL_GPUTexture* tex = new_texture(w, h, mipmaps ? mip_levels(w, h) : 1, use_comp);
     if (!tex && use_comp) {
         LOG_WARN("%ux%u %s texture: %s; uncompressed", w, h, block_format_name(compressed_), SDL_GetError());
         return texture_rgba(w, h, rgba, mipmaps, false, nullptr, coverage_ref);
     }
     if (!tex) return nullptr;
-    note_gpu_submits(device_, 1); // Vulkan: a submit that sets the texture's layout
     if (use_comp) {
         if (compressed) *compressed = true;
         std::vector<u8> blocks;
@@ -1434,21 +1544,12 @@ SDL_GPUTexture* Uploader::texture_prepared(const PreparedTexture& p, const u32* 
     const u32 n = mip_levels(w, h);
     if (p.made_for != compressed_ || (p.compressed ? p.blocks.size() != n : p.texels.size() + 1 != n))
         return texture_rgba(w, h, rgba, true, p.compressed, compressed, p.coverage_ref); // (not made for this one)
-    SDL_GPUTextureCreateInfo ti{};
-    ti.type = SDL_GPU_TEXTURETYPE_2D;
-    ti.format = p.compressed ? sdl_block_format(compressed_) : GpuContext::kColorFormat;
-    ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    ti.width = w;
-    ti.height = h;
-    ti.layer_count_or_depth = 1;
-    ti.num_levels = n;
-    SDL_GPUTexture* tex = SDL_CreateGPUTexture(device_, &ti);
+    SDL_GPUTexture* tex = new_texture(w, h, n, p.compressed);
     if (!tex && p.compressed) {
         LOG_WARN("%ux%u %s texture: %s; uncompressed", w, h, block_format_name(compressed_), SDL_GetError());
         return texture_rgba(w, h, rgba, true, false, nullptr, p.coverage_ref);
     }
     if (!tex) return nullptr;
-    note_gpu_submits(device_, 1); // Vulkan: a submit that sets the texture's layout
     if (compressed) *compressed = p.compressed;
     u32 mw = w, mh = h;
     for (u32 i = 0; i < n; ++i) {
@@ -1487,6 +1588,7 @@ bool Uploader::submit() {
         flush_failed_ = false;
         return ok;
     }
+    note_gpu_change();
     SDL_GPUTransferBufferCreateInfo ti{};
     ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     ti.size = u32(staging_.size());

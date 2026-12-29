@@ -141,13 +141,9 @@ id picker_delegate() {
 id content_types(const SDL_DialogFileFilter* filters, int count) {
     id types = send(cls("NSMutableArray"), "array");
     for (int i = 0; i < count; ++i) {
-        std::string pattern = filters[i].pattern ? filters[i].pattern : "";
-        for (size_t at = 0; at <= pattern.size();) {
-            size_t end = pattern.find(';', at);
-            if (end == std::string::npos) end = pattern.size();
-            std::string ext = pattern.substr(at, end - at);
-            at = end + 1;
-            if (ext.empty()) continue;
+        for (std::string_view part : split(filters[i].pattern ? filters[i].pattern : "", ';')) {
+            if (part.empty()) continue;
+            const std::string ext(part);
             id type = ext == "*" ? send(cls("UTType"), "typeWithIdentifier:", ns_string("public.data"))
                                  : send(cls("UTType"), "typeWithFilenameExtension:", ns_string(ext));
             if (type) call(types, "addObject:", type);
@@ -155,12 +151,6 @@ id content_types(const SDL_DialogFileFilter* filters, int count) {
     }
     return types;
 }
-
-} // namespace
-#endif
-
-#if defined(SDL_PLATFORM_IOS)
-namespace {
 
 // The picker over `window`, for one item of `types`.
 bool present_picker(SDL_Window* window, id types, std::function<void(std::string path)> done) {

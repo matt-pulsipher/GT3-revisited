@@ -91,8 +91,7 @@ u64 RelayServer::cookie(const Address& a, u64 win) const {
 std::string RelayServer::ip_key(const Address& a) {
     u8 ip[16];
     a.ip16(ip);
-    static const u8 kMapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
-    if (std::memcmp(ip, kMapped, 12) != 0) std::memset(ip + 8, 0, 8); // IPv6: one /64 is one source
+    if (std::memcmp(ip, kV4Mapped, 12) != 0) std::memset(ip + 8, 0, 8); // IPv6: one /64 is one source
     return std::string(reinterpret_cast<const char*>(ip), 16);
 }
 
@@ -100,9 +99,8 @@ bool RelayServer::trusted(const Address& a) const {
     if (!limits_.bench) return false;
     u8 ip[16];
     a.ip16(ip);
-    static const u8 kMapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
     static const u8 kV6Loopback[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
-    return (std::memcmp(ip, kMapped, 12) == 0 && ip[12] == 127) || std::memcmp(ip, kV6Loopback, 16) == 0;
+    return (std::memcmp(ip, kV4Mapped, 12) == 0 && ip[12] == 127) || std::memcmp(ip, kV6Loopback, 16) == 0;
 }
 
 // Unless --log-ips, the log never holds an IP: within a UTC day one source (IPv6: /64) always
@@ -136,8 +134,7 @@ bool local_endpoint(const std::string& text, const Address& from) {
     a.ip16(ip);
     from.ip16(src);
     if (std::memcmp(ip, src, 16) == 0) return true;
-    static const u8 kMapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
-    if (std::memcmp(ip, kMapped, 12) != 0) return (ip[0] & 0xFE) == 0xFC || (ip[0] == 0xFE && (ip[1] & 0xC0) == 0x80);
+    if (std::memcmp(ip, kV4Mapped, 12) != 0) return (ip[0] & 0xFE) == 0xFC || (ip[0] == 0xFE && (ip[1] & 0xC0) == 0x80);
     const u8* v4 = ip + 12;
     return v4[0] == 10 || v4[0] == 127 || (v4[0] == 172 && (v4[1] & 0xF0) == 16) || (v4[0] == 192 && v4[1] == 168) ||
            (v4[0] == 169 && v4[1] == 254) || (v4[0] == 100 && (v4[1] & 0xC0) == 64);
@@ -234,8 +231,7 @@ void RelayServer::erase_session(std::map<std::string, Session>::iterator it, dou
     u64 serial = it->second.serial;
     sessions_.erase(it); // its nonces expire on their own (forget_nonce checks the serial)
     // Its slots and its place in the queue go with it.
-    queue_.erase(std::remove_if(queue_.begin(), queue_.end(), [&](const Queued& q) { return q.serial == serial; }),
-                 queue_.end());
+    std::erase_if(queue_, [&](const Queued& q) { return q.serial == serial; });
     if (reservations_.count(serial)) release(serial, now, "session closed");
 }
 
@@ -453,10 +449,8 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
             return;
         }
         if (type == Rv::Release) { // the race is over, or the host stopped waiting
-            size_t queued = queue_.size();
-            queue_.erase(std::remove_if(queue_.begin(), queue_.end(), [&](const Queued& q) { return q.serial == s.serial; }),
-                         queue_.end());
-            if (queue_.size() != queued) log("session " + code + " left the queue");
+            if (std::erase_if(queue_, [&](const Queued& q) { return q.serial == s.serial; }))
+                log("session " + code + " left the queue");
             if (reservations_.count(s.serial)) release(s.serial, now, "released");
             schedule(now);
             return;
@@ -843,11 +837,10 @@ void RelayServer::schedule(double now) {
 
 double RelayServer::start_estimate(size_t need, size_t extra, double now) const {
     double free = double(free_links()) - double(extra);
-    if (free >= double(need)) return 0;
     std::vector<std::pair<double, size_t>> ends; // expected end, links
     for (const auto& [serial, r] : reservations_)
         if (r.granted + race_ms_ > now) ends.push_back({r.granted + race_ms_, r.links}); // overdue ones: unknown
-    if (extra) ends.push_back({now + race_ms_, extra});
+    ends.push_back({now + race_ms_, extra});
     std::sort(ends.begin(), ends.end());
     for (const auto& [end, links] : ends) {
         free += double(links);
@@ -902,10 +895,6 @@ void RelayServer::slot_status(const Address& to, const Session& s, double now) {
             w.u16_(wait < 0 ? kWaitUnknown : u16(std::min(65534.0, std::ceil(wait / 1000))));
             return send(to, w);
         }
-    w.u8_(u8(RvSlot::Released));
-    w.u8_(0);
-    w.u16_(0), w.u16_(0);
-    send(to, w);
 }
 
 // --- versions file ---

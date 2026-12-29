@@ -19,6 +19,7 @@
 #include "race/custom_paints.h"
 #include "race/livery_template.h"
 #include "race/replay.h"
+#include "model_diff.h"
 #include "replay_fixtures.h"
 
 #include <cmath>
@@ -36,6 +37,18 @@ namespace {
 
 u32 rgb(int r, int g, int b) { return u32(r) | u32(g) << 8 | u32(b) << 16; }
 int ch(u32 c, int k) { return int(c >> (8 * k) & 0xFF); }
+void put32(Bytes& b, size_t o, u32 v) { for (int k = 0; k < 4; ++k) b[o + size_t(k)] = u8(v >> (8 * k)); }
+
+// A carcolor.db with one model of two paints (ids 7 and 9) and no colors written yet.
+Bytes two_paint_colors(std::string_view model) {
+    Bytes cc(0x100, 0);
+    put32(cc, 0x08, 1), put32(cc, 0x0C, 0x40), put32(cc, 0x10, 0x60);
+    const u64 h = db::id_hash(model);
+    put32(cc, 0x18, u32(h)), put32(cc, 0x1C, u32(h >> 32));
+    put32(cc, 0x20, 2), put32(cc, 0x24, 0);
+    put32(cc, 0x40, 7), put32(cc, 0x44, 9);
+    return cc;
+}
 
 } // namespace
 
@@ -103,17 +116,10 @@ TEST(custom_paint_ini) {
 }
 
 TEST(custom_paint_list) {
-    // A carcolor.db with one model of two paints (ids 7 and 9).
-    Bytes cc(0x100, 0);
-    auto put32 = [&](size_t o, u32 v) { for (int k = 0; k < 4; ++k) cc[o + size_t(k)] = u8(v >> (8 * k)); };
-    auto put64 = [&](size_t o, u64 v) { put32(o, u32(v)), put32(o + 4, u32(v >> 32)); };
-    put32(0x08, 1), put32(0x0C, 0x40), put32(0x10, 0x60);
-    put64(0x18, db::id_hash("am0006"));
-    put32(0x20, 2), put32(0x24, 0);
-    put32(0x40, 7), put32(0x44, 9);
-    put32(0x60, 2);
-    put32(0x64, 7), put32(0x70, rgb(200, 0, 0));
-    put32(0x74, 9), put32(0x80, rgb(0, 0, 200));
+    Bytes cc = two_paint_colors("am0006");
+    put32(cc, 0x60, 2);
+    put32(cc, 0x64, 7), put32(cc, 0x70, rgb(200, 0, 0));
+    put32(cc, 0x74, 9), put32(cc, 0x80, rgb(0, 0, 200));
     race::CarColors colors;
     CHECK(colors.parse(cc));
     race::CustomPaints paints(colors);
@@ -154,7 +160,10 @@ TEST(custom_paint_leave_one_out_disc) {
     {
         auto e = vol.find("database/carcolor.db");
         CHECK(e != nullptr);
-        if (!e || !colors.parse(vol.read(*e))) return;
+        if (!e) return;
+        const bool parsed = colors.parse(vol.read(*e));
+        CHECK(parsed);
+        if (!parsed) return;
     }
     const char* only = std::getenv("GT3R_PAINT_CAR"); // one model, for a closer look
     double total = 0, worst = 0;
@@ -239,7 +248,6 @@ TEST(custom_paint_online_car) {
     c.digest.emplace();
     c.digest->fill(0x11);
     game::OnlineCar plain = c;
-    plain.tires = -1;
     c.color = rgb(0x1E, 0x3A, 0x8A);
     Bytes b = game::encode_online_car(c);
     std::optional<game::OnlineCar> d = game::decode_online_car(b);
@@ -256,13 +264,11 @@ TEST(custom_paint_online_car) {
         CHECK(old.back() == 0 && b[old.size() - 1] == 2);
     }
     // Garage cars wear their own paints: no colour sent.
-    for (game::OnlineCar::Kind k : {game::OnlineCar::Kind::Garage}) {
-        game::OnlineCar o = c;
-        o.kind = k;
-        o.package = std::string(64, 'a');
-        d = game::decode_online_car(game::encode_online_car(o));
-        CHECK(d && !d->color);
-    }
+    game::OnlineCar o = c;
+    o.kind = game::OnlineCar::Kind::Garage;
+    o.package = std::string(64, 'a');
+    d = game::decode_online_car(game::encode_online_car(o));
+    CHECK(d && !d->color);
 }
 
 // Replay v14: the custom colours among the paints, put back as this game's paint indices when read.
@@ -282,13 +288,7 @@ TEST(custom_paint_replay) {
     CHECK(q.paint == 1 && (q.opponent_paints == std::vector<int>{2, 0}) && q.custom_colors.size() == 2);
 
     // ni0137 with two paints and one installed colour; the replay's player colour added for the session after it.
-    Bytes cc(0x100, 0);
-    auto put32 = [&](size_t o, u32 v) { for (int k = 0; k < 4; ++k) cc[o + size_t(k)] = u8(v >> (8 * k)); };
-    put32(0x08, 1), put32(0x0C, 0x40), put32(0x10, 0x60);
-    const u64 h = db::id_hash("ni0137");
-    put32(0x18, u32(h)), put32(0x1C, u32(h >> 32));
-    put32(0x20, 2), put32(0x24, 0);
-    put32(0x40, 7), put32(0x44, 9);
+    const Bytes cc = two_paint_colors("ni0137");
     race::CarColors colors;
     CHECK(colors.parse(cc));
     auto paints = std::make_shared<race::CustomPaints>(colors);
@@ -335,7 +335,7 @@ TEST(livery_overlay_coverage) {
 }
 
 // A livery's template, untouched, leaves every texture of the car as the disc draws it; a painted canvas changes the
-// full-detail body's textures, the showroom model's that share them, and not the lower-detail ones.
+// body's textures at levels of detail 0, 1 and 2, and the showroom model's that share them.
 TEST(livery_template_round_trip_disc) {
     Disc* disc = test::any_region_disc();
     if (!disc) SKIP("needs GT3R_DISC");
@@ -403,14 +403,8 @@ TEST(livery_template_round_trip_disc) {
 }
 
 TEST(livery_in_paint_lists) {
-    Bytes cc(0x100, 0);
-    auto put32 = [&](size_t o, u32 v) { for (int k = 0; k < 4; ++k) cc[o + size_t(k)] = u8(v >> (8 * k)); };
-    put32(0x08, 1), put32(0x0C, 0x40), put32(0x10, 0x60);
-    const u64 h = db::id_hash("ni0137");
-    put32(0x18, u32(h)), put32(0x1C, u32(h >> 32));
-    put32(0x20, 2), put32(0x24, 0);
-    put32(0x40, 7), put32(0x44, 9);
-    put32(0x60, 2), put32(0x64, 7), put32(0x70, rgb(200, 0, 0)), put32(0x74, 9), put32(0x80, rgb(0, 0, 200));
+    Bytes cc = two_paint_colors("ni0137");
+    put32(cc, 0x60, 2), put32(cc, 0x64, 7), put32(cc, 0x70, rgb(200, 0, 0)), put32(cc, 0x74, 9), put32(cc, 0x80, rgb(0, 0, 200));
     race::CarColors colors;
     CHECK(colors.parse(cc));
     race::CustomPaints paints(colors);
@@ -462,10 +456,16 @@ TEST(livery_package_disc) {
     if (!pkg) return;
     CHECK(game::validate_livery_package(*pkg, vfs, "ni0137", &err));
     CHECK(!game::validate_livery_package(*pkg, vfs, "am0006", &err)); // not the car the lobby named
+    // The block as painted; every other pixel clear (no disc pixels).
     const PngImage img = decode_png(pkg->files[1].data);
-    size_t painted = 0, clear = 0;
-    for (u32 c : img.rgba) (c >> 24) ? ++painted : ++clear;
-    CHECK(painted == size_t(p.width / 2) * (p.height / 2) && clear == img.rgba.size() - painted); // no disc pixels
+    CHECK(img.width == p.width && img.height == p.height && img.rgba.size() == size_t(p.width) * p.height);
+    size_t wrong = 0;
+    for (u32 y = 0; y < p.height && img.rgba.size() == size_t(p.width) * p.height; ++y)
+        for (u32 x = 0; x < p.width; ++x) {
+            const u32 c = img.rgba[size_t(y) * p.width + x];
+            wrong += x < p.width / 2 && y < p.height / 2 ? (c >> 24) == 0 || (c & 0xFFFFFF) != rgb(255, 0, 255) : c != 0;
+        }
+    CHECK(wrong == 0);
     // A picture for a texture this car does not have, or a file of another kind: refused.
     game::LiveryPackage bad = *pkg;
     bad.files[1].name = "p-0123456789abcdef.png";
@@ -483,9 +483,8 @@ TEST(livery_package_disc) {
     CHECK(ini && std::string(ini->begin(), ini->end()).find("from = Pat") != std::string::npos);
     CHECK(game::downloaded_livery_id(hash) == "downloaded_liveries/dl-" + hash.substr(0, 12));
     // The picture on disk is our own encoding of it, not the sender's bytes.
-    const PngImage sent = decode_png(pkg->files[1].data);
     std::optional<Bytes> kept = at ? read_host_file(*at + "/" + pkg->files[1].name) : std::nullopt;
-    CHECK(kept && *kept == encode_png(sent.width, sent.height, sent.rgba));
+    CHECK(kept && *kept == encode_png(img.width, img.height, img.rgba));
 }
 
 // The package header counts livery.ini as one file. Small pictures can hit the file limit well before the byte limit.
@@ -665,8 +664,7 @@ TEST(livery_glb_textures) {
     auto untouched = pack_of(t->canvases, "livery_glb_untouched");
     o.livery = untouched.get();
     scene::Model m = load_glb(glb, o);
-    CHECK(m.textures.size() == plain.textures.size());
-    for (size_t i = 0; i < m.meshes[0].vertices.size(); ++i) CHECK(m.meshes[0].vertices[i].color == plain.meshes[0].vertices[i].color);
+    CHECK(test::model_diff(plain, m).empty());
     // Painted yellow over its left half: that half is yellow whatever the paint, the rest the paint's.
     race::LiveryTemplate::Picture p = t->canvases[0];
     for (u32 y = 0; y < p.height; ++y)

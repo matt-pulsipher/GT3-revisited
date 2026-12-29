@@ -19,6 +19,7 @@
 // --screen registration).
 // (Race screen code map: docs/dev/RACE.md.)
 
+#include "app/screen_gt3menu.h"
 #include "app/screen_race_impl.h"
 #include "game/data/mod_event_def.h"
 #include "base/flight_recorder.h"
@@ -38,9 +39,7 @@ namespace {
 // Even with replay BGM off, the same silent song supplies the same markers to
 // the camera director instead of inheriting playlist position.
 std::optional<u64> benchmark_fixed_song(App& app, BenchmarkSession* benchmark) {
-    if (!benchmark) return std::nullopt;
     const benchmark::MusicMode mode = benchmark->config().music_mode;
-    if (mode == benchmark::MusicMode::Inherit) return std::nullopt;
     benchmark::MusicFacts music;
     music.mode = benchmark::music_mode_name(mode);
     music.pinned_playlist = true;
@@ -67,25 +66,9 @@ std::optional<u64> benchmark_fixed_song(App& app, BenchmarkSession* benchmark) {
 
 } // namespace
 
-// The menus' logical keys from a pad (menus §2): confirm = Circle or Cross,
-// cancel = Triangle or Square, the left stick doubles the D-pad.
 u16 menu_keys(const PadState& pad) {
-    using menu::flow::MenuKey;
-    u16 k = 0;
-    auto set = [&](MenuKey key, bool on) {
-        if (on) k |= menu::flow::key_bit(key);
-    };
-    set(MenuKey::Up, pad.down(PadButton::Up) || pad.axis(PadAxis::LY) < 0x40);
-    set(MenuKey::Down, pad.down(PadButton::Down) || pad.axis(PadAxis::LY) > 0xC0);
-    set(MenuKey::Left, pad.down(PadButton::Left) || pad.axis(PadAxis::LX) < 0x40);
-    set(MenuKey::Right, pad.down(PadButton::Right) || pad.axis(PadAxis::LX) > 0xC0);
-    set(MenuKey::Confirm, pad.down(PadButton::Circle) || pad.down(PadButton::Cross));
-    set(MenuKey::Cancel, pad.down(PadButton::Triangle) || pad.down(PadButton::Square));
-    set(MenuKey::Start, pad.down(PadButton::Start));
-    set(MenuKey::Select, pad.down(PadButton::Select));
-    set(MenuKey::L1, pad.down(PadButton::L1));
-    set(MenuKey::R1, pad.down(PadButton::R1));
-    return k;
+    using menu::flow::MenuKey, menu::flow::key_bit;
+    return keys_from_pad(pad) & ~(key_bit(MenuKey::L2) | key_bit(MenuKey::R2));
 }
 
 RaceScreen::RaceScreen(MenuLaunch l, bool debug_preset) : preset_(debug_preset ? read_preset() : DebugPreset{}), launch_(std::move(l)) {
@@ -210,11 +193,9 @@ void RaceScreen::update(App& app, double dt) {
     }
     // A video exporting: the replay steps a tick at a time, one update a tick, once that tick's renders are drawn (while
     // they are not, it waits), each tick's sound captured after it (screen_race_export.cpp, app/video_export.h).
-    bool exported = false;
     if (export_ && stage_ != Stage::Drive) finish_video_export(app, true); // (the replay left: as a stop)
     if (export_ && stage_ == Stage::Drive) {
         if (!update_export(app)) return;
-        exported = true;
         int ticks = 0;
         for (; ticks < 8 && export_ && stage_ == Stage::Drive && export_->run.want_step(); ++ticks) {
             export_->prev = camera_.pose(); // (the renders of the tick run from it to the tick's own placement)
@@ -224,8 +205,6 @@ void RaceScreen::update(App& app, double dt) {
             if (export_) export_->run.stepped(app.audio(), player_.done());
         }
         frame_dt_ = export_tick_dt() * ticks; // (the scenery's fades: the ticks stepped, once)
-    }
-    if (exported) {
     } else if (stage_ == Stage::Select) update_select(app);
     else if (stage_ == Stage::Drive) update_drive(app, dt);
     // Screenshots: the pause menu's Exit in a live run once it has driven exit_laps laps.
@@ -414,12 +393,12 @@ void RaceScreen::init(App& app) {
     if (db_ok_) colors_.add_mod_cars(db_); // mod cars' own paints, under paint_key
     if (!db_ok_) error_ = db_.player_error();
     for (const data::Course& c : db_.courses()) {
-        if (c.label.rfind("L_", 0) == 0 || course_path(*app.vfs(), c.label).empty()) continue;
+        if (c.label.rfind("L_", 0) == 0 || course_file_path(*app.vfs(), c.label).empty()) continue;
         courses_.push_back({c.label, c.name.empty() ? c.label : c.name});
     }
     if (courses_.empty())
         for (const char* l : {"trialmt", "deepforest", "grandvalley", "laguna", "midfield", "seattle", "rome"})
-            if (!course_path(*app.vfs(), l).empty()) courses_.push_back({l, l});
+            if (!course_file_path(*app.vfs(), l).empty()) courses_.push_back({l, l});
     for (const data::Car& c : db_.cars()) {
         std::string model = db_.model_of(c);
         if (model.empty() || !app.vfs()->exists("cars/day/" + model)) continue;
@@ -456,9 +435,8 @@ void RaceScreen::init(App& app) {
                 if (db_.car(e0)) preset_.car = e0;
                 else if (const data::CarVariant* v = db_.variant(e0)) preset_.car = v->car;
             }
-            bool listed = false;
-            for (const CourseEntry& c : courses_) listed = listed || c.label == te->course;
-            if (!listed) courses_.push_back({te->course, te->course});
+            list_course(te->course);
+            tt_start_ = event_start(*te);
         }
     // The preset's car= as an arcade or event variant (e.g. a Concept class's "gtcrr_pod_tmv_01"): its base car, run with the
     // variant's own parts and its racing tires, as the menus' Single Race gives it (resolve_launch).
@@ -513,7 +491,6 @@ void RaceScreen::init(App& app) {
     wheel_force2_on_ = menu::flow::option_value(&app.config(), "force_feedback_2p") != "off";
     // Options (the original's options record): race / replay SE, ghost, wide mode (2P split).
     race_se_ = menu::flow::option_value(&app.config(), "race_se") != "off";
-    replay_se_ = menu::flow::option_value(&app.config(), "replay_se") != "off";
     // REPLAY OPTIONS (view mode, target, HUD items, sound; presentation §G).
     replay_settings_ = ReplaySettings::load(app.config());
     replay_se_ = replay_settings_.se;
@@ -532,8 +509,6 @@ void RaceScreen::init(App& app) {
             if (!pe->entries.empty() && int(pe->entries.size()) < int(pe->cars_in_race) - 1)
                 race_opponents_ = race::draw_opponents(db_, *pe, int(pe->cars_in_race) - 1, race_info_random(),
                                                        &race_opponent_color_ids_);
-    if (!preset_.tt_event.empty())
-        if (const data::Event* te = db_.event(preset_.tt_event)) tt_start_ = event_start(*te);
     if (preset_.two_player) two_player_ = true;
     if (preset_.laps > 0) race_laps_ = preset_.laps;
     camera_.set_orbit(preset_.oyaw, preset_.opitch, preset_.odist);
@@ -608,8 +583,7 @@ namespace gt3r {
 using race_screen::MenuLaunch;
 using race_screen::RaceScreen;
 
-// Races requested by the interactive menus start the time trial directly; the
-// menus resume when the race screen is popped.
+// Races requested by the interactive menus; the menus resume when the race screen is popped.
 static const bool race_menu_hook = [] {
     menu::flow::set_game_request_handler([](const menu::flow::GameRequest& r, App& app) {
         if (r.kind != menu::flow::GameRequest::Kind::StartRace) return false;

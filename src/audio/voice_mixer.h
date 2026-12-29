@@ -22,8 +22,8 @@
 // replays, in order, the changes made meanwhile: they land after the block,
 // as they would have had they waited for it (a key-on meanwhile picks its
 // voice from the table as it was before the block). The tick hook runs on the
-// mixing thread without the lock held, so it may call any method; it is how
-// the sequencer gets sample-exact timing.
+// mixing thread without the lock held, so it may call any method but mix()
+// (one mix runs at a time); it is how the sequencer gets sample-exact timing.
 
 #include "audio/spu_reverb.h"
 #include "base/bytes.h"
@@ -67,10 +67,10 @@ struct VoiceParams {
 class VoiceMixer {
 public:
     // The SPU2 has 2 cores x 24 voices; the game's allocator hands out only
-    // the first 46 (what the last two are kept for is not known). key_on takes
-    // one of the first voice_limit() voices: kVoices (46) as on the SPU2, or up
-    // to kMaxVoices when the player raises the limit (set_voice_limit). The two
-    // spares (kSpareVoices) sit after all of them and are keyed only by
+    // the first 46 (what the last two are kept for is not known). key_on lets
+    // up to voice_limit() voices sound at once: kVoices (46) as on the SPU2, or
+    // up to kMaxVoices when the player raises the limit (set_voice_limit). The
+    // two spares (kSpareVoices) sit after all of them and are keyed only by
     // key_on_spare, for an app that keeps two voices of its own (a stream).
     static constexpr int kVoices = 46;
     static constexpr int kMaxVoices = 256;
@@ -168,7 +168,6 @@ private:
         std::shared_ptr<const Bytes> data;
         u32 addr = 0, loop_addr = 0;
         u8 frame_flags = 0;
-        bool ended = false; // last frame had the end flag and no repeat
         bool reverb = false;
         u8 priority = 0;
         u8 bus = 0;

@@ -10,6 +10,7 @@
 #include "app/mod_browser.h"
 #include "app/mod_settings_editor.h"
 #include "base/app_identity.h"
+#include "app/overlay_settings.h"
 #include "app/screen_registry.h"
 #include "base/config.h"
 #include "base/file.h"
@@ -247,10 +248,7 @@ public:
             return;
         }
         if (confirm_) {
-            if (!was_asking) {
-                question_ = {};
-                return; // the file picker response or previous press cannot confirm
-            }
+            if (!was_asking) return; // the file picker response or previous press cannot confirm
             question_.tick(dt);
             if (m.vertical()) question_.jump(question_.offset() + float(m.vertical()) * 38);
             if (m.horizontal()) confirm_.focus_yes = m.horizontal() > 0;
@@ -312,7 +310,11 @@ public:
             else list_.focus(std::clamp(list_.selected + m.vertical(), 0, n - 1));
         }
         if (list_.selected != before) details_.jump(0);
-        if (m.pressed(PadButton::Cross) && n) toggle(app, list_.selected);
+        if (m.pressed(PadButton::Cross) && n) {
+            const auto& mod = app.vfs()->mods()[size_t(list_.selected)];
+            if (reading_ && app.overlays.find(mod.id)) configure(app);
+            else toggle(app, list_.selected);
+        }
         else if (m.pressed(PadButton::Square) && n) ask_remove(app, list_.selected);
         else if (m.pressed(PadButton::L2) && n) configure(app);
         else if (m.pressed(PadButton::R2)) browse(app);
@@ -364,13 +366,22 @@ public:
             list_.draw(ui, left, int(mods.size()), [&](int i, UiRect r, bool selected, bool pressed) {
                 const auto& mod = mods[size_t(i)];
                 const bool on = selected && !reading_;
-                menu_row(ui, r, mod.name, mod.for_disc ? (mod.enabled ? "On" : "Off") : "Other disc", on, false, mod.for_disc, pressed);
+                const auto* ext = app.overlays.find(mod.id);
+                const char* status = !mod.for_disc ? "Other disc" : !mod.enabled ? "Off" :
+                                     ext && !ext->error.empty() ? "Error" :
+                                     ext && overlay::standalone(mod) && !ext->active ? "Off" : "On";
+                menu_row(ui, r, mod.name, status, on, false, mod.for_disc, pressed);
                 if (selected && reading_) ui.fill(r.x, r.y, 4, r.h, ui.palette().edge);
                 if (mod.for_disc) ui.fill(toggle_x_, r.y + 6, 1, r.h - 12, Color{178,180,235,74});
             }, false, ui.touch() ? 48.0f : 35.0f);
             render_details(app, ui, mods[size_t(list_.selected)], {left.right(), body.y, body.right() - left.right(), body.h});
         }
-        ui.footer(reading_ ? "{Up/Down} Scroll   {Left} Mods   {Cross} On/off   {L2} Settings   {Square} Remove   {Triangle} Back" :
+        const auto* selected = mods.empty() ? nullptr : &mods[size_t(list_.selected)];
+        if (reading_ && selected && app.overlays.find(selected->id))
+            ui.footer("{Up/Down} Scroll   {Left} Mods   {Cross} Settings   {Square} Remove   {Triangle} Back");
+        else if (selected && selected->for_disc && overlay::standalone(*selected))
+            ui.footer("{R2} Browse Mods   {Cross} Settings   {Right} Details   {Square} Remove   {Start} Install   {Select} Folder   {Circle} Textures   {R1} Pack   {L1} Livery   {Triangle} Back");
+        else ui.footer(reading_ ? "{Up/Down} Scroll   {Left} Mods   {Cross} On/off   {L2} Settings   {Square} Remove   {Triangle} Back" :
                   "{R2} Browse Mods   {Cross} On/off   {L2} Settings   {Right} Details   {Square} Remove   {Start} Install   {Select} Folder   {Circle} Textures   {R1} Pack   {L1} Livery   {Triangle} Back");
         tools_.draw(ui);
         if (job_ && !confirm_) render_progress(ui);
@@ -387,7 +398,7 @@ private:
         std::string title, yes;
         std::vector<std::string> lines;
         std::string mod_id; // Remove
-        bool focus_yes = false;
+        bool focus_yes = false; // Remove, Replace: Cross on its own does not confirm
         explicit operator bool() const { return kind != None; }
     };
 
@@ -406,6 +417,7 @@ private:
             say(mod.name + " is made for other discs (" + discs_text(mod) + "): it stays off on this one.", true);
             return;
         }
+        if (overlay::standalone(mod)) return configure(app);
         app.set_mod_enabled(mod.id, !mod.enabled);
         cars_loaded_ = false;
     }
@@ -522,7 +534,6 @@ private:
             confirm_.lines = std::move(replaced);
             confirm_.lines.insert(confirm_.lines.begin(), "Replacing these mods deletes all local changes.");
             confirm_.yes = "Replace";
-            confirm_.focus_yes = false;
             return;
         }
         case InstallJob::Stage::Done: {
@@ -556,7 +567,6 @@ private:
         confirm_.lines = {"This deletes mods/" + mod.id + " and all its files."};
         confirm_.yes = "Remove";
         confirm_.mod_id = mod.id;
-        confirm_.focus_yes = false; // Cross on its own does not delete
     }
 
     void answer(App& app, bool yes) {
@@ -678,15 +688,19 @@ private:
         const UiRect view{box.x, box.y, box.w, box.h - bh};
         ui.fill(view.x, view.y, view.w, view.h, p.paper);
         ui.fill(box.x, view.bottom(), box.w, bh, p.dark);
-        const UiRect settings{box.x, view.bottom(), mod.for_disc ? box.w / 3 : 0, bh};
-        const UiRect toggle_button{settings.right(), view.bottom(), (box.w - settings.w) * .5f, bh};
-        const UiRect remove{toggle_button.right(), view.bottom(), toggle_button.w, bh};
+        const auto* overlay = app.overlays.find(mod.id);
+        const bool single = overlay && overlay::standalone(mod);
+        const UiRect settings{box.x, view.bottom(), mod.for_disc ? box.w / (single ? 2 : 3) : 0, bh};
+        const UiRect toggle_button{settings.right(), view.bottom(), single ? 0.f : (box.w - settings.w) * .5f, bh};
+        const UiRect remove{toggle_button.right(), view.bottom(), box.right() - toggle_button.right(), bh};
         if (mod.for_disc) {
             menu_button(ui, settings, "Settings");
             controls_.add(settings, Configure);
+        }
+        if (mod.for_disc && !single) {
             menu_button(ui, toggle_button, mod.enabled ? "Disable" : "Enable", reading_);
             controls_.add(toggle_button, Toggle);
-        } else ui.label(inset(toggle_button, 8), "Other disc", 15, p.muted, .5f);
+        } else if (!mod.for_disc) ui.label(inset(toggle_button, 8), "Other disc", 15, p.muted, .5f);
         menu_button(ui, remove, "Remove");
         controls_.add(remove, Remove);
         if (mod.id != current_mod_) {
@@ -717,6 +731,12 @@ private:
         count(mod.events.size(), " event", " events");
         count(mod.texture_count(), " texture", " textures");
         count(mod.liveries.size(), " paint or livery", " paints and liveries");
+        if (overlay) {
+            what += (what.empty() ? std::string() : ", ") + overlay::menu_labels(*overlay).section;
+            if (!overlay->error.empty()) line(overlay->error, p.danger);
+            else if (!overlay->approved || (single && !mod.enabled))
+                line(single ? "Choose Settings to turn this mod on." : "Optional features are off. Review them in Settings.", p.faint);
+        }
         count(mod.shaders.size(), " shader pass", " shader passes");
         line((what.empty() ? std::string("Nothing to load") : what) + "   priority " + std::to_string(mod.priority) +
                  (!mod.for_disc ? "" : mod.enabled ? "" : "   (off on this disc)"),

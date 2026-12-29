@@ -11,8 +11,8 @@
 //              cars, tune shop, wheels, wash, oil, licenses, races,
 //              championships, prizes) and the bridge to sim::CarSpec.
 //
-// Every operation that can fail returns a Check naming the original's
-// refusal popup (Check::page()).
+// The refusals are Checks, each naming the original's refusal popup (the
+// comment on each value; check_name gives its name).
 
 #include "base/game_random.h"
 #include "game/data/car_database.h"
@@ -359,11 +359,11 @@ public:
     std::optional<GarageCar> make_car(const std::string& car) const;
     // Puts the new-car aids (NewCarAids) on a car joining the garage: Level 0 on the ASM / TCS sliders its parts open.
     void apply_new_car_aids(GarageCar& c) const;
-    // Gives every car of a loaded save the goods it comes with: a save from an older version
-    // lacks those of its empty stock slots, so the car could not go back to stock.
     // The goods of the parts a car wears (`car.parts`: its own, or another set on a copy of its record), as a new
     // garage car owns them (0x236A68 in GT3; Concept's 0x239620).
     std::bitset<88> fitted_ownership(const data::Car& car) const;
+    // Gives every car of a loaded save the goods it comes with: a save from an older version
+    // lacks those of its empty stock slots, so the car could not go back to stock.
     void own_stock_goods(GameState& s) const;
 
     // --- Tune shop (always the ride car) ---------------------------------
@@ -640,7 +640,6 @@ public:
     std::string model_of(const GarageCar& c) const;
 
 private:
-    float rand01() { return GameRandom::rand01(state_.rng); }
     int prize_paint(const PrizeCar& pc);   // paint index of a prize candidate (random when unset)
     int pick_prize(const PrizeSet& set);   // weighted candidate pick
     int add_prize_car_paint(const std::string& car, int paint, const std::string& origin);
@@ -684,6 +683,8 @@ std::string prize_remain_text(std::string_view prefix, s64 v);
 // default texts (game text), in the program's order: what the game shows for a slot whose value the language's file
 // leaves empty or lacks. Empty when the program has no such group.
 std::vector<std::pair<std::string, std::string>> find_realtime_group(const CoreImage& img, std::string_view group);
+// The program's table of built-in record names (GtData::builtin_names). Empty when the program has none.
+std::vector<std::string> find_builtin_names(const CoreImage& img);
 // A time in the menus' format (race::menu_time_text): "1'02.400", "1:02'03.400" from an hour on,
 // the font's dashes for the "no time" value 359,999,999 ms.
 std::string format_time_ms(u32 ms);

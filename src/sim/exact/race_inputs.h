@@ -118,7 +118,7 @@ bool rubber_band_cap(Conductor k);
 
 // The race-level inputs of a race: everything RaceInputs holds but the course's ground query and the course-out stretch.
 // `course_category` is the course record's byte +8 (database table 34; race_course_category).
-// The course-out rule is the disc's program's (ProgramData::program).
+// The course-out rule follows the selected behaviour's Rule::LicenceJudge (ProgramData::behaviour).
 RaceInputs race_inputs(const ProgramData& d, Conductor k, const RaceConfig& cfg, bool wear_on, u8 course_category);
 // The course category byte (0x1F2F28: the course record's +8 through 0x2389A0).
 u8 race_course_category(ByteSpan course_record);

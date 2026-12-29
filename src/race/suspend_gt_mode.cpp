@@ -19,57 +19,37 @@ namespace xs = sim::exact::suspend;
 
 namespace {
 
-u32 float_bits(float v) {
-    u32 out;
-    std::memcpy(&out, &v, 4);
-    return out;
-}
-float bits_float(u32 v) {
-    float out;
-    std::memcpy(&out, &v, 4);
-    return out;
-}
-u64 double_bits(double v) {
-    u64 out;
-    std::memcpy(&out, &v, 8);
-    return out;
+// `f` on each of the settings' values, in GLCH's order.
+template <class S, class F>
+void each_setting(S& s, F f) {
+    for (auto& v : s.gears) f(v);
+    for (auto* x : {&s.final_drive, &s.gear_slider, &s.front_torque, &s.brake_front, &s.brake_rear, &s.downforce_front,
+                    &s.downforce_rear})
+        f(*x);
+    for (auto& v : s.turbo) f(v);
+    for (auto* a : {&s.camber, &s.ride_height, &s.toe, &s.spring, &s.motion_ratio})
+        for (auto& v : *a) f(v);
+    for (auto& v : s.damper) f(v);
+    for (auto& v : s.arb) f(v);
+    for (auto& v : s.lsd) f(v);
+    f(s.tcs);
+    for (auto& v : s.ascc) f(v);
 }
 
 std::vector<s32> settings_values(const sim::CarSettings& s) {
     std::vector<s32> out;
-    for (int v : s.gears) out.push_back(v);
-    out.insert(out.end(), {s.final_drive, s.gear_slider, s.front_torque, s.brake_front, s.brake_rear,
-                           s.downforce_front, s.downforce_rear});
-    for (int v : s.turbo) out.push_back(v);
-    for (const auto* a : {&s.camber, &s.ride_height, &s.toe, &s.spring, &s.motion_ratio})
-        for (int v : *a) out.push_back(v);
-    for (int v : s.damper) out.push_back(v);
-    for (int v : s.arb) out.push_back(v);
-    for (int v : s.lsd) out.push_back(v);
-    out.push_back(s.tcs);
-    for (int v : s.ascc) out.push_back(v);
+    each_setting(s, [&](int v) { out.push_back(v); });
     return out;
 }
 
 bool assign_settings(sim::CarSettings& s, const std::vector<s32>& v) {
     size_t at = 0;
-    auto take = [&](int& x) {
-        if (at >= v.size()) return false;
-        x = v[at++];
-        return true;
-    };
-    for (int& x : s.gears) if (!take(x)) return false;
-    for (int* x : {&s.final_drive, &s.gear_slider, &s.front_torque, &s.brake_front, &s.brake_rear,
-                   &s.downforce_front, &s.downforce_rear}) if (!take(*x)) return false;
-    for (int& x : s.turbo) if (!take(x)) return false;
-    for (auto* a : {&s.camber, &s.ride_height, &s.toe, &s.spring, &s.motion_ratio})
-        for (int& x : *a) if (!take(x)) return false;
-    for (int& x : s.damper) if (!take(x)) return false;
-    for (int& x : s.arb) if (!take(x)) return false;
-    for (int& x : s.lsd) if (!take(x)) return false;
-    if (!take(s.tcs)) return false;
-    for (int& x : s.ascc) if (!take(x)) return false;
-    return at == v.size();
+    bool ok = true;
+    each_setting(s, [&](int& x) {
+        if (at < v.size()) x = v[at++];
+        else ok = false;
+    });
+    return ok && at == v.size();
 }
 
 std::vector<std::string> lines_of(const std::string& text) {
@@ -91,19 +71,6 @@ std::string second_token(const std::string& line) {
     std::string a, b;
     in >> a >> b;
     return b;
-}
-
-std::string esc(const std::string& s) {
-    if (s.empty()) return "-";
-    std::string o;
-    for (char c : s) {
-        if (c == ' ' || c == '%' || c == '\n' || c == '\r' || c == '\t' || u8(c) >= 0x80) {
-            char b[4];
-            std::snprintf(b, sizeof b, "%%%02X", unsigned(u8(c)));
-            o += b;
-        } else o.push_back(c);
-    }
-    return o == "-" ? "%2D" : o;
 }
 
 int scalar_int(const std::vector<std::string>& lines, const std::string& key, int fallback) {
@@ -154,8 +121,6 @@ std::vector<int> license_slots_for(const menu::flow::GameRequest& r) {
     return {lic * game::kTestsPerLicense + test};
 }
 
-bool hash_equal(const std::array<u8, 32>& a, const std::array<u8, 32>& b) { return a == b; }
-
 std::array<u8, 32> text_sha256(const std::string& text) {
     return sha256(ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size()));
 }
@@ -188,7 +153,8 @@ std::array<u8, 32> career_sha256(const xs::LaunchMetadata& launch, const std::st
         if (key == "rank") {
             const std::string name = second_token(line);
             const bool arcade = name.rfind("at:", 0) == 0 || name.rfind("ct:", 0) == 0;
-            if (arcade && std::none_of(own.begin(), own.end(), [&](const std::string& k) { return esc(k) == name; })) continue;
+            if (arcade && std::none_of(own.begin(), own.end(), [&](const std::string& k) { return game::esc(k) == name; }))
+                continue;
         }
         out += line + "\n";
     }
@@ -198,7 +164,7 @@ std::array<u8, 32> career_sha256(const xs::LaunchMetadata& launch, const std::st
 // As it was saved at the suspend, or as it was in memory then (an arcade race since has saved that).
 bool career_matches(const xs::LaunchMetadata& launch, const std::string& text) {
     const std::array<u8, 32> now = career_sha256(launch, text);
-    return hash_equal(now, launch.base_save_state_sha256) || hash_equal(now, launch.capture_live_state_sha256);
+    return now == launch.base_save_state_sha256 || now == launch.capture_live_state_sha256;
 }
 
 std::string differing_record_keys(const std::string& a_text, const std::string& b_text) {
@@ -249,7 +215,8 @@ xs::LaunchMetadata launch_metadata_from_request(const menu::flow::GameRequest& r
     v.tire_mode = r.tire_mode, v.assist = r.assist, v.lead_car = r.lead_car ? 1 : 0;
     v.racing_gearbox = r.racing_gearbox ? 1 : 0;
     v.car_condition = r.car_condition ? 1 : 0;
-    v.car_odometer = r.car_odometer, v.car_wear_bits = float_bits(r.car_wear_m), v.car_oil_bits = float_bits(r.car_oil_m);
+    v.car_odometer = r.car_odometer, v.car_wear_bits = std::bit_cast<u32>(r.car_wear_m);
+    v.car_oil_bits = std::bit_cast<u32>(r.car_oil_m);
     v.garage_car = r.garage_car;
     if (r.car_parts) {
         v.car_parts_present = 1;
@@ -271,20 +238,23 @@ xs::LaunchMetadata launch_metadata_from_request(const menu::flow::GameRequest& r
     v.practice_best = shell.practice_best, v.practice_entry_best = shell.practice_entry_best;
     v.practice_grid = shell.practice_grid;
     v.license_best_valid = shell.license_best_valid, v.license_best_medal = shell.license_best_medal;
-    v.license_best_time_bits = double_bits(shell.license_best_time);
+    v.license_best_time_bits = std::bit_cast<u64>(shell.license_best_time);
     if (shell.shuffle_grid_seed) v.shuffle_grid_seed_valid = 1, v.shuffle_grid_seed = *shell.shuffle_grid_seed;
     v.run_recorded = shell.run_recorded, v.any_run_recorded = shell.any_run_recorded;
     v.field_opponents = shell.field_opponents, v.field_colors = shell.field_colors;
     v.run_odometer = shell.run_condition.odometer;
-    v.run_wear_bits = float_bits(shell.run_condition.wear_m), v.run_oil_bits = float_bits(shell.run_condition.oil_m);
+    v.run_wear_bits = std::bit_cast<u32>(shell.run_condition.wear_m);
+    v.run_oil_bits = std::bit_cast<u32>(shell.run_condition.oil_m);
     for (double t : shell.lap_times) v.laps_ms.push_back(u32(std::llround(std::max(0.0, t) * 1000.0)));
     v.lap_begin_step = shell.lap_begin_step, v.lap_steps = shell.lap_steps;
     v.best_lap_begin = shell.best_lap_begin, v.best_lap_end = shell.best_lap_end;
-    v.clock_bits = double_bits(shell.clock), v.license_start_bits = double_bits(shell.license_start);
-    v.flying_go_bits = double_bits(shell.flying_go), v.trip_bits = double_bits(shell.trip_m);
-    v.top_speed_bits = float_bits(shell.top_speed_kmh), v.hud_top_speed_bits = float_bits(shell.hud_top_kmh);
+    v.clock_bits = std::bit_cast<u64>(shell.clock), v.license_start_bits = std::bit_cast<u64>(shell.license_start);
+    v.flying_go_bits = std::bit_cast<u64>(shell.flying_go), v.trip_bits = std::bit_cast<u64>(shell.trip_m);
+    v.top_speed_bits = std::bit_cast<u32>(shell.top_speed_kmh);
+    v.hud_top_speed_bits = std::bit_cast<u32>(shell.hud_top_kmh);
     for (double m : shell.opponent_trips_m) v.opponent_trips_m.push_back(u32(std::clamp(m, 0.0, 4.0e9)));
-    v.best_run_time_bits = double_bits(shell.best_run_time), v.ghost_time_bits = double_bits(shell.ghost_time);
+    v.best_run_time_bits = std::bit_cast<u64>(shell.best_run_time);
+    v.ghost_time_bits = std::bit_cast<u64>(shell.ghost_time);
     v.session_best_ms = shell.session_best_ms;
     return v;
 }
@@ -294,19 +264,21 @@ ShellState shell_from_launch_metadata(const xs::LaunchMetadata& v) {
     s.pre_race_free_practice = v.phase == 1;
     s.practice_best = v.practice_best, s.practice_entry_best = v.practice_entry_best, s.practice_grid = v.practice_grid;
     s.license_best_valid = v.license_best_valid != 0, s.license_best_medal = v.license_best_medal;
-    std::memcpy(&s.license_best_time, &v.license_best_time_bits, sizeof s.license_best_time);
+    s.license_best_time = std::bit_cast<double>(v.license_best_time_bits);
     if (v.shuffle_grid_seed_valid) s.shuffle_grid_seed = v.shuffle_grid_seed;
     s.run_recorded = v.run_recorded != 0, s.any_run_recorded = v.any_run_recorded != 0;
     s.field_opponents = v.field_opponents, s.field_colors = v.field_colors;
-    s.run_condition = {v.run_odometer, bits_float(v.run_wear_bits), bits_float(v.run_oil_bits)};
+    s.run_condition = {v.run_odometer, std::bit_cast<float>(v.run_wear_bits), std::bit_cast<float>(v.run_oil_bits)};
     for (u32 ms : v.laps_ms) s.lap_times.push_back(double(ms) / 1000.0);
     s.lap_begin_step = v.lap_begin_step, s.lap_steps = v.lap_steps;
     s.best_lap_begin = v.best_lap_begin, s.best_lap_end = v.best_lap_end;
     s.clock = std::bit_cast<double>(v.clock_bits), s.license_start = std::bit_cast<double>(v.license_start_bits);
     s.flying_go = std::bit_cast<double>(v.flying_go_bits), s.trip_m = std::bit_cast<double>(v.trip_bits);
-    s.top_speed_kmh = bits_float(v.top_speed_bits), s.hud_top_kmh = bits_float(v.hud_top_speed_bits);
+    s.top_speed_kmh = std::bit_cast<float>(v.top_speed_bits);
+    s.hud_top_kmh = std::bit_cast<float>(v.hud_top_speed_bits);
     s.opponent_trips_m.assign(v.opponent_trips_m.begin(), v.opponent_trips_m.end());
-    s.best_run_time = std::bit_cast<double>(v.best_run_time_bits), s.ghost_time = std::bit_cast<double>(v.ghost_time_bits);
+    s.best_run_time = std::bit_cast<double>(v.best_run_time_bits);
+    s.ghost_time = std::bit_cast<double>(v.ghost_time_bits);
     s.session_best_ms = v.session_best_ms;
     return s;
 }
@@ -321,7 +293,8 @@ menu::flow::GameRequest request_from_launch_metadata(const xs::LaunchMetadata& v
     r.tire_mode = v.tire_mode, r.assist = v.assist, r.lead_car = v.lead_car != 0;
     r.racing_gearbox = v.racing_gearbox != 0;
     r.car_condition = v.car_condition != 0;
-    r.car_odometer = v.car_odometer, r.car_wear_m = bits_float(v.car_wear_bits), r.car_oil_m = bits_float(v.car_oil_bits);
+    r.car_odometer = v.car_odometer, r.car_wear_m = std::bit_cast<float>(v.car_wear_bits);
+    r.car_oil_m = std::bit_cast<float>(v.car_oil_bits);
     r.garage_car = v.garage_car;
     if (v.car_parts_present) r.car_parts = v.car_parts;
     if (v.car_settings_present) {
@@ -383,7 +356,7 @@ std::vector<std::string> capture_career_delta(const std::string& base_text, cons
                                     std::to_string(slot % game::kTestsPerLicense));
     }
     for (const std::string& key : ranking_keys) {
-        const std::string escaped = esc(key);
+        const std::string escaped = game::esc(key);
         for (const std::string& line : live)
             if (key_of(line) == "rank" && second_token(line) == escaped) out.push_back("R " + line);
         out.push_back("K " + escaped); // removal key, after its rows; empty rows are meaningful too
@@ -409,11 +382,7 @@ std::string apply_career_delta(const std::string& base_text, const std::vector<s
         default: throw FormatError("unknown career delta row kind");
         }
     }
-    const int ride = [&] {
-        for (const std::string& s : scalars)
-            if (key_of(s) == "ride") return scalar_int({s}, "ride", -1);
-        return -1;
-    }();
+    const int ride = scalar_int(scalars, "ride", -1);
     std::vector<std::string> out;
     if (!lines.empty()) out.push_back(lines.front());
     size_t car_begin = 0, car_end = 0;
@@ -455,13 +424,8 @@ std::string apply_career_delta(const std::string& base_text, const std::vector<s
         int lic = -1, test = -1;
         std::istringstream ls(x);
         std::string k;
-        ls >> k;
-        if (k == "-") {
-            ls >> lic >> test;
-        } else {
-            ls >> lic >> test;
-            license_rows.push_back(x);
-        }
+        ls >> k >> lic >> test;
+        if (k != "-") license_rows.push_back(x);
         if (lic < 0 || test < 0) throw FormatError("bad career delta license row");
         out.erase(std::remove_if(out.begin(), out.end(), [&](const std::string& line) {
                       if (key_of(line) != "license") return false;
@@ -494,9 +458,8 @@ bool fill_career_capture(xs::LaunchMetadata& launch, const menu::flow::GameReque
         if (error) *error = "no active GT Mode session";
         return false;
     }
-    std::string err;
     const std::string path = session->save_path();
-    std::optional<game::GameState> base = game::read_save(path, &err);
+    std::optional<game::GameState> base = game::read_save(path);
     if (!base) {
         // A new game starts from hardware randomness, so its capture cannot be reconstructed deterministically.
         if (error) *error = host_path_exists(path) ? "the GT Mode save cannot be read" : "no deterministic base save exists";
@@ -528,8 +491,7 @@ bool restore_career(const xs::LaunchMetadata& launch,
         return false;
     }
     const std::string path = game::current_save_path();
-    std::string err;
-    std::optional<game::GameState> base = game::read_save(path, &err);
+    std::optional<game::GameState> base = game::read_save(path);
     if (!base) {
         if (error) *error = "career save is missing or unreadable";
         return false;
@@ -540,26 +502,19 @@ bool restore_career(const xs::LaunchMetadata& launch,
         return false;
     }
     const std::string reconstructed_text = apply_career_delta(base_text, launch.career_delta_lines);
-    if (!hash_equal(career_sha256(launch, reconstructed_text), launch.capture_live_state_sha256)) {
+    if (career_sha256(launch, reconstructed_text) != launch.capture_live_state_sha256) {
         if (error) *error = "career reconstruction proof failed";
         return false;
     }
     game::GameState reconstructed = game::load_from_text(reconstructed_text);
     game::GtModeSession* session = game::gt_mode_session();
-    if (session) {
-        if (!career_matches(launch, game::save_to_text(session->gt().state()))) {
-            if (error) *error = "unsaved career progress differs";
-            return false;
-        }
-        session->gt().state() = std::move(reconstructed);
-        return true;
-    }
-    if (!game::ensure_gt_mode_session(read) || !(session = game::gt_mode_session())) {
+    const bool warm = session != nullptr;
+    if (!warm && (!game::ensure_gt_mode_session(read) || !(session = game::gt_mode_session()))) {
         if (error) *error = "GT Mode session cannot be created";
         return false;
     }
     if (!career_matches(launch, game::save_to_text(session->gt().state()))) {
-        if (error) *error = "career session does not match its save";
+        if (error) *error = warm ? "unsaved career progress differs" : "career session does not match its save";
         return false;
     }
     session->gt().state() = std::move(reconstructed);

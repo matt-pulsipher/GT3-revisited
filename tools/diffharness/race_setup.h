@@ -1,6 +1,6 @@
 #pragma once
 
-// The original's race step set up from the user's disc (shared by diff_race_contacts.cpp and diff_race_walls.cpp).
+// The original's race step set up from the user's disc (shared by race_hits and the diff harness's race checks).
 //
 // setup_original_race() builds what the conductor step 0x1F39D8 needs, all with the original's own code: the course container
 // (course file blocks relocated by 0x1A8D18; RaceCourse points at it), the paramdb holder with the event record (0x2315D8), one race
@@ -17,6 +17,7 @@
 
 #include "base/bytes.h"
 
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <vector>
@@ -25,6 +26,10 @@ namespace gt3r::data {
 class CarDatabase;
 struct Event;
 } // namespace gt3r::data
+
+namespace gt3r::diff {
+class DiffContext;
+} // namespace gt3r::diff
 
 namespace gt3r::diff::race_setup {
 
@@ -37,12 +42,10 @@ constexpr Pa kDbRecord = 0x002315D8;          // (db holder, table, u64 key) -> 
 constexpr Pa kVariantParts = 0x00231C50;      // (EQ, variant record): its parts and the part setters
 constexpr Pa kVariantSettings = 0x00234150;   // (EQ, variant record): its settings bytes over the setters'
 constexpr Pa kCourseRelocate = 0x001A8D18;    // course container relocator
-constexpr Pa kCondCtor = 0x001F2748;          // DynamicsConductorSinglePlayer ctor
 constexpr Pa kRaceSetup = 0x001F35B8;         // (conductor, race info): event config block
-constexpr Pa kCondInit = 0x001F3628;          // DynamicsConductor::vf23 (conductor, config byte)
 constexpr Pa kCondStep = 0x001F39D8;          // per-tick race step (conductor, first car)
 constexpr Pa kAirDensityGlobal = 0x00352920;
-constexpr Pa kSinglePlayerVtable = 0x0033D920;
+constexpr Pa kNewArray = 0x0027C2D8, kDelete = 0x0027C0C0; // operator new[], operator delete
 // The race modes' conductors: constructor and vtable (conductor + 0x8000 + 0x63A8).
 struct ConductorType {
     const char* name;
@@ -64,7 +67,7 @@ inline bool has_conductor(size_t i) {
 
 // ---- layout -----------------------------------------------------------------------------------------------------------------
 constexpr u32 kCondSize = 0x10000, kK8 = 0x8000;
-constexpr u32 kCarBase = 0xC8, kF = 0xF84, kDrv = 0xEC8; // a car slot's size: car_stride() (program_map.h)
+constexpr u32 kCarBase = 0xC8, kF = 0xF84; // a car slot's size: car_stride() (program_map.h)
 constexpr Co kCm = 0xBBB4;
 constexpr u32 kBody0 = 0xC, kBodyStride = 0x4F0;
 constexpr u32 kEntryEq = 0x20;
@@ -89,6 +92,20 @@ u32 load_course(Ee& ee, ByteSpan file, std::string& err);
 // sum of the bytes of a record's id plus its byte +0x10, then a next-record word per record; the part lookup of a car's
 // equipment walks it. Built here as the loader leaves it (the loader itself reads the file).
 void set_database(Ee& ee, u32 holder, u32 gtar);
+// The disc's car database and its file's bytes (db_path); false, with the failure checked in `ctx`, when either fails.
+bool load_database(DiffContext& ctx, data::CarDatabase& db, Bytes& gtar);
+
+// A fresh machine (RAM, HLE stubs and probes reset) with the C runtime, the class check and the heap (operator new[] /
+// delete).
+inline void fresh_machine(Ee& ee) {
+    ee.reset();
+    ee.clear_hle();
+    ee.clear_probes();
+    ee.hle_libc_defaults();
+    ee.hle(kClassCheck, [](Ee& e) { e.set_v0(1); }, "class check");
+    ee.hle(kNewArray, [](Ee& e) { e.set_v0(e.alloc(std::max<u32>(u32(e.a(0)), 16))); }, "operator new[]");
+    ee.hle(kDelete, [](Ee&) {}, "operator delete");
+}
 
 // Race entry for a car label (table 30 car or table 31 variant) at `entry` (kEntrySize bytes).
 bool build_entry(Ee& ee, u32 gtar, const data::CarDatabase& db, const std::string& label, u32 entry, std::string& err);

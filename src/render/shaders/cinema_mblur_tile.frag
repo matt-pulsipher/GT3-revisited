@@ -3,31 +3,14 @@
 //   mode 0: across 8 half-res pixels of half_vel_ -> mblur_tile_h_ (tw x hh, RG16F)
 //   mode 1: down 8 rows of mblur_tile_h_          -> mblur_tile_   (tw x th, RG16F)
 //   mode 2: the 3x3 tiles around each tile        -> mblur_neigh_  (tw x th, RG16F)
-layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_vel;
 
 layout(set = 2, binding = 0) uniform sampler2D u_in;
 
 layout(set = 3, binding = 0) uniform MblurTileUBO {
-    vec4 params;    // x: shutter scale, y: largest blur (UV), z: mode, w: largest blur on cars (UV)
-    vec4 size_info; // x: src_w, y: src_h, z: dst_w, w: dst_h
+    vec4 params;    // z: mode, xyw: unused
+    vec4 size_info; // x: src_w, y: src_h, zw: unused
 } u;
-
-vec2 decode_vel(ivec2 coord) {
-    vec4 vm = texelFetch(u_in, coord, 0);
-    vec2 v = vm.xy * u.params.x;
-    bool is_car = (vm.w >= 0.65);
-    if (is_car) {
-        v *= 0.24;
-        float vl = length(v);
-        float cap = min(u.params.y, u.params.w);
-        if (vl > cap) v *= (cap / vl);
-    } else {
-        float vl = length(v);
-        if (vl > u.params.y) v *= (u.params.y / vl);
-    }
-    return v;
-}
 
 void main() {
     float mode = u.params.z;

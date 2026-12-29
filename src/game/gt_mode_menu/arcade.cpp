@@ -74,9 +74,7 @@ int add_time_trial_record(const std::string& code, double seconds) {
     }
     // A time that makes the ranking asks for a name, as in GT mode.
     const int rank = gt.arcade_time_trial(code, seconds, car);
-    if (rank >= 0)
-        menu_state().shows.push_back({"name_entry", "name_entry", {}, "", "", 0, {}, "at:" + code, rank, "", 0, "", true, {}, {}});
-    return rank;
+    return queue_record_name("at:" + code, rank);
 }
 
 namespace gt_menu {
@@ -133,10 +131,11 @@ std::vector<std::pair<std::string, std::string>> arcade_parts(const std::string&
     GtModeSession* s = S();
     if (!s) return out;
     const GtMode& gt = s->gt();
-    if (concept_active() && page == "ar/select_course") return concept_course_parts(entry);
     if (page == "ar/select_course") {
-        if (int l = gt.arcade_course_level(entry); l >= 0 && l < 6) out.push_back({std::string("area_") + char('a' + l), ""});
-        out.push_back({gt.arcade_course_dirt(entry) ? "dirt" : "tarmac", ""});
+        if (!concept_active()) { // (Concept's course page has no area or surface badges)
+            if (int l = gt.arcade_course_level(entry); l >= 0 && l < 6) out.push_back({std::string("area_") + char('a' + l), ""});
+            out.push_back({gt.arcade_course_dirt(entry) ? "dirt" : "tarmac", ""});
+        }
         u32 len = 0;
         for (const auto& [list, courses] : gt.data().arcade_courses)
             for (const GtData::ArcadeCourse& c : courses)
@@ -335,35 +334,30 @@ std::string arcade_disabled(const std::string& page, const std::string& course, 
     return std::string();
 }
 
+void keep_in_order(std::vector<std::string>& entries, const std::vector<std::string>& wanted, bool keep_if_none) {
+    std::vector<std::string> out;
+    for (const std::string& w : wanted)
+        if (std::find(entries.begin(), entries.end(), w) != entries.end() && std::find(out.begin(), out.end(), w) == out.end())
+            out.push_back(w);
+    if (!out.empty() || !keep_if_none) entries = std::move(out);
+}
+
 // Arcade pickers: only the open courses (gcf list order) and the class's open cars.
 void arcade_entries(const std::string& page, const std::string& game, const std::string& car_class,
                     std::vector<std::string>& entries) {
     GtModeSession* s = S();
     if (!s) return;
-    if (concept_active()) return concept_arcade_entries(page, game, car_class, entries);
+    if (concept_active()) return concept_arcade_entries(page, game, entries);
     const GtMode& gt = s->gt();
-    auto keep_in_order = [&](const std::vector<std::string>& wanted) {
-        std::vector<std::string> out;
-        for (const std::string& w : wanted)
-            if (std::find(entries.begin(), entries.end(), w) != entries.end() &&
-                std::find(out.begin(), out.end(), w) == out.end())
-                out.push_back(w);
-        if (!out.empty()) entries = std::move(out);
-    };
     if (page == "ar/select_course") {
         const char* list = game == "time_attack" ? "TIME_ATTACK" : game == "two_player_battle" ? "TWO_PLAYER"
                                                                                                : "SINGLE_RACE";
-        keep_in_order(gt.arcade_courses(list));
+        keep_in_order(entries, gt.arcade_courses(list), true);
     } else if (page == "ar/select_class") {
         // The game's class order; Single Race offers no guest garage.
         std::vector<std::string> order = {"class_c", "class_b", "class_a", "class_s", "class_dirt", "home_garage"};
         if (game != "single_race") order.push_back("guest_garage");
-        entries.erase(std::remove_if(entries.begin(), entries.end(),
-                                     [&](const std::string& e) {
-                                         return std::find(order.begin(), order.end(), e) == order.end();
-                                     }),
-                      entries.end());
-        keep_in_order(order);
+        keep_in_order(entries, order, false);
     } else if ((page == "ar/select_car" || page == "ar/select_car_2p") &&
                (car_class == "home_garage" || car_class == "guest_garage")) {
         // Garage classes: the garage's cars in list order ("hg<i>" / "gg<i>").

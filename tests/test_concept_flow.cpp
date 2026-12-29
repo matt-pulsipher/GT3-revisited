@@ -3,6 +3,8 @@
 // GT3R_DISC_CONCEPT (disc images separated by ';'; skipped without it). The rules alone are in test_concept_state.cpp.
 
 #include "test_framework.h"
+#include "menu_steps.h"
+#include "test_env.h"
 
 #include "concept_discs.h"
 #include "disc/disc.h"
@@ -25,35 +27,11 @@ using namespace gt3r::menu::flow;
 
 namespace {
 
-void set_env(const char* name, const char* value) {
-#ifdef _WIN32
-    _putenv_s(name, value);
-#else
-    setenv(name, value, 1);
-#endif
-}
+using test::set_env;
+using test::unset_env;
 
-void unset_env(const char* name) {
-#ifdef _WIN32
-    _putenv_s(name, "");
-#else
-    unsetenv(name);
-#endif
-}
-
-void settle(GameFlow& f) {
-    for (int i = 0; i < 300; ++i) {
-        if (!f.switching() && f.controller() && !f.controller()->busy()) break;
-        f.tick(0);
-    }
-    f.tick(0);
-}
-
-void press(GameFlow& f, MenuKey k) {
-    f.tick(key_bit(k));
-    f.tick(0);
-    settle(f);
-}
+using test::settle;
+using test::press;
 
 std::string page(const GameFlow& f) { return f.controller() && f.controller()->has_page() ? f.controller()->page_name() : std::string(); }
 
@@ -190,7 +168,6 @@ TEST(concept_disc_flow) {
         f.controller()->set_focus(road_category);
         press(f, MenuKey::Confirm);
         CHECK(page(f) == "ar/select_car" && f.carousel() && !f.carousel()->entries.empty());
-        const size_t open_cars = f.carousel() ? f.carousel()->entries.size() : 0;
         // The car, then its steps: transmission and driving assist (a Concept page has no tire step); Cancel steps
         // back one.
         press(f, MenuKey::Confirm);
@@ -239,7 +216,6 @@ TEST(concept_disc_flow) {
         if (const game::ConceptRules::Key* twin = rules.key("C00N0_S")) CHECK(st.present(twin->name));
         const game::ConceptRules::Key* key = rules.key("C00N0");
         CHECK(key && !game::concept_slot_locked(rules, st, key->car_class, key->index));
-        (void)open_cars;
 
         // Professional on the dirt course: the dirt entries, the code's last digit 2, no tire step.
         press(f, MenuKey::Right);
@@ -348,9 +324,12 @@ TEST(concept_disc_flow) {
                 thumbs += has;
                 if (has && ch.status_reached(k.name)) ++reached, images.push_back(image);
             }
-            // (The 2001 Tokyo release's buttons carry their pictures themselves.)
+            // (The 2001 Tokyo release's buttons carry their pictures themselves; Tokyo-Geneva's programs and Tokyo-Seoul's
+            // have them in the hidden art.)
+            const std::string gcf = disc->info().data.program_gcf.value_or(std::string());
+            const bool hidden_art = gcf == "gameconf/concept_eu.gcf" || gcf == "gameconf/concept_tw.gcf" || gcf == "gameconf/concept_kr.gcf";
             std::printf("    status: %d keys, %d thumbnails, %d reached\n", keys, thumbs, reached);
-            CHECK(keys == 40 && (thumbs == keys || thumbs == 0));
+            CHECK(keys == 40 && (thumbs == keys || (!hidden_art && thumbs == 0)));
             CHECK(ch.license_medal(2) == 2 && !ch.course_won(2, false) && ch.status_reached("C02L0") && !ch.status_reached("C02L1"));
             std::vector<ElementDraw> draws = f.draw_list();
             int medals = 0, cars = 0, have = 0;
@@ -361,7 +340,6 @@ TEST(concept_disc_flow) {
                 for (const std::string& image : images) cars += d.has_box && (d.element->name == image || d.element->name == "_" + image);
             }
             CHECK(medals == have && have >= 1 && cars == reached);
-            const std::string from = f.controller()->focused()->flow->name;
             int moves = 0;
             for (MenuKey k : {MenuKey::Left, MenuKey::Up, MenuKey::Right, MenuKey::Down}) {
                 const std::string before = f.controller()->focused()->flow->name;
@@ -369,7 +347,6 @@ TEST(concept_disc_flow) {
                 moves += f.controller()->focused()->flow->name != before;
             }
             CHECK(moves >= 3 && page(f) == "ar/status");
-            (void)from;
             // A key that is not reached refuses Confirm; a reached one opens the show room and comes back to its button.
             CHECK(focus_item(f, "", "C02L1"));
             press(f, MenuKey::Confirm);
@@ -521,7 +498,6 @@ TEST(concept_disc_presents) {
     unset_env("GT3R_DATA_DIR");
     game::reset_gt_mode_menu_for_tests();
 }
-
 
 // Options → Race on the discs (issue 484): the Driving Assist Type row is one three-choice item, kept in
 // [options] assist_asm / assist_tcs; leaving the page and coming back shows the choice made.

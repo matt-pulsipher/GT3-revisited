@@ -66,6 +66,7 @@ public:
     const WetRoadParams& params() const { return p_; }
     // CLUT animations of the slot 9 texture sets.
     ClutAnimations& clut_animations() { return cluts_; }
+    const ClutAnimations& clut_animations() const { return cluts_; }
 
     // A car for the streaks: its lamps, model frame -> world (the body as drawn), the road
     // mirror under it (CarVisual::road_mirror), the lamp factor k/4 and the brake pedal now.
@@ -87,12 +88,7 @@ public:
                            const render::DrawOptions& main);
     // The frame's items, after the scenery: the alpha clear, the slot 13 mask (the nodes of slot
     // 14's list for the camera) and the composite of `buffer` (a camera-space quad just past the
-    // near plane; `fovy` vertical, `aspect` w / h).
-    void add_frame_items(std::vector<render::DrawItem>& items, const render::Mat4& view, float fovy, float aspect,
-                         SDL_GPUTexture* buffer) {
-        add_frame_items(items, view, render::Frustum::symmetric(fovy, aspect), buffer);
-    }
-    // Any frustum (VR eyes: one quad pair per eye is kept).
+    // near plane of `fr`; VR eyes: one quad pair per eye is kept).
     void add_frame_items(std::vector<render::DrawItem>& items, const render::Mat4& view, const render::Frustum& fr,
                          SDL_GPUTexture* buffer);
 

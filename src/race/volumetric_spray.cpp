@@ -1,5 +1,7 @@
 #include "race/volumetric_spray.h"
 
+#include "race/surface_class.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -10,21 +12,7 @@ namespace gt3r::race {
 
 namespace {
 
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f = 0.0f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
-
-int class_of(int s) {
-    if (s == 2) return 1;
-    if (s == 3) return 2;
-    if (s == 4) return 3;
-    if (s == 5) return 4;
-    if (s == 6 || s >= 12) return 5;
-    return 0;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
 } // namespace
 
@@ -44,12 +32,8 @@ bool VolumetricSpray::load(ByteSpan e) {
 }
 
 void VolumetricSpray::clear() {
-    for (CarSlot& c : cars_) {
-        c.active = false;
-        c.prev_valid.fill(false);
-        for (WheelSlot& w : c.wheels) w.active = false;
-        c.left_load = c.right_load = c.max_int = 0.0f;
-    }
+    begin_step();
+    for (CarSlot& c : cars_) c.prev_valid.fill(false);
     pending_dt_ = 0.0f;
     reset_pending_ = true;
 }
@@ -84,7 +68,7 @@ void VolumetricSpray::set_car(size_t car_idx, const render::Vec3& center, const 
 }
 
 bool VolumetricSpray::throws_spray(int surface_index) const {
-    const int cls = class_of(surface_index);
+    const int cls = surface_class(surface_index);
     return loaded_ && cls != 0 && classes_[size_t(cls)].opacity >= 0.01f;
 }
 
@@ -94,7 +78,7 @@ void VolumetricSpray::set_wheel(size_t car_idx, int wheel_idx, const render::Vec
                                 int surface_index, float intensity, float road_light) {
     if (!loaded_ || car_idx >= kMaxCars || wheel_idx < 0 || wheel_idx >= 4) return;
     CarSlot& c = cars_[car_idx];
-    const int cls = class_of(surface_index);
+    const int cls = surface_class(surface_index);
     const Class& k = classes_[size_t(cls)];
     // Snow: a white kind (every channel above 0.95 on the snow courses); dirt kinds are darker or tinted, even the
     // pale ones (0.80 0.79 0.78, 0.90 0.85 0.73). The last kind is water, or snow where the course makes it white.
@@ -153,7 +137,6 @@ void VolumetricSpray::set_wheel(size_t car_idx, int wheel_idx, const render::Vec
     ws.data.surface_kind = surf_kind;
     ws.data.side_sign = side_sign;
     ws.data.is_rear = is_rear ? 1.0f : 0.0f;
-    ws.data.road_light = road_light;
     ws.data.slip_angle = std::clamp(slip_angle, -0.8f, 0.8f);
 
     auto s2l = [](float c) { return std::pow(std::clamp(c, 0.0f, 1.0f), 2.2f); };
@@ -167,11 +150,9 @@ void VolumetricSpray::set_wheel(size_t car_idx, int wheel_idx, const render::Vec
         ws.data.rgb[0] = s2l(std::clamp(k.rgb[0] * 0.40f + 0.58f, 0.90f, 1.00f)) * (0.72f + 0.28f * lin_shade);
         ws.data.rgb[1] = s2l(std::clamp(k.rgb[1] * 0.40f + 0.59f, 0.92f, 1.00f)) * (0.72f + 0.28f * lin_shade);
         ws.data.rgb[2] = s2l(std::clamp(k.rgb[2] * 0.40f + 0.60f, 0.94f, 1.00f)) * (0.72f + 0.28f * lin_shade);
-    } else if (is_dirt) {
+    } else {
         // Dirt and dust keep the course's color, made linear.
         for (int j = 0; j < 3; ++j) ws.data.rgb[j] = s2l(k.rgb[j]) * lin_shade;
-    } else {
-        for (int j = 0; j < 3; ++j) ws.data.rgb[j] = s2l(std::clamp(k.rgb[j] * 0.88f + 0.12f, 0.55f, 0.96f)) * lin_shade;
     }
 }
 
@@ -206,6 +187,7 @@ void VolumetricSpray::build_frame(const render::Vec3& focus_pos, bool has_focus,
     }
     std::sort(order.begin(), order.end());
 
+    static_assert(render::CinemaFluidFrame::kMaxWheels >= 4 * render::CinemaFluidFrame::kMaxCars);
     const int nc = std::min(int(order.size()), render::CinemaFluidFrame::kMaxCars);
     out.car_count = nc;
     for (int i = 0; i < nc; ++i) {
@@ -213,11 +195,9 @@ void VolumetricSpray::build_frame(const render::Vec3& focus_pos, bool has_focus,
         out.cars[i] = c.data;
         for (int w = 0; w < 4; ++w) {
             if (!c.wheels[size_t(w)].active) continue;
-            if (out.wheel_count < render::CinemaFluidFrame::kMaxWheels) {
-                out.wheels[out.wheel_count] = c.wheels[size_t(w)].data;
-                out.wheels[out.wheel_count].car_slot = i;
-                ++out.wheel_count;
-            }
+            out.wheels[out.wheel_count] = c.wheels[size_t(w)].data;
+            out.wheels[out.wheel_count].car_slot = i;
+            ++out.wheel_count;
         }
     }
 }

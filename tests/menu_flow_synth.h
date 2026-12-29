@@ -181,7 +181,6 @@ inline Bytes write_mbl(const std::vector<SynFlowPage>& pages) {
         w.str(o + 0x44, pg.import);
         w.str(o + 0x84, pg.back);
         w.str(o + 0xC4, pg.back_action);
-        std::vector<size_t> items;
         // The item table must follow the page header directly (layout detection).
         size_t t = w.alloc(4 * std::max<size_t>(1, pg.items.size()));
         w.u32_(o + 0x104, u32(pg.items.size()));

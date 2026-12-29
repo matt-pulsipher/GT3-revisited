@@ -3,6 +3,7 @@
 #include "base/file.h"
 #include "base/log.h"
 #include "menu/menu_text.h"
+#include "race/panel_frame.h"
 #include "race/replay.h"
 #include "vfs/vfs.h"
 
@@ -15,32 +16,12 @@ namespace gt3r::race {
 
 namespace {
 
-constexpr float kMenuW = 640, kMenuH = 448;
-
-struct Frame {
-    SDL_FRect dst;
-    float x(float mx) const { return dst.x + mx * dst.w / kMenuW; }
-    float y(float my) const { return dst.y + my * dst.h / kMenuH; }
-    float sx() const { return dst.w / kMenuW; }
-    float sy() const { return dst.h / kMenuH; }
-};
-
-// `game`: `s` is game text (a database name: escapes and JIS pairs, drawn as the game draws them).
-constexpr bool kGameText = true;
+using panel::Frame, panel::kGameText, panel::kMenuH, panel::kMenuW;
 
 void text(text::GameFonts& fonts, const Frame& f, float mx, float my, const std::string& s, const char* font,
           float scale, SDL_Color c, text::HAlign a = text::HAlign::Left, text::VAlign v = text::VAlign::Middle,
           bool game = false) {
-    text::TextStyle st;
-    text::GameFont* g = fonts.resolve(font, st);
-    if (!g) return;
-    st.scale_x *= scale * f.sx();
-    st.scale_y *= scale * f.sy();
-    st.color = c;
-    st.align = a;
-    st.valign = v;
-    if (game) g->draw_game(f.x(mx), f.y(my), s, st);
-    else g->draw(f.x(mx), f.y(my), s, st);
+    panel::draw_text(fonts, f, mx, my, s, font, scale, scale, c, a, v, game);
 }
 
 void fill(SDL_Renderer* r, const Frame& f, float x, float y, float w, float h, SDL_Color c) {
@@ -105,7 +86,8 @@ std::vector<RecordEntry> course_records(const std::string& dir, const std::strin
         std::optional<Bytes> b = read_host_file(f.path);
         if (!b) continue;
         try {
-            Replay r = Replay::parse(*b);
+            u32 ticks = 0;
+            const Replay r = Replay::parse_header(*b, ticks);
             if (r.course != course || r.best_lap <= 0) continue;
             out.push_back({r.car, r.best_lap, record_date(f.name)});
         } catch (const std::exception& e) {
@@ -136,11 +118,9 @@ void RecordsPanel::draw(SDL_Renderer* r, text::GameFonts& fonts, const std::vect
                         const std::vector<std::string>& names, const std::string& course_name, const SDL_FRect& dst) {
     Frame f{dst};
     if (scene_ && page_ >= 0) {
-        const menu::Page& p = scene_->file().pages.at(size_t(page_));
         menu::SceneOptions so;
         so.show_items = false;
         so.show_widgets = false;
-        so.layer_visible.assign(p.layers.size(), -1); // defaults (the column heads)
         renderer_->draw(page_, so, menu::RenderOptions{false, false, true, true}, dst);
     } else {
         fill(r, f, 0, 0, kMenuW, kMenuH, SDL_Color{20, 20, 20, 255});

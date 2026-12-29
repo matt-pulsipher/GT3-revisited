@@ -19,6 +19,14 @@ constexpr float kGains[5][kChCount] = {
     {0.50f, 3.30f, 0.00f, 0.00f, 0.20f, 0.50f, 0.20f, 0.00f, 0.80f, 0.90f, 1.00f, 0.50f, 1.0f, 0.30f, 1.00f},
 };
 
+// With the mixer's surround cue on: `c` follows the voice's placement and flips its channels' signs.
+void surround_signs(const VoiceMixer& mixer, SurroundCue& c, const Placement& p, float& left, float& right) {
+    if (!mixer.surround_cue()) return;
+    c.update(p.x_over_d, p.z_over_d);
+    if (c.invert_l) left = -left;
+    if (c.invert_r) right = -right;
+}
+
 } // namespace
 
 float sfx_gain(SoundView v, SfxChannel ch) { return kGains[int(v)][int(ch)]; }
@@ -146,12 +154,7 @@ void CarSfx::update(RaceSfx& sfx, VoiceMixer& mixer, const Step& st) {
         for (size_t l = 0; l < size_t(kTyreLoops); ++l) {
             Placement p = place_voice(x, z, loops[l].vol);
             float left = p.left, right = p.right;
-            if (mixer.surround_cue()) {
-                SurroundCue& c = cues_[w][l];
-                c.update(p.x_over_d, p.z_over_d);
-                if (c.invert_l) left = -left;
-                if (c.invert_r) right = -right;
-            }
+            surround_signs(mixer, cues_[w][l], p, left, right);
             out_[w][l] = {left, right, loops[l].pitch, p.priority};
             loops_[w][l].update(mixer, left, right, loops[l].pitch, p.priority);
         }
@@ -164,15 +167,11 @@ void CarSfx::update(RaceSfx& sfx, VoiceMixer& mixer, const Step& st) {
         sim::Vec3 o = s.position - st.eye;
         Placement p = place_voice(o.dot(st.right), o.dot(st.forward), 1.0f);
         float left = p.left, right = p.right;
-        if (mixer.surround_cue()) {
-            mood_cue_.update(p.x_over_d, p.z_over_d);
-            if (mood_cue_.invert_l) left = -left;
-            if (mood_cue_.invert_r) right = -right;
-        }
+        surround_signs(mixer, mood_cue_, p, left, right);
         int bank = -1, region = -1;
         if (const char* name = mood_effect(st.state->special.mood_new); name && LoopEffect::resolve(sfx.index(), name, 0, bank, region)) {
             mood_.stop(mixer);
-            const auto banks = sfx.banks();
+            const auto& banks = sfx.banks();
             mood_.set(bank >= 0 && size_t(bank) < banks.size() ? banks[size_t(bank)] : nullptr, region);
             mood_.restart(mixer, left, right, 1.0f, p.priority);
         } else {
@@ -224,7 +223,7 @@ CarExtraSounds::Step CarExtraSounds::step_inputs(const sim::VehicleTelemetry& t,
 }
 
 void CarExtraSounds::step(const Step& s) {
-    turbo_.step(s.turbo, s.throttle, prev_load_, s.load, s.torque, s.lag0, s.lag1);
+    turbo_.step(s.turbo, s.throttle, prev_load_, s.torque, s.lag0, s.lag1);
     turbo_.tick();
     prev_load_ = s.load;
 }
@@ -262,11 +261,7 @@ void CarExtraSounds::update(RaceSfx& sfx, VoiceMixer& mixer, const Frame& f) {
     for (size_t l = 0; l < size_t(kLoops); ++l) {
         Placement p = place_voice(f.x, f.z, vol[l]);
         float left = p.left, right = p.right;
-        if (mixer.surround_cue()) {
-            cues_[l].update(p.x_over_d, p.z_over_d);
-            if (cues_[l].invert_l) left = -left;
-            if (cues_[l].invert_r) right = -right;
-        }
+        surround_signs(mixer, cues_[l], p, left, right);
         out_[l] = {left, right, pitch[l], p.priority};
         loops_[l].update(mixer, left, right, pitch[l], p.priority);
     }

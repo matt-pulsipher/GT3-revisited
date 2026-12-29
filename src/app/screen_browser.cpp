@@ -38,10 +38,6 @@ struct Preview {
     }
 };
 
-bool ends_with(const std::string& s, std::string_view suffix) {
-    return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
-}
-
 class BrowserScreen : public Screen {
 public:
     explicit BrowserScreen(std::string open_path) : open_path_(std::move(open_path)) {}
@@ -209,22 +205,12 @@ private:
         filter(0);
     }
 
-    void draw_checker(Ui& ui, const SDL_FRect& r) {
-        const float cell = 8;
-        for (float y = 0; y < r.h; y += cell)
-            for (float x = 0; x < r.w; x += cell) {
-                bool odd = (int(x / cell) + int(y / cell)) & 1;
-                ui.fill(r.x + x, r.y + y, std::min(cell, r.w - x), std::min(cell, r.h - y),
-                        odd ? Color{60, 60, 66} : Color{44, 44, 50});
-            }
-    }
-
     // The file's textures into the texture dump folder, named by key.
     void save_textures(App& app, const std::string& path) {
         std::optional<Bytes> data = app.vfs()->read(path);
         if (!data) return;
         const std::string root = app.data_dir() + texture_pack::dump_folder(app.disc() ? app.disc()->info().serial : "");
-        texture_pack::Dump dump(root);
+        texture_pack::Dump dump(root, 0); // (one file: written when add_file returns)
         bool ok = true;
         dump.add_file(path, *data, &ok);
         preview_.summary = ok ? "Saved " + std::to_string(dump.textures()) + " texture(s) to " + root + "/" + path
@@ -234,7 +220,7 @@ private:
     void open(App& app, const std::string& path) {
         preview_.clear();
         preview_.path = path;
-        if (ends_with(path, ".ads")) {
+        if (path.ends_with(".ads")) {
             preview_.summary = app.audio().play_music(*app.vfs(), path, false) ? "Playing audio stream"
                                                                                 : "Could not play this stream";
             return;

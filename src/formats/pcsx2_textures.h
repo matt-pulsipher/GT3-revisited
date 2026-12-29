@@ -53,7 +53,7 @@ std::optional<Tex1::Image> pcsx2_ui_picture(const Tex1& set, const GsMemory& gs,
 
 // Canonical PCSX2 name (without .png), including compatibility with packed legacy regions.
 std::optional<std::string> pcsx2_lookup_name(std::string_view filename);
-// The PNGs under `dir` (any depth) named the way PCSX2 names replacements: each one's canonical
+// The PNGs under `dir` (up to 16 folders deep) named the way PCSX2 names replacements: each one's canonical
 // name (pcsx2_lookup_name) and path, sorted by path within each folder.
 std::vector<std::pair<std::string, std::string>> pcsx2_pictures_in(const std::string& dir);
 // A registered pack's pictures as its mod's folder keeps them, in this file, so that reading the mods folder need not
@@ -72,6 +72,8 @@ bool write_pcsx2_listing(const std::string& root, const std::string& dir,
 std::string register_pcsx2_pack(const std::string& mods, const std::string& picked, const std::string& serial,
                                std::string& error);
 
+// Whether replacement_for_set has a picture to try for the texture; with the same arguments, without reading one.
+bool has_picture_for(const Pack& pack, const Tex1& set, size_t index, const GsMemory* gs, u64 native_key, const Tex0& tex0);
 // Resolve one replacement from the already uploaded GS texture set. The base image is
 // the whole decoded texture, used to calibrate alpha and retain pixels outside a region.
 std::shared_ptr<const Image> replacement_for_set(const Pack& pack, const Tex1& set, size_t index, const GsMemory* gs,
@@ -125,7 +127,7 @@ struct Pcsx2Import {
     std::vector<std::string> failed;     // could not be read or written; not PNG (PCSX2 also takes DDS)
 };
 
-// Converts the pictures in `pack`/replacements (any depth; `pack` is PCSX2's textures/<serial>
+// Converts the pictures in `pack`/replacements (up to 16 folders deep; `pack` is PCSX2's textures/<serial>
 // folder, with any dumps/ beside it) into `textures_dir`, "<PCSX2 name>-<key>.png" each. `read` gives a
 // game file's contents (for pictures of part of a texture). `progress` gets (done, total).
 Pcsx2Import import_pcsx2_pack(const std::string& pack, const Pcsx2Index& index, const std::string& textures_dir,

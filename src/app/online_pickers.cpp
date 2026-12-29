@@ -61,19 +61,18 @@ SDL_FRect fit(const SDL_FRect& dst, float aspect) {
     return r;
 }
 
-} // namespace
-
-int course_grid_size(const Vfs& vfs, const std::string& course) {
-    std::optional<Bytes> f = vfs.read(course_file_path(vfs, course));
-    if (!f) return 0;
-    try {
-        const course::CourseFile cf = course::CourseFile::parse(*f);
-        return int(course::Road::parse(cf.section(*f, course::kSlotRoad)).grid.size());
-    } catch (const std::exception& e) {
-        LOG_WARN("%s's start grid: %s", course.c_str(), e.what());
-        return 0;
+// A static RGBA texture of `rgba`, blended and smoothly scaled, or null.
+SDL_Texture* rgba_texture(App& app, int width, int height, const std::vector<u32>& rgba) {
+    SDL_Texture* t = SDL_CreateTexture(app.renderer(), SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, width, height);
+    if (t) {
+        SDL_UpdateTexture(t, nullptr, rgba.data(), width * 4);
+        SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
     }
+    return t;
 }
+
+} // namespace
 
 int course_field_size(const Vfs& vfs, const std::string& course) {
     std::optional<Bytes> f = vfs.read(course_file_path(vfs, course));
@@ -148,10 +147,8 @@ struct PickerArt::Art {
     std::vector<std::unique_ptr<menu::flow::MenuSet>> sets;
     std::vector<const menu::MenuScene*> scenes;
     std::map<std::string, Ref> car_icons, course_icons, course_maps, course_logos;
-    std::map<std::string, Ref> makers, tuner_logos; // by maker_key()
     std::map<std::string, Ref> class_logos;        // "class_c" ... "class_dirt", "home_garage"
-    std::map<std::string, int> maker_region;       // by maker_key(): index into region_flags
-    std::vector<Ref> region_flags;
+    std::map<std::string, int> maker_region;       // by maker_key(): its dealer region, in GT Mode's order
     Ref reflection;
     video::CoursePreviews previews;
     bool previews_ok = false;
@@ -217,7 +214,7 @@ void PickerArt::load(App& app) {
         a.scenes.push_back(ref.scene);
         for (const menu::Layer& l : ref.layout().layers)
             for (const menu::Element& e : l.elements)
-                if (e.image && e.image->image < ref.scene->images().size()) each(e, ref_of(scene, e));
+                if (e.image && e.image->image < ref.scene->image_count()) each(e, ref_of(scene, e));
     };
     auto ends = [](const std::string& s, const char* suffix) {
         size_t n = std::strlen(suffix);
@@ -246,24 +243,17 @@ void PickerArt::load(App& app) {
     });
     // GT Mode's car dealers (gt_mode.mbl): "cd/cd" lists the regions (Japan, USA, Germany,
     // ...), each region page its dealers: item "dealer<n>" links "cd/cd_<region>_<maker>",
-    // and its layer (str80, "s_0<n>") holds the maker's logo "logo<n>" (475 x 190); the
-    // region page's "flag" is the country's flag.
+    // and its layer (str80, "s_0<n>") holds the maker's logo "logo<n>" (475 x 190).
     page("gt_mode", "cd/cd", [](const menu::Element&, const Ref&) {});
     for (auto& set : a.sets) {
         if (set->name() != "gt_mode") continue;
         menu::flow::MenuSet::PageRef top = set->page("cd/cd");
         if (!top.flow) break;
+        int regions = 0;
         for (const menu::MblItem& region : top.flow->items) {
             menu::flow::MenuSet::PageRef rp = set->page(region.link);
             if (!rp || !rp.flow) continue;
-            int scene = int(a.scenes.size());
-            a.scenes.push_back(rp.scene);
-            int ri = int(a.region_flags.size());
-            Ref flag;
-            for (const menu::Layer& l : rp.layout().layers)
-                for (const menu::Element& e : l.elements)
-                    if (e.name == "flag" && e.image) flag = ref_of(scene, e);
-            a.region_flags.push_back(flag);
+            const int ri = regions++;
             for (const menu::MblItem& it : rp.flow->items) {
                 if (it.link.size() <= region.link.size() + 1) continue;
                 std::string maker = maker_key(it.link.substr(region.link.size() + 1));
@@ -271,21 +261,14 @@ void PickerArt::load(App& app) {
                     if (l.name == it.str80)
                         for (const menu::Element& e : l.elements)
                             if (e.name.rfind("logo", 0) == 0 && e.image &&
-                                e.image->image < rp.scene->images().size()) {
-                                a.makers[maker] = ref_of(scene, e);
+                                e.image->image < rp.scene->image_count())
                                 a.maker_region[maker] = ri;
-                            }
             }
         }
     }
-    // Makers without a dealer (tuners such as Mines or Spoon): the tune shop's logos
-    // (ts/ts, 300 x 100). Only exact names: the shop shows tuners (Nissan's is Nismo's).
-    page("gt_mode", "ts/ts", [&](const menu::Element& e, const Ref& r) {
-        if (std::fabs(e.w - 300) < 1 && std::fabs(e.h - 100) < 1) a.tuner_logos.emplace(maker_key(e.name), r);
-    });
     a.previews_ok = a.previews.load(*app.vfs());
     LOG_INFO("online pickers: %zu car icons, %zu maker logos, %zu course icons, %zu course stills",
-             a.car_icons.size(), a.makers.size(), a.course_icons.size(),
+             a.car_icons.size(), a.maker_region.size(), a.course_icons.size(),
              a.previews_ok ? a.previews.entries().size() : size_t(0));
 }
 
@@ -293,16 +276,8 @@ SDL_Texture* PickerArt::texture(App& app, int scene, int image) {
     auto key = std::make_pair(scene, image);
     if (auto it = textures_.find(key); it != textures_.end()) return it->second;
     SDL_Texture* t = nullptr;
-    const menu::MenuImage& img = art_->scenes[size_t(scene)]->images()[size_t(image)];
-    if (!img.rgba.empty()) {
-        t = SDL_CreateTexture(app.renderer(), SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, int(img.width),
-                              int(img.height));
-        if (t) {
-            SDL_UpdateTexture(t, nullptr, img.rgba.data(), int(img.width * 4));
-            SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
-            SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
-        }
-    }
+    const menu::MenuImage img = art_->scenes[size_t(scene)]->decode_image(size_t(image));
+    if (!img.rgba.empty()) t = rgba_texture(app, int(img.width), int(img.height), img.rgba);
     textures_[key] = t;
     return t;
 }
@@ -341,11 +316,6 @@ bool PickerArt::car_icon(App& app, const std::string& car, const SDL_FRect& dst,
     return draw_ref(app, lookup(art_->car_icons, car), dst, alpha, bright);
 }
 
-bool PickerArt::has_car_icon(App& app, const std::string& car) {
-    load(app);
-    return lookup(art_->car_icons, car) != nullptr;
-}
-
 bool PickerArt::course_icon(App& app, const std::string& course, const SDL_FRect& dst, float alpha) {
     load(app);
     return draw_ref(app, lookup(art_->course_icons, course), dst, alpha);
@@ -361,25 +331,10 @@ bool PickerArt::course_logo(App& app, const std::string& course, const SDL_FRect
     return draw_ref(app, lookup(art_->course_logos, course), dst, alpha);
 }
 
-bool PickerArt::maker_logo(App& app, const std::string& maker, const SDL_FRect& dst, float alpha) {
-    load(app);
-    const Ref* r = find_maker(art_->makers, maker);
-    if (!r)
-        if (auto it = art_->tuner_logos.find(maker_key(maker)); it != art_->tuner_logos.end()) r = &it->second;
-    return draw_ref(app, r, dst, alpha);
-}
-
 int PickerArt::maker_region(App& app, const std::string& maker) {
     load(app);
     const int* r = find_maker(art_->maker_region, maker);
     return r ? *r : -1;
-}
-
-bool PickerArt::region_flag(App& app, int region, const SDL_FRect& dst, float alpha) {
-    load(app);
-    if (region < 0 || size_t(region) >= art_->region_flags.size()) return false;
-    const Ref& r = art_->region_flags[size_t(region)];
-    return r.scene >= 0 && draw_ref(app, &r, dst, alpha);
 }
 
 bool PickerArt::course_still(App& app, const std::string& course, const SDL_FRect& dst, bool cover, float alpha) {
@@ -401,15 +356,7 @@ bool PickerArt::course_still(App& app, const std::string& course, const SDL_FRec
             }
         }
         const video::RgbaImage* img = !own.rgba.empty() ? &own : art_->previews_ok ? art_->previews.image(course) : nullptr;
-        if (img) {
-            t = SDL_CreateTexture(app.renderer(), SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, img->width,
-                                  img->height);
-            if (t) {
-                SDL_UpdateTexture(t, nullptr, img->rgba.data(), img->width * 4);
-                SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
-                SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
-            }
-        }
+        if (img) t = rgba_texture(app, img->width, img->height, img->rgba);
         it = stills_.emplace(course, t).first;
     }
     SDL_Texture* t = it->second;
@@ -448,7 +395,7 @@ PickerArt::Image PickerArt::reflection_map(App& app) {
     load(app);
     const Ref& r = art_->reflection;
     if (r.scene < 0) return kNoImage;
-    const menu::MenuImage& img = art_->scenes[size_t(r.scene)]->images()[size_t(r.image)];
+    const menu::MenuImage& img = art_->scenes[size_t(r.scene)]->image(size_t(r.image));
     if (img.rgba.empty()) return kNoImage;
     return {img.width, img.height, &img.rgba};
 }
@@ -550,12 +497,7 @@ bool CarTurntable::draw(App& app, const SDL_FRect& dst, const data::CarDatabase&
                     };
                 scene::Model m = load_car_model(*file, opt, car.model);
                 // Showroom pose: the body rides q (ride height) above the floor, the wheels on it.
-                if (auto spec = sim::build_car_spec(db, car.label); spec && spec->axle[0].ride_height > 0) {
-                    float q = spec->axle[0].ride_height;
-                    for (scene::Mesh& mesh : m.meshes)
-                        if (mesh.name.rfind("wheel_", 0) != 0) mesh.transform[13] += q;
-                    m.bounds_max[1] += q;
-                }
+                if (auto spec = sim::build_car_spec(db, car.label)) stand_on_ground(m, spec->axle[0].ride_height);
                 s.model = std::make_unique<render::GpuModel>(*app.gpu(), m);
                 std::copy(m.bounds_min, m.bounds_min + 3, s.bmin);
                 std::copy(m.bounds_max, m.bounds_max + 3, s.bmax);
@@ -630,6 +572,19 @@ std::string car_icon_name(const PickerCar& c) {
     game::GtData::ArcadeCar a;
     a.label = c.arcade;
     return a.image();
+}
+
+void add_disc_cars(App& app, const data::CarDatabase& db, const text::JisTable& jis, std::vector<PickerCar>& cars) {
+    const size_t first = cars.size();
+    for (const data::Car& c : db.cars()) {
+        std::string model = db.model_of(c);
+        if (model.empty() || !app.vfs()->exists("cars/day/" + model)) continue; // as the race screen lists them
+        PickerCar e{c.label, text::game_text_for_ui(c.latin_name.empty() ? c.label : c.latin_name, &jis), model, -1,
+                    db.mod_car(c.label) != nullptr, text::game_text_for_ui(c.maker, &jis), 0, {}, {}, 0, {}};
+        if (e.mod) e.name += " (mod)";
+        cars.push_back(e);
+    }
+    std::sort(cars.begin() + ptrdiff_t(first), cars.end(), [](const PickerCar& a, const PickerCar& b) { return a.name < b.name; });
 }
 
 void add_arcade_cars(App& app, const data::CarDatabase& db, const game::GtData& gd, std::vector<PickerCar>& cars) {
@@ -775,9 +730,7 @@ struct Gt3Side : PickerSide {
         else if (c.mod) spec("Mod car", "others are offered it");
         return out;
     }
-    bool maker_logo(const std::string& maker, const SDL_FRect& dst, float alpha) override { return art->maker_logo(*app, maker, dst, alpha); }
     int maker_region(const std::string& maker) override { return art->maker_region(*app, maker); }
-    bool region_flag(int region, const SDL_FRect& dst, float alpha) override { return art->region_flag(*app, region, dst, alpha); }
     bool favorite(const PickerCar& c) override { return is_favorite && is_favorite(c); }
     bool can_change_favorites() const override { return bool(set_favorite_to); }
     void set_favorite(const PickerCar& c, bool on) override {

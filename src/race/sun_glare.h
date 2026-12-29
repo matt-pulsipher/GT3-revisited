@@ -53,9 +53,8 @@ struct SunParams {
     float saturation = 1;
     // Car lighting (Env0 car light 0 and global ambient; GT3 lights car bodies with these and the
     // car's material: see scene::Material).
-    bool car_light = false;
     std::array<float, 3> light_dir{0.3f, 0.85f, 0.35f}; // towards the light, y up
-    std::array<float, 3> light_ambient{0.3f, 0.3f, 0.3f}, light_diffuse{1, 1, 1}, light_specular{0.7f, 0.7f, 0.7f};
+    std::array<float, 3> light_ambient{0.3f, 0.3f, 0.3f}, light_diffuse{1, 1, 1};
     std::array<float, 3> global_ambient{};
     // Car shadows: +0xA60..+0xA68 colour, +0xA6C alpha scale, +0xA70 / +0xA74 elevation /
     // azimuth (degrees), +0xA78 length (shift per metre of height), +0xAB0 / +0xAB8 the light
@@ -107,8 +106,8 @@ struct SunParams {
     // below with a negative diffuse (e.g. (0, -0.29, 0), -0.21) that darkens the lower body.
     u32 car_light_mask = 0;
     std::array<std::array<float, 3>, 4> car_light_dir{};
-    // Sets the GT3 car lighting of `o` from the enabled day car lights: light 0 as the main
-    // light, the others as fills, ambient = global ambient + the enabled lights' ambients.
+    // Sets the GT3 car lighting of `o` from the enabled day car lights: the first with a direction
+    // as the main light, the later ones as fills, ambient = global ambient + the enabled lights' ambients.
     void day_car_lights(render::DrawOptions& o) const;
     // The replay passes after the 3D picture (presentation §L6). The heat haze: flag 0x20 at
     // +0x10; +0xB0 u32 lens count, +0xB4 lens size S0, +0xB8 box b, +0xBC vertical cap, +0xC0
@@ -148,9 +147,6 @@ public:
     // the view draws before its grade (presentation §L6); `visibility` 0..1.
     void add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Frustum& fr,
              float visibility) const;
-    void add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, float fovy, float visibility) const {
-        add(b, rect, view, render::Frustum::symmetric(fovy, rect.w / rect.h), visibility);
-    }
     // Draws it with the 2D renderer (VR eyes, which have no grade).
     void draw(SDL_Renderer* r, const SDL_FRect& rect, const render::Mat4& view, const render::Frustum& fr,
               float visibility) const;

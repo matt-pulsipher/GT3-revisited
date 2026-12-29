@@ -24,13 +24,16 @@ namespace gt3r::game {
 constexpr int kSaveVersion = 1;
 
 std::string save_to_text(const GameState& s);
+// A string as one token of that text: spaces, '%', line breaks, tabs and bytes from 0x80 as %XX, "-" for empty (a
+// literal "-" as %2D).
+std::string esc(const std::string& s);
 // Throws FormatError on malformed input or an unsupported version.
 GameState load_from_text(const std::string& text);
 
 // The user data folder (with a trailing separator), the first of: GT3R_DATA_DIR (tests, videos);
-// RECOMPLAUNCHER_DATA (a launcher's folder for the game: platform/launcher.h); the executable's
-// folder in portable mode (portable.ini beside it; on macOS the folder holding gt3r.app first);
-// SDL_GetPrefPath. The app keeps config, logs, mods, saves and replays there.
+// RECOMPLAUNCHER_DATA (a launcher's folder for the game: platform/launcher.h); on iOS the app's
+// Documents folder; the executable's folder in portable mode (portable.ini beside it; on macOS
+// the folder holding gt3r.app first); SDL_GetPrefPath. The app keeps config, logs, mods, saves and replays there.
 std::string user_data_dir();
 // The folder holding a macOS app bundle whose base path (SDL_GetBasePath) is `base`
 // (".../gt3r.app/Contents/Resources/"), with a trailing '/'; "" when `base` is not a bundle's.
@@ -45,7 +48,7 @@ std::optional<GameState> read_save(const std::string& path, std::string* error =
 // library lists *.sav files only. Returns the new path, "" on failure (`error`).
 std::string set_aside_save(const std::string& path, std::string* error = nullptr);
 
-// Decodes an original GT3 (NTSC-U) GAMEDATA file. Needs the disc data for
+// Decodes an original GAMEDATA file of the disc's release. Needs the disc data for
 // the race-code / prize-key orders and the part tables. Throws FormatError.
 GameState import_ps2_save(ByteSpan file, const GtData& data);
 // The inverse, for tests and for moving progress back to the PS2: builds a
@@ -75,11 +78,11 @@ struct Ps2SaveFile {
 std::vector<Ps2SaveFile> export_ps2_save_files(const GameState& s, std::shared_ptr<const GtData> data,
                                                const GtData::Reader& read);
 // File-level import / export for players (gt3tool save-import / save-export; the
-// game's file picker). Supported containers: the data file itself
-// (BASCUS-97102GAMEDATA, under any name, e.g. a .raw from a save editor), its save
-// directory, a PCSX2 folder memory card (the folder holding BASCUS-97102GAMEDATA/), an
-// EMS / uLaunchELF .psu and a raw 8 MB card image (PCSX2 .ps2 / .mcd, with or without
-// ECC). Throws FormatError.
+// game's file picker), for the disc's release (ps2_save_name; NTSC-U: BASCUS-97102GAMEDATA).
+// Supported containers: the data file itself (under any name, e.g. a .raw from a save
+// editor), its save directory, a PCSX2 folder memory card (the folder holding the save
+// directory), an EMS / uLaunchELF .psu and a raw card image of 8 MB or more (PCSX2 .ps2 /
+// .mcd, with or without ECC). Throws FormatError.
 GameState import_ps2_save_path(const std::string& path, const GtData& data);
 
 // The single-file exports: a .psu, a new 8 MB card image with ECC holding only this save,

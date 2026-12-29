@@ -1,18 +1,13 @@
 #include "menu/flow/music_list_page.h"
 
+#include "menu/flow/page_lookup.h"
+
 #include <algorithm>
 #include <cmath>
 
 namespace gt3r::menu::flow {
 
 namespace {
-
-const Element* find_in(const Layer* l, const char* name) {
-    if (!l) return nullptr;
-    for (const Element& e : l->elements)
-        if (e.name == name) return &e;
-    return nullptr;
-}
 
 // Left / right aligned text starts about 10 units in from its box (the title starts at x 66
 // in the reference, its box at 56).
@@ -23,31 +18,31 @@ constexpr float kTextInset = 10;
 MusicListLayout MusicListLayout::from(const Layer* hidden, float view_h) {
     MusicListLayout g;
     g.view_h = view_h;
-    const Element* row = find_in(hidden, "label_check_box");
+    const Element* row = find_element(hidden, "label_check_box");
     if (!row) return g;
     // Layout units are y up: a part's offset down from the row's top is the difference of the tops.
     const float top = row->y + row->h;
     g.row_w = row->w, g.row_h = row->h;
-    if (const Element* e = find_in(hidden, "check_box"))
+    if (const Element* e = find_element(hidden, "check_box"))
         g.check_x = e->x - row->x, g.check_y = top - (e->y + e->h), g.check_w = e->w, g.check_h = e->h;
-    if (const Element* e = find_in(hidden, "label_box"))
+    if (const Element* e = find_element(hidden, "label_box"))
         g.label_x = e->x - row->x, g.label_y = top - (e->y + e->h), g.label_w = e->w, g.label_h = e->h;
-    if (const Element* m = find_in(hidden, "mode_select_box")) {
+    if (const Element* m = find_element(hidden, "mode_select_box")) {
         g.mode_h = m->h;
         const float mtop = m->y + m->h;
         const char* names[2] = {"button_straight", "button_shuffle"};
         for (int i = 0; i < 2; ++i)
-            if (const Element* b = find_in(hidden, names[i])) {
+            if (const Element* b = find_element(hidden, names[i])) {
                 g.button_x[i] = b->x - m->x;
                 g.button_y = mtop - (b->y + b->h);
                 g.button_w = b->w, g.button_h = b->h;
             }
     }
-    if (const Element* p = find_in(hidden, "pop_label_check_box")) {
+    if (const Element* p = find_element(hidden, "pop_label_check_box")) {
         g.pop_x = p->x - row->x, g.pop_w = p->w, g.pop_h = p->h;
-        if (const Element* e = find_in(hidden, "pop_check_box"))
+        if (const Element* e = find_element(hidden, "pop_check_box"))
             g.pop_check_x = e->x - row->x, g.pop_check_w = e->w, g.pop_check_h = e->h;
-        if (const Element* e = find_in(hidden, "pop_label_box"))
+        if (const Element* e = find_element(hidden, "pop_label_box"))
             g.pop_label_x = e->x - row->x, g.pop_label_w = e->w, g.pop_label_h = e->h;
     }
     return g;
@@ -169,8 +164,7 @@ void MusicListPage::move(int d, std::vector<std::string>& sounds) {
             return;
         }
         std::swap(songs_[size_t(f)], songs_[size_t(t)]);
-        std::swap(columns_[size_t(f)], columns_[size_t(t)]);
-        columns_[size_t(f)] = columns_[size_t(t)];
+        columns_[size_t(t)] = columns_[size_t(f)];
         focus_ = t;
         sounds.push_back("cursor");
         scroll_to_focus(d);
@@ -409,7 +403,7 @@ void MusicListPage::draw(const Layer* hidden, const ElementDraw& w, std::vector<
         add.push_back(std::move(d));
     };
     auto put = [&](const char* name, const SDL_FRect& r, float brightness = 1, const std::string* text = nullptr,
-                   float text_dx = 0) { put_part(find_in(hidden, name), r, brightness, text, text_dx, area); };
+                   float text_dx = 0) { put_part(find_element(hidden, name), r, brightness, text, text_dx, area); };
     // A part's box (layout units) from its offsets in a row whose top edge is at `top`.
     auto part = [&](float top, float x, float y, float pw, float ph) {
         return SDL_FRect{area.x + x, top - y - ph, pw, ph};
@@ -442,7 +436,7 @@ void MusicListPage::draw(const Layer* hidden, const ElementDraw& w, std::vector<
         // Ours: the tabs, as unfocused / focused titles with their text centred.
         const char* names[2] = {"label_box", "label_focus"};
         for (int k = 0; k < 2; ++k)
-            if (const Element* e = find_in(hidden, names[k])) {
+            if (const Element* e = find_element(hidden, names[k])) {
                 tab_part_[k] = *e;
                 if (tab_part_[k].text) tab_part_[k].text->align = u16((tab_part_[k].text->align & ~0xF) | 4);
             }
@@ -453,15 +447,15 @@ void MusicListPage::draw(const Layer* hidden, const ElementDraw& w, std::vector<
         if (on) {
             const SDL_FRect b = tab_box(whole, top_col_);
             constexpr float kPad = 4;
-            put_part(find_in(hidden, "label_check_focus"), {b.x - kPad, b.y - kPad, b.w + 2 * kPad, b.h + 2 * kPad}, lit, nullptr,
+            put_part(find_element(hidden, "label_check_focus"), {b.x - kPad, b.y - kPad, b.w + 2 * kPad, b.h + 2 * kPad}, lit, nullptr,
                      0, whole);
         }
         for (int i = 0; i < n_tabs; ++i)
             put_part(&tab_part_[i == tab_ ? 1 : 0], tab_box(whole, i), on && top_col_ == i ? lit : 1, &tabs_[size_t(i)], 0,
                      whole);
-        put_part(find_in(hidden, mode_ == 0 ? "button_straight_focus" : "button_straight"), tab_box(whole, n_tabs),
+        put_part(find_element(hidden, mode_ == 0 ? "button_straight_focus" : "button_straight"), tab_box(whole, n_tabs),
                  on && top_col_ == n_tabs ? lit : 1, nullptr, 0, whole);
-        put_part(find_in(hidden, mode_ == 1 ? "button_shuffle_focus" : "button_shuffle"), tab_box(whole, n_tabs + 1),
+        put_part(find_element(hidden, mode_ == 1 ? "button_shuffle_focus" : "button_shuffle"), tab_box(whole, n_tabs + 1),
                  on && top_col_ == n_tabs + 1 ? lit : 1, nullptr, 0, whole);
     }
     if (editable_ && lifted_ && focus_ >= 0 && focus_ < n) {

@@ -33,11 +33,6 @@ namespace gt3r::game {
 
 namespace {
 
-bool ends(const std::string& s, const char* p) {
-    std::string_view v(p);
-    return s.size() >= v.size() && s.compare(s.size() - v.size(), v.size(), v) == 0;
-}
-
 // A series of a mod event (its codes start with data::kModEventPrefix): on a league page, not part of the league.
 bool mod_series(const RaceSeries& s) { return !s.races.empty() && !s.races.front().empty() && s.races.front()[0] == data::kModEventPrefix; }
 
@@ -62,7 +57,7 @@ float completion_key_ratio(const std::string& key) {
 }
 
 // Event record (table 32) offsets (docs/formats/database.md).
-constexpr size_t kEvRegulation = 0x190, kEvLaps = 0x199, kEvLicKind = 0x19A, kEvLicense = 0x19B, kEvCars = 0x1B5,
+constexpr size_t kEvLaps = 0x199, kEvLicKind = 0x19A, kEvLicense = 0x19B, kEvCars = 0x1B5,
                  kEvGold = 0x1C4, kEvSpecial = 0x1D2, kEvPrize = 0x1D4, kEvBonus = 0x1E2, kEvLeague = 0x1E5,
                  kEvClass = 0x1F4, kEvAspiration = 0x1F5, kEvDrive = 0x1F6;
 
@@ -154,27 +149,10 @@ std::string format_credits(s64 v) {
     return out;
 }
 
-namespace {
-// A program format string with its "%s" fields filled in order.
-std::string fill(std::string_view format, std::initializer_list<std::string_view> fields) {
-    std::string out;
-    auto f = fields.begin();
-    for (size_t i = 0; i < format.size(); ++i) {
-        if (format.compare(i, 2, "%s") == 0 && f != fields.end()) {
-            out += *f++;
-            ++i;
-        } else {
-            out.push_back(format[i]);
-        }
-    }
-    return out;
-}
-} // namespace
-
-// Program constants, the same strings in the PAL and NTSC-J programs (PAL 0x352C98 /
+// Program constants "Cr. %s" and "%s Cr. %s", the same strings in the PAL and NTSC-J programs (PAL 0x352C98 /
 // 0x315280, NTSC-J 0x34B4D8 / 0x30E390).
-std::string credits_text(s64 v) { return fill("Cr. %s", {format_credits(v)}); }
-std::string prize_remain_text(std::string_view prefix, s64 v) { return fill("%s Cr. %s", {prefix, format_credits(v)}); }
+std::string credits_text(s64 v) { return "Cr. " + format_credits(v); }
+std::string prize_remain_text(std::string_view prefix, s64 v) { return std::string(prefix) + " " + credits_text(v); }
 
 std::string format_time_ms(u32 ms) { return race::menu_time_text(ms); }
 
@@ -233,8 +211,6 @@ std::string GtData::ArcadeCar::image() const {
     return label.substr(0, u);
 }
 
-namespace {
-
 // The program's table of built-in record names (the time-trial seeds, gt_mode §16): three
 // per time trial (30) consecutive pointers to short "X.Name" strings in the program's
 // data. Found by a pattern search over the program (the same table on 1.00 and
@@ -259,19 +235,20 @@ std::vector<std::string> find_builtin_names(const CoreImage& img) {
         return true;
     };
     constexpr u32 kNames = 3 * kTimeTrials;
+    std::string name; // (the search tries every word of the program: nothing is allocated until a word leads to a name)
     auto table_at = [&](u32 addr) {
-        std::vector<std::string> t(kNames);
-        if (addr < base || addr + 4 * kNames > end || (addr & 3)) return std::vector<std::string>{};
-        for (u32 i = 0; i < kNames; ++i)
-            if (!name_at(rd32(p, addr - base + 4 * i), t[i])) return std::vector<std::string>{};
+        std::vector<std::string> t;
+        if (addr < base || addr + 4 * kNames > end || (addr & 3)) return t;
+        for (u32 i = 0; i < kNames; ++i) {
+            if (!name_at(rd32(p, addr - base + 4 * i), name)) return std::vector<std::string>{};
+            t.push_back(name);
+        }
         return t;
     };
     for (u32 a = base; out.empty() && a + 4 * kNames <= end; a += 4) out = table_at(a);
     if (out.empty()) LOG_WARN("gt mode: the program's built-in record names were not found");
     return out;
 }
-
-} // namespace
 
 // The program registers each realtime text group with its name, an array of slot names, an
 // array of the slots' texts (initially the defaults) and the slot count, all set up just
@@ -700,7 +677,6 @@ void GtMode::new_game() {
     state_ = GameState{};
     state_.rng = rng;
     state_.credits = data_->starting_credits();
-    state_.day = 1;
 }
 
 void GtMode::stir_random() {
@@ -804,7 +780,6 @@ std::optional<GarageCar> GtMode::make_car(const std::string& car) const {
     g.settings = sim::stock_settings(db(), car, g.parts);
     g.ref_final = g.settings.final_drive;
     g.owned = stock_ownership(car);
-    g.cond = CarCondition{};
     return g;
 }
 
@@ -875,15 +850,9 @@ int GtMode::place_in_garage(GarageCar c) {
 
 int GtMode::buy_car(const std::string& car, int color) {
     if (can_buy_car(car) != Check::Ok) return -1;
-    std::optional<GarageCar> g = make_car(car);
-    if (!g) return -1;
-    apply_new_car_aids(*g);
-    int n = data_->color_count(car);
-    g->color = n > 0 ? std::clamp(color, 0, n - 1) : std::max(color, 0);
-    int idx = place_in_garage(std::move(*g));
+    int idx = add_car(car, color);
     if (idx < 0) return -1;
     state_.credits -= car_price(car);
-    if (state_.ride < 0) state_.ride = idx; // the first car is the ride car
     return idx;
 }
 
@@ -1384,7 +1353,6 @@ std::optional<EventRules> GtMode::rules(const std::string& code) const {
     x.trophy_class = r[kEvSpecial + 1];
     x.regulation = e->regulation;
     if (x.regulation == "-") x.regulation.clear();
-    (void)kEvRegulation;
     for (int m = 0; m < 3; ++m) x.license_ms[size_t(m)] = license_time(r, kEvGold + 4 * size_t(m));
     x.license_kind = r[kEvLicKind];
     x.entries = e->entries;
@@ -1470,14 +1438,13 @@ bool GtMode::series_unlocked(const std::string& code) const {
 
 std::vector<std::string> GtMode::pick_opponents(const std::string& code, const std::string& mode, GameRandom& rng,
                                                std::vector<int>* paints) {
-    std::optional<EventRules> r = rules(code);
     const data::Event* ev = db().event(code);
     if (paints) paints->clear();
-    if (!r || !ev) return {};
+    if (!ev || ev->bytes.size() < 0x1F8) return {};
     // Slots 1 .. cars-1 (slot 0 is the player), gt_mode §20.4; ours (Expert mode > Opponents) rules the count
     // where career_opponents applies it.
     const int opponents =
-        career_opponents(std::max(int(r->cars), 1) - 1, mode, code, active_expert_rules(state_).opponents);
+        career_opponents(std::max(int(ev->bytes[kEvCars]), 1) - 1, mode, code, active_expert_rules(state_).opponents);
     std::vector<u32> ids;
     std::vector<std::string> out;
     const data::ModEvent* me = db().mod_event(code);
@@ -1562,7 +1529,6 @@ bool GtMode::start_championship(const std::string& first_round) {
     Championship c;
     c.series = s->id;
     c.races = s->races;
-    c.next = 0;
     for (size_t i = 0; i < c.races.size(); ++i)
         if (c.races[i] == first_round) c.next = int(i);
     state_.championship = c;
@@ -1703,8 +1669,8 @@ std::vector<int> GtMode::award_prizes(const std::string& code) {
             // Championship (…_0500/_0700/_1000), endurance (E…_0001), license (L??0000) or a series set
             // named by the code itself: the caller has established the win.
             if (int lic = license_index_of(n); lic >= 0) eligible = license_all_gold(lic);
-            else eligible = state_.best_position(code) == 0 || ends(n, "_0000");
-        } else if (ends(n, "_0000") && n.size() > 4 && n.substr(0, n.size() - 4) == series &&
+            else eligible = state_.best_position(code) == 0 || n.ends_with("_0000");
+        } else if (n.ends_with("_0000") && n.substr(0, n.size() - 4) == series &&
                    license_index_of(n) < 0) {
             // Every race of the series won.
             auto [races, won] = series_results(n);
@@ -1743,7 +1709,7 @@ bool GtMode::prize_earned(const PrizeSet& set) const {
     if (const char* tier = league_key_tier(n)) return league_complete(tier);
     if (n == "gtmode_complete") return all_races_won();
     if (const float ratio = completion_key_ratio(n); ratio > 0) return completion() >= ratio;
-    if (ends(n, "_0000")) {
+    if (n.ends_with("_0000")) {
         auto [races, won] = series_results(n);
         return races > 0 && won == races;
     }
@@ -1754,7 +1720,7 @@ std::pair<int, int> GtMode::series_results(const std::string& set) const {
     const size_t prefix = set.size() - 4; // (the set's name less its "0000")
     int races = 0, won = 0;
     auto count = [&](const std::string& rc) {
-        if (rc.size() == set.size() && rc.compare(0, prefix, set, 0, prefix) == 0 && !ends(rc, "_0000"))
+        if (rc.size() == set.size() && rc.compare(0, prefix, set, 0, prefix) == 0 && !rc.ends_with("_0000"))
             ++races, won += state_.best_position(rc) == 0;
     };
     for (const std::string& rc : data_->race_codes) count(rc);
@@ -2047,26 +2013,15 @@ void GtMode::arcade_unlock_pass(ArcadeOutcome& out) {
     ArcadeProgress& a = state_.arcade;
     auto it = data_->arcade_courses.find("SINGLE_RACE");
     if (it == data_->arcade_courses.end()) return;
-    int max_level = 0;
-    for (const GtData::ArcadeCourse& c : it->second) max_level = std::max(max_level, c.level);
     // Course groups: the next group opens when every course of the current
     // one has been won at Easy, Normal or Hard (several may open at once).
-    const int courses = arcade_course_count();
-    auto group_won_any = [&](int g) {
-        bool any = false;
-        for (int i = 0; i < courses; ++i) {
-            if (it->second[size_t(i)].level != g) continue;
-            any = true;
-            if (!arcade_won_at_least(i, 0)) return false;
-        }
-        return any;
-    };
-    while (a.course_level < max_level + 1 && group_won_any(a.course_level)) {
+    while (arcade_group_won(a.course_level, 0)) {
         ++a.course_level;
         ++out.courses_opened;
     }
     // Car flags: group g all won at exactly Normal -> flag g+1; all at exactly
     // Hard -> flags g+1 and g+7. Flags are never cleared.
+    const int courses = arcade_course_count();
     auto group_all_at = [&](int g, int d) {
         bool any = false;
         for (int i = 0; i < courses; ++i) {
@@ -2111,11 +2066,7 @@ GtMode::ArcadeOutcome GtMode::arcade_single_race(const std::string& code, const 
 
 int GtMode::time_trial_index(const std::string& s) {
     auto digit = [](char c) { return c >= '0' && c <= '9'; };
-    if (s.size() == 8 && s[0] == 'A' && s[1] == 'T' && digit(s[2]) && digit(s[3])) {
-        int n = (s[2] - '0') * 10 + (s[3] - '0') - 1;
-        return n >= 0 && n < kTimeTrials ? n : -1;
-    }
-    if (s.size() == 4 && s[0] == 't' && s[1] == 't' && digit(s[2]) && digit(s[3])) {
+    if (((s.size() == 8 && s[0] == 'A' && s[1] == 'T') || (s.size() == 4 && s[0] == 't' && s[1] == 't')) && digit(s[2]) && digit(s[3])) {
         int n = (s[2] - '0') * 10 + (s[3] - '0') - 1;
         return n >= 0 && n < kTimeTrials ? n : -1;
     }
@@ -2168,17 +2119,12 @@ int GtMode::arcade_time_trial(const std::string& code, double seconds, const std
     std::string key = "at:" + code;
     std::vector<RankEntry>& v = state_.rankings[key];
     if (v.empty()) v = time_trial_seed_ranking(db(), code);
-    // Rank = the number of times strictly faster (the new time goes before equal ones).
-    size_t pos = 0;
-    while (pos < v.size() && v[pos].value < seconds) ++pos;
-    if (pos >= 12) return -1;
-    v.insert(v.begin() + std::ptrdiff_t(pos),
-             RankEntry{seconds, car, state_.day, state_.player_name, record_stamp_now(), ""});
-    if (v.size() > 12) v.resize(12);
+    const int pos = add_record(key, seconds, car, true, 12);
+    if (pos < 0) return -1;
     int& best = state_.arcade.at_best_rank[size_t(i)];
-    best = std::min(best, int(pos));
+    best = std::min(best, pos);
     award_prizes("arcade_compulsory_complete");
-    return int(pos);
+    return pos;
 }
 
 std::vector<RankEntry> GtMode::ranking_top(const std::string& key, size_t n) const {

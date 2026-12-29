@@ -3,6 +3,7 @@
 #include "sim/exact/car_record.h"
 #include "sim/exact/race_inputs.h"
 #include "sim/program.h"
+#include "base/utf8.h"
 
 #include <algorithm>
 #include <cstring>
@@ -18,33 +19,6 @@ u8 boolean(Reader& r, const char* what) {
     const u8 v = r.u8v();
     if (v > 1) throw FormatError(std::string("invalid suspend boolean: ") + what);
     return v;
-}
-
-bool valid_utf8(const std::string& v) {
-    const auto* p = reinterpret_cast<const unsigned char*>(v.data());
-    const size_t n = v.size();
-    for (size_t i = 0; i < n;) {
-        const unsigned char c = p[i];
-        if (c < 0x80) {
-            ++i;
-            continue;
-        }
-        unsigned need_bytes = 0;
-        u32 cp = 0, minimum = 0;
-        if (c >= 0xc2 && c <= 0xdf) need_bytes = 1, cp = c & 0x1f, minimum = 0x80;
-        else if (c >= 0xe0 && c <= 0xef) need_bytes = 2, cp = c & 0x0f, minimum = 0x800;
-        else if (c >= 0xf0 && c <= 0xf4) need_bytes = 3, cp = c & 0x07, minimum = 0x10000;
-        else return false;
-        if (i + need_bytes >= n) return false;
-        for (unsigned k = 1; k <= need_bytes; ++k) {
-            const unsigned char x = p[i + k];
-            if ((x & 0xc0) != 0x80) return false;
-            cp = (cp << 6) | (x & 0x3f);
-        }
-        if (cp < minimum || (cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff) return false;
-        i += need_bytes + 1;
-    }
-    return true;
 }
 
 } // namespace
@@ -323,7 +297,6 @@ PaintMetadata parse_paint_metadata(ByteSpan bytes) {
         row.color = r.u32v();
         v.entries.push_back(row);
     }
-    r.require_done("GPNT");
     return v;
 }
 

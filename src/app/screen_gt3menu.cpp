@@ -68,37 +68,6 @@ using namespace gt3r::menu::flow;
 
 constexpr double kFrame = 1.0 / 60.0;
 
-// GameFlow::measure_text with the game fonts (menu units at the font's own size).
-std::function<float(const std::string&, const std::string&)> font_measure(text::GameFonts& fonts) {
-    return [&fonts](const std::string& font, const std::string& s) -> float {
-        text::TextStyle st;
-        text::GameFont* f = fonts.loaded() ? fonts.resolve(font, st) : nullptr;
-        if (!f || s.empty()) return 0.0f;
-        return f->measure_game(ByteSpan(reinterpret_cast<const u8*>(s.data()), s.size()), st).x;
-    };
-}
-
-MenuKeys keys_from_pad(const PadState& pad) {
-    MenuKeys k = 0;
-    auto set = [&](MenuKey key, bool on) {
-        if (on) k |= key_bit(key);
-    };
-    // Left stick doubles the D-pad (threshold +-0x40 around the centre).
-    set(MenuKey::Up, pad.down(PadButton::Up) || pad.axis(PadAxis::LY) < 0x40);
-    set(MenuKey::Down, pad.down(PadButton::Down) || pad.axis(PadAxis::LY) > 0xC0);
-    set(MenuKey::Left, pad.down(PadButton::Left) || pad.axis(PadAxis::LX) < 0x40);
-    set(MenuKey::Right, pad.down(PadButton::Right) || pad.axis(PadAxis::LX) > 0xC0);
-    set(MenuKey::Confirm, pad.down(PadButton::Circle) || pad.down(PadButton::Cross));
-    set(MenuKey::Cancel, pad.down(PadButton::Triangle) || pad.down(PadButton::Square));
-    set(MenuKey::Start, pad.down(PadButton::Start));
-    set(MenuKey::Select, pad.down(PadButton::Select));
-    set(MenuKey::L1, pad.down(PadButton::L1));
-    set(MenuKey::R1, pad.down(PadButton::R1));
-    set(MenuKey::L2, pad.down(PadButton::L2));
-    set(MenuKey::R2, pad.down(PadButton::R2));
-    return k;
-}
-
 MenuKeys key_from_name(const std::string& s) {
     if (s == "up") return key_bit(MenuKey::Up);
     if (s == "down") return key_bit(MenuKey::Down);
@@ -217,9 +186,8 @@ public:
             if (float mx, my; ui_to_menu(app.ui(), at, mx, my)) flow_->scroll(mx, my, dy);
         wheels_.clear();
         const bool title = on_title();
-        const UiRect gt3r_button = gt3r_button_;
         for (SDL_FPoint p : taps_) {
-            if (title && gt3r_button.contains(p.x, p.y)) {
+            if (title && gt3r_button_.contains(p.x, p.y)) {
                 taps_.clear();
                 app.pop();
                 return;
@@ -420,7 +388,6 @@ private:
         }
         const std::string& c = flow_->control();
         if (flow_->on_title_page() || (c == "gt_mode" && flow_->controller()->page_name() == "root")) t.details = "Title menu";
-        else if (c == "concept") t.details = "In the menus";
         else if (c == "gt_mode") {
             t.details = "GT Mode";
             if (game::GtModeSession* s = game::gt_mode_session()) t.state = "Day " + std::to_string(s->gt().state().day);
@@ -432,7 +399,8 @@ private:
         return true;
     }
 
-    // The title's note that a race is suspended. Looked for once a second, and the files are only read when they changed.
+    // The title's note that a race is suspended. Looked for on the first title draw and then every 60th, and the
+    // files are only read when they changed.
     void refresh_resume_hint(App& app) {
         if (--hint_cooldown_ > 0) return;
         hint_cooldown_ = 60;
@@ -523,7 +491,7 @@ private:
         apply_options(app);
         try {
             flow_ = std::make_unique<GameFlow>(vfs_reader(*app.vfs()), lang_);
-            flow_->measure_text = font_measure(fonts_);
+            flow_->measure_text = make_game_font_measure(fonts_);
             connect_options(app);
             game::install_replay_theater(app.save_folder(), app.vfs()); // Replay Theater files
             install_save_dialogs(app);                                // the save page's file dialogs
@@ -598,7 +566,7 @@ private:
         lang_ = app.language();
         renderer_->clear_cache();
         flow_ = std::make_unique<GameFlow>(vfs_reader(*app.vfs()), lang_);
-        flow_->measure_text = font_measure(fonts_);
+        flow_->measure_text = make_game_font_measure(fonts_);
         connect_options(app);
         flow_->start();
         transition_.stop();
@@ -869,6 +837,28 @@ private:
 };
 
 } // namespace
+
+u16 keys_from_pad(const PadState& pad) {
+    using menu::flow::MenuKey;
+    u16 k = 0;
+    auto set = [&](MenuKey key, bool on) {
+        if (on) k |= menu::flow::key_bit(key);
+    };
+    // Left stick doubles the D-pad (threshold +-0x40 around the centre).
+    set(MenuKey::Up, pad.down(PadButton::Up) || pad.axis(PadAxis::LY) < 0x40);
+    set(MenuKey::Down, pad.down(PadButton::Down) || pad.axis(PadAxis::LY) > 0xC0);
+    set(MenuKey::Left, pad.down(PadButton::Left) || pad.axis(PadAxis::LX) < 0x40);
+    set(MenuKey::Right, pad.down(PadButton::Right) || pad.axis(PadAxis::LX) > 0xC0);
+    set(MenuKey::Confirm, pad.down(PadButton::Circle) || pad.down(PadButton::Cross));
+    set(MenuKey::Cancel, pad.down(PadButton::Triangle) || pad.down(PadButton::Square));
+    set(MenuKey::Start, pad.down(PadButton::Start));
+    set(MenuKey::Select, pad.down(PadButton::Select));
+    set(MenuKey::L1, pad.down(PadButton::L1));
+    set(MenuKey::R1, pad.down(PadButton::R1));
+    set(MenuKey::L2, pad.down(PadButton::L2));
+    set(MenuKey::R2, pad.down(PadButton::R2));
+    return k;
+}
 
 std::unique_ptr<Screen> make_suspended_gt3menu_screen(const menu::flow::GameRequest& request) {
     return std::make_unique<Gt3MenuScreen>(false, request);

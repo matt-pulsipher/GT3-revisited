@@ -4,6 +4,7 @@
 // images separated by ';'; skipped without it).
 
 #include "test_framework.h"
+#include "test_env.h"
 
 #include "concept_discs.h"
 #include "disc/disc.h"
@@ -14,6 +15,7 @@
 #include "menu/flow/game_flow.h"
 #include "vfs/vfs.h"
 
+#include <cctype>
 #include <cstdlib>
 #include <memory>
 #include <set>
@@ -24,27 +26,14 @@ using namespace gt3r::menu::flow;
 
 namespace {
 
+using test::set_env;
+using test::unset_env;
+
 // A bronze license on the first course, so Single Race opens (with none, the main menu refuses it).
 void give_license_medal() {
     game::GtModeSession* session = game::gt_mode_session();
     CHECK(session != nullptr);
     if (session) session->gt().state().concept_game.record_license(0, 2, 100);
-}
-
-void set_env(const char* name, const char* value) {
-#ifdef _WIN32
-    _putenv_s(name, value);
-#else
-    setenv(name, value, 1);
-#endif
-}
-
-void unset_env(const char* name) {
-#ifdef _WIN32
-    _putenv_s(name, "");
-#else
-    unsetenv(name);
-#endif
 }
 
 void settle(GameFlow& f) {
@@ -205,7 +194,7 @@ TEST(concept_disc_walk) {
                 // i.LINK Battle: handed to the game (our online lobby), then the main menu again.
                 const std::optional<GameRequest> rq = f.take_request();
                 std::printf("    main  %-16s -> the game (%s)\n", name.c_str(), rq ? rq->mode.c_str() : "nothing");
-                CHECK(rq.has_value());
+                CHECK(rq && rq->kind == GameRequest::Kind::StartRace && rq->mode == "online_battle");
                 if (rq) f.game_finished();
                 settle(f);
                 bad += complaints(f, "main " + name);
@@ -298,10 +287,15 @@ TEST(concept_disc_languages_walk) {
                 settle(f);
                 CHECK(f.control() == "language" && f.controller()->items().size() == rd.languages().size());
                 f.controller()->set_focus(int(i));
+                // The item's name is its language code.
+                const MenuController::ItemState* item = f.controller()->focused();
+                CHECK(item && item->flow);
+                std::string want = item && item->flow ? item->flow->name : "";
+                for (char& c : want) c = char(std::toupper(static_cast<unsigned char>(c)));
                 press(f, key_bit(MenuKey::Confirm));
                 for (int k = 0; k < 300 && !f.exited(); ++k) f.tick(0);
                 const std::optional<std::string> lang = f.take_language();
-                CHECK(lang.has_value());
+                CHECK(lang.has_value() && *lang == want);
                 if (lang) chosen.insert(*lang);
             }
             CHECK(chosen.size() == rd.languages().size());

@@ -45,27 +45,7 @@ std::optional<float> number(const IniDocument& cfg, const char* key) {
     return f;
 }
 
-bool flag(const IniDocument& cfg, const char* key, bool fallback) {
-    auto v = cfg.get("vr", key);
-    if (!v) return fallback;
-    std::string s = to_lower(*v);
-    return s == "on" || s == "1" || s == "true" || s == "yes";
-}
-
-std::string fmt(float v) {
-    char b[32];
-    std::snprintf(b, sizeof(b), "%.2f", double(v));
-    return b;
-}
-
 } // namespace
-
-XrPosef to_xr(const Pose& p) {
-    XrPosef r;
-    r.orientation = {p.qx, p.qy, p.qz, p.qw};
-    r.position = {p.pos.x, p.pos.y, p.pos.z};
-    return r;
-}
 
 Pose from_xr(const XrPosef& p) {
     Pose r;
@@ -79,10 +59,10 @@ Pose from_xr(const XrPosef& p) {
 
 Settings Settings::load(const IniDocument& cfg) {
     Settings s;
-    s.stereo = flag(cfg, "stereo", s.stereo);
-    s.level_horizon = flag(cfg, "level_horizon", s.level_horizon);
+    s.stereo = parse_bool(cfg.get("vr", "stereo"), s.stereo);
+    s.level_horizon = parse_bool(cfg.get("vr", "level_horizon"), s.level_horizon);
     if (auto v = number(cfg, "body_roll"); v && std::isfinite(*v)) s.body_roll = clampf(*v, 0, 100) / 100.0f;
-    s.show_car = flag(cfg, "car_body", s.show_car);
+    s.show_car = parse_bool(cfg.get("vr", "car_body"), s.show_car);
     s.clear_windows = to_lower(cfg.get("vr", "car_windows").value_or("clear")) != "tinted";
     s.wheel = to_lower(cfg.get("vr", "steering").value_or("stick")) == "wheel";
     if (auto v = number(cfg, "wheel_degrees")) s.wheel_degrees = int(clampf(*v, 90, 900));
@@ -98,7 +78,7 @@ Settings Settings::load(const IniDocument& cfg) {
     if (auto v = number(cfg, "seat_offset")) s.seat_offset = clampf(*v, 0.1f, 0.6f);
     if (auto v = number(cfg, "refresh")) s.refresh_hz = int(clampf(*v, 60, 144));
     if (auto v = number(cfg, "resolution")) s.eye_scale = clampf(*v, 0.5f, 1.5f);
-    s.window_crop = flag(cfg, "window_crop", s.window_crop);
+    s.window_crop = parse_bool(cfg.get("vr", "window_crop"), s.window_crop);
     return s;
 }
 
@@ -110,18 +90,18 @@ void Settings::save(IniDocument& cfg) const {
     cfg.set("vr", "car_windows", clear_windows ? "clear" : "tinted");
     cfg.set("vr", "steering", wheel ? "wheel" : "stick");
     cfg.set("vr", "wheel_degrees", std::to_string(wheel_degrees));
-    cfg.set("vr", "screen_distance", fmt(screen_distance));
-    cfg.set("vr", "screen_width", fmt(screen_width));
-    cfg.set("vr", "hud_distance", fmt(hud_distance));
-    cfg.set("vr", "hud_width", fmt(hud_width));
-    cfg.set("vr", "hud_drop", fmt(hud_drop));
-    cfg.set("vr", "seat_forward", fmt(seat_forward));
-    cfg.set("vr", "seat_height", fmt(seat_height));
+    cfg.set("vr", "screen_distance", format_hundredths(screen_distance));
+    cfg.set("vr", "screen_width", format_hundredths(screen_width));
+    cfg.set("vr", "hud_distance", format_hundredths(hud_distance));
+    cfg.set("vr", "hud_width", format_hundredths(hud_width));
+    cfg.set("vr", "hud_drop", format_hundredths(hud_drop));
+    cfg.set("vr", "seat_forward", format_hundredths(seat_forward));
+    cfg.set("vr", "seat_height", format_hundredths(seat_height));
     static const char* const kSides[] = {"center", "left", "right", "car"};
     cfg.set("vr", "seat_side", kSides[size_t(seat_side)]);
-    cfg.set("vr", "seat_offset", fmt(seat_offset));
+    cfg.set("vr", "seat_offset", format_hundredths(seat_offset));
     cfg.set("vr", "refresh", std::to_string(refresh_hz));
-    cfg.set("vr", "resolution", fmt(eye_scale));
+    cfg.set("vr", "resolution", format_hundredths(eye_scale));
     cfg.set("vr", "window_crop", window_crop ? "on" : "off");
 }
 
@@ -552,9 +532,9 @@ std::unique_ptr<Session> Session::create(SDL_GPUDevice* device, SDL_Renderer* re
         !x.make_space(XR_REFERENCE_SPACE_TYPE_VIEW, identity, x.view_space))
         return nullptr;
 
-    // Swapchain format: 8-bit sRGB in the runtime's order of preference (see make_chain). The
-    // canvases are RGBA8 whatever it is: the 3D pass resolves into the eyes' (View3D::draw_to),
-    // the present pass converts.
+    // Swapchain format: the first the runtime offers of 8-bit RGBA sRGB, BGRA sRGB, then the same
+    // two linear (see make_chain). The canvases are RGBA8 whatever it is: the 3D pass resolves into
+    // the eyes' (View3D::draw_to), the present pass converts.
     int nf = 0;
     SDL_GPUTextureFormat* formats = SDL_GetGPUXRSwapchainFormats(device, x.session, &nf);
     const SDL_GPUTextureFormat kPreferred[] = {SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB,
@@ -635,8 +615,8 @@ Session::~Session() {
     if (canvas_) SDL_DestroyTexture(canvas_);
     for (Chain& c : x.eyes) x.release_chain(c);
     x.release_chain(x.quad);
-    for (XrSpace* sp : {&x.local, &x.base_local, &x.view_space})
-        if (*sp) x.xrDestroySpace(*sp), *sp = XR_NULL_HANDLE;
+    for (XrSpace sp : {x.local, x.base_local, x.view_space})
+        if (sp) x.xrDestroySpace(sp);
     if (x.session) x.xrDestroySession(x.session); // (allowed in any state)
     // The instance belongs to the GPU device (SDL destroys it with the device).
 }

@@ -111,12 +111,22 @@ void add_frame_alpha_passes(std::vector<PipelineKey>& keys, const WarmDevice& de
     };
     for (CullMode c : kCulls) {
         for (u8 stencil : {u8(1), u8(2)})
-            for (BlendMode b : {BlendMode::Opaque, BlendMode::Alpha}) add(pass(b, c, true, AlphaWrite::Write, stencil), true, false);
+            for (BlendMode b : {BlendMode::Opaque, BlendMode::Alpha}) {
+                add(pass(b, c, true, AlphaWrite::Write, stencil), true, false);
+                // (Gran Turismo 4's wheel blur: the face of a turning wheel)
+                keys.push_back(pass(b, c, true, AlphaWrite::Write, stencil));
+                keys.back().fx = true;
+            }
+        for (u8 stencil : {u8(1), u8(2)}) // (blended over the car without its depth)
+            add_draw_variants(keys, pass(BlendMode::Alpha, c, false, AlphaWrite::Write, stencil), {}, device);
+        add_draw_variants(keys, pass(BlendMode::DestAlphaAdd, c, false, AlphaWrite::Write, 1), {}, device);
         add(pass(BlendMode::DestAlphaAdd, c, false, AlphaWrite::Write, 2), true, true); // (the glints, the reflections)
         add(pass(BlendMode::DestAlphaAdd, c, false, AlphaWrite::Write, 3), false, true);
         PipelineKey full = pass(BlendMode::Opaque, c, false, AlphaWrite::Keep, 2); // (a pass's full alpha into the stencil)
         full.depth_only = true;
         add(full, false, true);
+        full.fx = true;
+        keys.push_back(full);
     }
     // The pictures: over a transparent clear, then the transmission pictures (DrawOptions::transmission, canonical_key
     // gives them coverage).
@@ -131,6 +141,10 @@ void add_frame_alpha_passes(std::vector<PipelineKey>& keys, const WarmDevice& de
                 body.cover = true;
                 picture(body, true, false);
             }
+            PipelineKey kept = pass(BlendMode::Opaque, c, false); // (over the body, its alpha and depth kept)
+            kept.cover = true, kept.transmission = transmission;
+            add_draw_variants(keys, kept, {}, device);
+            picture(pass(BlendMode::DestAlphaAdd, c, false, AlphaWrite::Keep, 1), true, false);
             picture(pass(BlendMode::DestAlphaAdd, c, false, AlphaWrite::Keep, 2), true, true);
             picture(pass(BlendMode::DestAlphaAdd, c, false, AlphaWrite::Keep, 3), false, true);
             // The glass where its alpha is full (as it is: add_picture_passes), and its coverage laid again at the end.

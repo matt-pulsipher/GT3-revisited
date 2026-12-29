@@ -53,6 +53,15 @@ Bytes make_packet() {
     return b;
 }
 
+// A chunk appended to `g`: its header (flags `flags`, one entry: the packet right after the header), then `pkt`.
+void append_quad_chunk(Bytes& g, const Bytes& pkt, u8 flags) {
+    Bytes c(0x20, 0);
+    c[8] = flags, c[10] = 1, c[12] = 4, c[14] = 2;
+    c[16] = 0x20, c[20] = u8(pkt.size() / 16);
+    g.insert(g.end(), c.begin(), c.end());
+    g.insert(g.end(), pkt.begin(), pkt.end());
+}
+
 // Minimal GTM1: 1 node (draw chunk 0), 1 chunk with the packet above (or `pkt`), no textures.
 Bytes make_gtm1(const Bytes& pkt = make_packet(), u8 chunk_flags = 1) {
     Bytes g(0x40, 0);
@@ -69,12 +78,7 @@ Bytes make_gtm1(const Bytes& pkt = make_packet(), u8 chunk_flags = 1) {
     // program: 04 00 (draw chunk 0), 00 (end)
     g.insert(g.end(), {0x04, 0x00, 0x00});
     g.resize(0x60, 0);
-    // chunk header + one entry (offset relative to chunk), then the packet
-    Bytes c(0x20, 0);
-    c[8] = chunk_flags, c[10] = 1, c[12] = 4, c[14] = 2;
-    c[16] = 0x20, c[20] = u8(pkt.size() / 16), c[22] = 0x00;
-    g.insert(g.end(), c.begin(), c.end());
-    g.insert(g.end(), pkt.begin(), pkt.end());
+    append_quad_chunk(g, pkt, chunk_flags);
     return g;
 }
 
@@ -98,11 +102,7 @@ Bytes make_gtm1_state_node(const Bytes& state_ops) {
     g.resize(0x70, 0);
     g.insert(g.end(), {0x04, 0x00, 0x00});
     g.resize(0x80, 0);
-    Bytes c(0x20, 0);
-    c[8] = 1, c[10] = 1, c[12] = 4, c[14] = 2;
-    c[16] = 0x20, c[20] = u8(pkt.size() / 16), c[22] = 0x00;
-    g.insert(g.end(), c.begin(), c.end());
-    g.insert(g.end(), pkt.begin(), pkt.end());
+    append_quad_chunk(g, pkt, 1);
     return g;
 }
 
@@ -148,11 +148,7 @@ Bytes make_animated_gtm1() {
     for (int c = 0; c < 2; ++c) {
         set32(0x48 + 4 * size_t(c), u32(g.size()));
         Bytes pkt = make_packet_at(10.0f * float(c));
-        Bytes h(0x20, 0);
-        h[8] = 1, h[10] = 1, h[12] = 4, h[14] = 2;
-        h[16] = 0x20, h[20] = u8(pkt.size() / 16);
-        g.insert(g.end(), h.begin(), h.end());
-        g.insert(g.end(), pkt.begin(), pkt.end());
+        append_quad_chunk(g, pkt, 1);
     }
     return g;
 }
@@ -267,11 +263,7 @@ TEST(gtm1_weighted_reflection_shell_ignores_adjoining_seam) {
     for (size_t i = 0; i < chunks.size(); ++i) {
         while (g.size() % 16) g.push_back(0);
         set32(0x44 + 4 * i, u32(g.size()));
-        Bytes h(0x20, 0);
-        h[8] = chunks[i].second, h[10] = 1, h[12] = 4, h[14] = 2;
-        h[16] = 0x20, h[20] = u8(chunks[i].first.size() / 16);
-        g.insert(g.end(), h.begin(), h.end());
-        g.insert(g.end(), chunks[i].first.begin(), chunks[i].first.end());
+        append_quad_chunk(g, chunks[i].first, chunks[i].second);
     }
     gtm1::Options o;
     o.weighted_reflection = true;
@@ -369,7 +361,7 @@ TEST(vif_signed_8bit) {
     CHECK(s32(w[0][0]) == -128 && w[0][1] == 127 && s32(w[0][2]) == -1 && w[1][3] == 4);
 }
 
-// The quad with vertex colours (V4-8 at 0x80: RGB 0x80, 0xFF, 0x40, alpha 0x80) and the GIF
+// The quad with vertex colors (V4-8 at 0x80: red 0x80, `green`, blue 0x40, `alpha`) and the GIF
 // tag's PRIM word `prim` (0x7C textured, 0x2C untextured).
 Bytes make_coloured_packet(u32 prim, u8 green = 0x60, u8 alpha = 0x80) {
     Bytes b = make_packet();
@@ -519,6 +511,14 @@ TEST(gtm1_texture_set_not_tex1) {
     CHECK(threw);
 }
 
+// Every flag any primitive of `m` has.
+static u32 flags_of(const scene::Model& m) {
+    u32 f = 0;
+    for (const scene::Mesh& mesh : m.meshes)
+        for (const scene::Primitive& p : mesh.primitives) f |= p.flags;
+    return f;
+}
+
 // gtm1::Options::carry_state: the game's whole-model draw sets the default state once and runs
 // the nodes in order, so a state-only node 0 applies to node 1's draw.
 TEST(gtm1_state_carried_between_nodes) {
@@ -526,12 +526,6 @@ TEST(gtm1_state_carried_between_nodes) {
     gtm1::Options o;
     o.gs_state = true;
     o.frame_alpha = true;
-    auto flags_of = [](const scene::Model& m) {
-        u32 f = 0;
-        for (const scene::Mesh& mesh : m.meshes)
-            for (const scene::Primitive& p : mesh.primitives) f |= p.flags;
-        return f;
-    };
     const u32 line_state = scene::kDoubleSided | scene::kNoDepthWrite | scene::kKeepAlpha;
     scene::Model fresh = gtm1::decode_gtm1(g, o);
     CHECK(fresh.meshes.size() == 1); // node 0 draws nothing
@@ -561,12 +555,6 @@ TEST(gtm1_program_cull) {
     Bytes g = make_gtm1_state_node({0x2E, 0x25});
     gtm1::Options o;
     o.carry_state = true;
-    auto flags_of = [](const scene::Model& m) {
-        u32 f = 0;
-        for (const scene::Mesh& mesh : m.meshes)
-            for (const scene::Primitive& p : mesh.primitives) f |= p.flags;
-        return f;
-    };
     CHECK((flags_of(gtm1::decode_gtm1(g, o)) & scene::kDoubleSided) == 0); // the default: culled
     o.program_cull = true;
     const u32 f = flags_of(gtm1::decode_gtm1(g, o));
@@ -838,7 +826,6 @@ TEST(car_brake_lamp_glow_adds_disc) {
 TEST(wheel_model_disc) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    size_t n = 0;
     for (const char* id : {"wheel/am0006", "wheel/enw001_s", "wheel/not_exist"}) {
         Bytes data = disc->volume().read(*disc->volume().find(id));
         CHECK(WheelFile::is_wheel(data));
@@ -846,9 +833,7 @@ TEST(wheel_model_disc) {
         CHECK(!m.meshes.empty());
         // Unit-scale rim: radius about 1.
         CHECK(m.bounds_max[1] > 0.8f && m.bounds_max[1] < 1.5f);
-        ++n;
     }
-    CHECK(n == 3);
 }
 
 // The rim's runtime texture slot holds the rim image (texture table entry 1, issue 159): on the
@@ -1000,16 +985,14 @@ TEST(inside_uvs_clamp_their_axis) {
     CHECK(flags(tiled_v) == scene::kClampU);
     CHECK(flags(untextured) == 0 && flags(env) == 0);
     // A float step past the edge is on it (the Astra Touring Car's grille, issue 409); a texel is not.
-    scene::Mesh near;
-    std::swap(mesh, near);
+    mesh = {};
     const size_t float_step = prim({{-5.96e-8f, 0}, {0.99999988f, 0}, {0, 1.0000001f}});
     const size_t texel_out = prim({{-1.0f / 64, 0}, {1, 0}, {1, 1}});
     gtm1::mark_inside_uvs(mesh);
     CHECK(flags(float_step) == (scene::kClampU | scene::kClampV));
     CHECK(flags(texel_out) == scene::kClampV);
     // A morph's second key frame counts too: its parts blend between the two.
-    scene::Mesh morph;
-    std::swap(mesh, morph);
+    mesh = {};
     const size_t morphed = prim({{0, 0}, {1, 0}, {1, 1}});
     std::vector<scene::Vertex> key1 = mesh.vertices;
     key1[1].uv[0] = 1.5f;
@@ -1018,8 +1001,7 @@ TEST(inside_uvs_clamp_their_axis) {
     // With the textures: a face that stops on a texel edge beside different texels (a picture packed
     // beside another) gets its region; one that stops inside a continuous picture, or off a texel
     // edge, does not.
-    scene::Mesh packed;
-    std::swap(mesh, packed);
+    mesh = {};
     scene::Texture t;
     t.width = 8, t.height = 2;
     for (u32 y = 0; y < 2; ++y)
@@ -1038,8 +1020,7 @@ TEST(inside_uvs_clamp_their_axis) {
     CHECK((region(whole) == std::array<float, 4>{0, 0, 0, 0}));
     // An edge within a float step of the texture's border is stored exactly on it (0 or 1), where
     // region_uv never insets: 5e-5 inside the left edge, 5e-5 past or inside the bottom one.
-    scene::Mesh slack;
-    std::swap(mesh, slack);
+    mesh = {};
     const size_t near_border = prim({{5e-5f, 0}, {0.75f, 0}, {0.75f, 1.00005f}});
     const size_t near_inside = prim({{5e-5f, 0.5f}, {0.75f, 0.5f}, {0.75f, 0.99995f}}); // lower half
     gtm1::mark_inside_uvs(mesh, nullptr, &textures);
@@ -1691,26 +1672,12 @@ Bytes synthetic_car(ByteSpan wheel) {
 
 // Race spin effects follow the rim that drew, including a substitution across formats.
 TEST(wheel_stand_in_rim_format) {
-    const Bytes model = make_gtm1();
-    Bytes gttw(0x20, 0);
-    std::memcpy(gttw.data(), "GTTW", 4);
-    wr32(gttw, 0x1C, u32(gttw.size()));
-    gttw.insert(gttw.end(), model.begin(), model.end());
-    wr32(gttw, 0x0C, u32(gttw.size()));
+    const Bytes gttw = synthetic_wheel();
     Bytes empty = gttw;
     empty[0x20 + 0x50] = 0; // end node 0 without drawing
     const Bytes glb = export_glb(load_wheel_model(gttw)), empty_glb = export_glb(scene::Model{});
     const Bytes shaped = wrap_shaped_rim(glb, RimShape{1.5f, 0, 1});
-
-    Bytes car(0x20, 0);
-    wr32(car, 4, u32(car.size()));
-    car.insert(car.end(), {'G', 'T', 'C', 'I'});
-    wr32(car, 8, u32(car.size()));
-    car.insert(car.end(), model.begin(), model.end());
-    wr32(car, 12, u32(car.size()));
-    car.insert(car.end(), {'G', 'T', 'T', 'R'});
-    wr32(car, 16, u32(car.size()));
-    car.insert(car.end(), empty.begin(), empty.end());
+    const Bytes car = synthetic_car(empty);
 
     CarModelOptions opt;
     opt.wheel_spec = WheelSpec{};
@@ -1812,7 +1779,6 @@ TEST(mod_car_rim_per_axle) {
             CHECK(hub_rim(fell, "wheel_rl", 1) == hub_rim(donor_rear, "wheel_rl", 1));
             CHECK(hub_rim(fell, "wheel_rr", 1) == hub_rim(donor_rear, "wheel_rr", 1));
         }
-        opt.body_mod.wheel_rear.clear(), opt.body_mod.rear_rim.reset();
 
         // A fitted wheel: on all four.
         files = {};

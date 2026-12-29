@@ -27,9 +27,8 @@ std::vector<Tex1::ClutAnimation> parse_clut_animations(ByteSpan d) {
         u32 table_off = rd32(d, e + 12);
         if (frames == 0 || a.words == 0 || !fits(a.target, 4ull * a.words) || !fits(table_off, 8ull * frames)) return {};
         for (u32 f = 0; f < frames; ++f) {
-            u32 bits = rd32(d, table_off + 8 * f);
             Tex1::ClutAnimation::Frame fr;
-            std::memcpy(&fr.seconds, &bits, 4);
+            fr.seconds = read_le<float>(d, table_off + 8 * f);
             fr.source = rd32(d, table_off + 8 * f + 4);
             if (!fits(fr.source, 4ull * a.words)) return {};
             for (u32 w = 0; w < a.words; ++w) a.colours.push_back(rd32(d, fr.source + 4 * w));

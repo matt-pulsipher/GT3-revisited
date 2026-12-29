@@ -2,22 +2,24 @@
 
 // An online battle session (the original's i.LINK Battle over IP; docs/dev/ONLINE.md).
 //
-// One player hosts (player id 0, binds a UDP port); up to five join. The host runs the
-// lobby (roster, settings, load, go) on a small reliable, ordered channel per
-// connection. Every player simulates only its own car and sends its state every tick.
+// One player hosts (player id 0, binds a UDP port); others join, up to kMaxPlayers in all. The
+// host runs the lobby (roster, settings, load, go) on a small reliable, ordered channel per
+// connection. Every player simulates only its own car (the host its CPU cars too) and sends
+// its state every tick.
 //
 // Race traffic is a mesh: clients also connect to each other directly. The host hands
 // out each player's endpoints (the address it sees them at, plus their LAN addresses)
 // and both sides send "punch" datagrams to every candidate at once, which opens the
 // NAT mappings on both ends (UDP hole punching). A pair that cannot connect within a
-// few seconds stays relayed: the host forwards their states. Clocks are kept in step
+// few seconds goes through the relay server's channel for the pair, when there is a relay
+// server; otherwise the host forwards their states. Clocks are kept in step
 // with the host by NTP-style ping exchanges (the minimum-round-trip sample wins), so
 // the countdown starts at the same instant everywhere.
 //
 //   net::Session s;
 //   s.host(net::kDefaultPort, "Matt", "r34_gtr_v_99", 0);  // or s.join("1.2.3.4", ...)
 //   every frame: s.poll(); while (auto e = s.next_event()) ...;
-//   host: s.set_settings({...}); when s.all_ready(): s.load(); when s.all_loaded(): s.go(1500);
+//   host: s.set_settings({...}); when s.all_ready(): s.load(); when s.all_loaded(): s.go(delay) (net/start_delay.h);
 //   race: s.send_state(snapshot) every tick, s.remote(id) for the others, s.send_finish(t, best).
 
 #include "net/protocol.h"
@@ -27,6 +29,7 @@
 #include <array>
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <thread>
 #include <map>
@@ -57,6 +60,10 @@ struct CourseMod {
     bool operator==(const CourseMod&) const = default;
 };
 
+// What approved local HUD scripts can see during an online race. Zero is
+// also the policy of rooms hosted by builds that predate this rule.
+enum class HudPolicy : u8 { Off, Player, Full };
+
 // Lobby settings (the host chooses).
 struct Settings {
     std::string course;
@@ -72,6 +79,7 @@ struct Settings {
     u16 tires = 0x0FFF;     // the tire types allowed (game::CarRules::tires; bit n: type n)
     bool tire_wear = false; // the race wears tires (the i.LINK battle's tyre wear setting)
     bool stock_settings = false; // game::CarRules::stock_settings
+    HudPolicy hud_overlays = HudPolicy::Off;
     // CPU cars on the grid's empty places (docs/dev/ONLINE.md "CPU cars"), pole first; car k races as id kCpuId + k, its car
     // the host's CarInfo for that id. The host runs them. `cpu_place`: how many of them start ahead of the players.
     struct CpuCar {
@@ -113,11 +121,11 @@ std::string version_mismatch(const GameVersion& ours, const GameVersion& host);
 // Why a game speaking another online protocol (theirs) was refused by this host: who must update.
 std::string protocol_mismatch(u16 theirs);
 
-// The relay server refused us because this game is older than its min_online
-// (docs/dev/ONLINE.md "Versions and updates").
 // The host's refusal of a player whose disc does not match its own.
 std::string disc_mismatch(const OnlineDisc& host, const OnlineDisc& theirs);
 
+// The relay server refused us because this game is older than its min_online
+// (docs/dev/ONLINE.md "Versions and updates").
 struct UpdateRequired {
     GameVersion latest; // 0.0.0: not told
     std::string url;    // the release page ("" if the server has none)
@@ -171,15 +179,16 @@ public:
     Session& operator=(const Session&) = delete;
 
     bool host(u16 port, const std::string& name, const std::string& car, u8 paint, std::string* error = nullptr);
+    // join, host_via and join_code look a name up while the caller waits, unless `at` is its address already (net/lookup.h).
     bool join(const std::string& address, const std::string& name, const std::string& car, u8 paint,
-              std::string* error = nullptr);
+              std::string* error = nullptr, const Address& at = {});
     // Through a rendezvous / relay server (docs/dev/ONLINE.md "Server"): the host gets a
     // session code (code(), once registered) and needs no port forward; players join with
     // the code. Every pair punches through directly and falls back to the server's relay.
     bool host_via(const std::string& server, const std::string& name, const std::string& car, u8 paint,
-                  std::string* error = nullptr);
+                  std::string* error = nullptr, const Address& at = {});
     bool join_code(const std::string& server, const std::string& code, const std::string& name, const std::string& car,
-                   u8 paint, std::string* error = nullptr);
+                   u8 paint, std::string* error = nullptr, const Address& at = {});
     const std::string& code() const { return code_; } // empty until the server registered the host
     // The code players join this session with: the host's once the server registered it, a player's the
     // one they joined with. Empty for a direct or LAN session.
@@ -220,6 +229,11 @@ public:
     int laps() const { return settings_.laps; }
     const std::vector<u8>& grid() const { return grid_; } // the last Load's grid (pole first)
     bool in_lobby() const { return phase_ == Phase::Lobby; }
+    // Load takes a snapshot. A lobby, a disconnected race and a future round's
+    // settings can never grant access to a running race.
+    HudPolicy race_hud_policy() const {
+        return joined() && phase_ == Phase::Racing ? race_hud_policy_ : HudPolicy::Off;
+    }
     double rtt_ms() const; // client: to the host; host: the largest to any client
     Link link(u8 id) const;
     // Host clock - our clock in ms (0 on the host), from the best ping exchange so far.
@@ -255,7 +269,7 @@ public:
 
     // Mod packages: blobs addressed by their SHA-256 (lower-case hex). Ours are offered;
     // others' are fetched through the host (which keeps a verified copy for the next player).
-    // Transfers only run in the lobby, paced so lobby messages are not held up.
+    // Transfers only run in the lobby, beside its messages (net/bulk.h), which never wait for them.
     u32 package_limit(u8 owner) const; // both legs of an owner -> host -> guest download
     void offer_package(const std::string& hash, Bytes blob);
     void offer_package(const std::string& hash, std::shared_ptr<const Bytes> blob);
@@ -306,6 +320,9 @@ public:
     void set_clock_skew(double ms) { skew_ = ms; }
     void set_block_direct(bool on) { block_direct_ = on; }
     void set_punch_give_up_ms(double ms) { punch_give_up_ms_ = ms; }
+    // Tests: every datagram goes to `hook` instead of the socket; receive() is one that arrived now.
+    void set_send_hook(std::function<void(const Address& to, ByteSpan data)> hook) { send_hook_ = std::move(hook); }
+    void receive(const Address& from, ByteSpan data);
     size_t relay_channels() const { return binds_.size(); } // the relay channels kept bound (tests)
     // Tests on loopback: advertise no LAN addresses (on machines whose own LAN address drops
     // packets to itself, e.g. CI runners, a pair would otherwise link up over it and lose states).
@@ -331,11 +348,13 @@ private:
     void send_server(Writer w) { // a request: the game tag, padded (the server ignores short ones)
         if (tag_) put_game_tag(w, *tag_);
         rv_pad(w);
-        sock_.send_to(server_, w.data);
+        send_to(server_, w.data);
     }
     void server_failed(const std::string& why);
     void bind(u64 key, u64 token, u8 a, u8 b);
     void send_join_punch(const Address& to, u64 nonce, bool from_host, bool heard);
+    void send_punch_packet(const Address& to, u64 key, u8 sender, u8 target, bool heard);
+    bool unanswered(const Conn& c) const;
     void connect_host(const Address& addr, u64 relay_key);
     void handle_punch(const Address& from, ByteSpan data);
     void handle(Conn& c, ByteSpan msg, double arrived);
@@ -344,8 +363,14 @@ private:
     void send_reliable(Conn& c, const Writer& w);
     void send_unreliable(Conn& c, const Writer& w);
     void broadcast_reliable(const Writer& w, const Conn* except = nullptr);
+    bool send_to(const Address& to, ByteSpan data);
     void flush(Conn& c, double now);
+    bool send_datagram(Conn& c, const Writer& w); // false: the socket did not take it
     void drop(Conn& c, const std::string& reason);
+    void shut_down(); // stops receiving, closes the socket, forgets every connection and player (sends nothing)
+    void start_host(const std::string& name, const std::string& car, u8 paint); // host: id 0, a new token, us alone
+    void send_car(Conn& host, const std::string& car, u8 paint, bool ready); // client: our car to the host
+    void broadcast_finish(u8 id, double race_time, double best_lap);
     void push(Event e) { events_.push_back(std::move(e)); }
     void punch(double now);
     void send_punch(const Address& to, u8 target, bool heard);
@@ -353,13 +378,14 @@ private:
     void start_load();    // host: the Load itself
     void client_countdown(const Conn& host); // client: after both Go and a clock sample
     void release_slots(); // host: tells the relay server the race's link slots are free
-    bool direct_pair(u8 a, u8 b) const; // host: both report a direct link
+    bool direct_pair(u8 a, u8 b) const; // host: both report a link of their own (direct or relayed)
     Writer roster_msg() const;
     Writer settings_msg() const;
     Writer hello_msg(const std::string& name, const std::string& car, u8 paint) const; // a joining client's Hello
     Player* player_mut(u8 id);
 
     UdpSocket sock_;
+    std::function<void(const Address&, ByteSpan)> send_hook_;
     GameVersion version_ = this_game_version();
     std::optional<GameTag> tag_;
     const GameVersion& relay_version() const { return tag_ ? this_game_version() : version_; } // requests' header
@@ -395,6 +421,7 @@ private:
     std::map<u64, Join> joins_;
     u64 join_nonce_ = 0;  // client
     Join my_join_;        // client: the host's endpoints and our punching
+    bool ask_again_ = true; // client: an unanswered join may be looked up again (not once the server refused one)
     Bytes hello_;         // client: the Hello to send once a path to the host exists
     struct Bind {
         u64 token = 0;
@@ -414,17 +441,24 @@ private:
         Download d;
         Bytes data;
         std::shared_ptr<const Bytes> complete;
-        std::vector<int> waiting; // host: players who asked (0 = the host itself)
-        u8 owner = 0;             // host: the guest we asked for this package
-        bool asked = false;       // the request went out
+        std::map<int, u32> waiting; // host: players who asked (0 = the host itself), and their request numbers
+        u8 owner = 0;               // the player we asked for this package
+        u32 request = 0;            // our number for the request: what the bulk channel's pieces name
+        bool asked = false;         // the request went out
     };
     std::map<std::string, std::shared_ptr<const Bytes>> offers_; // packages we can send (ours; host: also cached)
     std::map<std::string, Incoming> downloads_;
-    void serve_package(Conn& to, const std::string& hash);
+    u32 requests_ = 0;
+    Writer package_request(const std::string& hash, Incoming& in);
+    void serve_package(Conn& to, const std::string& hash, u32 request);
     void package_error(Conn& to, const std::string& hash, const std::string& why);
     void package_chunk(Conn& from, Reader& r);
+    void package_data(Conn& from, const std::string& hash, u32 total, u32 offset, ByteSpan data);
     void package_finished(const std::string& hash, bool ok, const std::string& why);
-    void pump_transfers(Conn& c);
+    void pump_transfers(Conn& c); // to games without the bulk channel
+    size_t bulk_turn_ = 0;
+    void pump_bulk(Conn& c, double now, int sharing, double fair_pace);
+    void leave_bulk(Conn& c);
     Bytes my_car_info_;
     void send_car_info(Conn* to, u8 id, const Bytes& info); // host: to one client, or everyone (nullptr)
     std::map<u8, Punch> punches_;         // client: per other client
@@ -438,9 +472,11 @@ private:
     void collect_local_endpoints();
     std::deque<Event> events_;
     Settings settings_;
+    HudPolicy race_hud_policy_ = HudPolicy::Off;
     bool course_confirmed_ = false; // guest, survives roster updates
     std::vector<u8> grid_;
     double start_host_ms_ = 0;            // host clock at the countdown start
+    double go_sent_ = 0;                  // host: when the unanswered start signal last went again
     enum class Phase { Lobby, Loading, Racing } phase_ = Phase::Lobby;
     bool roster_dirty_ = false;
     double last_roster_ = 0;

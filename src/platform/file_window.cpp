@@ -1,5 +1,6 @@
 #include "platform/file_window.h"
 
+#include "base/config.h"
 #include "base/file.h"
 
 #if defined(SDL_PLATFORM_ANDROID)
@@ -130,15 +131,9 @@ bool game_file_browser_first() {
 std::vector<std::string> filter_extensions(const SDL_DialogFileFilter* filters, int count) {
     std::vector<std::string> out;
     for (int i = 0; filters && i < count; ++i) {
-        const std::string pattern = filters[i].pattern ? filters[i].pattern : "";
-        size_t at = 0;
-        while (at <= pattern.size()) {
-            size_t end = pattern.find(';', at);
-            if (end == std::string::npos) end = pattern.size();
-            std::string ext = pattern.substr(at, end - at);
-            for (char& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
+        for (std::string_view part : split(filters[i].pattern ? filters[i].pattern : "", ';')) {
+            std::string ext = to_lower(part);
             if (!ext.empty() && ext != "*") out.push_back(std::move(ext)); // ("All files" beside them: the browser lists theirs)
-            at = end + 1;
         }
     }
     return out;
@@ -264,8 +259,7 @@ bool browse_matches(const std::string& name, const std::vector<std::string>& ext
     if (extensions.empty()) return true;
     const size_t dot = name.find_last_of('.');
     if (dot == std::string::npos) return false;
-    std::string ext = name.substr(dot + 1);
-    for (char& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
+    const std::string ext = to_lower(std::string_view(name).substr(dot + 1));
     return std::find(extensions.begin(), extensions.end(), ext) != extensions.end();
 }
 

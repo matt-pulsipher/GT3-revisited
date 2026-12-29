@@ -1,8 +1,7 @@
 #pragma once
 
-// GPU-side scene of a time trial: the course (scenery, the licence course line,
-// distant backdrop, camera-centred sky domes) and the player's car (body LODs plus
-// four separately transformed wheels).
+// GPU-side scene of a race or a replay: the course (scenery, the licence course line, distant backdrop,
+// camera-centred sky domes) and each car (body LODs plus four separately transformed wheels).
 
 #include "formats/course/visibility.h"
 #include "formats/model/brake_model.h"
@@ -29,7 +28,7 @@
 namespace gt3r::race {
 
 struct CourseStats {
-    size_t meshes = 0, triangles = 0, textures = 0;
+    size_t meshes = 0, triangles = 0;
 };
 
 class CourseScene {
@@ -123,12 +122,11 @@ private:
 // Car shadows (GT3 car model nodes 1 and 6; colour and direction from the course's Env0):
 // node 1 is sheared along the light (x' = x + d.x y, y' = 0, z' = z + d.z y in the car's ground
 // frame), node 6 is the contact shadow under the car; both are lifted 2 cm, blended over the
-// road (no depth writes), RGB = `rgb`, alpha = vertex alpha x alpha_scale (x brightness for node 1).
+// road (no depth writes), RGB = `rgb`, alpha = vertex alpha x alpha_scale (x CarLook::shadow for node 1).
 struct CarShadowParams {
     bool enabled = false;
     float rgb[3] = {0, 0, 0};
     float alpha_scale = 0.5f; // Env0 +0xA6C
-    float brightness = 1.0f;  // node 1 factor F (Env0 +0xAB0 / +0xAB8 by road shade)
     render::Vec3 shear{0, 0, 0}; // world-space shift per metre of height (Env0 +0xA70..+0xA78)
     // Node 5, the headlamp pool on the road ahead (night / dusk courses): Env0 +0x58 scales
     // its vertex alpha; drawn additively (Cs As + Cd) in the ground frame. 0 = not drawn.
@@ -158,7 +156,7 @@ struct WheelTrack {
 struct CarLook {
     float light_scale[3] = {1, 1, 1};
     float reflection = 1;
-    float shadow = 1;
+    float shadow = 1; // F (Env0 +0xAB0 / +0xAB8 by road shade)
     float lamp = 0; // brake-lamp factor k/4 (lamp materials' emission)
     bool brake_now = false; // the brake pedal is pressed this frame (the lit-lens geometry)
     // Which drawing of the car this is, 0 the car, 1 its ghost, and which car of the race (cars of one model share their
@@ -230,7 +228,6 @@ public:
                           const sim::VehicleSetup& setup, const render::Vec3& eye, const CarLook& look) const;
     // Reflection about the road plane under the car (I - 2 n n^T, through the contacts' centre).
     static bool road_mirror(const sim::VehicleState& s, render::Mat4& out);
-    int lod_count() const { return lods_; }
     // GT3's LOD for the car: look.lod, or by its size in look.wheels' view (car_lod; none, a headset's: by the distance from
     // `eye` at the chase camera's lens), without look.nearest; and about how many triangles a LOD has, a showroom rim
     // `copies` times (automatic car detail: render/detail_plan.h).
@@ -242,9 +239,10 @@ public:
     // The car's camera mounts (GTCI): view mode 1's car-mounted shots.
     const std::vector<CarMount>& mounts() const { return mounts_; }
     render::Mat4 body_matrix(const sim::VehicleState& s, const sim::VehicleSetup& setup) const;
-    // The body's opaque LOD-0 triangles in the model frame: what the lamp glows' ray tests see of
-    // the car (GT3's depth test sees the drawn car).
+    // The body's opaque LOD-0 triangles in the model frame, and the car as the lamp glows' ray tests see it for a
+    // state: that body and its wheels as drawn (GT3's depth test sees the drawn car).
     const Occluder& occluder() const { return occluder_; }
+    CarOccluder occluder(const sim::VehicleState& s, const sim::VehicleSetup& setup) const;
     // The bonnet camera's mounts on the body (race/hood_camera.h), from its LOD-0 mesh.
     const HoodCameraProfile& hood_profile() const { return hood_profile_; }
     // The seat its driver sits in (race/driver_seat.h), from the same mesh.
@@ -259,6 +257,10 @@ private:
     // whose wheels GT3 draws as its farthest level).
     void add_body_items(std::vector<render::DrawItem>& items, const sim::VehicleState& s, const sim::VehicleSetup& setup,
                         const CarLook& look, const render::Mat4& pre, int lod, bool wheel_fx) const;
+    // Wheel `i`'s centre in the car frame, and its turn there by the steering and the camber (its hub's frame, before
+    // the spin).
+    render::Vec3 wheel_place(int i, const sim::VehicleState& s, const sim::VehicleSetup& setup) const;
+    static render::Mat4 wheel_turn(int i, const sim::WheelState& w);
     // What one wheel shows this frame (race/wheel_fx.h).
     struct WheelLook {
         bool parts = false;     // the rotor and caliper

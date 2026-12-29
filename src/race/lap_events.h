@@ -174,7 +174,7 @@ public:
     // The car picture to draw now.
     Icon icon() const;
 
-    // Seconds until the queue has run out / since the current group started (for tests).
+    // Seconds until the queue has run out / until the current group starts (0 once it has; for tests).
     float queue_end() const { return queue_end_; }
     float group_start() const { return group_start_; }
 
@@ -182,13 +182,11 @@ private:
     struct Slot {
         Message m;
         float elapsed = 0, duration = 0;
-        bool used = false;
     };
     void add(Message m, float duration, float delay);
     std::array<Slot, kSlots> slots_{};
     float queue_end_ = 0, group_start_ = 0;
     struct IconState {
-        bool set = false;
         int car = 0;
         float dx = 0, dy = 0, elapsed = 0, duration = 0;
         int blink = 0;

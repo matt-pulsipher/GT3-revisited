@@ -42,18 +42,13 @@ public:
     explicit Reader(ByteSpan d) : d_(d) {}
     template <class T>
     T get() {
-        if (pos_ + sizeof(T) > d_.size()) throw FormatError("replay truncated");
         T v;
-        std::memcpy(&v, d_.data() + pos_, sizeof(T));
-        pos_ += sizeof(T);
+        std::memcpy(&v, bytes(sizeof(T)).data(), sizeof(T));
         return v;
     }
     std::string str() {
-        u16 n = get<u16>();
-        if (pos_ + n > d_.size()) throw FormatError("replay truncated");
-        std::string s(reinterpret_cast<const char*>(d_.data() + pos_), n);
-        pos_ += n;
-        return s;
+        const ByteSpan s = bytes(get<u16>());
+        return std::string(reinterpret_cast<const char*>(s.data()), s.size());
     }
     TrackPose pose() {
         TrackPose p;
@@ -68,7 +63,7 @@ public:
         pos_ += n;
         return s;
     }
-    size_t pos() const { return pos_; }
+    size_t left() const { return d_.size() - pos_; }
 
 private:
     ByteSpan d_;
@@ -190,19 +185,23 @@ Bytes Replay::serialize() const {
     return std::move(w.out);
 }
 
-Replay Replay::parse(ByteSpan data) {
+namespace {
+
+// Reads a replay file; `ticks` takes its tick count. `header` true: what a list shows, without the race record and the
+// inputs. The record is still checked to its end and the inputs' length counted, so both refuse the same files.
+Replay read_replay(ByteSpan data, bool header, u32& ticks) {
     if (data.size() < 8 || std::memcmp(data.data(), kMagic, 8) != 0) throw FormatError("not a GT3 Revisited replay");
     Reader r(data.subspan(8));
     Replay rp;
     u32 version = r.get<u32>();
     if (version >= 1 && version < kOldestReplay) throw ReplayTooOld(kReplayTooOld);
-    if (version < kOldestReplay || version > kVersion) throw FormatError("unsupported replay version " + std::to_string(version));
+    if (version < kOldestReplay || version > Replay::kVersion) throw FormatError("unsupported replay version " + std::to_string(version));
     auto skip_spec = [&] { // (a car spec of a run before the exact core: not used)
         const u32 ns = r.get<u32>();
         if (ns > data.size()) throw FormatError("replay truncated");
         r.bytes(ns);
     };
-    u32 n = r.get<u32>();
+    const u32 n = ticks = r.get<u32>();
     rp.tick_hz = r.get<double>();
     if (!(rp.tick_hz > 1 && rp.tick_hz < 10000)) throw FormatError("bad replay tick rate");
     rp.course = r.str();
@@ -287,36 +286,48 @@ Replay Replay::parse(ByteSpan data) {
     const u32 nx = r.get<u32>();
     if (!nx) throw ReplayTooOld(kReplayTooOld); // (a run before every race ran on the exact core)
     if (nx > data.size()) throw FormatError("replay truncated");
-    rp.exact = std::make_shared<const sim::exact::RaceRecord>(sim::exact::RaceRecord::parse(r.bytes(nx)));
-    const bool flags2 = true; // the second flags byte (reverse)
+    sim::exact::RaceRecord record = sim::exact::RaceRecord::parse(r.bytes(nx), !header);
+    if (header) {
+        if (n > r.left() / (rp.car2.empty() ? 8 : 16)) throw FormatError("replay truncated");
+        return rp;
+    }
+    rp.exact = std::make_shared<const sim::exact::RaceRecord>(std::move(record));
     if (size_t(n) * 8 > data.size()) throw FormatError("replay truncated");
     rp.inputs.reserve(n);
-    for (u32 i = 0; i < n; ++i) {
+    // A tick's inputs, and their flags byte in `f`.
+    auto read_input = [&](u8& f) {
         sim::ControlInputs in;
         in.steer = float(r.get<s16>()) / 32767.0f;
         in.throttle = float(r.get<u16>()) / 65535.0f;
         in.brake = float(r.get<u16>()) / 65535.0f;
-        u8 f = r.get<u8>();
+        f = r.get<u8>();
         in.handbrake = f & 1, in.shift_up = f & 2, in.shift_down = f & 4, in.automatic = f & 8;
-            in.controller_kind = (f & 16) ? 2 : (f & 32) ? 3 : 0;
-        rp.inputs.push_back(in);
+        in.controller_kind = (f & 16) ? 2 : (f & 32) ? 3 : 0;
+        return in;
+    };
+    for (u32 i = 0; i < n; ++i) {
+        u8 f = 0;
+        rp.inputs.push_back(read_input(f));
         rp.driver_kind.push_back(u8((f & 192) == 192 ? 8 : (f & 64) ? 1 : (f & 128) ? 5 : 0));
-        if (flags2) rp.reverse.push_back(u8(r.get<u8>() & 1));
+        rp.reverse.push_back(u8(r.get<u8>() & 1)); // the second flags byte (reverse)
     }
     if (!rp.car2.empty())
         for (u32 i = 0; i < n; ++i) {
-            sim::ControlInputs in;
-            in.steer = float(r.get<s16>()) / 32767.0f;
-            in.throttle = float(r.get<u16>()) / 65535.0f;
-            in.brake = float(r.get<u16>()) / 65535.0f;
-            u8 f = r.get<u8>();
-            in.handbrake = f & 1, in.shift_up = f & 2, in.shift_down = f & 4, in.automatic = f & 8;
-            in.controller_kind = (f & 16) ? 2 : (f & 32) ? 3 : 0;
-            rp.inputs2.push_back(in);
-            if (flags2) rp.reverse2.push_back(u8(r.get<u8>() & 1));
+            u8 f = 0;
+            rp.inputs2.push_back(read_input(f));
+            rp.reverse2.push_back(u8(r.get<u8>() & 1));
         }
     return rp;
 }
+
+} // namespace
+
+Replay Replay::parse(ByteSpan data) {
+    u32 ticks = 0;
+    return read_replay(data, false, ticks);
+}
+
+Replay Replay::parse_header(ByteSpan data, u32& ticks) { return read_replay(data, true, ticks); }
 
 void ReplayRecorder::begin(std::string course, std::string car, bool automatic, int paint, const TrackPose& start,
                            double hz, std::string event, std::vector<std::string> opponents) {

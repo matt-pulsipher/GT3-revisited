@@ -166,7 +166,8 @@ TEST(course_scenery_list_slots) {
 // count, and so does ours (no mesh). Grand Valley's hairpin before the lake (public
 // issue 254): the main view's list leaves out the hillside about 450 m ahead (nodes 265 and 289, up
 // to 46 m high, with the tunnel and the bridge) that we drew over the backdrop, whose hills belong
-// there; every listed node is a mesh of the scenery model with its node number (DrawItem::nodes).
+// there; the scenery model's meshes carry their node numbers (DrawItem::nodes), and nine in ten
+// listed nodes have one (a node that draws nothing has none).
 TEST(course_visibility_lists_disc) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
@@ -363,13 +364,19 @@ TEST(course_all_us) {
             CourseModelOptions opt;
             opt.textures = false;
             good &= !build_course_model(data, opt).meshes.empty();
-            // The +0x3C animators' nodes: every one builds and is drawn by its parts.
+            // The +0x3C animators' nodes: every one builds and is drawn by its parts, the same nodes as their data
+            // (moving_parts) draws at the same time.
             std::vector<gtm1::AnimatedNodes> moving;
             good &= !build_course_model(data, opt, {}, nullptr, &moving).meshes.empty();
             for (gtm1::AnimatedNodes& a : moving) {
                 moving_nodes += a.nodes().size();
-                a.update(0.5f);
-                for (const scene::Mesh& m : a.meshes()) good &= !m.primitives.empty();
+                gtm1::MovingParts parts = a.moving_parts();
+                a.reset(), parts.reset();
+                a.update(0.5f), parts.update(0.5f);
+                const std::vector<scene::Mesh> drawn = a.meshes(), as_data = parts.meshes();
+                good &= drawn.size() == as_data.size();
+                for (size_t i = 0; i < drawn.size() && i < as_data.size(); ++i) good &= drawn[i].node == as_data[i].node;
+                for (const scene::Mesh& m : drawn) good &= !m.primitives.empty();
             }
             moving_files += !moving.empty();
             ok += good;
@@ -562,9 +569,10 @@ TEST(course_animated_nodes_disc) {
     double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 60;
     std::printf("  apricot: %zu parts, %zu vertices per frame, %.3f ms per frame\n", crowd[0].part_count(),
                 verts / 60, ms);
+    CHECK(!before.empty() && verts > 0);
     size_t changed = 0;
     for (auto& [o, v] : crowd[0].operands()) changed += before.at(o) != v;
-    CHECK(changed == crowd[0].operands().size()); // every crowd moved on (15-30 frames a second)
+    CHECK(crowd[0].operands().size() == before.size() && changed == before.size()); // every crowd moved on (15-30 frames a second)
 }
 
 // Every GTM1 model of every course file on the disc loads (every folder, every slot). The European
@@ -617,7 +625,7 @@ TEST(course_models_load_every_file_disc) {
 
 // The licence course lines (slot 27, course.md "Course line") on every US course file: which files
 // carry one, and that each decodes to the dashed 0.4 m ribbon on the road from the start
-// line, coloured blue / white / red (and blends), with its node 0's state.
+// line, colored blue / grey / red (and blends), with its node 0's state.
 TEST(course_line_all_us) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");

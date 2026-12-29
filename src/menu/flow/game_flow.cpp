@@ -6,6 +6,7 @@
 #include "formats/text/mltx.h"
 #include "menu/flow/concept_hooks.h"
 #include "menu/flow/gt_mode_hooks.h"
+#include "menu/flow/page_lookup.h"
 #include "vfs/vfs.h"
 
 #include <algorithm>
@@ -31,19 +32,6 @@ enum TitleItem {
 
 constexpr int kSwitchFrames = 40; // Fadeout has darkened the screen to ~2 % by then; the next control opens
 
-const Layer* find_layer(const Page& p, std::string_view name) {
-    for (const Layer& l : p.layers)
-        if (l.name == name) return &l;
-    return nullptr;
-}
-
-const Element* find_element(const Layer* l, const std::string& name) {
-    if (!l) return nullptr;
-    for (const Element& e : l->elements)
-        if (e.name == name) return &e;
-    return nullptr;
-}
-
 bool starts(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }
 
 bool is_code_page(const std::string& p) {
@@ -55,6 +43,16 @@ bool is_code_page(const std::string& p) {
 bool is_two_player_page(const std::string& p) { return p == "ar/select_car_2p" || p == "ar/select_car_2p2"; }
 
 bool is_car_page(const std::string& p) { return p == "ar/select_car" || is_two_player_page(p); }
+
+// The car page's pictures (`pictures`) of the cars `labels`, in their order: "<label>", or "_<label>" for a label that
+// starts with a digit.
+std::vector<std::string> car_pictures(const std::vector<std::string>& labels, const std::vector<std::string>& pictures) {
+    std::vector<std::string> out;
+    for (const std::string& w : labels)
+        for (const std::string& n : {w, "_" + w})
+            if (std::find(pictures.begin(), pictures.end(), n) != pictures.end()) out.push_back(n);
+    return out;
+}
 
 // Ours: the Key Configuration page shows a "Controller Settings" button, in the middle of its
 // panel (bace_7: 64, 28, 512 x 324), in place of the original's DualShock 2 table: these
@@ -110,7 +108,6 @@ std::string page_music(const std::string& set, const std::string& p) {
 }
 
 int title_focus_after(std::string_view command) {
-    if (command == "go_arcade_menu") return kTitleArcade;
     if (command == "go_replay_theater") return kTitleReplay;
     if (command == "go_load_game_menu") return kTitleLoad;
     if (command == "go_save_game_menu") return kTitleSave;
@@ -241,7 +238,7 @@ void GameFlow::open_control(const std::string& set, const std::string& page, int
     std::string fpage = page;
     const MenuSet* gt = set == "gt_mode" ? &s : nullptr;
     const bool concept_set = set == "concept";
-    ctl_->initial_focus = [this, gt, concept_set, fpage, focus](const std::string& p) -> int {
+    ctl_->initial_focus = [this, &s, gt, concept_set, fpage, focus](const std::string& p) -> int {
         if (p == "ar/top") return arcade_game_;
         if (p == "ar/level") return std::min(difficulty_, 2);
         if (gt && p == "root") return title_focus_;
@@ -251,10 +248,7 @@ void GameFlow::open_control(const std::string& set, const std::string& page, int
             const ConceptHooks& ch = concept_hooks();
             std::string want = ch.last_grant ? ch.last_grant() : std::string();
             if (want.empty()) want = concept_status_item_.empty() ? std::string("game_status") : concept_status_item_;
-            if (auto it = sets_.find("concept"); it != sets_.end() && it->second)
-                if (const MenuSet::PageRef ref = it->second->page(p); ref.flow)
-                    for (size_t i = 0; i < ref.flow->items.size(); ++i)
-                        if (ref.flow->items[i].name == want) return int(i);
+            if (const int i = item_index(s.page(p).flow, want); i >= 0) return i;
         }
         if (concept_set) {
             // Concept's focus hooks (concept §5): the title on its focus, the category and license pages on
@@ -268,14 +262,15 @@ void GameFlow::open_control(const std::string& set, const std::string& page, int
             if (int f = race_page_focus_now(*gt, p); f >= 0) return f;
         return p == fpage ? focus : -1;
     };
+    // The game data opens with GT Mode's control and Concept's.
+    const GtModeHooks& h = gt_mode_hooks();
+    if (h.attach && !gt_attached_ && (concept_set || set == "gt_mode")) {
+        gt_attached_ = true;
+        h.attach(reader_, lang_);
+    }
     if (set == "concept") {
-        // Concept's control: the game data opens with it; the game decides which items are listed and enabled
-        // (the level page's Ace button, the category page's empty categories).
-        const GtModeHooks& h = gt_mode_hooks();
-        if (h.attach && !gt_attached_) {
-            gt_attached_ = true;
-            h.attach(reader_, lang_);
-        }
+        // Concept's control: the game decides which items are listed and enabled (the level page's Ace button, the
+        // category page's empty categories).
         ctl_->enabled = [this, &s](const std::string& p, const MblItem& item) {
             const ConceptHooks& ch = concept_hooks();
             // Game Status: an item answers once what it stands for is reached (M: the Concept spec open question 4);
@@ -283,11 +278,9 @@ void GameFlow::open_control(const std::string& set, const std::string& page, int
             if (p == "ar/status") return item.name == "game_status" || !ch.status_reached || ch.status_reached(item.name);
             // The category page: a category without a car for the course cannot be chosen (concept §5.6).
             if (p != "ar/select_category" && p != "ar/select_category2") return true;
-            const MenuSet::PageRef ref = s.page(p);
-            if (!ch.category_cars || !ref.flow) return true;
-            for (size_t i = 0; i < ref.flow->items.size(); ++i)
-                if (ref.flow->items[i].name == item.name) return ch.category_cars(int(i), course_) > 0;
-            return true;
+            if (!ch.category_cars) return true;
+            const int i = item_index(s.page(p).flow, item.name);
+            return i < 0 || ch.category_cars(i, course_) > 0;
         };
         ctl_->listed = [this, listed = h.listed](const std::string& p, const MblItem& item) {
             // The level page leaves its last item (Ace) out until L1 + R1 were held on it (concept §5.4).
@@ -295,18 +288,12 @@ void GameFlow::open_control(const std::string& set, const std::string& page, int
             return !listed || listed(p, item);
         };
     } else if (set == "gt_mode" || set == "setting" || set == "records" || presenting_) {
-        const GtModeHooks& h = gt_mode_hooks();
-        if (h.attach && !gt_attached_ && set == "gt_mode") {
-            gt_attached_ = true;
-            h.attach(reader_, lang_);
-        }
         ctl_->intercept = h.intercept;
         ctl_->enabled = h.enabled;
         ctl_->listed = h.listed;
         ctl_->initial_item = h.initial_item;
     } else if (set == "arcade") {
         // Arcade pages the game decides on (ar/goodies "Goal", ar/select_ending items).
-        const GtModeHooks& h = gt_mode_hooks();
         ctl_->intercept = h.intercept;
         ctl_->enabled = h.enabled;
     }
@@ -426,12 +413,8 @@ void GameFlow::open_save_page(SavePage::Mode m, Target back, Target ok, bool tra
 }
 
 void GameFlow::switch_control_now(const Target& t) {
-    if (const Target title = title_target(); t.set == title.set && t.page == title.page) {
-        switch_control(t.set, t.page, t.focus);
-        return;
-    }
     open_control(t.set, t.page, t.focus);
-    if (const GtModeHooks& h = gt_mode_hooks(); h.take_popup && ctl_ && t.set == "setting")
+    if (const GtModeHooks& h = gt_mode_hooks(); h.take_popup)
         if (std::string p = h.take_popup(); !p.empty()) ctl_->popup(p);
 }
 
@@ -565,9 +548,8 @@ bool GameFlow::show_presentation() {
     presenting_ = true;
     control_.clear(); // force a new controller for the presentation's set
     open_control(p->set, p->page, -1);
-    if (ctl_)
-        for (const std::string& l : p->layers) ctl_->set_layer(l, 1);
-    if (ctl_ && p->take_controls) ctl_->take_control();
+    for (const std::string& l : p->layers) ctl_->set_layer(l, 1);
+    if (p->take_controls) ctl_->take_control();
     return true;
 }
 
@@ -722,19 +704,24 @@ void GameFlow::tick(MenuKeys held) {
         logger_tick(held);
         return;
     }
+    // A name entry page's own keys, kept from its controller: Triangle / Square = Back Space (`back_space`: true when it
+    // took a character), Start jumps to the OK row.
+    auto name_entry_keys = [&](auto back_space) {
+        const MenuKeys pressed = held & MenuKeys(~held_name_);
+        held_name_ = held;
+        if (!ctl_->busy()) {
+            if ((pressed & key_bit(MenuKey::Cancel)) && back_space()) sounds_.push_back("cursor");
+            if (pressed & key_bit(MenuKey::Start)) ctl_->set_focus("free_command");
+        }
+        held &= MenuKeys(~(key_bit(MenuKey::Cancel) | key_bit(MenuKey::Start)));
+    };
     if (control_ == "memorycard") {
         // The slot page is code driven: the controller only animates the page's layers.
         if (name_mode_) {
             // Edit file name: the name entry page's text box (TextBox: a key's character goes
             // in at the cursor, OK confirms). Triangle / Square: Back Space (never leaves the
             // page); Start: to the OK row; L1 / R1: the cursor.
-            const MenuKeys pressed = held & MenuKeys(~held_name_);
-            held_name_ = held;
-            if ((pressed & key_bit(MenuKey::Cancel)) && !ctl_->busy() && name_box_.back_space())
-                sounds_.push_back("cursor");
-            if ((pressed & key_bit(MenuKey::Start)) && !ctl_->busy()) ctl_->set_focus("free_command");
-            held &= MenuKeys(~(key_bit(MenuKey::Cancel) | key_bit(MenuKey::Start)));
-            const bool cancel = false;
+            name_entry_keys([&] { return name_box_.back_space(); });
             ctl_->tick(held);
             if (const MenuKeys f = ctl_->fired(); f & (key_bit(MenuKey::L1) | key_bit(MenuKey::R1)))
                 if (name_box_.move((f & key_bit(MenuKey::L1)) ? -1 : 1)) sounds_.push_back("cursor");
@@ -751,7 +738,7 @@ void GameFlow::tick(MenuKeys held) {
                 } else if (e.kind == MenuEvent::Kind::Exit || e.kind == MenuEvent::Kind::Finish) {
                     name_mode_ = false;
                     open_control("memorycard", "file_operation", -1);
-                    save_page_.name_done(!cancel, name_box_.text);
+                    save_page_.name_done(true, name_box_.text);
                     return;
                 }
             }
@@ -808,16 +795,11 @@ void GameFlow::tick(MenuKeys held) {
     // Record name entry (presentation page): Triangle / Square = Back Space only, Start
     // jumps to the OK row (the original's controls; only OK ends the page). L1 / R1 move the
     // text box's cursor (the GT-mode bindings' page frame).
-    if (ctl_->has_page() && ctl_->page_name() == "name_entry") {
-        const MenuKeys pressed = held & MenuKeys(~held_name_);
-        held_name_ = held;
-        if (!ctl_->busy()) {
-            if (pressed & key_bit(MenuKey::Cancel))
-                if (const GtModeHooks& h = gt_mode_hooks(); h.name_backspace && h.name_backspace()) sounds_.push_back("cursor");
-            if (pressed & key_bit(MenuKey::Start)) ctl_->set_focus("free_command");
-        }
-        held &= MenuKeys(~(key_bit(MenuKey::Cancel) | key_bit(MenuKey::Start)));
-    }
+    if (ctl_->has_page() && ctl_->page_name() == "name_entry")
+        name_entry_keys([] {
+            const GtModeHooks& h = gt_mode_hooks();
+            return h.name_backspace && h.name_backspace();
+        });
     ctl_->tick(held);
     // Options, the music list (the page has no items: its list takes the keys; Cancel is the
     // page's, handled with its back action below).
@@ -1122,7 +1104,6 @@ void GameFlow::handle_gt(const MenuEvent& e) {
             logger_focus_ = 0; // REPLAY (the original's first focus)
             switch_control("logger", "top", -1);
         } else {
-            // Memory card, replays, logger, trade, ...: not reimplemented yet.
             log("not implemented: " + (a.empty() ? e.item : a) + " (page " + e.page + ")");
             if (e.page == "root" || e.page == "replay_theater") {
                 title_focus_ = e.page == "root" ? e.child : kTitleReplay;
@@ -1308,11 +1289,10 @@ void GameFlow::open_music_list(bool editable, bool tabs_focused) {
     // Ours: the list of the source chosen on the tabs (Original: the disc's, as the original).
     const race::MusicSource src = music_source();
     race::RacePlaylist list = music_playlist();
-    std::vector<MusicTrack> tracks = race_tracks();
+    std::vector<MusicTrack> tracks = src == race::MusicSource::Custom ? custom_tracks() : race_tracks();
     int split = -1;
     if (src == race::MusicSource::Custom) {
         list = music_lib_->playlist();
-        tracks = custom_tracks();
     } else if (src == race::MusicSource::Both) {
         // The disc's songs, then the player's; Order / Shuffle is the mix's (custom_music.h).
         std::vector<race::RacePlaylist::Song> songs = list.songs();
@@ -1492,16 +1472,8 @@ void GameFlow::handle_arcade(const MenuEvent& e) {
             else if (a == "two_player_battle") arcade_steps_ = {"ar/select_course", "ar/select_car_2p"};
             else if (a == "goodies") arcade_steps_ = {"ar/goodies"};
             else if (a == "i_link_battle") {
-                // i.LINK Battle over IP: the online lobby (docs/dev/ONLINE.md) instead of the
-                // original's ar/connect page; the arcade menu resumes when it closes.
-                GameRequest m;
-                m.kind = GameRequest::Kind::StartRace;
-                m.mode = "online_battle";
-                resume_set_ = "arcade";
-                resume_page_ = "ar/top";
-                resume_focus_ = -1;
-                arcade_pos_ = -1;
-                request_race(std::move(m));
+                // (The online lobby instead of the original's ar/connect page.)
+                request_online_lobby("arcade");
                 return;
             }
             else if (a == "load_guest_garage") {
@@ -1641,6 +1613,35 @@ void GameFlow::arcade_back() {
     }
 }
 
+void GameFlow::request_online_lobby(const char* set) {
+    GameRequest m;
+    m.kind = GameRequest::Kind::StartRace;
+    m.mode = "online_battle";
+    resume_set_ = set;
+    resume_page_ = "ar/top";
+    resume_focus_ = -1;
+    arcade_pos_ = -1;
+    request_race(std::move(m));
+}
+
+void GameFlow::fill_two_player_cars(GameRequest& r) const {
+    auto car_of = [](const TwoPlayer& t) {
+        std::string c = t.car >= 0 && t.car < int(t.cars.size()) ? t.cars[size_t(t.car)] : std::string();
+        if (!c.empty() && c[0] == '_') c.erase(0, 1);
+        return c;
+    };
+    const TwoPlayer& a = two_[0];
+    const TwoPlayer& b = two_[1];
+    r.car = car_of(a);
+    r.car_color = a.paint;
+    r.transmission = a.transmission;
+    r.tire_mode = a.tire_mode;
+    r.car2 = car_of(b);
+    r.car2_color = b.paint;
+    r.transmission2 = b.transmission;
+    r.tire_mode2 = b.tire_mode;
+}
+
 void GameFlow::arcade_start_race() {
     GameRequest r;
     r.page = arcade_steps_.empty() ? "ar/top" : arcade_steps_.back();
@@ -1654,23 +1655,9 @@ void GameFlow::arcade_start_race() {
         r.tire_mode = tire_mode_;
     }
     if (arcade_action_ == "two_player_battle") {
-        const TwoPlayer& a = two_[0];
-        const TwoPlayer& b = two_[1];
-        auto car_of = [](const TwoPlayer& t) {
-            std::string c = t.car >= 0 && t.car < int(t.cars.size()) ? t.cars[size_t(t.car)] : std::string();
-            if (!c.empty() && c[0] == '_') c.erase(0, 1);
-            return c;
-        };
-        r.car = car_of(a);
-        r.car_class = two_player_classes()[size_t(a.cls)];
-        r.car_color = a.paint;
-        r.transmission = a.transmission;
-        r.tire_mode = a.tire_mode;
-        r.car2 = car_of(b);
-        r.car2_class = two_player_classes()[size_t(b.cls)];
-        r.car2_color = b.paint;
-        r.transmission2 = b.transmission;
-        r.tire_mode2 = b.tire_mode;
+        fill_two_player_cars(r);
+        r.car_class = two_player_classes()[size_t(two_[0].cls)];
+        r.car2_class = two_player_classes()[size_t(two_[1].cls)];
     }
     if (arcade_action_ == "single_race") {
         r.mode = "single_race";
@@ -1719,7 +1706,6 @@ std::string GameFlow::carousel_disabled() const {
 }
 
 void GameFlow::build_carousel(const std::string& page) {
-    carousel_ = {};
     carousel_.page = page;
     MenuSet::PageRef ref = set_->page(page);
     if (!ref) return;
@@ -1742,13 +1728,8 @@ void GameFlow::build_carousel(const std::string& page) {
         h.arcade_entries(page, arcade_action_, car_class_, carousel_.entries);
     // Concept's car page: the chosen category's open cars for the course (the pictures the page has, in the
     // game's order; a picture is named "_<label>" when the label starts with a digit).
-    if (const ConceptHooks& ch = concept_hooks(); concept_ && page == "ar/select_car" && ch.cars) {
-        std::vector<std::string> open;
-        for (const std::string& w : ch.cars(car_class_, course_))
-            for (const std::string& n : {w, "_" + w})
-                if (std::find(carousel_.entries.begin(), carousel_.entries.end(), n) != carousel_.entries.end()) open.push_back(n);
-        carousel_.entries = std::move(open);
-    }
+    if (const ConceptHooks& ch = concept_hooks(); concept_ && page == "ar/select_car" && ch.cars)
+        carousel_.entries = car_pictures(ch.cars(car_class_, course_), carousel_.entries);
     if (carousel_.entries.empty()) return; // (nothing open, e.g. Concept's Single Race before a course license)
     // Remember the previous choice.
     const std::string& prev = page == "ar/select_course" || page == "ar/select_compulsory" ? course_
@@ -1849,7 +1830,6 @@ const Element* GameFlow::first_strip_icon(const Layer* hidden) const {
 
 bool GameFlow::carousel_strip_window(SDL_FRect& window) const {
     const Carousel& c = carousel_;
-    if (c.entries.empty() || !ctl_ || !ctl_->page()) return false;
     const Layer* hidden = find_layer(ctl_->page().layout(), "hidden");
     const Element* strip = find_element(hidden, strip_name(c.page));
     const Element* icon = first_strip_icon(hidden);
@@ -1862,7 +1842,6 @@ bool GameFlow::carousel_strip_window(SDL_FRect& window) const {
 
 void GameFlow::animate_carousel(int move, int prev_index) {
     Carousel& c = carousel_;
-    if (c.entries.empty()) return;
     const std::string& id = c.entries[size_t(c.index)];
     if (move) {
         // The old art slides out with the cross and fades over 16 frames; the new art
@@ -1977,20 +1956,87 @@ void GameFlow::car_step_draws(std::vector<ElementDraw>& out, const MenuSet::Page
     }
 }
 
+namespace {
+
+// A CircleGauge centered at (gx, gy) on gauge element `ge`: a ring 22..238 degrees in the background color and, with
+// `value_arc`, the value `f`'s arc from 230 degrees clockwise, orange up to 80 % and red beyond.
+void circle_gauge(std::vector<ElementDraw>& out, const Element& ge, float gx, float gy, float alpha, float f, bool value_arc) {
+    auto arc = [&](float rx, float ry, float a0, float a1, float t, SDL_FColor col) {
+        ElementDraw d;
+        d.kind = ElementDraw::Kind::Arc;
+        d.has_box = true;
+        d.box = {gx - rx, gy - ry, 2 * rx, 2 * ry};
+        d.level = a0;
+        d.level2 = a1;
+        d.arc_thickness = t;
+        d.fill = col;
+        d.alpha = alpha;
+        d.z = ge.z;
+        out.push_back(d);
+    };
+    const SDL_FColor bg{0.2f, 0.2f, 0.2f, 1}, orange{1, 0.6f, 0, 1}, red{1, 0, 0, 1};
+    arc(ge.w + 4, ge.h + 4, 22, 238, 0.5f, bg);
+    if (!value_arc) return;
+    float end = 230.0f - 200.0f * f;
+    if (f < 0.8f) arc(ge.w, ge.h, end, 230, 0.3f, orange);
+    else {
+        arc(ge.w, ge.h, 70, 230, 0.3f, orange);
+        arc(ge.w, ge.h, end, 70, 0.3f, red);
+    }
+}
+
+// A car page's color column around paint position `paint_pos` (center slot at (cx, cy)): clipped to one slot above
+// and five below the center slot, each chip filled with its color inside its outline.
+void paint_chips(std::vector<ElementDraw>& out, const Element& chip, const std::vector<std::pair<std::string, u32>>& cols,
+                 float cx, float cy, float alpha, float paint_pos) {
+    const SDL_FRect outline_band{cx - 20, cy - 5.5f * 18.0f, 40, 7 * 18.0f};
+    auto fill = [&](float x, float y, float w, float hh, SDL_FColor col, const SDL_FRect& band) {
+        ElementDraw d;
+        d.kind = ElementDraw::Kind::Fill;
+        d.has_box = true;
+        d.box = {x, y, w, hh};
+        d.fill = col;
+        d.alpha = alpha;
+        d.has_clip = true;
+        d.clip = band;
+        d.z = chip.z;
+        out.push_back(d);
+    };
+    // Outlines in light grey: the column's background is as dark as the old 0.22
+    // grey, which left only the filled chip visible.
+    const SDL_FColor grey{0.66f, 0.66f, 0.70f, 1};
+    for (int i = 0; i < int(cols.size()); ++i) {
+        float s = float(i) - paint_pos;
+        if (s < -2 || s > 6) continue;
+        float y = cy - s * 18.0f - chip.h * 0.5f, x = cx - chip.w * 0.5f;
+        fill(x, y, chip.w, 1, grey, outline_band);
+        fill(x, y + chip.h - 1, chip.w, 1, grey, outline_band);
+        fill(x, y, 1, chip.h, grey, outline_band);
+        fill(x + chip.w - 1, y, 1, chip.h, grey, outline_band);
+        u32 rgb = cols[size_t(i)].second;
+        fill(x + 1, y + 1, chip.w - 2, chip.h - 2,
+             {float(rgb & 0xFF) / 255.0f, float((rgb >> 8) & 0xFF) / 255.0f,
+              float((rgb >> 16) & 0xFF) / 255.0f, 1},
+             outline_band); // every visible chip shows its colour
+    }
+}
+
+} // namespace
+
 void GameFlow::car_gauge_draws(std::vector<ElementDraw>& out, const Layer* hidden, const std::string& id) const {
     const Carousel& c = carousel_;
     const GtModeHooks& h = gt_mode_hooks();
     if (!h.arcade_gauges) return;
     static const char* const kGauge[3] = {"handling_gauge", "speed_gauge", "acceleration_gauge"};
-    if (concept_) {
-        // Concept's BarGauges (concept §5.7): each bar's art shown up to its value, with the CircleGauge's
-        // sweep to full and back (M: the bars' own motion was not read).
-        std::array<float, 3> v = h.arcade_gauges(id);
-        float rise = std::min(1.0f, 0.04f * float(c.age));
-        for (int g = 0; g < 3; ++g) {
-            const Element* ge = find_element(hidden, kGauge[g]);
-            if (!ge) continue;
-            float f = c.age <= 25 ? rise : std::max(v[size_t(g)], 1.0f - 0.02f * float(c.age - 25));
+    std::array<float, 3> v = h.arcade_gauges(id);
+    float rise = std::min(1.0f, 0.04f * float(c.age));
+    for (int g = 0; g < 3; ++g) {
+        const Element* ge = find_element(hidden, kGauge[g]);
+        if (!ge) continue;
+        float f = c.age <= 25 ? rise : std::max(v[size_t(g)], 1.0f - 0.02f * float(c.age - 25));
+        if (concept_) {
+            // Concept's BarGauges (concept §5.7): each bar's art shown up to its value, with the CircleGauge's
+            // sweep to full and back (M: the bars' own motion was not read).
             ElementDraw d;
             d.scene = ctl_->page().scene;
             d.element = ge;
@@ -2001,43 +2047,13 @@ void GameFlow::car_gauge_draws(std::vector<ElementDraw>& out, const Layer* hidde
             d.clip = {ge->x + d.dx, ge->y + d.dy, ge->w * std::clamp(f, 0.0f, 1.0f), ge->h};
             d.z = ge->z;
             out.push_back(d);
+            continue;
         }
-        return;
-    }
-    // The three CircleGauges (riding on the cross with the car's art): a ring 22..238 degrees in the background
-    // colour and the value arc from 230 degrees clockwise, orange up to 80 % and red beyond; each new car sweeps to
-    // full (+0.04 per frame) and settles back (-0.02 per frame).
-    std::array<float, 3> v = h.arcade_gauges(id);
-    float rise = std::min(1.0f, 0.04f * float(c.age));
-    for (int g = 0; g < 3; ++g) {
-        const Element* ge = find_element(hidden, kGauge[g]);
-        if (!ge) continue;
-        float f = c.age <= 25 ? rise : std::max(v[size_t(g)], 1.0f - 0.02f * float(c.age - 25));
+        // The three CircleGauges (riding on the cross with the car's art); each new car sweeps to full (+0.04 per
+        // frame) and settles back (-0.02 per frame).
         float gx = ge->x + ge->w * 0.5f + c.cross_x + c.art_offset, gy = ge->y + ge->h * 0.5f + c.oy;
         float alpha = std::min(1.0f, float(c.age) / 24.0f);
-        auto arc = [&](float rx, float ry, float a0, float a1, float t, SDL_FColor col) {
-            ElementDraw d;
-            d.kind = ElementDraw::Kind::Arc;
-            d.has_box = true;
-            d.box = {gx - rx, gy - ry, 2 * rx, 2 * ry};
-            d.level = a0;
-            d.level2 = a1;
-            d.arc_thickness = t;
-            d.fill = col;
-            d.alpha = alpha;
-            d.z = ge->z;
-            out.push_back(d);
-        };
-        const SDL_FColor bg{0.2f, 0.2f, 0.2f, 1}, orange{1, 0.6f, 0, 1}, red{1, 0, 0, 1};
-        arc(ge->w + 4, ge->h + 4, 22, 238, 0.5f, bg);
-        if (f > 0) {
-            float end = 230.0f - 200.0f * f;
-            if (f < 0.8f) arc(ge->w, ge->h, end, 230, 0.3f, orange);
-            else {
-                arc(ge->w, ge->h, 70, 230, 0.3f, orange);
-                arc(ge->w, ge->h, end, 70, 0.3f, red);
-            }
-        }
+        circle_gauge(out, *ge, gx, gy, alpha, f, f > 0);
     }
 }
 
@@ -2128,7 +2144,6 @@ std::vector<ElementDraw> GameFlow::draw_list_impl() const {
             std::map<std::string, std::pair<float, float>> place; // name -> (x, y)
             const float top = win->y + win->h;
             for (size_t r = 0; r < rows.size(); ++r) {
-                if (!rows[r].flow) continue;
                 const float y = top - 32.0f - 36.0f * float(r);
                 place[rows[r].flow->name] = {win->x - 16.0f, y}; // the row (544 wide, centred on the window)
                 const auto& kids = rows[r].flow->children;
@@ -2410,38 +2425,7 @@ std::vector<ElementDraw> GameFlow::draw_list_impl() const {
             if (chip && !cols.empty()) {
                 const int cur = std::clamp(car_paint_, 0, int(cols.size()) - 1);
                 const float cx = chip->x + chip->w * 0.5f + dx, cy = chip->y + chip->h * 0.5f + c.oy;
-                // Clip band: one slot above and five below the centre slot, each chip filled with
-                // its colour inside its outline; the column eases (30 % per frame).
-                const SDL_FRect outline_band{cx - 20, cy - 5.5f * 18.0f, 40, 7 * 18.0f};
-                auto fill = [&](float x, float y, float w, float hh, SDL_FColor col, const SDL_FRect& band) {
-                    ElementDraw d;
-                    d.kind = ElementDraw::Kind::Fill;
-                    d.has_box = true;
-                    d.box = {x, y, w, hh};
-                    d.fill = col;
-                    d.alpha = alpha;
-                    d.has_clip = true;
-                    d.clip = band;
-                    d.z = chip->z;
-                    out.push_back(d);
-                };
-                // Outlines in light grey: the column's background is as dark as the old 0.22
-                // grey, which left only the filled chip visible.
-                const SDL_FColor grey{0.66f, 0.66f, 0.70f, 1};
-                for (int i = 0; i < int(cols.size()); ++i) {
-                    float s = float(i) - c.paint_pos;
-                    if (s < -2 || s > 6) continue;
-                    float y = cy - s * 18.0f - chip->h * 0.5f, x = cx - chip->w * 0.5f;
-                    fill(x, y, chip->w, 1, grey, outline_band);
-                    fill(x, y + chip->h - 1, chip->w, 1, grey, outline_band);
-                    fill(x, y, 1, chip->h, grey, outline_band);
-                    fill(x + chip->w - 1, y, 1, chip->h, grey, outline_band);
-                    u32 rgb = cols[size_t(i)].second;
-                    fill(x + 1, y + 1, chip->w - 2, chip->h - 2,
-                         {float(rgb & 0xFF) / 255.0f, float((rgb >> 8) & 0xFF) / 255.0f,
-                          float((rgb >> 16) & 0xFF) / 255.0f, 1},
-                         outline_band); // every visible chip shows its colour
-                }
+                paint_chips(out, *chip, cols, cx, cy, alpha, c.paint_pos); // (the column eases, 30 % per frame)
                 auto arrow = [&](const char* name, float y) {
                     if (const Element* a = find_element(hidden, name)) {
                         ElementDraw d;
@@ -2470,7 +2454,6 @@ std::vector<ElementDraw> GameFlow::draw_list_impl() const {
                 const int n = int(lines.size());
                 for (int j = std::max(0, c.age / 60 - 3); n > 0 && j <= c.age / 60; ++j) {
                     int t = c.age - j * 60;
-                    if (t < 0 || t >= 240) continue;
                     float a = t < 30 ? float(t) / 30.0f : t > 210 ? float(240 - t) / 30.0f : 1.0f;
                     float y = spec->y + float(t) * 40.0f / 60.0f;
                     const auto& [label, value] = lines[size_t(j % n)];
@@ -2532,7 +2515,7 @@ const std::vector<std::string>& GameFlow::two_player_classes() {
 }
 
 void GameFlow::two_player_open() {
-    const GtModeHooks& h = gt_mode_hooks();
+    const bool dirt = !concept_ && arcade_course_dirt();
     for (TwoPlayer& t : two_) {
         int cls = t.cls;
         t = TwoPlayer{};
@@ -2540,7 +2523,6 @@ void GameFlow::two_player_open() {
         t.transmission = transmission_; // the Options menu's AT / MT
         t.assist = assist_;             // ... and its driving aids (Concept's assist step)
         // On entering the class row: a dirt course forces Dirt, a road course moves off Dirt.
-        bool dirt = h.arcade_disabled && !h.arcade_disabled("ar/select_class", course_, "class_c").empty();
         if (concept_) { // every class has road and dirt entries: any class on any course
             t.cls = std::min(t.cls, 4);
             continue;
@@ -2601,11 +2583,7 @@ bool GameFlow::two_player_step(int p, MenuKeys f) {
     t.paint_pos += (float(t.paint) - t.paint_pos) * 0.3f;
     // Concept's pod race: no class to pick; each player's car row is the pod's class (its one car).
     if (concept_ && concept_pod_ && t.state == 2) {
-        t.cars.clear();
-        if (ch.cars)
-            for (const std::string& w : ch.cars(car_class_, course_))
-                for (const std::string& n : {w, "_" + w})
-                    if (std::find(raw_cars_.begin(), raw_cars_.end(), n) != raw_cars_.end()) t.cars.push_back(n);
+        t.cars = ch.cars ? car_pictures(ch.cars(car_class_, course_), raw_cars_) : std::vector<std::string>{};
         if (t.cars.empty()) { // (the page has no picture of it: back to the pod race's page)
             concept_pod_ = 0;
             arcade_pos_ = -1;
@@ -2630,16 +2608,14 @@ bool GameFlow::two_player_step(int p, MenuKeys f) {
                 sounds_.push_back("disable");
             } else {
                 sounds_.push_back("next");
-                t.cars = raw_cars_;
                 if (concept_ && ch.cars && ch.category_class) {
                     // Concept: the class's open cars for the course (the pictures the page has).
-                    std::vector<std::string> open;
-                    for (const std::string& w : ch.cars(ch.category_class(t.cls), course_))
-                        for (const std::string& n : {w, "_" + w})
-                            if (std::find(raw_cars_.begin(), raw_cars_.end(), n) != raw_cars_.end()) open.push_back(n);
-                    t.cars = std::move(open);
+                    t.cars = car_pictures(ch.cars(ch.category_class(t.cls), course_), raw_cars_);
                     if (t.cars.empty()) sounds_.back() = "disable";
-                } else if (h.arcade_entries) h.arcade_entries("ar/select_car", arcade_action_, c, t.cars);
+                } else {
+                    t.cars = raw_cars_;
+                    if (h.arcade_entries) h.arcade_entries("ar/select_car", arcade_action_, c, t.cars);
+                }
                 t.car = 0, t.paint = 0, t.age = 0, t.scroll = 0, t.pulse = 1;
                 t.state = t.cars.empty() ? 2 : 4;
             }
@@ -2690,18 +2666,9 @@ bool GameFlow::two_player_step(int p, MenuKeys f) {
             t.state = 4;
         }
         break;
-    case 8: // RACING / DRIFT
-        if (lr) clamp_move(t.tire_mode, 2);
-        else if (ok) {
-            sounds_.push_back("next");
-            t.state = 9;
-        } else if (cancel) {
-            sounds_.push_back("cancel");
-            t.state = 6;
-        }
-        break;
+    case 8:  // RACING / DRIFT
     case 10: // Concept's driving assist: three choices
-        if (lr) clamp_move(t.assist, 3);
+        if (lr) clamp_move(t.state == 8 ? t.tire_mode : t.assist, t.state == 8 ? 2 : 3);
         else if (ok) {
             sounds_.push_back("next");
             t.state = 9;
@@ -2764,7 +2731,7 @@ void GameFlow::two_player_draw(std::vector<ElementDraw>& out) const {
         const int focus = class_row ? t.cls : t.car;
         if (strip && (class_row || t.state == 4)) {
             auto image = [&](const std::string& id) { return class_row ? id : entry_image(id); };
-            const Element* icon0 = row.empty() ? nullptr : el(image(row.front()) + "_mini");
+            const Element* icon0 = el(image(row.front()) + "_mini");
             float step = icon0 ? icon0->w + 4.0f : 44.0f, total = float(row.size()) * step - 4.0f;
             float left = float(focus) * step, W = strip->w, off;
             if (total <= W) off = (W - total) * 0.5f;
@@ -2800,7 +2767,6 @@ void GameFlow::two_player_draw(std::vector<ElementDraw>& out) const {
             put_scaled(el(classes[size_t(t.cls)] + "_logo"), mx(172.5f), 160.5f, fade);
             continue;
         }
-        if (t.cars.empty()) continue;
         const std::string& id = t.cars[size_t(t.car)];
         put_scaled(el(entry_image(id)), mx(192.0f), 70.0f, 1);
         if (t.state == 4) {
@@ -2823,25 +2789,7 @@ void GameFlow::two_player_draw(std::vector<ElementDraw>& out) const {
                     const Element* ge = el(kGauge[g] + sfx);
                     if (!ge) continue;
                     float fv = t.age <= 25 ? rise : std::max(v[size_t(g)], 1.0f - 0.02f * float(t.age - 25));
-                    float gx = ge->x + ge->w * 0.5f, gy = ge->y + ge->h * 0.5f;
-                    auto arc = [&](float rx, float ry, float a0, float a1, float th, SDL_FColor col) {
-                        ElementDraw d;
-                        d.kind = ElementDraw::Kind::Arc;
-                        d.has_box = true;
-                        d.box = {gx - rx, gy - ry, 2 * rx, 2 * ry};
-                        d.level = a0, d.level2 = a1, d.arc_thickness = th;
-                        d.fill = col;
-                        d.alpha = fade;
-                        d.z = ge->z;
-                        out.push_back(d);
-                    };
-                    arc(ge->w + 4, ge->h + 4, 22, 238, 0.5f, {0.2f, 0.2f, 0.2f, 1});
-                    float end = 230.0f - 200.0f * fv;
-                    if (fv < 0.8f) arc(ge->w, ge->h, end, 230, 0.3f, {1, 0.6f, 0, 1});
-                    else {
-                        arc(ge->w, ge->h, 70, 230, 0.3f, {1, 0.6f, 0, 1});
-                        arc(ge->w, ge->h, end, 70, 0.3f, {1, 0, 0, 1});
-                    }
+                    circle_gauge(out, *ge, ge->x + ge->w * 0.5f, ge->y + ge->h * 0.5f, fade, fv, true);
                 }
             }
             // Colour column (no name on this page).
@@ -2849,34 +2797,7 @@ void GameFlow::two_player_draw(std::vector<ElementDraw>& out) const {
                 if (const Element* chip = el("color_chip" + sfx)) {
                     auto cols = h.arcade_colors(id);
                     const float cx = chip->x + chip->w * 0.5f, cy = chip->y + chip->h * 0.5f;
-                    const SDL_FRect outline_band{cx - 20, cy - 5.5f * 18.0f, 40, 7 * 18.0f};
-                    auto fill = [&](float x, float y, float w, float hh, SDL_FColor col, const SDL_FRect& band) {
-                        ElementDraw d;
-                        d.kind = ElementDraw::Kind::Fill;
-                        d.has_box = true;
-                        d.box = {x, y, w, hh};
-                        d.fill = col;
-                        d.alpha = fade;
-                        d.has_clip = true;
-                        d.clip = band;
-                        d.z = chip->z;
-                        out.push_back(d);
-                    };
-                    for (int i = 0; i < int(cols.size()); ++i) {
-                        float s = float(i) - t.paint_pos;
-                        if (s < -2 || s > 6) continue;
-                        float y = cy - s * 18.0f - chip->h * 0.5f, x = cx - chip->w * 0.5f;
-                        const SDL_FColor grey{0.66f, 0.66f, 0.70f, 1}; // light outlines (see the 1P page)
-                        fill(x, y, chip->w, 1, grey, outline_band);
-                        fill(x, y + chip->h - 1, chip->w, 1, grey, outline_band);
-                        fill(x, y, 1, chip->h, grey, outline_band);
-                        fill(x + chip->w - 1, y, 1, chip->h, grey, outline_band);
-                        u32 rgb = cols[size_t(i)].second;
-                        fill(x + 1, y + 1, chip->w - 2, chip->h - 2,
-                             {float(rgb & 0xFF) / 255.0f, float((rgb >> 8) & 0xFF) / 255.0f,
-                              float((rgb >> 16) & 0xFF) / 255.0f, 1},
-                             outline_band);
-                    }
+                    paint_chips(out, *chip, cols, cx, cy, fade, t.paint_pos);
                     auto arrow = [&](const char* name, float y) {
                         if (const Element* a = el(name)) put_box(a, {cx - a->w * 0.5f, y - a->h * 0.5f, a->w, a->h}, fade, a->z);
                     };
@@ -2955,7 +2876,6 @@ void GameFlow::theater_tick(MenuKeys held) {
         return;
     }
     const TheaterEntry* e = theater_.chosen();
-    if (!e) return;
     if (from_logger) {
         // LOAD A / LOAD B: the track's file and info, back to the Analyzer.
         LoggerTrack& t = logger_tracks_[theater_from_ == TheaterFrom::LoggerA ? 0 : 1];

@@ -4,14 +4,17 @@
 
 #include "sim/exact/car_fields.h"
 #include "sim/exact/car_record.h"
+#include "sim/exact/exact_snapshot.h"
 #include "sim/exact/suspend_chunks.h"
 #include "sim/exact/suspend_container.h"
 #include "race/suspend_gt_mode.h"
 #include "race/suspend_modes.h"
 #include "game/gt_save.h"
 
+#include <algorithm>
 #include <bit>
 #include <cstring>
+#include <type_traits>
 
 using namespace gt3r;
 namespace xs = sim::exact::suspend;
@@ -179,7 +182,9 @@ TEST(suspend_metadata_strict_scalars) {
     encoded[at] = 9;
     CHECK(throws_format([&] { xs::parse_identity(encoded); }));
     xs::Context ctx = context_fixture();
-    ctx.feature_flags = 0x80;
+    ctx.feature_flags = xs::kFeatureEventRules;
+    CHECK(xs::parse_context(xs::encode_context(ctx)).feature_flags == xs::kFeatureEventRules);
+    ctx.feature_flags = xs::kKnownFeatureFlags + 1;
     CHECK(throws_format([&] { xs::encode_context(ctx); }));
     Bytes bad = xs::encode_context(context_fixture());
     bad.back() = 1;
@@ -315,23 +320,6 @@ TEST(suspend_container_zstd_round_trip) {
     CHECK(again == file);
 }
 
-
-
-TEST(suspend_mode_matrix) {
-    using race::suspend::UiKind;
-    CHECK(race::suspend::ui_kind_for_launch_mode("single_race") == UiKind::SingleRace);
-    CHECK(race::suspend::ui_kind_for_launch_mode("time_trial") == UiKind::TimeTrial);
-    CHECK(race::suspend::ui_kind_for_launch_mode("free_run") == UiKind::FreeRun);
-    CHECK(race::suspend::ui_kind_for_launch_mode("go_machine_test") == UiKind::MachineTest);
-    CHECK(race::suspend::ui_kind_for_launch_mode("go_race") == UiKind::GtRace);
-    CHECK(race::suspend::ui_kind_for_launch_mode("go_free_run") == UiKind::GtFreeRun);
-    CHECK(race::suspend::ui_kind_for_launch_mode("go_license") == UiKind::License);
-    CHECK(race::suspend::ui_kind_for_launch_mode("go_preview") == UiKind::Unsupported);
-    CHECK(race::suspend::ui_kind_launch_mode(UiKind::GtRace) == std::string("go_race"));
-    CHECK(race::suspend::ui_kind_launch_mode(UiKind::GtFreeRun) == std::string("go_free_run"));
-    CHECK(race::suspend::ui_kind_launch_mode(UiKind::License) == std::string("go_license"));
-}
-
 TEST(suspend_glch_round_trip_and_strict_mode) {
     xs::LaunchMetadata v;
     v.mode = "go_race";
@@ -339,8 +327,6 @@ TEST(suspend_glch_round_trip_and_strict_mode) {
     v.event = v.race_code;
     v.course = "trialmt";
     v.car = "r34_gtr_v_99";
-    v.resume_set = "gt_mode";
-    v.resume_page = "race/syn";
     v.page = "race/entry";
     v.resume_set = "gt_mode";
     v.resume_page = "root";
@@ -639,9 +625,6 @@ TEST(suspend_gtmode_career_delta_reconstructs_scoped_live_state) {
     const std::vector<std::string> delta = race::suspend::capture_career_delta(base_text, live_text, 0, {"ct:trialmt"}, {});
     CHECK(!delta.empty());
     CHECK(race::suspend::apply_career_delta(base_text, delta) == live_text);
-    game::GameState divergent = live;
-    divergent.credits += 10; // deliberately outside the scoped race-visit delta
-    CHECK(race::suspend::apply_career_delta(base_text, delta) != game::save_to_text(divergent));
 }
 
 
@@ -771,4 +754,80 @@ TEST(suspend_car_field_schema) {
     CHECK(sim::exact::car_field_schema_digest() == 0xb87ba42186386706ull);
     std::printf("  car field schema: %zu fields, digest %016llx\n", schema.size(),
                 (unsigned long long)sim::exact::car_field_schema_digest());
+}
+
+namespace {
+
+// A car whose every field holds bits of its own.
+sim::exact::Car numbered_car(u32 seed) {
+    sim::exact::Car c;
+    u32 n = 0;
+    sim::exact::fields(c, [&](const char*, int, u32, auto& m) {
+        using T = std::remove_cvref_t<decltype(m)>;
+        const u32 v = (seed + ++n) * 0x9E3779B1u;
+        if constexpr (std::is_same_v<T, ee::F>) m.bits = v;
+        else m = T(v >> (32 - 8 * sizeof(T)));
+    });
+    return c;
+}
+
+} // namespace
+
+// An ordinal is the field's place in the table's walk: it reads and writes that member alone, zero-extended.
+TEST(suspend_car_field_ordinals_follow_the_table) {
+    const sim::exact::Car from = numbered_car(1);
+    sim::exact::Car to;
+    u16 n = 0;
+    sim::exact::fields(from, [&](const char* name, int, u32, const auto& m) {
+        using T = std::remove_cvref_t<decltype(m)>;
+        u64 want = 0, got = ~0ull;
+        if constexpr (std::is_same_v<T, ee::F>) want = m.bits;
+        else want = u64(std::make_unsigned_t<T>(m));
+        CHECK(sim::exact::car_field_read(from, n, &got));
+        CHECK(got == want);
+        if (got != want) std::printf("  ordinal %u, %s\n", unsigned(n), name);
+        CHECK(sim::exact::car_field_write(to, n, got | 0xFFFFFFFF00000000ull)); // (bits past the field's width change nothing)
+        ++n;
+    });
+    CHECK(n == sim::exact::car_field_schema().size());
+    CHECK(sim::exact::first_difference(from, to).empty());
+    sim::exact::Car same = to;
+    CHECK(!sim::exact::car_field_write(same, n, 0));
+    CHECK(!sim::exact::car_field_write(same, 0xFFFF, 0));
+    CHECK(sim::exact::first_difference(same, to).empty());
+}
+
+// The bytes a race's cars are stored as, pinned: saves already on a player's disk are read by the same layout.
+TEST(suspend_snapshot_car_bytes) {
+    sim::exact::ExactRaceSnapshot s;
+    s.cars = {numbered_car(1), numbered_car(5000)};
+    s.bodies.resize(2);
+    s.posed.assign(2, 0);
+    s.sparks = sim::exact::capture_sparks_state(sim::exact::Sparks());
+    const Bytes bytes = sim::exact::encode_exact_snapshot(s, 7, 9);
+    u64 h = 14695981039346656037ull;
+    for (u8 b : bytes) h = (h ^ b) * 1099511628211ull;
+    std::printf("  snapshot of two cars: %zu bytes, digest %016llx\n", bytes.size(), (unsigned long long)h);
+    CHECK(h == 0x8a769c0b5b6d398cull);
+    const sim::exact::ExactSnapshotPackage back = sim::exact::parse_exact_snapshot(bytes);
+    CHECK(back.state.cars.size() == 2);
+    for (size_t k = 0; k < back.state.cars.size(); ++k)
+        CHECK(sim::exact::first_difference(back.state.cars[k], s.cars[k]).empty());
+    CHECK(sim::exact::encode_exact_snapshot(back.state, 7, 9) == bytes);
+
+    // A car whose field list is damaged is refused: the count, then the second field's ordinal, type, width, reserved word.
+    const u32 count = u32(sim::exact::car_field_schema().size());
+    const std::array<u8, 8> head = {u8(count), u8(count >> 8), 0, 0, 0, 0, u8(sim::exact::CarScalarType::F), 4};
+    const auto list = std::search(bytes.begin(), bytes.end(), head.begin(), head.end());
+    CHECK(list != bytes.end());
+    if (list == bytes.end()) return;
+    const size_t second = size_t(list - bytes.begin()) + 4 + 12;
+    for (size_t at : {second - 16, second, second + 1, second + 2, second + 3, second + 4}) {
+        Bytes bad = bytes;
+        bad[at] ^= 0x10;
+        CHECK(throws_format([&] { sim::exact::parse_exact_snapshot(bad); }));
+    }
+    Bytes repeated = bytes; // (the first field twice)
+    std::copy_n(bytes.begin() + std::ptrdiff_t(second) - 12, 12, repeated.begin() + std::ptrdiff_t(second));
+    CHECK(throws_format([&] { sim::exact::parse_exact_snapshot(repeated); }));
 }

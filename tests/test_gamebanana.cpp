@@ -396,6 +396,7 @@ TEST(gamebanana_custom_settings_survive_compatible_updates) {
     save_settings(s.job, s.data, 26834, mod, receipt, "blue-sky", edit);
     CHECK(inventory(s.job, s.data, 26834, {mod}).at(1).conflict.empty());
     auto update = controls;
+    update.insert(update.find("setting.bloom") + 7, "s"); // new package uses the canonical spelling
     update.replace(update.find("0.75"), 4, "0.5");
     s.id = 6;
     package(update);

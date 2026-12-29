@@ -1,6 +1,7 @@
 #include "render/gpu_model.h"
 
 #include "base/log.h"
+#include "base/texel_hash.h"
 #include "render/deferred_uploads.h"
 #include "render/rt_bvh.h"
 
@@ -136,19 +137,23 @@ bool ensure_buffer(SDL_GPUDevice* device, SDL_GPUBufferUsageFlags usage, SDL_GPU
     return true;
 }
 
+// The least alpha byte of a run of texels, all of them read (without a way out in the middle the compiler reads several at
+// a time). Alpha is a texel's top byte, so the least texel has the least alpha.
+u8 run_min_alpha(const u32* rgba, size_t count) {
+    u32 least = ~u32(0);
+    for (size_t i = 0; i < count; ++i) least = std::min(least, rgba[i]);
+    return u8(least >> 24);
+}
+
 u8 texture_min_alpha(const u32* rgba, size_t count) {
+    constexpr size_t kRun = 256;
     u8 m = 255;
-    for (size_t i = 0; i < count; ++i) {
-        const u8 a = u8(rgba[i] >> 24);
-        if (a < m) {
-            m = a;
-            if (m == 0) break;
-        }
-    }
+    for (size_t i = 0; i < count && m > 0; i += kRun) m = std::min(m, run_min_alpha(rgba + i, std::min(kRun, count - i)));
     return m;
 }
 
-u8 texture_region_min_alpha(const scene::Texture& t, const float uvr[4]) {
+// The least alpha in the texture's region `uvr`. `whole`: the whole texture's, which ends the search where it is met.
+u8 texture_region_min_alpha(const scene::Texture& t, const float uvr[4], u8 whole) {
     const int w = int(t.width), h = int(t.height);
     if (w <= 0 || h <= 0 || t.rgba.size() < size_t(w) * size_t(h)) return 255;
     const bool has_u = uvr[2] > uvr[0], has_v = uvr[3] > uvr[1];
@@ -157,17 +162,28 @@ u8 texture_region_min_alpha(const scene::Texture& t, const float uvr[4]) {
     const int y0 = has_v ? std::clamp(int(std::floor(uvr[1] * float(h))), 0, h - 1) : 0;
     const int y1 = has_v ? std::clamp(int(std::ceil(uvr[3] * float(h))), y0 + 1, h) : h;
     u8 m = 255;
-    for (int y = y0; y < y1; ++y) {
-        const u32* row = t.rgba.data() + size_t(y) * size_t(w);
-        for (int x = x0; x < x1; ++x) {
-            const u8 a = u8(row[x] >> 24);
-            if (a < m) {
-                m = a;
-                if (m == 0) return 0;
-            }
-        }
-    }
+    for (int y = y0; y < y1 && m > whole; ++y)
+        m = std::min(m, run_min_alpha(t.rgba.data() + size_t(y) * size_t(w) + size_t(x0), size_t(x1 - x0)));
     return m;
+}
+
+// Whether a model's indices can be u16: each mesh's own fit (65535 vertices or fewer).
+bool fits_u16(const std::vector<scene::Mesh>& meshes, const std::vector<u32>& indices) {
+    bool fits16 = !indices.empty();
+    for (const scene::Mesh& m : meshes)
+        if (m.vertices.size() > 65535) fits16 = false;
+    return fits16;
+}
+
+// out[j] = in[j] plus its mesh's vertex offset, over each mesh's index range (`out` may be `in`).
+template <class T>
+void bake_indices(const std::vector<GpuModel::MeshInfo>& meshes, const std::vector<u32>& in, std::vector<T>& out) {
+    for (size_t mi = 0; mi < meshes.size(); ++mi) {
+        const u32 start = meshes[mi].index_offset;
+        const u32 end = mi + 1 < meshes.size() ? meshes[mi + 1].index_offset : u32(in.size());
+        const u32 vo = u32(meshes[mi].vertex_offset);
+        for (u32 j = start; j < end; ++j) out[j] = T(in[j] + vo);
+    }
 }
 
 void compute_primitive_tex_min_alphas(std::vector<GpuModel::MeshInfo>& meshes, const std::vector<scene::Texture>& textures) {
@@ -184,7 +200,8 @@ void compute_primitive_tex_min_alphas(std::vector<GpuModel::MeshInfo>& meshes, c
             if (p.texture < 0 || size_t(p.texture) >= textures.size()) continue;
             if (whole[size_t(p.texture)] == 255) continue;
             if (p.uv_region[2] > p.uv_region[0] || p.uv_region[3] > p.uv_region[1])
-                m.primitive_tex_min_alpha[pi] = texture_region_min_alpha(textures[size_t(p.texture)], p.uv_region);
+                m.primitive_tex_min_alpha[pi] =
+                    texture_region_min_alpha(textures[size_t(p.texture)], p.uv_region, whole[size_t(p.texture)]);
             else
                 m.primitive_tex_min_alpha[pi] = whole[size_t(p.texture)];
         }
@@ -212,10 +229,7 @@ GpuModel::GpuModel(GpuContext& ctx, const scene::Model& model, bool keep_geometr
     compute_primitive_tex_min_alphas(meshes_, model.textures);
     index_nodes();
     vertex_count_ = vertices.size();
-    bool fits16 = !indices.empty();
-    for (const scene::Mesh& m : model.meshes)
-        if (m.vertices.size() > 65535) fits16 = false;
-    index16_ = fits16;
+    index16_ = fits_u16(model.meshes, indices);
     for (const scene::Texture& t : model.textures) {
         TextureInfo ti;
         ti.clamp_u = t.clamp_u;
@@ -249,30 +263,17 @@ GpuModel::Prepared GpuModel::prepare(BlockFormat format, const scene::Model& mod
     Prepared p;
     assemble(model.meshes, model.textures.size(), wireframe, p.vertices, p.indices, p.meshes);
     compute_primitive_tex_min_alphas(p.meshes, model.textures);
-    bool fits16 = !p.indices.empty();
-    for (const scene::Mesh& m : model.meshes)
-        if (m.vertices.size() > 65535) fits16 = false;
-    p.index16 = fits16;
-    if (fits16) {
+    p.index16 = fits_u16(model.meshes, p.indices);
+    if (p.index16) {
         p.indices16.resize(p.indices.size());
         if (p.vertices.size() <= 65535) {
-            for (size_t mi = 0; mi < p.meshes.size(); ++mi) {
-                const u32 start = p.meshes[mi].index_offset;
-                const u32 end = mi + 1 < p.meshes.size() ? p.meshes[mi + 1].index_offset : u32(p.indices.size());
-                const u32 vo = u32(p.meshes[mi].vertex_offset);
-                for (u32 j = start; j < end; ++j) p.indices16[j] = u16(p.indices[j] + vo);
-            }
+            bake_indices(p.meshes, p.indices, p.indices16);
         } else {
             for (size_t i = 0; i < p.indices.size(); ++i) p.indices16[i] = u16(p.indices[i]);
         }
         p.indices = {};
     } else if (!p.indices.empty()) {
-        for (size_t mi = 0; mi < p.meshes.size(); ++mi) {
-            const u32 start = p.meshes[mi].index_offset;
-            const u32 end = mi + 1 < p.meshes.size() ? p.meshes[mi + 1].index_offset : u32(p.indices.size());
-            const u32 vo = u32(p.meshes[mi].vertex_offset);
-            for (u32 j = start; j < end; ++j) p.indices[j] += vo;
-        }
+        bake_indices(p.meshes, p.indices, p.indices);
     }
     p.textures = model.textures;
     p.levels.resize(model.textures.size());
@@ -364,12 +365,7 @@ void GpuModel::upload(const std::vector<scene::Vertex>& vertices, const std::vec
         if (index16_) {
             std::vector<u16> idx16(indices.size());
             if (vertices.size() <= 65535) {
-                for (size_t mi = 0; mi < meshes_.size(); ++mi) {
-                    const u32 start = meshes_[mi].index_offset;
-                    const u32 end = mi + 1 < meshes_.size() ? meshes_[mi + 1].index_offset : u32(indices.size());
-                    const u32 vo = u32(meshes_[mi].vertex_offset);
-                    for (u32 j = start; j < end; ++j) idx16[j] = u16(indices[j] + vo);
-                }
+                bake_indices(meshes_, indices, idx16);
                 indices_ = up.buffer(SDL_GPU_BUFFERUSAGE_INDEX, idx16.data(), u32(idx16.size() * sizeof(u16)));
                 index_baked_ = indices_ != nullptr;
             } else {
@@ -378,12 +374,7 @@ void GpuModel::upload(const std::vector<scene::Vertex>& vertices, const std::vec
             }
         } else {
             std::vector<u32> baked(indices);
-            for (size_t mi = 0; mi < meshes_.size(); ++mi) {
-                const u32 start = meshes_[mi].index_offset;
-                const u32 end = mi + 1 < meshes_.size() ? meshes_[mi + 1].index_offset : u32(baked.size());
-                const u32 vo = u32(meshes_[mi].vertex_offset);
-                for (u32 j = start; j < end; ++j) baked[j] += vo;
-            }
+            bake_indices(meshes_, baked, baked);
             indices_ = up.buffer(SDL_GPU_BUFFERUSAGE_INDEX, baked.data(), u32(baked.size() * sizeof(u32)));
             index_baked_ = indices_ != nullptr;
         }
@@ -452,11 +443,32 @@ void GpuModel::Geometry::fill_positions() {
     }
 }
 
+bool GpuModel::same_update(const std::vector<scene::Vertex>& vertices, const std::vector<u32>* indices,
+                           const std::vector<MeshInfo>* before) {
+    if (ctx_->scene_still()) {
+        std::array<u64, 2> now = content_hash(vertices.data(), vertices.size() * sizeof(scene::Vertex));
+        if (indices) {
+            const std::array<u64, 2> i = content_hash(indices->data(), indices->size() * sizeof(u32));
+            now = content_hash(std::array{now, i}.data(), 2 * sizeof now);
+        }
+        const bool same = updated_ == now && (!before || *before == meshes_);
+        updated_ = now;
+        if (same) return true;
+    } else {
+        updated_.reset();
+    }
+    note_gpu_change();
+    return false;
+}
+
 bool GpuModel::update_vertices(const std::vector<scene::Vertex>& all) {
     if (!vertices_ || all.size() != vertex_count_) return false;
+    if (same_update(all)) return true;
     const Upload u{vertices_, all.data(), u32(all.size() * sizeof(scene::Vertex))};
     if (keep_) geometry_.vertices = all, geometry_.fill_positions();
-    return stage(&u, 1);
+    const bool ok = stage(&u, 1);
+    if (!ok) updated_.reset();
+    return ok;
 }
 
 bool GpuModel::update_textures(const std::vector<TextureUpdate>& updates) {
@@ -470,19 +482,80 @@ bool GpuModel::update_textures(const std::vector<TextureUpdate>& updates) {
         }
         if (!t->compressed && ctx_->take_texture(t->texture)) {
             up.update_rgba(t->texture, t->width, t->height, u.rgba->data(), true, true, t->coverage_ref);
-            t->min_alpha = texture_min_alpha(u.rgba->data(), u.rgba->size());
-            t->dynamic = true;
         } else if (SDL_GPUTexture* own = up.texture_rgba(t->width, t->height, u.rgba->data(), true, false, nullptr, t->coverage_ref)) {
             ctx_->release_texture(t->texture); // other models keep drawing the shared texels
             t->texture = own;
             t->compressed = false;
-            t->min_alpha = texture_min_alpha(u.rgba->data(), u.rgba->size());
-            t->dynamic = true;
         } else {
             ok = false;
+            continue;
         }
+        t->min_alpha = texture_min_alpha(u.rgba->data(), u.rgba->size());
+        t->dynamic = true;
     }
     return up.submit() && ok;
+}
+
+void GpuModel::index_texture(size_t index, std::vector<u8> texels) {
+    if (index >= textures_.size()) return; // (its size is checked when it is uploaded: DeferredUploads may not have made it yet)
+    if (indexed_.size() < textures_.size()) indexed_.resize(textures_.size());
+    auto t = std::make_unique<IndexedTexture>();
+    for (u8 i : texels) t->used[i] = true;
+    t->texels = std::move(texels);
+    indexed_[index] = std::move(t);
+}
+
+std::vector<u32> GpuModel::IndexedTexture::rgba() const {
+    std::vector<u32> out(texels.size());
+    for (size_t i = 0; i < texels.size(); ++i) out[i] = colors[texels[i]];
+    return out;
+}
+
+bool GpuModel::update_palettes(const std::vector<PaletteUpdate>& updates) {
+#if GT3R_XR
+    // (A headset's device has no window, and SDL's Vulkan backend may then move textures in memory at any submit: none in
+    // the middle of its frames.)
+    const bool all_now = ctx_->xr();
+#else
+    constexpr bool all_now = false;
+#endif
+    bool ok = true;
+    std::vector<std::vector<u32>> rgba;
+    std::vector<TextureUpdate> now;
+    rgba.reserve(updates.size()); // (`now` points into it)
+    for (const PaletteUpdate& u : updates) {
+        IndexedTexture* t = u.index < indexed_.size() ? indexed_[u.index].get() : nullptr;
+        if (!t) {
+            ok = false;
+            continue;
+        }
+        std::copy(std::begin(u.colors), std::end(u.colors), t->colors);
+        TextureInfo& info = textures_[u.index];
+        // (The first upload makes the texture this model's own, so a later one, in the middle of a frame, keeps it.)
+        if (t->sampled || !info.dynamic || all_now) {
+            rgba.push_back(t->rgba());
+            now.push_back({u.index, &rgba.back()});
+            t->sampled = t->stale = false;
+            continue;
+        }
+        t->stale = true;
+        // What a draw asks before it samples: the smallest alpha of the texels as they will be.
+        info.min_alpha = 255;
+        for (size_t i = 0; i < 256; ++i)
+            if (t->used[i]) info.min_alpha = std::min(info.min_alpha, u8(t->colors[i] >> 24));
+    }
+    return (now.empty() || update_textures(now)) && ok;
+}
+
+void GpuModel::sample_indexed(size_t index) const {
+    IndexedTexture& t = *indexed_[index];
+    t.sampled = true;
+    if (!t.stale) return;
+    t.stale = false;
+    const TextureInfo& info = textures_[index];
+    Uploader up(device_);
+    up.update_rgba(info.texture, info.width, info.height, t.rgba().data(), true, true, info.coverage_ref);
+    if (!up.submit()) LOG_WARN("Texture upload failed: %s", SDL_GetError());
 }
 
 GpuModel::GpuModel(GpuContext& ctx, const GpuModel& textures)
@@ -491,41 +564,36 @@ GpuModel::GpuModel(GpuContext& ctx, const GpuModel& textures)
 bool GpuModel::update_geometry(const std::vector<scene::Mesh>& meshes) {
     scratch_verts_.clear();
     scratch_indices_.clear();
+    std::vector<MeshInfo> before; // (for same_update)
+    if (ctx_->scene_still()) before.swap(meshes_);
     meshes_.clear();
     index_baked_ = false;
     index16_ = false; // (these buffers hold u32 indices, whatever the model was built with)
     assemble(meshes, textures().size(), false, scratch_verts_, scratch_indices_, meshes_);
-    index_nodes();
-    vertex_count_ = scratch_verts_.size();
-    const u32 vsize = u32(scratch_verts_.size() * sizeof(scene::Vertex));
-    const u32 isize = u32(scratch_indices_.size() * sizeof(u32));
-    if (vsize == 0 || isize == 0) return true; // nothing drawn (meshes_ is empty too)
-    bool vok = true, iok = true;
-    ensure_buffer(device_, SDL_GPU_BUFFERUSAGE_VERTEX, vertices_, vertex_capacity_, vsize, vok);
-    // The index buffer only when its contents change (the animated nodes' usually don't).
-    if (ensure_buffer(device_, SDL_GPU_BUFFERUSAGE_INDEX, indices_, index_capacity_, isize, iok))
-        uploaded_indices_.clear();
-    Upload uploads[2] = {{vertices_, scratch_verts_.data(), vsize}, {indices_, scratch_indices_.data(), isize}};
-    const bool same_indices = scratch_indices_ == uploaded_indices_;
-    bool ok = vok && iok && stage(uploads, same_indices ? 1 : 2);
-    if (ok && keep_) geometry_ = {scratch_verts_, scratch_indices_}, geometry_.fill_positions();
-    if (ok && !same_indices) uploaded_indices_ = scratch_indices_;
-    if (!ok) meshes_.clear(), node_start_.clear(), node_meshes_.clear(), uploaded_indices_.clear(), geometry_ = {};
-    return ok;
+    return upload_geometry(scratch_verts_, scratch_indices_, before);
 }
 
 bool GpuModel::update_geometry_raw(const std::vector<scene::Vertex>& verts, const std::vector<u32>& indices,
                                    std::vector<MeshInfo>&& meshes) {
+    std::vector<MeshInfo> before; // (for same_update)
+    if (ctx_->scene_still()) before.swap(meshes_);
     meshes_ = std::move(meshes);
     index_baked_ = false;
     index16_ = false; // (u32 indices, as update_geometry)
+    return upload_geometry(verts, indices, before);
+}
+
+bool GpuModel::upload_geometry(const std::vector<scene::Vertex>& verts, const std::vector<u32>& indices,
+                               const std::vector<MeshInfo>& before) {
     index_nodes();
+    if (same_update(verts, &indices, &before)) return true;
     vertex_count_ = verts.size();
     const u32 vsize = u32(verts.size() * sizeof(scene::Vertex));
     const u32 isize = u32(indices.size() * sizeof(u32));
-    if (vsize == 0 || isize == 0) return true;
+    if (vsize == 0 || isize == 0) return true; // (nothing drawn)
     bool vok = true, iok = true;
     ensure_buffer(device_, SDL_GPU_BUFFERUSAGE_VERTEX, vertices_, vertex_capacity_, vsize, vok);
+    // The index buffer only when its contents change (the animated nodes' usually don't).
     if (ensure_buffer(device_, SDL_GPU_BUFFERUSAGE_INDEX, indices_, index_capacity_, isize, iok))
         uploaded_indices_.clear();
     Upload uploads[2] = {{vertices_, verts.data(), vsize}, {indices_, indices.data(), isize}};
@@ -533,7 +601,7 @@ bool GpuModel::update_geometry_raw(const std::vector<scene::Vertex>& verts, cons
     bool ok = vok && iok && stage(uploads, same_indices ? 1 : 2);
     if (ok && keep_) geometry_ = {verts, indices}, geometry_.fill_positions();
     if (ok && !same_indices) uploaded_indices_ = indices;
-    if (!ok) meshes_.clear(), node_start_.clear(), node_meshes_.clear(), uploaded_indices_.clear(), geometry_ = {};
+    if (!ok) meshes_.clear(), node_start_.clear(), node_meshes_.clear(), uploaded_indices_.clear(), geometry_ = {}, updated_.reset();
     return ok;
 }
 
@@ -567,18 +635,6 @@ GpuModel::~GpuModel() {
     if (vertices_) SDL_ReleaseGPUBuffer(device_, vertices_);
     if (indices_) SDL_ReleaseGPUBuffer(device_, indices_);
     for (TextureInfo& t : textures_) ctx_->release_texture(t.texture);
-}
-
-u8 texture_min_alpha(const u32* rgba, size_t count) {
-    u8 m = 255;
-    for (size_t i = 0; i < count; ++i) {
-        const u8 a = u8(rgba[i] >> 24);
-        if (a < m) {
-            m = a;
-            if (m == 0) break;
-        }
-    }
-    return m;
 }
 
 } // namespace gt3r::render

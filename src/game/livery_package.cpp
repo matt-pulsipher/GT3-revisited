@@ -1,6 +1,5 @@
 #include "game/livery_package.h"
 
-#include "base/config.h"
 #include "base/file.h"
 #include "formats/model/gtm1.h"
 #include "formats/png_reader.h"
@@ -47,11 +46,10 @@ std::string clean(std::string s) {
     return s;
 }
 
-std::string livery_ini(const race::CustomPaint& p, const std::string& from) {
+std::string livery_ini(const race::CustomPaint& p) {
     std::string s = "[livery]\nname = " + clean(p.name) + "\nauthor = " + clean(p.author) + "\nmodel = " + p.model +
                     "\npaint = " + std::to_string(p.finish) + "\n";
     if (p.colour) s += "color = " + race::rgb_text(p.rgb) + "\n";
-    if (!from.empty()) s += "from = " + clean(from) + "\n";
     return s;
 }
 
@@ -75,7 +73,7 @@ std::optional<Bytes> build_livery_package(const race::CustomPaint& p, const Live
         return std::nullopt;
     }
     LiveryPackage pkg;
-    const std::string ini = livery_ini(p, {});
+    const std::string ini = livery_ini(p);
     pkg.files.push_back({"livery.ini", Bytes(ini.begin(), ini.end())});
     for (const auto& [key, path] : texture_pack::pictures_in(p.file.substr(0, slash))) {
         auto t = textures.find(key);
@@ -176,7 +174,7 @@ bool validate(const LiveryPackage& p, const LiveryTexturesOf& textures_of, const
             continue;
         }
         const std::optional<u64> key = texture_pack::key_in_file_name(f.name);
-        if (!key || f.name.size() < 4 || to_lower(f.name.substr(f.name.size() - 4)) != ".png")
+        if (!key)
             return fail(error, f.name + ": only livery.ini and pictures named by a key");
         pictures.emplace_back(*key, &f);
     }

@@ -103,7 +103,7 @@ public:
     // view turns about the car's up axis with the eye in place; the chase views go round the car.
     // Look back takes over while held.
     void set_look(float x, float y) { look_x_ = x, look_y_ = y; }
-    // The look's turn as of the last update(): radians, + right (past pi on the side it turned to).
+    // The look's turn as of the last update(): radians, + right, -pi..pi.
     float look_yaw() const { return look_; }
     // The onboard view (or a custom camera with its mirror on) shows the rear-view mirror now: not
     // looking back or turned to the side.
@@ -114,9 +114,9 @@ public:
     }
     // The rear-view mirror's eye, view and zoom: the in-car view's (point 0, the car's attitude),
     // whatever the camera; looked through backwards.
-    render::Vec3 mirror_eye() const { return mode_ == CameraMode::Custom ? mirror_eye_ : eye_; }
-    render::Mat4 mirror_view() const { return mode_ == CameraMode::Custom ? mirror_view_ : view_; }
-    float mirror_fovy() const { return mode_ == CameraMode::Custom ? mirror_fovy_ : fovy_; }
+    render::Vec3 mirror_eye() const { return mode_ == CameraMode::Custom ? mirror_eye_ : modded_ ? placed_.eye : eye_; }
+    render::Mat4 mirror_view() const { return mode_ == CameraMode::Custom ? mirror_view_ : modded_ ? placed_.view : view_; }
+    float mirror_fovy() const { return mode_ == CameraMode::Custom ? mirror_fovy_ : modded_ ? placed_.fovy : fovy_; }
     static constexpr render::Vec3 kFallbackPoint0{0, -0.8f, 0}, kFallbackPoint1{0, -1.5f, -6.0f}; // (no GTCI points)
     static constexpr float kLookStart = 0.2f, kLookFull = 0.5f; // the stick's reach: turn from, full turn at
     static constexpr float kLookRate = 14.0f;                   // the ease (1/s; 95 % in about 0.2 s)
@@ -143,6 +143,8 @@ public:
 
     // Snap the smoothed chase state to the car (after reset/respawn).
     void snap(const sim::VehicleState& s);
+    // Counts snaps: a camera mod's view starts again after one (a seek, restart or respawn).
+    int snaps() const { return snaps_; }
     // Advance smoothing and orbit controls; `s` is the interpolated render state.
     void update(const sim::VehicleState& s, const sim::VehicleSetup& setup, const PadState& pad, double dt);
     // Photo mode (race/photo_camera.h): the eye, view, zoom and focus distance set from outside;
@@ -160,6 +162,14 @@ public:
     };
     Pose pose() const { return {eye_, view_, fovy_}; }
     void set_pose(const Pose& p) { eye_ = p.eye, view_ = p.view, fovy_ = p.fovy; }
+    // A camera mod's change to the view as placed (overlay::Host::camera), until the next update().
+    // The rear-view mirror keeps the placed view.
+    void set_mod_pose(const Pose& p) {
+        if (!modded_) placed_ = pose(), modded_ = true;
+        set_pose(p);
+    }
+    // The view's name for camera mods (docs/OVERLAYS.md, on_camera).
+    const char* mod_view() const;
     bool handle_event(const SDL_Event& e);
 
     render::Vec3 eye() const { return eye_; }
@@ -198,11 +208,7 @@ public:
     // The eye is in the car: own car hidden, mirror, in-car HUD and sounds. Not during the
     // pre-race shot, which looks at the car from outside (GT3 draws it with the chase HUD). A
     // custom camera is when it hides the car.
-    bool onboard() const {
-        if (intro_ || free_) return false;
-        if (mode_ == CameraMode::Custom) return custom() && custom()->car == CustomCamera::OwnCar::Hidden;
-        return mode_ == CameraMode::Bumper || mode_ == CameraMode::Roof;
-    }
+    bool onboard() const { return hides_car(); }
     // The player's own car body is not drawn now: the in-car views and a custom camera whose car
     // is hidden.
     bool hides_car() const {
@@ -298,6 +304,9 @@ private:
         float fovy, focus;
     };
     std::optional<Kept> free_;
+    Pose placed_;
+    bool modded_ = false;
+    int snaps_ = 0;
     render::Mat4 view_;
     float fovy_ = 0.8f;
     bool snapped_ = false;
@@ -358,7 +367,7 @@ private:
     std::vector<CustomCamera> customs_;
     int custom_id_ = 0;
     HoodCameraProfile hood_profile_;
-    bool body_blocks_ = false; // the custom camera's view across its own car's body (hides_car)
+    bool body_blocks_ = false; // the custom camera's view across its own car's body (body_blocks_view)
     render::Mat4 mount_frame_; // the custom camera's mount frame (rotation, frame -> world; custom_seat)
     render::Vec3 mirror_eye_{};
     render::Mat4 mirror_view_;

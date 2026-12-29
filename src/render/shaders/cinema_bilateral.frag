@@ -4,16 +4,15 @@ layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_out;
 
 layout(set = 2, binding = 0) uniform sampler2D u_src;
-layout(set = 2, binding = 1) uniform sampler2D u_dn; // full-res view normal (xyz) + linear depth (w)
+layout(set = 2, binding = 1) uniform sampler2D u_dn; // half-res view normal (xyz) + linear depth (w): half_dn_
 
 layout(set = 3, binding = 0) uniform BilateralUniforms {
-    vec4 dir_step;  // xy: step in u_src UV space, zw: uv_scale for u_dn (pw/W, ph/H)
-    vec4 params;    // x: depth sigma relative to depth, y: normal power, z: src_max_u, w: src_max_v
+    vec4 dir_step;  // xy: step in u_src UV space, zw: unused
+    vec4 params;    // x: depth sigma relative to depth, y: normal power, zw: unused
 } u;
 
 void main() {
-    vec2 dn_uv = v_uv * u.dir_step.zw;
-    vec4 c_dn = texture(u_dn, dn_uv);
+    vec4 c_dn = texture(u_dn, v_uv);
     float cd = c_dn.w;
     vec3 cn = c_dn.xyz;
     vec4 c_val = texture(u_src, v_uv);
@@ -29,8 +28,8 @@ void main() {
 
     for (int i = -3; i <= 3; ++i) {
         if (i == 0) continue;
-        vec2 suv = clamp(v_uv + u.dir_step.xy * float(i), vec2(0.0), u.params.zw);
-        vec4 s_dn = texture(u_dn, suv * u.dir_step.zw);
+        vec2 suv = clamp(v_uv + u.dir_step.xy * float(i), vec2(0.0), vec2(1.0));
+        vec4 s_dn = texture(u_dn, suv);
         float dd = (s_dn.w - cd) * inv_ds;
         float dw = exp(-dd * dd);
         float nw = pow(clamp(dot(cn, s_dn.xyz), 0.0, 1.0), u.params.y);

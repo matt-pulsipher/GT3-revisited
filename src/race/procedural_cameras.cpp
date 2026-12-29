@@ -14,12 +14,7 @@ constexpr float kPi = 3.14159265f;
 constexpr float kDeg = kPi / 180.0f;
 constexpr float kToDeg = 57.29578f;
 
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
 } // namespace
 
@@ -97,7 +92,6 @@ void ProceduralCamera::start(const ProceduralShot& shot, const CameraCar& car, c
                              const std::vector<CarMount>& mounts) {
     kind_ = std::clamp(shot.kind, 0, 4);
     rng_.x = shot.seed;
-    roll_ = 0;
     focus_ = 100; // (roadside, mounts)
     switch (kind_) {
     case Roadside: start_roadside(car, ground, shot.x); break;

@@ -1,5 +1,6 @@
 #pragma once
 #include "app/landscape.h"
+#include "app/overlay_settings.h"
 #include "vfs/mod_settings.h"
 #include "vfs/vfs.h"
 #include <functional>
@@ -13,7 +14,18 @@ public:
     struct Host {
         std::function<void(std::vector<ModInfo>*)> rescan;
         std::function<void(const std::string&, bool)> set_enabled;
+        const overlay::Host* overlays = nullptr;
+        std::function<void(const overlay::Extension&, bool)> allow{};
     };
+    template <class App> static Host callbacks(App& app) {
+        return {[&app](auto* mods) { app.rescan_mods(mods); },
+                [&app](const auto& id, bool on) { app.set_mod_enabled(id, on); },
+                &app.overlays,
+                [&app](const overlay::Extension& ext, bool on) {
+                    ext.allow(app.config(), on);
+                    app.save_config();
+                }};
+    }
     struct Storage {
         std::function<ModSettings()> read;
         std::function<void(const ModSettings&)> write;
@@ -24,7 +36,7 @@ public:
     ~ModSettingsEditor();
     template <class App> void open(App& app, const ModInfo& mod) {
         open(app.window(), app.mods_dir(), *app.vfs(), app.config(), mod,
-             {[&app](auto* mods) { app.rescan_mods(mods); }, [&app](const auto& id, bool on) { app.set_mod_enabled(id, on); }});
+             callbacks(app));
     }
     void open(SDL_Window*, std::string mods, const Vfs&, const IniDocument&, const ModInfo&, Host, Storage storage = {},
               std::string title = {});

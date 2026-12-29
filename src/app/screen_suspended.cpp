@@ -109,8 +109,7 @@ bool resumable(App& app, const susp::SuspendedRun& run) {
     const susp::xs::LaunchMetadata& launch = *run.probe.launch;
     if (!launch.base_save_existed) return true;
     game::ensure_gt_mode_session(menu::flow::vfs_reader(*app.vfs())); // this disc's region's saves
-    std::string error;
-    const std::optional<game::GameState> saved = game::read_save(game::current_save_path(), &error);
+    const std::optional<game::GameState> saved = game::read_save(game::current_save_path());
     return saved && susp::career_unchanged(launch, *saved);
 }
 

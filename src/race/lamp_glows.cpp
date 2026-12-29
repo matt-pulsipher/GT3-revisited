@@ -12,12 +12,7 @@ namespace gt3r::race {
 
 namespace {
 
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
 // The glow's stand-in sprite (race/flare.bin missing): a radial disc (white centre, alpha to 0
 // at the rim) with thin vertical and diagonal streaks, as race/flare.bin.
@@ -50,13 +45,6 @@ void add_sprite(render::ScreenBatch& b, const render::SpriteTexture& t, float x,
 
 using Blocked = LampGlows::Blocked;
 
-// View-space x / y / z of a world point (camera looks down -z).
-render::Vec3 to_view(const render::Mat4& v, const render::Vec3& p) {
-    return {v.at(0, 0) * p.x + v.at(0, 1) * p.y + v.at(0, 2) * p.z + v.at(0, 3),
-            v.at(1, 0) * p.x + v.at(1, 1) * p.y + v.at(1, 2) * p.z + v.at(1, 3),
-            v.at(2, 0) * p.x + v.at(2, 1) * p.y + v.at(2, 2) * p.z + v.at(2, 3)};
-}
-
 // The clip depth of a view-space point `z` in front of the camera in `proj` (reversed: 1 at the
 // near plane), for the view's depth test (ScreenBatch::Vertex::depth).
 float clip_depth(const render::Mat4& proj, float z) {
@@ -67,34 +55,59 @@ float clip_depth(const render::Mat4& proj, float z) {
 // PS2's 448-line frame) around the screen point (px, py) at depth z - 0.2 m, worth 2 x the
 // passing fraction, capped at 1. Here a 3 x 3 grid of rays to that depth against `blocked`, one
 // in each third of the box; with `hist` shifted inside its cells each frame and the fraction
-// the light `key`'s mean over the cycle (OcclusionHistory), else at the cells' centres.
+// the light `key`'s (car `car`'s) mean over the cycle (OcclusionHistory), else at the cells'
+// centres.
 float box_visibility(float px, float py, float z, const SDL_FRect& rect, const render::Frustum& fr,
                      const render::Mat4& view, const render::Vec3& eye, const Blocked& blocked,
-                     OcclusionHistory* hist, const void* key) {
+                     OcclusionHistory* hist, const void* key, int car = 0) {
     float zt = z - 0.2f;
     if (zt <= 0) return 1; // tested at the near plane: everything is behind it
-    const std::array<float, 2> sh = hist ? hist->shift() : std::array<float, 2>{0, 0};
     const render::Vec3 ax{view.at(0, 0), view.at(0, 1), view.at(0, 2)}, ay{view.at(1, 0), view.at(1, 1), view.at(1, 2)},
         az{view.at(2, 0), view.at(2, 1), view.at(2, 2)};
     const float step = 10.0f / 3.0f * rect.h / 448.0f;
-    int open = 0;
-    for (int gy = -1; gy <= 1; ++gy)
-        for (int gx = -1; gx <= 1; ++gx) {
-            float sx = px + (float(gx) + sh[0]) * step, sy = py + (float(gy) + sh[1]) * step;
-            float rx = fr.left + (sx - rect.x) / rect.w * (fr.right - fr.left);
-            float ry = fr.up - (sy - rect.y) / rect.h * (fr.up - fr.down);
-            open += blocked(eye, eye + ax * (rx * zt) + ay * (ry * zt) - az * zt) ? 0 : 1;
-        }
-    const float f = hist ? hist->add(key, float(open) / 9.0f) : float(open) / 9.0f;
+    const auto grid = [&](const std::array<float, 2>& sh) {
+        int open = 0;
+        for (int gy = -1; gy <= 1; ++gy)
+            for (int gx = -1; gx <= 1; ++gx) {
+                float sx = px + (float(gx) + sh[0]) * step, sy = py + (float(gy) + sh[1]) * step;
+                float rx = fr.left + (sx - rect.x) / rect.w * (fr.right - fr.left);
+                float ry = fr.up - (sy - rect.y) / rect.h * (fr.up - fr.down);
+                open += blocked(eye, eye + ax * (rx * zt) + ay * (ry * zt) - az * zt) ? 0 : 1;
+            }
+        return float(open) / 9.0f;
+    };
+    const float f = hist ? hist->test(key, car, grid) : grid({0, 0});
     return std::min(1.0f, 2.0f * f);
 }
 
-// d^n for the directional factors, as the original: n = 0 gives 1, n <= 1 gives d itself.
+// A color channel as the stand-in sprite's byte (truncated), over 255.
+float c8(float v) { return float(u8(std::clamp(v, 0.0f, 1.0f) * 255.0f)) / 255.0f; }
+
+// d^n for the directional factors, as the original: n <= 1 gives d itself (the callers take n = 0 as no factor).
 float directional_power(float d, int n) {
-    if (n == 0) return 1;
     float D = d;
     for (int i = 1; i < n; ++i) D *= d;
     return D;
+}
+
+// The mesh's triangles with each vertex at the view-space point pos(v) (x, y, depth in front),
+// colored by Flare::gs_color at `depth`, added twice (Cs As / 128: twice Cs As / 255).
+template <class Pos>
+void add_projected(const Flare::Mesh& m, render::ScreenBatch& b, const render::Frustum& fr, const SDL_FRect& rect,
+                   const std::array<float, 3>& col, float vis, float depth, const Pos& pos) {
+    std::vector<render::ScreenBatch::Vertex> verts;
+    verts.reserve(m.verts.size());
+    for (const Flare::Vertex& v : m.verts) {
+        const std::array<float, 3> p = pos(v);
+        const std::array<u8, 4> c = Flare::gs_color(v, col, vis);
+        render::ScreenBatch::Vertex sv;
+        sv.x = fr.screen_x(p[0], p[2], rect.x, rect.w), sv.y = fr.screen_y(p[1], p[2], rect.y, rect.h);
+        for (int i = 0; i < 4; ++i) sv.rgba[i] = float(c[size_t(i)]) / 255.0f;
+        sv.depth = depth;
+        verts.push_back(sv);
+    }
+    std::vector<u32> idx(m.tris.begin(), m.tris.end());
+    b.add(nullptr, verts.data(), verts.size(), idx.data(), idx.size(), 2);
 }
 
 } // namespace
@@ -156,37 +169,17 @@ std::array<u8, 4> Flare::gs_color(const Vertex& v, const std::array<float, 3>& c
 
 void Flare::add_mesh(const Mesh& m, render::ScreenBatch& b, const render::Frustum& fr, const SDL_FRect& rect, float x,
                      float y, float d, float sx, float sy, const std::array<float, 3>& col, float vis, float depth) {
-    std::vector<render::ScreenBatch::Vertex> verts;
-    verts.reserve(m.verts.size());
-    for (const Vertex& v : m.verts) {
-        float vx = x + v.x * sx, vy = y + v.y * sy, vd = d - v.z * sx;
-        const std::array<u8, 4> c = gs_color(v, col, vis);
-        render::ScreenBatch::Vertex sv;
-        sv.x = fr.screen_x(vx, vd, rect.x, rect.w), sv.y = fr.screen_y(vy, vd, rect.y, rect.h);
-        for (int i = 0; i < 4; ++i) sv.rgba[i] = float(c[size_t(i)]) / 255.0f;
-        sv.depth = depth;
-        verts.push_back(sv);
-    }
-    std::vector<u32> idx(m.tris.begin(), m.tris.end());
-    b.add(nullptr, verts.data(), verts.size(), idx.data(), idx.size(), 2); // Cs As / 128: twice Cs As / 255
+    add_projected(m, b, fr, rect, col, vis, depth, [&](const Vertex& v) {
+        return std::array<float, 3>{x + v.x * sx, y + v.y * sy, d - v.z * sx};
+    });
 }
 
 void Flare::add_mesh(const Mesh& m, render::ScreenBatch& b, const render::Frustum& fr, const SDL_FRect& rect, float x,
                      float y, float d, const std::array<float, 4>& mat, const std::array<float, 3>& col, float vis,
                      float depth) {
-    std::vector<render::ScreenBatch::Vertex> verts;
-    verts.reserve(m.verts.size());
-    for (const Vertex& v : m.verts) {
-        float vx = x + v.x * mat[0] + v.y * mat[2], vy = y + v.x * mat[1] + v.y * mat[3], vd = d - v.z;
-        const std::array<u8, 4> c = gs_color(v, col, vis);
-        render::ScreenBatch::Vertex sv;
-        sv.x = fr.screen_x(vx, vd, rect.x, rect.w), sv.y = fr.screen_y(vy, vd, rect.y, rect.h);
-        for (int i = 0; i < 4; ++i) sv.rgba[i] = float(c[size_t(i)]) / 255.0f;
-        sv.depth = depth;
-        verts.push_back(sv);
-    }
-    std::vector<u32> idx(m.tris.begin(), m.tris.end());
-    b.add(nullptr, verts.data(), verts.size(), idx.data(), idx.size(), 2); // Cs As / 128: twice Cs As / 255
+    add_projected(m, b, fr, rect, col, vis, depth, [&](const Vertex& v) {
+        return std::array<float, 3>{x + v.x * mat[0] + v.y * mat[2], y + v.x * mat[1] + v.y * mat[3], d - v.z};
+    });
 }
 
 void Flare::add(render::ScreenBatch& b, const render::Frustum& fr, const SDL_FRect& rect, float x, float y, float d,
@@ -307,7 +300,7 @@ void LampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const render:
         for (const Lamp& l : list) {
             if (kept.size() >= 100) return;
             const LampType& ty = types_[size_t(l.type)];
-            render::Vec3 v = to_view(view, l.pos);
+            render::Vec3 v = view.transform_point(l.pos);
             float z = -v.z;
             if (z <= 0 || z > ty.max_dist) continue;
             // On screen: the square of the halo size around the lamp (not the glow size).
@@ -324,7 +317,6 @@ void LampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const render:
         for (const std::vector<Lamp>& list : lists_) visit(list);
     }
 
-    auto c8 = [](float v) { return float(u8(std::clamp(v, 0.0f, 1.0f) * 255.0f)) / 255.0f; };
     for (const Kept& k : kept) {
         const Lamp& l = *k.lamp;
         const LampType& ty = types_[size_t(l.type)];
@@ -436,20 +428,20 @@ void CarLampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const rend
                        const render::Mat4* proj, OcclusionHistory* hist) const {
     if (!active_) return;
     const LampType& ty = type_;
-    auto c8 = [](float v) { return float(u8(std::clamp(v, 0.0f, 1.0f) * 255.0f)) / 255.0f; };
     auto xdir = [](const render::Mat4& m, const render::Vec3& d) {
         return render::Vec3{m.at(0, 0) * d.x + m.at(0, 1) * d.y + m.at(0, 2) * d.z,
                             m.at(1, 0) * d.x + m.at(1, 1) * d.y + m.at(1, 2) * d.z,
                             m.at(2, 0) * d.x + m.at(2, 1) * d.y + m.at(2, 2) * d.z};
     };
     int kept = 0;
-    // `glow`: head and brake lamps (tail lamps only ever get the halo); `I` the brake factor.
+    // `glow`: head and brake lamps, and tail lamps whose record asks for it (a mod car's "glow 1"; other tail
+    // lamps get only the halo); `I` the brake factor.
     auto lamp = [&](const Car& car, const CarLampRecord& l, bool glow, float I) {
         if (kept >= 100) return;
         // Screen test at the test point: in front, within the max distance, the square of
         // halo x max(a, b) on screen.
         render::Vec3 tp = car.model.transform_point(l.test);
-        render::Vec3 tv = to_view(view, tp);
+        render::Vec3 tv = view.transform_point(tp);
         float tz = -tv.z;
         if (tz <= 0 || tz > ty.max_dist) return;
         float tpx = fr.screen_x(tv.x, tz, rect.x, rect.w), tpy = fr.screen_y(tv.y, tz, rect.y, rect.h);
@@ -458,21 +450,19 @@ void CarLampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const rend
         ++kept;
         const bool bar = std::fabs(l.a - l.b) >= 0.01f;
         render::Vec3 axis = xdir(car.model, l.view_axis);
-        // Directional factor at the test point (round head and brake lamps only).
+        // Directional factor at the test point (round glowing lamps only).
         float D = -1;
         if (glow && !bar && l.exponent == 0) {
             D = 1; // n = 0: no directional factor, whatever the side
         } else if (glow && !bar) {
             float len = std::sqrt(dot(tv, tv));
-            render::Vec3 av{dot(render::Vec3{view.at(0, 0), view.at(0, 1), view.at(0, 2)}, axis),
-                            dot(render::Vec3{view.at(1, 0), view.at(1, 1), view.at(1, 2)}, axis),
-                            dot(render::Vec3{view.at(2, 0), view.at(2, 1), view.at(2, 2)}, axis)};
+            render::Vec3 av = xdir(view, axis);
             float d = len > 0 ? dot(av, tv) / len : 0;
             D = d < 0 ? -1.0f : directional_power(d, l.exponent);
         }
         // The glow and halo sit at the lamp position, pulled along the view ray to depth
         // z + 0.5 x the viewing axis' view-space z.
-        render::Vec3 gv = to_view(view, car.model.transform_point(l.pos));
+        render::Vec3 gv = view.transform_point(car.model.transform_point(l.pos));
         float z = -gv.z;
         if (z <= 0) return;
         float az = view.at(2, 0) * axis.x + view.at(2, 1) * axis.y + view.at(2, 2) * axis.z;
@@ -485,7 +475,7 @@ void CarLampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const rend
         float px = fr.screen_x(gv.x, z, rect.x, rect.w), py = fr.screen_y(gv.y, z, rect.y, rect.h);
         float per_m = fr.per_metre(zp, rect.h);
         if (D >= 0) {
-            float vis = box_visibility(tpx, tpy, tz, rect, fr, view, eye, blocked, hist, &l);
+            float vis = box_visibility(tpx, tpy, tz, rect, fr, view, eye, blocked, hist, &l, car.slot);
             float k = D * I;
             if (vis > 0 && k > 0 && !flare_.empty()) {
                 flare_.add(b, fr, rect, gv.x * f, gv.y * f, zp, ty.glow * l.a, {col[0] * k, col[1] * k, col[2] * k}, vis);

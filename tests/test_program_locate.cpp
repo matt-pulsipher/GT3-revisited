@@ -249,8 +249,7 @@ TEST(program_locate_other_builds) {
             const ex::ProgramData d = load(CoreImage::decode(disc->read_core_gt3()));
             std::printf("    %s program, %s\n", ex::program_name(d.program()), d.known() ? "known" : "not known (GT3's core)");
             // A later build of the engine is told by its own code: every table through the routine that addresses it, the
-            // routines whose changes are ported recognised; it races on GT3's core (NTSC-U's rules) until its own is
-            // complete, and its own rules are there for the asking.
+            // routines whose changes are ported recognised; it races on GT3's core with its own rules.
             if (ex::concept_program(d.program())) {
                 for (int i = 0; i < ex::ProgramData::kTables; ++i) CHECK(d.tier(T(i)) == 1);
                 for (const ex::Rule r : {ex::Rule::Atan2, ex::Rule::FloatToDouble, ex::Rule::EngineCondition, ex::Rule::SlipAngle,
@@ -259,15 +258,13 @@ TEST(program_locate_other_builds) {
                 // Every later build races on its own physics (its whole race step is proven on the disc): the disc reports
                 // its own rules, every routine recognized (at 60 steps a second, as a PAL disc of GT3; 2002 Tokyo-Geneva
                 // Europe's own 50 is its release behaviour's).
-                if (ex::concept_program(d.program())) {
-                    CHECK(d.known());
-                    for (const std::string& issue : d.issues()) CHECK(issue.find("changed on this disc") != std::string::npos);
-                    CHECK(d.behaviour().rules == d.program() && d.behaviour().rate == 60);
-                    CHECK(ex::release_behaviour(d.program()).rate == (d.program() == ex::Program::ConceptGenevaEu ? 50 : 60));
-                    CHECK(!ex::gt3_program(d.behaviour().rule(ex::Rule::AxleStep)) && d.behaviour().rule(ex::Rule::LapTime) == ex::Program::Pal);
-                    for (int r = 0; r < ex::kRules; ++r) CHECK(d.recognised(ex::Rule(r)));
-                    CHECK(race::race_physics(d).own);
-                }
+                CHECK(d.known());
+                for (const std::string& issue : d.issues()) CHECK(issue.find("changed on this disc") != std::string::npos);
+                CHECK(d.behaviour().rules == d.program() && d.behaviour().rate == 60);
+                CHECK(ex::release_behaviour(d.program()).rate == (d.program() == ex::Program::ConceptGenevaEu ? 50 : 60));
+                CHECK(!ex::gt3_program(d.behaviour().rule(ex::Rule::AxleStep)) && d.behaviour().rule(ex::Rule::LapTime) == ex::Program::Pal);
+                for (int r = 0; r < ex::kRules; ++r) CHECK(d.recognised(ex::Rule(r)));
+                CHECK(race::race_physics(d).own);
                 ex::ProgramData own = d;
                 const ex::Behaviour release = ex::release_behaviour(d.program());
                 CHECK(own.can_behave(release) && own.can_behave({d.program(), 60}));

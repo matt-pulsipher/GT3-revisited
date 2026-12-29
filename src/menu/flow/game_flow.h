@@ -151,8 +151,7 @@ public:
     // stays up, and enter_gt_mode() goes on.
     std::function<bool()> hold_gt_mode;
     void enter_gt_mode();
-    // Messages for actions this reimplementation does not support yet
-    // (memory card, replays, movies...). Unknown actions are logged too.
+    // Drains the flow's diagnostics: unhandled actions, option changes and result messages.
     std::vector<std::string> take_log();
     // The game options (title Options menu): read from / written to [options] of this
     // document; `changed` runs after every change (persist and apply).
@@ -172,12 +171,12 @@ public:
     bool take_expert_settings();
 
     const std::string& control() const { return control_; }
-    // True for the GT-mode control and its prize / license presentations
-    // (the GtModeHooks apply).
     // Runs the GT-mode presentations queued so far (name entry, licence card, prize car,
     // trophies) on their own, e.g. from the race screen; exited() once the last one closes.
     // False (and exited) when nothing is queued.
     bool start_presentations();
+    // True for the GT-mode, setting and records controls and the GT-mode presentations
+    // (the GtModeHooks apply).
     bool gt_active() const {
         return control_ == "gt_mode" || control_ == "setting" || control_ == "records" || presenting_;
     }
@@ -198,7 +197,7 @@ public:
         std::vector<std::string> entries;
         int index = 0;
         bool wrap = false;       // class page wraps; course / car / time trial clamp
-        float scroll = 0;        // strip scroll (screen x of the first icon's left edge, minus the strip x)
+        float scroll = 0;        // strip scroll (screen x of the first icon's left edge)
         float pulse = 1;         // focused icon brightness (PS2 units, 0.502 = normal)
         float cross_x = 0, cross_v = 0, cross_target = 0; // cross position (screen x), spring
         int age = 0;             // frames since the current entry's art appeared (24-frame fade-in)
@@ -315,9 +314,9 @@ private:
     // neighbour behind the move).
     void animate_carousel(int move, int prev = -1);
     int carousel_icon_at(float x, float y) const; // the strip icon under a point, or -1
-    // The strip's window when its icons are wider than it (they scroll and are cut at its ends), else false.
     // The strip's first icon, which sets its spacing (an entry may have none: a car without a picture).
     const Element* first_strip_icon(const Layer* hidden) const;
+    // The strip's window when its icons are wider than it (they scroll and are cut at its ends), else false.
     bool carousel_strip_window(SDL_FRect& window) const;
     // A strip entry's icon: "<image>_mini"; Concept's course page outside Single Race has the small "<image>_mini1"
     // (no place badge), as the original's Free Run and 2P Battle.
@@ -328,6 +327,10 @@ private:
     std::string entry_image(const std::string& id) const;
     std::string carousel_disabled() const; // why the shown carousel entry cannot be chosen, or ""
     void request_race(GameRequest r);
+    // i.LINK Battle over IP: the online lobby (docs/dev/ONLINE.md); `set`'s ar/top resumes when it closes.
+    void request_online_lobby(const char* set);
+    // A 2P Battle's cars (two_): each player's car, paint, transmission and tires.
+    void fill_two_player_cars(GameRequest& r) const;
     // The save page (control "memorycard", page file_operation; save_page.h): when it
     // ends the flow switches to `ok` after a load / save, else to `back`.
     void open_save_page(SavePage::Mode m, Target back, Target ok, bool transition, std::string title = {});
@@ -450,7 +453,7 @@ private:
     MenuKeys logger_prev_ = 0;
     u32 generation_ = 0; // bumped whenever a page is opened
     bool gt_attached_ = false; // GtModeHooks::attach ran
-    MenuKeys held_ = 0;
+    MenuKeys held_ = 0; // keys held this tick (arcade Professional: L1 + R1 on Hard)
     MenuKeys held2_ = 0;
     bool two_page_ = false;           // ar/select_car_2p is open
     TwoPlayer two_[2];
@@ -458,7 +461,7 @@ private:
     void two_player_open();
     void two_player_frame();
     bool two_player_step(int p, MenuKeys fired);
-    void two_player_draw(std::vector<ElementDraw>& out) const;        // keys held this tick (arcade Professional: L1 + R1 on Hard)
+    void two_player_draw(std::vector<ElementDraw>& out) const;
     bool presenting_ = false;  // a GT-mode presentation control is open
     bool standalone_shows_ = false; // start_presentations(): exit when the queue is empty
     MenuKeys injected_ = 0;    // keys pressed by a tap, applied on the next tick

@@ -25,11 +25,7 @@ bool pit_exit(Car& c, AiPlan& plan) {
     c.ai.state = 0;
     if (c.control == 0) {
         if (!plan.request_line(c, 7, false)) return false;
-        c.driver_kind = 0;
-        return true;
-    }
-    const u8 kind = c.driver_kind;
-    if (kind == 2 || kind == 4 || kind == 3) {
+    } else if (const u8 kind = c.driver_kind; kind == 2 || kind == 4 || kind == 3) {
         if (!plan.request_line(c, 6, false)) return false;
     }
     c.driver_kind = 0;
@@ -110,7 +106,6 @@ void end_of_run(Car& c, int mode, const PitInputs& in, AiPlan& plan) {
 void end_of_run_drive(Car& c, int mode, const PitInputs& in, AiPlan& plan) {
     if (c.control == 0) event_overrides(c, *in.rules, in.config, c.p.drive_class); // 0x1F6548 (empty), then 0x1F6380
     if (mode == 1) stop_on_line(c, plan);
-    else if (mode < 2) drive_on(c, plan);
     else if (mode == 2) stop_straight(c);
     else {
         if (mode == 3) slow_down(c.ai, c.behaviour.rule(Rule::SlowDown));
@@ -196,17 +191,12 @@ void pit_lane(Car& c, F s, F old, bool hit, bool hit_43c, const PitInputs& in, A
             hud_message(c, msg, 10);
             return;
         }
-        if (over) {
+        // A refusal: the race over (8), nothing to service (9), too fast (7: Europe 0x1F3308's 100 km/h).
+        const u8 refusal = over ? 8 : service == 0 ? 9 : folded(c.behaviour, kStopSpeed.bits, 0x41DE38E2) <= c.speed ? 7 : 0;
+        if (refusal == 0) pit_stop(c, plan);
+        else {
             pit_leave(c, plan);
-            hud_message(c, msg, 8);
-        } else if (service == 0) {
-            pit_leave(c, plan);
-            hud_message(c, msg, 9);
-        } else if (folded(c.behaviour, kStopSpeed.bits, 0x41DE38E2) <= c.speed) { // (Europe 0x1F3308's 100 km/h)
-            pit_leave(c, plan);
-            hud_message(c, msg, 7);
-        } else {
-            pit_stop(c, plan);
+            hud_message(c, msg, refusal);
         }
         return;
     }

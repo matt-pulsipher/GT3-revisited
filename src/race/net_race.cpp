@@ -34,9 +34,10 @@ void move_hint(ex::Car& c, const sim::CourseCollision& course) {
     if (seg >= 0) c.road_seg = seg;
 }
 
+// (No shift: edges belong to the owner's step; the gear comes with each state.)
 ex::PadFrame pad_frame(const net::PadInput& p) {
     ex::PadFrame f;
-    f.flags = p.flags, f.kind = p.kind, f.shift = p.shift;
+    f.flags = p.flags, f.kind = p.kind;
     f.steer = p.steer, f.throttle = p.throttle, f.brake = p.brake, f.back = p.back, f.third = p.third;
     return f;
 }
@@ -120,8 +121,7 @@ void complete_snapshot(net::CarSnapshot& s) {
     st.speed_kmh = st.velocity.length() * 3.6f;
     // The heading's rotation (about the course's up axis; the car's nose, -Z, along the forward axis (cos h, sin h) of the
     // physics frame).
-    const float a = h(m.heading) - 1.5707963f;
-    st.orientation = {std::cos(a * 0.5f), 0, std::sin(a * 0.5f), 0};
+    st.orientation = quat_from_yaw(h(m.heading) - 1.5707963f);
     st.angular_velocity = {0, h(m.yaw_rate), 0};
     st.gear = m.gear == 0 ? -1 : int(m.gear);
     st.rev_limiter = s.rev_limiter;
@@ -201,8 +201,7 @@ void RemoteCar::sync(const net::CarSnapshot& s) {
 }
 
 void RemoteCar::step_shadow() {
-    ex::PadFrame f = pad_frame(input_);
-    f.shift = 0; // edges belong to the owner's step; the gear comes with each state
+    const ex::PadFrame f = pad_frame(input_);
     try {
         shadow_->step(std::span<const ex::PadFrame>(&f, 1));
     } catch (const std::exception& e) { // (the step itself never throws; out of memory: dead reckoning from here)
@@ -256,8 +255,6 @@ void RemoteCar::apply(const net::CarSnapshot& s, double t) {
     if (!have_) {
         snap_ = s;
         have_ = true;
-        off_pos_ = {};
-        off_rot_ = {};
         corr_time_ = t;
         if (shadow_) sync(s);
         return;

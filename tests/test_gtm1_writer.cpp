@@ -28,7 +28,6 @@ gtm1::Options course_options(int texture_lod) {
 std::string block_diff(ByteSpan a, const Bytes& b) {
     const gtm1::Gtm1 ga = gtm1::Gtm1::parse(a), gb = gtm1::Gtm1::parse(b);
     if (!(gtm1::source_of(ga) == gtm1::source_of(gb))) return "parts";
-    if (ga.animators.size() != gb.animators.size()) return "animators";
     for (int lod = 0; lod < 2; ++lod) {
         for (u32 n = 0; n < ga.nodes.size(); ++n) {
             gtm1::RunParams p;

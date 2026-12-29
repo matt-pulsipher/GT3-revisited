@@ -1,9 +1,9 @@
 // AI line diagnostics (ai workstream).
 //
 //   ai-survey [prefix]   per course and AI line: point count, lap coverage,
-//                        share of points on the pit lane, mean lateral offset
-//                        from line 5, and histograms of the per-point flag
-//                        bytes.
+//                        points on the pit lane, mean lateral offset from
+//                        the track's center line, and histograms of the
+//                        per-point flag bytes.
 
 #include "tool.h"
 
@@ -35,7 +35,6 @@ int ai_survey(Disc& disc, const Args& a) {
         std::string name = e.path.substr(e.path.rfind('/') + 1);
         std::printf("%-20s len %6.0f", name.c_str(), t->length());
         const auto& lines = t->ai_lines().lines;
-        const course::AiLine* ref = lines.size() > 5 && !lines[5].points.empty() ? &lines[5] : nullptr;
         for (size_t li = 0; li < lines.size(); ++li) {
             const auto& l = lines[li];
             if (l.points.empty()) {
@@ -62,7 +61,6 @@ int ai_survey(Disc& disc, const Args& a) {
                 ++kinds_by_radius[p.radius() != 0][int(p.flags & 0xFF)];
                 ++hi16[int(p.packed >> 16)];
             }
-            (void)ref;
             std::printf(" | %zu: %2zu pts cov %3.0f%% pit %2zu lat %+5.1f", li, l.points.size(),
                         100.0f * cov / t->length(), pit, lat / float(l.points.size()));
         }

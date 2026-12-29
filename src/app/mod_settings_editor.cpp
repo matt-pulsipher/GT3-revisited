@@ -59,7 +59,12 @@ struct ModSettingsEditor::State {
     int sliding = -1;
     std::string restored;
     std::vector<MenuField::Place> places;
-    int count() const { return int(settings.fields.size()) + 1; }
+    // Permission is host-owned and never part of a package, reset or update.
+    int permission = -1;
+    bool approved = false, was_approved = false;
+    std::string action, notice, digest, section;
+    int firstField() const { return permission == 1 ? 2 : 1; }
+    int count() const { return int(settings.fields.size()) + firstField(); }
     ~State() {
         if (task) storage.cancel();
         if (keyboard.is_open()) stop_text_input(window);
@@ -96,10 +101,21 @@ struct ModSettingsEditor::State {
         }
         if (!t->saving) {
             settings = std::move(t->settings);
-            original.push_back(enabled ? "Enabled" : "Disabled");
+            if (permission != 0) original.push_back(enabled ? "Enabled" : "Disabled");
+            if (permission >= 0) original.push_back(approved ? "On" : "Off");
             for (const auto& field : settings.fields)
                 original.push_back(field.display(field.value));
             return Result::Editing;
+        }
+        if (approved != was_approved) {
+            // Never approve a different script or permission set after a rescan.
+            const auto* ext = host.overlays->find(folder);
+            if (ext && ext->digest == digest && ext->section == section) {
+                host.allow(*ext, approved);
+                if (permission == 0) enabled = approved;
+            } else {
+                t->error = "Script changed. Review its permissions again.";
+            }
         }
         for (const auto& m : vfs->mods()) {
             if (m.id == folder && m.for_disc && m.enabled != enabled) {
@@ -115,8 +131,8 @@ struct ModSettingsEditor::State {
     }
     void restoreValue() {
         const int i = list.selected;
-        if (i <= 0 || i >= count()) return;
-        auto& field = settings.fields[i - 1];
+        if (i < firstField() || i >= count()) return;
+        auto& field = settings.fields[i - firstField()];
         const auto label = label_of(field);
         restored = field.at_default() ? label + " is already at its default."
                                       : label + " reset to " + field.display(field.default_value) + ". Save changes to apply.";
@@ -153,7 +169,7 @@ struct ModSettingsEditor::State {
             return Result::Editing;
         }
         if (choices.active()) {
-            auto& field = settings.fields[list.selected - 1];
+            auto& field = settings.fields[list.selected - firstField()];
             const int result = choices.update(m, actions, dt);
             if (result == int(field.options.size()))
                 restoreValue();
@@ -169,7 +185,7 @@ struct ModSettingsEditor::State {
                 stop_text_input(window);
                 if (result == TextKeyboard::Result::Default) restoreValue();
                 if (result == TextKeyboard::Result::Done) {
-                    auto& field = settings.fields[list.selected - 1];
+                    auto& field = settings.fields[list.selected - firstField()];
                     if (field.valid(editing))
                         field.value = editing;
                     else
@@ -223,7 +239,7 @@ struct ModSettingsEditor::State {
                         continue;
                     list.cancel();
                     list.selected = p.row;
-                    settings.fields[p.row - 1].slide((a.x - p.track.x) / p.track.w);
+                    settings.fields[p.row - firstField()].slide((a.x - p.track.x) / p.track.w);
                     restored.clear();
                     message.clear();
                     slid = true;
@@ -255,11 +271,15 @@ struct ModSettingsEditor::State {
             if (click >= 0) apply();
             return;
         }
+        if (i == permission) {
+            if (!digest.empty()) approved = step ? step > 0 : !approved;
+            return;
+        }
         if (!i) {
             enabled = step ? step > 0 : !enabled;
             return;
         }
-        auto& field = settings.fields[i - 1];
+        auto& field = settings.fields[i - firstField()];
         if (field.kind == Kind::Toggle) {
             field.value = (step ? step > 0 : field.value != "on") ? "on" : "off";
             return;
@@ -329,12 +349,16 @@ struct ModSettingsEditor::State {
             [&](int i, UiRect box, bool selected, bool pressed) {
                 selected = selected && chosen < count();
                 using Style = MenuField::Style;
-                if (!i) {
+                if (i == permission) {
+                    MenuField access{Style::Switch, action, digest.empty() ? "Unavailable" : approved ? "On" : "Off"};
+                    access.fraction = approved ? 1 : 0;
+                    access.draw(ui, box, selected, pressed, i, false);
+                } else if (!i) {
                     MenuField status{Style::Switch, "Status", enabled ? "Enabled" : "Disabled"};
                     status.fraction = enabled ? 1 : 0;
                     status.draw(ui, box, selected, pressed, i, false);
                 } else {
-                    auto& field = settings.fields[i - 1];
+                    auto& field = settings.fields[i - firstField()];
                     auto label = label_of(field);
                     auto value = field.display(field.value);
                     auto style = Style::Choice;
@@ -357,6 +381,7 @@ struct ModSettingsEditor::State {
         list.selected = chosen;
         auto box = inset(right, 15, 10);
         float y = box.y;
+        if (chosen == permission) pic = nullptr;
         if (pic && box.h > 235) {
             float scale = std::min(box.w / pic->w, (box.h - 160) / pic->h);
             SDL_FRect dest{box.x + (box.w - pic->w * scale) * .5f, y, pic->w * scale, pic->h * scale};
@@ -368,13 +393,13 @@ struct ModSettingsEditor::State {
         y += 62;
         if (!pic && chosen < count() && box.bottom() - y > 105) {
             ui.fill(box.x, y, box.w, 1, p.line);
-            const auto label = chosen ? label_of(settings.fields[chosen - 1]) : "Status";
+            const auto label = chosen == permission ? action : chosen ? label_of(settings.fields[chosen - firstField()]) : "Status";
             ui.label({box.x, y + 10, box.w, 25}, label, 18, p.ink, 0, FontFace::Title);
             ui.label({box.x, y + 36, box.w, 22}, "Saved value   " + original[chosen], 16, p.edge);
             y += 62;
-            if (chosen) {
+            if (chosen >= firstField()) {
                 ui.label({box.x, y, box.w, 22},
-                         "Default value   " + settings.fields[chosen - 1].display(settings.fields[chosen - 1].default_value), 16,
+                         "Default value   " + settings.fields[chosen - firstField()].display(settings.fields[chosen - firstField()].default_value), 16,
                          p.muted);
                 y += 26;
             }
@@ -386,12 +411,14 @@ struct ModSettingsEditor::State {
             help = "Restore this mod's settings to their defaults. Status stays as selected.";
         else if (chosen == count())
             help = "Save these settings and return to the previous page.";
+        else if (chosen == permission)
+            help = notice;
         else if (!chosen)
             help = "Status applies to this disc. Other settings apply to all discs in this profile.";
-        else if (chosen == 1)
+        else if (chosen == firstField())
             help = "Higher priority wins when two mods replace the same file.";
         else {
-            const auto& field = settings.fields[chosen - 1];
+            const auto& field = settings.fields[chosen - firstField()];
             help = field.note;
             if (field.kind == Kind::Slider) {
                 char range[104];
@@ -425,7 +452,7 @@ struct ModSettingsEditor::State {
         } else if (choices.active()) {
             choices.draw(ui);
             ui.footer("{Cross} Select   {Triangle} Cancel");
-        } else if (chosen > 0 && chosen < count())
+        } else if (chosen >= firstField() && chosen < count())
             ui.footer("{Left} {Right} Adjust   {Cross} Edit   {L2} Reset value   {Square} Reset all   {Start} Save   {Triangle} "
                       "Cancel");
         else
@@ -449,6 +476,17 @@ void ModSettingsEditor::open(SDL_Window* window, std::string mods, const Vfs& vf
     s.title = std::move(title);
     s.description = mod.description.substr(0, 1024);
     s.enabled = mod.enabled;
+    if (s.host.overlays && s.host.allow) {
+        if (const auto* ext = s.host.overlays->find(folder)) {
+            s.permission = overlay::standalone(mod) ? 0 : 1;
+            s.digest = ext->digest;
+            s.section = ext->section;
+            s.action = overlay::menu_labels(*ext).action;
+            s.approved = s.was_approved = ext->approved && (s.permission != 0 || mod.enabled);
+            s.notice = std::string(overlay::trust_notice) + " " + ext->permissions();
+            if (!ext->error.empty()) s.notice = ext->error + " " + s.notice;
+        }
+    }
     s.mods = mods;
     s.key = vfs.disc_key();
     if (vfs.base()) s.serial = vfs.base()->serial();

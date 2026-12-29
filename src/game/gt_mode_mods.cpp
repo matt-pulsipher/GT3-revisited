@@ -50,11 +50,6 @@ using menu::Page;
 
 bool starts(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }
 
-std::string lower(std::string s) {
-    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
-    return s;
-}
-
 // Region item names on cd/cd -> region page suffixes.
 const char* region_page(const std::string& region) {
     static const std::map<std::string, const char*> k = {{"jp", "jpn"}, {"us", "usa"}, {"gr", "ger"}, {"fr", "frc"},
@@ -166,6 +161,23 @@ const Element* find_item(const Page& p, const std::string& name) {
 Page* layout_page(MenuScene& scene, const std::string& name) {
     int i = scene.file().find_page(name);
     return i < 0 ? nullptr : &scene.mutable_file().pages[size_t(i)];
+}
+
+const MblPage* page_of(const MblFile& mbl, const std::string& name) {
+    int i = mbl.find_page(name);
+    return i < 0 ? nullptr : &mbl.pages[size_t(i)];
+}
+
+Slot first_slot(const Page& pg, const MblPage& flow) {
+    Slot s;
+    if (flow.items.empty()) return s;
+    const MblItem& it = flow.items.front();
+    s.item = find_item(pg, it.name);
+    for (const Layer& l : pg.layers) {
+        if (l.name == it.str40) s.m = &l;
+        if (l.name == it.str80) s.s = &l;
+    }
+    return s;
 }
 
 } // namespace mod_menu
@@ -289,11 +301,9 @@ void patch_gt_flow(const menu::flow::FileReader& read, MblFile& mbl) {
             it.str40 = "m_mod_" + mk->id;
             it.str80 = "s_mod_" + mk->id;
             rp.items.push_back(it);
-            const DealerAdd* d = nullptr;
-            for (const DealerAdd& x : p.dealers)
-                if (x.page == page) d = &x;
-            int tp = d ? mbl.find_page(d->template_page) : -1;
-            int tc = d ? mbl.find_page(d->template_page + "_car") : -1;
+            const DealerAdd& d = dealer_for(page);
+            int tp = mbl.find_page(d.template_page);
+            int tc = mbl.find_page(d.template_page + "_car");
             if (tp < 0 || tc < 0) continue;
             MblPage dealer = mbl.pages[size_t(tp)];
             dealer.name = page;
@@ -327,42 +337,29 @@ void patch_gt_flow(const menu::flow::FileReader& read, MblFile& mbl) {
 // --- layouts --------------------------------------------------------------------------------
 
 
-// The first car's (or maker's) items and layers on a dealer (region) page: the template.
-struct Slot {
-    const Element* item = nullptr;
-    const Layer* m = nullptr; // m_01: full-screen picture
-    const Layer* s = nullptr; // s_01: texts, logo, price
-};
-
-Slot first_slot(const Page& pg, const MblPage& flow) {
-    Slot s;
-    if (flow.items.empty()) return s;
-    const MblItem& it = flow.items.front();
-    s.item = find_item(pg, it.name);
-    for (const Layer& l : pg.layers) {
-        if (l.name == it.str40) s.m = &l;
-        if (l.name == it.str80) s.s = &l;
+// A slot's item `name` with the picture `icon`, and its m_ layer ("m_mod_<id>") with the picture `background`.
+void add_slot_item(MenuScene& scene, Page& pg, const Slot& t, const std::string& name, const std::string& id,
+                   const std::string& icon, const std::string& background) {
+    if (t.item) {
+        Element e = *t.item;
+        e.name = name;
+        for (Element& a : e.alt) a.name = name + "_a";
+        set_picture(e, add_picture(scene, icon));
+        pg.items.push_back(std::move(e));
     }
-    return s;
+    if (t.m) {
+        Layer l = *t.m;
+        l.name = "m_mod_" + id;
+        for (Element& e : l.elements)
+            if (e.image) set_picture(e, add_picture(scene, background));
+        pg.layers.push_back(std::move(l));
+    }
 }
 
 void add_car_slot(MenuScene& scene, Page& pg, const Slot& t, const data::ModCar& m, const data::CarDatabase& db) {
     const data::Car* c = db.car(m.label);
     std::string name = c ? c->name : m.label;
-    if (t.item) {
-        Element e = *t.item;
-        e.name = m.label;
-        for (Element& a : e.alt) a.name = m.label + "_a";
-        set_picture(e, add_picture(scene, m.thumb));
-        pg.items.push_back(std::move(e));
-    }
-    if (t.m) {
-        Layer l = *t.m;
-        l.name = "m_mod_" + m.label;
-        for (Element& e : l.elements)
-            if (e.image) set_picture(e, add_picture(scene, m.picture));
-        pg.layers.push_back(std::move(l));
-    }
+    add_slot_item(scene, pg, t, m.label, m.label, m.thumb, m.picture);
     if (t.s) {
         Layer l = *t.s;
         l.name = "s_mod_" + m.label;
@@ -381,20 +378,7 @@ void add_car_slot(MenuScene& scene, Page& pg, const Slot& t, const data::ModCar&
 }
 
 void add_maker_slot(MenuScene& scene, Page& pg, const Slot& t, const data::ModMaker& mk) {
-    if (t.item) {
-        Element e = *t.item;
-        e.name = "mod_" + mk.id;
-        for (Element& a : e.alt) a.name = e.name + "_a";
-        set_picture(e, add_picture(scene, mk.icon));
-        pg.items.push_back(std::move(e));
-    }
-    if (t.m) {
-        Layer l = *t.m;
-        l.name = "m_mod_" + mk.id;
-        for (Element& e : l.elements)
-            if (e.image) set_picture(e, add_picture(scene, mk.background));
-        pg.layers.push_back(std::move(l));
-    }
+    add_slot_item(scene, pg, t, "mod_" + mk.id, mk.id, mk.icon, mk.background);
     if (t.s) {
         Layer l = *t.s;
         l.name = "s_mod_" + mk.id;
@@ -415,6 +399,19 @@ void add_maker_slot(MenuScene& scene, Page& pg, const Slot& t, const data::ModMa
     }
 }
 
+// A mod car's name logo ("<car>"), cloned from `base`: its picture, else its name in the menu font.
+void add_logo(MenuScene& scene, Layer& hidden, const Element& base, const data::ModCar& m, const data::CarDatabase& db) {
+    Element e = base;
+    e.name = m.label;
+    if (int img = add_picture(scene, m.logo); img >= 0) {
+        set_picture(e, img);
+    } else {
+        const data::Car* c = db.car(m.label);
+        set_name_text(e, c ? c->name : m.label);
+    }
+    hidden.elements.push_back(std::move(e));
+}
+
 // Name logos of every mod car next to the disc cars' ("<car>" in a hidden layer).
 void add_logos(MenuScene& scene, Page& pg, const data::CarDatabase& db) {
     Layer* hidden = find_layer(pg, "hidden");
@@ -427,14 +424,7 @@ void add_logos(MenuScene& scene, Page& pg, const data::CarDatabase& db) {
         }
     if (!tmpl) return;
     Element base = *tmpl;
-    for (const data::ModCar& m : db.mod_cars()) {
-        Element e = base;
-        e.name = m.label;
-        int img = add_picture(scene, m.logo);
-        if (img >= 0) set_picture(e, img);
-        else set_name_text(e, db.car(m.label) ? db.car(m.label)->name : m.label);
-        hidden->elements.push_back(std::move(e));
-    }
+    for (const data::ModCar& m : db.mod_cars()) add_logo(scene, *hidden, base, m, db);
 }
 
 // Arcade car pickers: a strip icon for each mod car in arcade mode.
@@ -462,25 +452,14 @@ void add_arcade_icons(MenuScene& scene, Page& pg, const data::CarDatabase& db) {
         e.name = m.label + "_mini";
         set_picture(e, add_picture(scene, m.thumb));
         hidden->elements.push_back(std::move(e));
-        if (logo_base) {
-            Element l = *logo_base;
-            l.name = m.label;
-            int img = add_picture(scene, m.logo);
-            if (img >= 0) set_picture(l, img);
-            else set_name_text(l, db.car(m.label) ? db.car(m.label)->name : m.label);
-            hidden->elements.push_back(std::move(l));
-        }
+        if (logo_base) add_logo(scene, *hidden, *logo_base, m, db);
     }
 }
 
-void patch_gt_layout(const menu::flow::FileReader& read, MenuScene& scene, const MblFile* mbl) {
+void patch_gt_layout(const menu::flow::FileReader& read, MenuScene& scene, const MblFile& mbl) {
     const data::CarDatabase* db = database(read);
     if (!db || db->mod_cars().empty()) return;
     Plan& p = plan();
-    auto flow_page = [&](const std::string& name) -> const MblPage* {
-        int i = mbl ? mbl->find_page(name) : -1;
-        return i < 0 ? nullptr : &mbl->pages[size_t(i)];
-    };
     // New makers: clone their template dealer and showroom pages into this file first.
     for (const DealerAdd& d : p.dealers) {
         if (!d.maker || d.page == d.template_page) continue;
@@ -497,17 +476,14 @@ void patch_gt_layout(const menu::flow::FileReader& read, MenuScene& scene, const
                                                      return starts(l.name, "m_") || starts(l.name, "s_");
                                                  }),
                                   copy.layers.end());
-            } else if (Layer* hidden = find_layer(copy, "hidden")) {
-                // The showroom: the template's car logos stay as clone sources for add_logos.
-                (void)hidden;
-            }
+            } // (the showroom: the template's car logos stay as clone sources for add_logos)
             scene.mutable_file().pages.push_back(std::move(copy));
         }
     }
     for (const DealerAdd& d : p.dealers) {
         Page* pg = layout_page(scene, d.page);
         const Page* tp = layout_page(scene, d.template_page);
-        const MblPage* tf = flow_page(d.template_page);
+        const MblPage* tf = page_of(mbl, d.template_page);
         if (!pg || !tp || !tf) continue;
         Page tcopy = *tp; // the template may be the page itself: copy before adding
         Slot t = first_slot(tcopy, *tf);
@@ -515,7 +491,7 @@ void patch_gt_layout(const menu::flow::FileReader& read, MenuScene& scene, const
     }
     for (const auto& [region, makers] : p.regions) {
         Page* pg = layout_page(scene, region);
-        const MblPage* rf = flow_page(region);
+        const MblPage* rf = page_of(mbl, region);
         if (!pg || !rf) continue;
         Page tcopy = *pg;
         Slot t = first_slot(tcopy, *rf);
@@ -545,12 +521,12 @@ void patch_dealer_layout(const menu::flow::FileReader& read, int pmb, MenuScene&
     const std::string path = menu::flow::MenuSet::pmb_path("BR", "gt_mode", pmb);
     std::optional<Bytes> bytes = read(path);
     if (!bytes) return;
-    MenuScene british = MenuScene::load(*bytes, path);
+    MenuScene british = MenuScene::load(std::move(*bytes), path);
     const int bp = british.file().find_page("cd/cd_eng");
     if (bp < 0) return;
     const Element* icon = find_item(british.file().pages[size_t(bp)], "vauxhall");
-    if (!icon || !icon->image || icon->image->image >= british.images().size()) return;
-    const u32 image = scene.add_image(british.images()[icon->image->image]);
+    if (!icon || !icon->image || icon->image->image >= british.image_count()) return;
+    const u32 image = scene.add_image(british.decode_image(icon->image->image));
     button->image->image = image;
     for (Element& a : button->alt)
         if (a.image) a.image->image = image;
@@ -605,7 +581,7 @@ void add_course_art(MenuScene& scene, Page& pg, const data::CarDatabase& db) {
         Element e = base;
         e.name = name;
         e.image->uv = {0, 0, 1, 0, 1, 1, 0, 1};
-        e.w = float(scene.images()[size_t(image)].width), e.h = float(scene.images()[size_t(image)].height);
+        e.w = float(scene.image(size_t(image)).width), e.h = float(scene.image(size_t(image)).height);
         set_picture(e, image);
         hidden->elements.push_back(std::move(e));
     };
@@ -647,7 +623,7 @@ void install_mod_menu_patches() {
     mp.layout = [](const std::string& set, int pmb, const menu::flow::FileReader& read, MenuScene& scene) {
         if (set == "gt_mode") {
             patch_dealer_layout(read, pmb, scene);
-            patch_gt_layout(read, scene, &gt_flow());
+            patch_gt_layout(read, scene, gt_flow());
             patch_course_layout(read, scene); // before the events' pages, which are copies of the disc's
             patch_event_layout(read, scene, gt_flow());
             patch_wheel_layout(read, scene, gt_flow());

@@ -37,6 +37,40 @@ struct Box {
     }
 };
 
+// A ray's origin and 1 / direction, with no infinities (a zero component would give 0 x inf = NaN on a box face).
+struct Slab {
+    float org[3], id[3];
+    Slab(const Vec3& o, const Vec3& d)
+        : org{o.x, o.y, o.z}, id{1.0f / (d.x != 0 ? d.x : 1e-30f), 1.0f / (d.y != 0 ? d.y : 1e-30f), 1.0f / (d.z != 0 ? d.z : 1e-30f)} {}
+    // The ray meets the box lo..hi within `limit` of its origin.
+    bool enters(const float lo[3], const float hi[3], float limit) const {
+        float t0 = 0, t1 = limit;
+        for (int k = 0; k < 3; ++k) {
+            float a = (lo[k] - org[k]) * id[k], b = (hi[k] - org[k]) * id[k];
+            if (a > b) std::swap(a, b);
+            t0 = std::max(t0, a), t1 = std::min(t1, b);
+        }
+        return t0 <= t1;
+    }
+};
+
+// Moller-Trumbore: where the line o + s d crosses the triangle a, a + e1, a + e2 (its u, v and s), if it does.
+bool cross_triangle(const Vec3& o, const Vec3& d, const Vec3& a, const Vec3& e1, const Vec3& e2, float& u, float& v,
+                    float& dist) {
+    Vec3 pv = cross(d, e2);
+    float det = dot(e1, pv);
+    if (std::fabs(det) < 1e-8f) return false;
+    float inv = 1.0f / det;
+    Vec3 tv = o - a;
+    u = dot(tv, pv) * inv;
+    if (u < 0 || u > 1) return false;
+    Vec3 qv = cross(tv, e1);
+    v = dot(d, qv) * inv;
+    if (v < 0 || u + v > 1) return false;
+    dist = dot(e2, qv) * inv;
+    return true;
+}
+
 } // namespace
 
 void Occluder::add(const std::vector<scene::Mesh>& meshes, int lod, const std::vector<scene::Texture>* textures) {
@@ -189,18 +223,8 @@ void Occluder::build() {
 
 bool Occluder::blocked(const Vec3& o, const Vec3& d, float max_dist) const {
     if (nodes_.empty()) return false;
-    // 1 / d with no infinities (a zero component would give 0 x inf = NaN on a box face).
-    const float id[3] = {1.0f / (d.x != 0 ? d.x : 1e-30f), 1.0f / (d.y != 0 ? d.y : 1e-30f), 1.0f / (d.z != 0 ? d.z : 1e-30f)};
-    const float org[3] = {o.x, o.y, o.z};
-    auto enters = [&](const Node& n) {
-        float t0 = 0, t1 = max_dist;
-        for (int k = 0; k < 3; ++k) {
-            float a = (n.lo[k] - org[k]) * id[k], b = (n.hi[k] - org[k]) * id[k];
-            if (a > b) std::swap(a, b);
-            t0 = std::max(t0, a), t1 = std::min(t1, b);
-        }
-        return t0 <= t1;
-    };
+    const Slab ray(o, d);
+    auto enters = [&](const Node& n) { return ray.enters(n.lo, n.hi, max_dist); };
     u32 stack[kStack];
     int top = 0;
     u32 at = 0;
@@ -222,19 +246,9 @@ bool Occluder::blocked(const Vec3& o, const Vec3& d, float max_dist) const {
         } else {
             for (u32 i = n.first; i < n.first + n.count; ++i) {
                 const Tri& t = tris_[i];
-                // Moller-Trumbore.
-                Vec3 pv = cross(d, t.e2);
-                float det = dot(t.e1, pv);
-                if (std::fabs(det) < 1e-8f) continue;
-                float inv = 1.0f / det;
-                Vec3 tv = o - t.a;
-                float u = dot(tv, pv) * inv;
-                if (u < 0 || u > 1) continue;
-                Vec3 qv = cross(tv, t.e1);
-                float v = dot(d, qv) * inv;
-                if (v < 0 || u + v > 1) continue;
-                float dist = dot(t.e2, qv) * inv;
-                if (dist > 0.05f && dist < max_dist && solid_at(t, u, v)) return true; // (a gap: on to the next)
+                float u, v, dist;
+                if (cross_triangle(o, d, t.a, t.e1, t.e2, u, v, dist) && dist > 0.05f && dist < max_dist && solid_at(t, u, v))
+                    return true; // (a gap: on to the next)
             }
         }
         if (top == 0) return false;
@@ -261,20 +275,10 @@ bool Occluder::solid_at(const Tri& t, float u, float v) const {
 float Occluder::nearest(const Vec3& o, const Vec3& d, float max_dist) const {
     if (nodes_.empty()) return max_dist;
     float best = max_dist;
-    const float id[3] = {1.0f / (d.x != 0 ? d.x : 1e-30f), 1.0f / (d.y != 0 ? d.y : 1e-30f), 1.0f / (d.z != 0 ? d.z : 1e-30f)};
-    const float org[3] = {o.x, o.y, o.z};
-    auto enters = [&](const Node& n) { // (within the nearest hit so far)
-        float t0 = 0, t1 = best;
-        for (int k = 0; k < 3; ++k) {
-            float a = (n.lo[k] - org[k]) * id[k], b = (n.hi[k] - org[k]) * id[k];
-            if (a > b) std::swap(a, b);
-            t0 = std::max(t0, a), t1 = std::min(t1, b);
-        }
-        return t0 <= t1;
-    };
+    const Slab ray(o, d);
+    auto enters = [&](const Node& n) { return ray.enters(n.lo, n.hi, best); }; // (within the nearest hit so far)
     u32 stack[kStack];
     int top = 0;
-    if (!enters(nodes_[0])) return max_dist;
     stack[top++] = 0;
     while (top > 0) {
         const Node& n = nodes_[stack[--top]];
@@ -285,21 +289,88 @@ float Occluder::nearest(const Vec3& o, const Vec3& d, float max_dist) const {
         }
         for (u32 i = n.first; i < n.first + n.count; ++i) {
             const Tri& t = tris_[i];
-            Vec3 pv = cross(d, t.e2);
-            float det = dot(t.e1, pv);
-            if (std::fabs(det) < 1e-8f) continue;
-            float inv = 1.0f / det;
-            Vec3 tv = o - t.a;
-            float u = dot(tv, pv) * inv;
-            if (u < 0 || u > 1) continue;
-            Vec3 qv = cross(tv, t.e1);
-            float v = dot(d, qv) * inv;
-            if (v < 0 || u + v > 1) continue;
-            float dist = dot(t.e2, qv) * inv;
-            if (dist > 0.05f && dist < best) best = dist;
+            float u, v, dist;
+            if (cross_triangle(o, d, t.a, t.e1, t.e2, u, v, dist) && dist > 0.05f && dist < best) best = dist;
         }
     }
     return best;
+}
+
+void Occluder::bounds(Vec3& lo, Vec3& hi) const {
+    lo = hi = {};
+    if (nodes_.empty()) return;
+    const Node& n = nodes_[0];
+    lo = {n.lo[0], n.lo[1], n.lo[2]}, hi = {n.hi[0], n.hi[1], n.hi[2]};
+}
+
+namespace {
+
+// Whether the segment from `a` to `b` meets the closed cylinder of radius `r` about the x axis, |x| <= `h`.
+bool crosses_cylinder(const Vec3& a, const Vec3& b, float r, float h) {
+    const Vec3 d = b - a;
+    float t0 = 0, t1 = 1;
+    // Between the faces.
+    if (std::fabs(d.x) < 1e-9f) {
+        if (std::fabs(a.x) > h) return false;
+    } else {
+        const float u = (-h - a.x) / d.x, v = (h - a.x) / d.x;
+        t0 = std::max(t0, std::min(u, v)), t1 = std::min(t1, std::max(u, v));
+        if (t0 > t1) return false;
+    }
+    // Inside the round: from its point nearest the axis, exact for a car far down the course too.
+    const float q = d.y * d.y + d.z * d.z, t = q > 1e-12f ? -(a.y * d.y + a.z * d.z) / q : 0.0f;
+    const float y = a.y + d.y * t, z = a.z + d.z * t, in = r * r - y * y - z * z;
+    if (in < 0) return false;
+    if (q <= 1e-12f) return true;
+    const float s = std::sqrt(in / q);
+    return std::max(t0, t - s) <= std::min(t1, t + s);
+}
+
+} // namespace
+
+CarOccluder::CarOccluder(const Occluder& body, const render::Mat4& model)
+    : body_(&body), to_body_(render::affine_inverse(model)) {
+    if (body.empty()) return;
+    Vec3 lo, hi;
+    body.bounds(lo, hi);
+    const Vec3 half = (hi - lo) * 0.5f;
+    grow(model.transform_point((lo + hi) * 0.5f), std::sqrt(dot(half, half)));
+}
+
+void CarOccluder::add_wheel(const render::Mat4& hub, float radius, float width) {
+    if (wheel_count_ == wheels_.size()) return;
+    wheels_[wheel_count_++] = {render::affine_inverse(hub), radius, 0.5f * width};
+    grow(hub.transform_point({0, 0, 0}), std::sqrt(radius * radius + 0.25f * width * width));
+}
+
+// The sphere around it and another one.
+void CarOccluder::grow(const Vec3& center, float radius) {
+    if (radius_ < 0) {
+        center_ = center, radius_ = radius;
+        return;
+    }
+    const Vec3 d = center - center_;
+    const float dist = std::sqrt(dot(d, d));
+    if (dist + radius <= radius_) return;
+    if (dist + radius_ <= radius) {
+        center_ = center, radius_ = radius;
+        return;
+    }
+    const float r = 0.5f * (dist + radius + radius_);
+    center_ = center_ + d * ((r - radius_) / dist), radius_ = r;
+}
+
+bool CarOccluder::segment_blocked(const Vec3& a, const Vec3& b) const {
+    const Vec3 d = b - a, c = center_ - a;
+    const float len2 = dot(d, d), t = len2 > 0 ? std::clamp(dot(c, d) / len2, 0.0f, 1.0f) : 0.0f;
+    const Vec3 off = c - d * t;
+    if (radius_ < 0 || dot(off, off) > radius_ * radius_) return false;
+    for (size_t i = 0; i < wheel_count_; ++i) {
+        const Wheel& w = wheels_[i];
+        if (crosses_cylinder(w.to_hub.transform_point(a), w.to_hub.transform_point(b), w.radius, w.half_width))
+            return true;
+    }
+    return body_->segment_blocked(to_body_.transform_point(a), to_body_.transform_point(b));
 }
 
 } // namespace gt3r::race

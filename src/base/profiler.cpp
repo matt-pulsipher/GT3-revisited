@@ -22,9 +22,6 @@ Profiler::Profiler(ClockFn clock) : owner_thread_(std::this_thread::get_id()), c
     groups_.push_back(BudgetGroup{0, "Other", 0, 0});
 
     Node root;
-    root.id = 0;
-    root.parent = kNoNode;
-    root.group_id = 0;
     root.name = "Frame";
     nodes_.push_back(std::move(root));
 }
@@ -167,8 +164,7 @@ void Profiler::end_frame_at(u64 now) {
         const u64 wall = now >= frame_start_ns_ ? now - frame_start_ns_ : 0;
         frame_ns = std::max(wall, root_children_ns_);
     }
-    const u64 profiled_ns = root_children_ns_;
-    const u64 root_excl_ns = frame_ns >= profiled_ns ? frame_ns - profiled_ns : 0;
+    const u64 root_excl_ns = frame_ns - root_children_ns_;
 
     ++frame_count_;
     last_frame_ns_ = frame_ns;
@@ -267,18 +263,11 @@ std::string Profiler::format_report() const {
     out += "  ------------------------------ ---------- ------ ------- ------- ------- ------- ------\n";
     append_report_node(0, 0, session_avg_ms, out);
 
-    bool any = false;
-    for (const BudgetGroup& g : groups_) {
-        if (g.total_ns > 0) {
-            any = true;
-            break;
-        }
-    }
-    if (any) {
+    std::vector<size_t> order;
+    for (size_t i = 0; i < groups_.size(); ++i)
+        if (groups_[i].total_ns > 0) order.push_back(i);
+    if (!order.empty()) {
         out += "Budget groups (exclusive):\n";
-        std::vector<size_t> order;
-        for (size_t i = 0; i < groups_.size(); ++i)
-            if (groups_[i].total_ns > 0) order.push_back(i);
         std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return groups_[a].total_ns > groups_[b].total_ns; });
         for (size_t i : order) {
             const BudgetGroup& g = groups_[i];

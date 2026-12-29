@@ -23,15 +23,7 @@ u32 bits(float f) {
     std::memcpy(&v, &f, 4);
     return v;
 }
-float rdf(ByteSpan d, size_t o) {
-    const u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
-void put32(Bytes& d, size_t o, u32 v) {
-    for (int k = 0; k < 4; ++k) d[o + size_t(k)] = u8(v >> (8 * k));
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
 constexpr double kTau = 2 * std::numbers::pi;
 
@@ -201,20 +193,20 @@ AiSection ai_section(ByteSpan d) {
 
 Bytes write_ai_section(const AiSection& s) {
     Bytes out(s.version == 8 ? 0x48 : 0x28, 0);
-    put32(out, 4, s.version);
+    wr32(out, 4, s.version);
     if (s.version == 8) std::memcpy(out.data() + 0x28, s.stamp.data(), 0x20);
     for (int li = 0; li < 7; ++li) {
         if (!s.present[size_t(li)]) continue;
-        put32(out, 0x0C + 4 * size_t(li), u32(out.size()));
+        wr32(out, 0x0C + 4 * size_t(li), u32(out.size()));
         const auto& line = s.lines[size_t(li)];
         size_t o = out.size();
         out.resize(o + 4 + 40 * line.size(), 0);
-        put32(out, o, u32(line.size()));
+        wr32(out, o, u32(line.size()));
         o += 4;
         for (const auto& r : line)
-            for (size_t w = 0; w < 10; ++w, o += 4) put32(out, o, u32(r[w]));
+            for (size_t w = 0; w < 10; ++w, o += 4) wr32(out, o, u32(r[w]));
     }
-    put32(out, 0, u32(out.size()));
+    wr32(out, 0, u32(out.size()));
     out.resize((out.size() + 63) / 64 * 64, 0);
     return out;
 }
@@ -234,8 +226,7 @@ GlbPlainLayer layout_glb_layer(ByteSpan gtrw, ByteSpan ai, const std::string& na
         GlbPlainMesh m;
         m.name = "wall " + std::to_string(k);
         GlbPlainAttribute idx{"_GT3R_WALL_POINT", 1, {}}, fl{"_GT3R_WALL_FLAGS", 1, {}};
-        GlbPlainPrimitive p{2, {}, true};
-        p.material = 0;
+        GlbPlainPrimitive p{0, {}, true};
         for (size_t i = a; i < b; ++i) {
             const Vec3& v = w.points[i].pos;
             m.positions.insert(m.positions.end(), {v.x, v.y, v.z});
@@ -243,7 +234,6 @@ GlbPlainLayer layout_glb_layer(ByteSpan gtrw, ByteSpan ai, const std::string& na
             const u32 j = u32(i - a), next = i + 1 < b ? j + 1 : 0;
             if (b - a > 1 && !(b - a == 2 && next == 0)) p.indices.insert(p.indices.end(), {j, next});
         }
-        if (p.indices.empty() && b - a == 2) p.indices = {0, 1};
         m.attributes = {std::move(idx), std::move(fl)};
         m.primitives.push_back(std::move(p));
         l.meshes.push_back(std::move(m));
@@ -307,12 +297,16 @@ GlbPlainLayer layout_glb_layer(ByteSpan gtrw, ByteSpan ai, const std::string& na
 }
 
 LayoutFromGlb layout_from_glb(ByteSpan glb, ByteSpan gtrw, ByteSpan ai_bytes, const LayoutFromGlbOptions& opt) {
+    return layout_from_glb(GlbDocument(glb), gtrw, ai_bytes, opt);
+}
+
+LayoutFromGlb layout_from_glb(const GlbDocument& glb, ByteSpan gtrw, ByteSpan ai_bytes, const LayoutFromGlbOptions& opt) {
     LayoutFromGlb out;
     out.gtrw.assign(gtrw.begin(), gtrw.end());
     out.ai.assign(ai_bytes.begin(), ai_bytes.end());
-    const std::vector<std::string> layers = glb_layers(glb);
+    const std::vector<std::string> layers = glb.layers();
     if (std::find(layers.begin(), layers.end(), "layout") == layers.end()) return out;
-    const GlbPlainLayer layer = glb_plain_layer(glb, "layout");
+    const GlbPlainLayer layer = glb.plain_layer("layout");
     layout_require_lines(layer, layout_glb_layer(gtrw, ai_bytes));
     const Road road = Road::parse(gtrw);
     const bool fresh = opt.always_rebuilt;
@@ -460,7 +454,6 @@ LayoutFromGlb layout_from_glb(ByteSpan glb, ByteSpan gtrw, ByteSpan ai_bytes, co
         for (int li = 0; li < 7; ++li) {
             const auto& old = was.lines[size_t(li)];
             std::vector<std::array<s32, 10>> line;
-            std::vector<bool> keep_heading;
             if (const GlbPlainMesh* m = mesh[size_t(li)]) {
                 const LayoutAiLine p = layout_ai_line(*m, fresh);
                 // Each point: its record where it was (its words), else made: the place, the arc's radius, the segment
@@ -487,10 +480,9 @@ LayoutFromGlb layout_from_glb(ByteSpan glb, ByteSpan gtrw, ByteSpan ai_bytes, co
                         mv = true;
                     }
                     radius_given.push_back(given);
-                    if (!has || mv) {
+                    if (mv) {
                         int seg = segment_under(after, x, z);
                         if (seg < 0) seg = nearest_road_segment(after, {x, road_y(after, x, z), z});
-                        if (has && !mv) seg = r[4];
                         r[4] = seg;
                     }
                     line.push_back(r);
@@ -537,11 +529,9 @@ LayoutFromGlb layout_from_glb(ByteSpan glb, ByteSpan gtrw, ByteSpan ai_bytes, co
                             const double h0 = heading_angle(line[pi][9]);
                             const double tx = std::sin(h0), tz = std::cos(h0), ux = cx / cl, uz = cz / cl;
                             const double dot = tx * ux + tz * uz;
-                            if (moved[pi] || moved[i]) {
-                                const double sn = ux * tz - uz * tx; // (> 0: turning left)
-                                if (std::fabs(sn) < 1e-6) line[pi][0] &= ~1, line[pi][6] = 0;
-                                else line[pi][6] = s32(std::lround(cl / (2 * sn) * 4096.0));
-                            }
+                            const double sn = ux * tz - uz * tx; // (> 0: turning left)
+                            if (std::fabs(sn) < 1e-6) line[pi][0] &= ~1, line[pi][6] = 0;
+                            else line[pi][6] = s32(std::lround(cl / (2 * sn) * 4096.0));
                             if (line[pi][0] & 1) {
                                 line[i][9] = heading_near(2 * dot * ux - tx, 2 * dot * uz - tz, near);
                                 continue;
@@ -550,7 +540,7 @@ LayoutFromGlb layout_from_glb(ByteSpan glb, ByteSpan gtrw, ByteSpan ai_bytes, co
                         line[i][9] = heading_near(cx, cz, near);
                     }
                 for (size_t i = 0; i < n; ++i)
-                    if (changed[i] || moved[i]) line[i][9] = s32(s16(u16(line[i][9]))); // (the word holds the heading sign-extended)
+                    if (changed[i]) line[i][9] = s32(s16(u16(line[i][9]))); // (the word holds the heading sign-extended)
             }
             bool same = line.size() == old.size();
             for (size_t k = 0; same && k < line.size(); ++k) same = line[k] == old[k];
@@ -560,7 +550,6 @@ LayoutFromGlb layout_from_glb(ByteSpan glb, ByteSpan gtrw, ByteSpan ai_bytes, co
                 out.ai_lines[size_t(li)] = true;
                 any = true;
             }
-            (void)keep_heading;
         }
         if (any) out.ai = write_ai_section(s);
     }

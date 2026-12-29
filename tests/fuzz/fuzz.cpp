@@ -28,6 +28,7 @@
 #include "game/mod_package.h"
 #include "game/net_car.h"
 #include "game/wheel_package.h"
+#include "net/bulk.h"
 #include "net/protocol.h"
 #include "net/relay_server.h"
 #include "net/rendezvous.h"
@@ -37,6 +38,7 @@
 
 #include "../music_fixtures.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -268,11 +270,14 @@ std::vector<Target> targets() {
              if (list->songs.size() > race::RacePlaylist::kMaxCustomSongs) std::abort();
              // Written back and read again: the same songs.
              std::optional<race::MusicLibrary::SongList> again = race::MusicLibrary::parse_song_list(
-                 race::MusicLibrary::song_list_text(list->folder, list->songs, list->disc_key, list->disc_lufs));
+                 race::MusicLibrary::song_list_text(list->folder, list->songs, list->disc_key, list->disc_lufs, list->disc_measured));
              if (!again || again->songs.size() != list->songs.size() || again->folder != list->folder) std::abort();
+             if (!list->disc_lufs && std::any_of(list->disc_measured.begin(), list->disc_measured.end(), [](auto& v) { return v.has_value(); }) &&
+                 again->disc_measured != list->disc_measured)
+                 std::abort();
              for (size_t i = 0; i < list->songs.size(); ++i)
                  if (again->songs[i].path != list->songs[i].path || again->songs[i].title != list->songs[i].title ||
-                     again->songs[i].id != list->songs[i].id)
+                     again->songs[i].id != list->songs[i].id || again->songs[i].file != list->songs[i].file)
                      std::abort();
          },
          [] {
@@ -280,18 +285,23 @@ std::vector<Target> targets() {
              s.id = 0x1234, s.path = "/m/a\tb.wav", s.rel = "a\tb.wav", s.title = "A\tB", s.artist = "C\nD";
              race::CustomSong m = s;
              m.id = 0x5678, m.measured = true, m.lufs = -12.5f, m.peak = 0.9f;
+             m.file = HostFileState{5'000'000, 1'700'000'000'123'456'789, 1'700'000'001'000'000'000, 42};
              const std::string t = race::MusicLibrary::song_list_text("/m/", {s, m}, "key", -14.0f);
-             return std::vector<Bytes>{Bytes(t.begin(), t.end())};
+             const std::string part = race::MusicLibrary::song_list_text("/m/", {s, m}, "key", {}, {-14.25f, {}, -7.7123456f});
+             return std::vector<Bytes>{Bytes(t.begin(), t.end()), Bytes(part.begin(), part.end())};
          }},
         {"json",
          [](ByteSpan d) {
+             json::Value v;
              try {
-                 json::Value v = json::Value::parse(std::string_view(reinterpret_cast<const char*>(d.data()), d.size()));
-                 (void)v["a"][size_t(3)]["b"].integer();
-                 // What dump writes reads back to the same text.
-                 const std::string once = v.dump();
-                 if (json::Value::parse(once).dump() != once) std::abort();
-             } catch (const std::exception&) {}
+                 v = json::Value::parse(std::string_view(reinterpret_cast<const char*>(d.data()), d.size()));
+             } catch (const std::exception&) {
+                 return; // (not JSON)
+             }
+             (void)v["a"][size_t(3)]["b"].integer();
+             // What dump writes reads back to the same text.
+             const std::string once = v.dump();
+             if (json::Value::parse(once).dump() != once) std::abort();
          },
          [] {
              return std::vector<Bytes>{text(R"({"a":[1,2,{"b":-1e300}],"s":"é\n","t":true,"n":null})"),
@@ -363,6 +373,40 @@ std::vector<Target> targets() {
              net::Writer w;
              net::write_snapshot(w, s);
              return std::vector<Bytes>{w.data};
+         }},
+        {"bulk", // byte 0: 0 a piece, else an acknowledgment (bit 1: with the mark of the newest piece sent)
+         [](ByteSpan d) {
+             if (d.empty()) return;
+             net::BulkSender out;
+             net::BulkReceiver in;
+             const auto blob = std::make_shared<const Bytes>(Bytes(net::kBulkPiece * 8, 7));
+             double t = 1000;
+             net::Writer last;
+             for (int i = 0; i < 40; ++i) {
+                 out.tick(t += 17, 1, out.pace(), true);
+                 while (out.may_send() && (out.repeats() || !out.full())) {
+                     if (!out.repeats()) out.add(1, blob, 0, net::kBulkPiece);
+                     last = {};
+                     out.write(last);
+                     out.sent(t);
+                 }
+                 Bytes b(d.begin() + 1, d.end());
+                 if (d[0] & 2 && b.size() >= 8) std::copy_n(last.data.begin() + 4, 4, b.begin() + 4);
+                 if (!b.empty()) b[0] = u8(b[0] + i);
+                 net::Reader r(b);
+                 if (d[0]) out.acknowledge(r, t, t);
+                 else in.receive(r, t);
+                 while (in.next()) {}
+                 net::Writer ack;
+                 in.write_ack(ack, t);
+                 if (out.flying() > net::kBulkWindow || in.kept() >= net::kBulkWindow) std::abort();
+             }
+         },
+         [] {
+             net::Writer piece, ack;
+             piece.u8_(0), piece.u32_(0), piece.u32_(5), piece.u32_(1), piece.u32_(2000), piece.u32_(0), piece.bytes(Bytes(50, 3));
+             ack.u8_(3), ack.u32_(1), ack.u32_(0), ack.u16_(80), ack.bytes(Bytes(8, 0x55));
+             return std::vector<Bytes>{piece.data, ack.data};
          }},
         {"online_car",
          [](ByteSpan d) { game::decode_online_car(d); },
@@ -581,6 +625,7 @@ Bytes mutate(const Bytes& in, std::mt19937_64& rng, const std::vector<Bytes>& po
 }
 
 int run_target(const Target& t, double seconds, const std::vector<std::string>& files) {
+    std::vector<Bytes> replayed;
     for (const std::string& f : files) { // replay crashers first
         if (FILE* fp = std::fopen(f.c_str(), "rb")) {
             Bytes b;
@@ -588,20 +633,12 @@ int run_target(const Target& t, double seconds, const std::vector<std::string>& 
             while ((c = std::fgetc(fp)) != EOF) b.push_back(u8(c));
             std::fclose(fp);
             t.run(b);
+            replayed.push_back(std::move(b));
         }
     }
     std::vector<Bytes> pool = t.seeds();
     for (const Bytes& s : pool) t.run(s);
-    for (const std::string& f : files) // the replayed files seed the mutations too
-        if (std::optional<Bytes> b = [&]() -> std::optional<Bytes> {
-                FILE* fp = std::fopen(f.c_str(), "rb");
-                if (!fp) return std::nullopt;
-                Bytes out;
-                for (int c; (c = std::fgetc(fp)) != EOF;) out.push_back(u8(c));
-                std::fclose(fp);
-                return out;
-            }())
-            pool.push_back(std::move(*b));
+    for (Bytes& b : replayed) pool.push_back(std::move(b)); // the replayed files seed the mutations too
     std::mt19937_64 rng(std::random_device{}());
     auto start = std::chrono::steady_clock::now();
     u64 runs = 0;

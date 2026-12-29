@@ -1,6 +1,7 @@
 // Optional, no disc. Run with GT3R_TEST_GPU=1 (or debug for SDL's GPU checks).
 #include "render/test_models.h"
 #include "render/view3d.h"
+#include "render/warm_keys.h"
 #include "test_framework.h"
 
 #include <algorithm>
@@ -90,6 +91,84 @@ TEST(render_gpu_cinema_spray) {
     CHECK(SDL_WaitForGPUIdle(ctx->device()));
 }
 
+// Motion blur and the spray switched on in the middle of a view, whose targets are made with their first frame.
+TEST(render_gpu_cinema_switched_on) {
+    const char* mode = SDL_getenv("GT3R_TEST_GPU");
+    const bool debug = mode && SDL_strcmp(mode, "debug") == 0;
+    if (!debug && (!mode || SDL_strcmp(mode, "1") != 0))
+        SKIP("needs GT3R_TEST_GPU and a Vulkan or Metal device");
+    const bool video = SDL_InitSubSystem(SDL_INIT_VIDEO);
+    CHECK(video);
+    if (!video) return;
+    struct QuitVideo {
+        ~QuitVideo() { SDL_QuitSubSystem(SDL_INIT_VIDEO); }
+    } quit;
+    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
+        SDL_CreateWindow("Render test", 320, 180, SDL_WINDOW_HIDDEN | SDL_WINDOW_NOT_FOCUSABLE), SDL_DestroyWindow);
+    CHECK(window);
+    if (!window) return;
+    GpuOptions gpu;
+    gpu.debug = debug;
+    gpu.msaa = 1;
+    gpu.vsync = false;
+    auto ctx = GpuContext::create(window.get(), gpu);
+    CHECK(ctx && ctx->cinema_supported());
+    if (!ctx || !ctx->cinema_supported()) return;
+    ctx->prepare_cinema();
+    const Uint64 start = SDL_GetTicks();
+    while (!ctx->cinema_ready() && SDL_GetTicks() - start < 300000) SDL_Delay(5);
+    CHECK(ctx->cinema_ready());
+    if (!ctx->cinema_ready()) return;
+
+    const auto scene = make_test_model(0);
+    GpuModel model(*ctx, scene);
+    std::vector<DrawItem> items(1);
+    items[0].model = &model;
+    items[0].transform = Mat4::identity();
+    CinemaFluidFrame spray;
+    spray.car_count = spray.wheel_count = 1;
+    spray.wheels[0].intensity = 1.0f;
+    spray.wheels[0].spin_speed = 25.0f;
+    spray.sim_dt = 1.0f / 60.0f;
+    spray.has_focus = true;
+    std::vector<CinemaLight> lights(1);
+    lights[0].pos = {0, 1, 0};
+
+    // Six frames of a turning camera; the option comes on with the fourth, or not at all.
+    enum class On { Nothing, Blur, Spray };
+    auto last_frame = [&](On on) {
+        View3D view(*ctx);
+        OrbitCamera camera;
+        camera.frame(scene.bounds_min, scene.bounds_max);
+        DrawOptions options;
+        auto& c = options.cinema;
+        c.tier1 = c.tier3 = true;
+        c.auto_exposure = false;
+        c.lights = &lights;
+        c.fluid = &spray;
+        for (int i = 0; i < 6; ++i) {
+            camera.yaw += 0.05f;
+            c.tier2 = on == On::Blur && i >= 3;
+            c.gtao = c.bokeh_dof = false;
+            c.tier4 = on == On::Spray && i >= 3;
+            SDL_PumpEvents();
+            CHECK(SDL_RenderClear(ctx->renderer2d()));
+            view.draw(ctx->renderer2d(), {0, 0, 320, 180}, camera, items, options);
+            CHECK(SDL_RenderPresent(ctx->renderer2d()));
+            ctx->frame_presented();
+        }
+        std::vector<u32> out;
+        int w = 0, h = 0;
+        CHECK(view.read_picture(out, w, h));
+        return out;
+    };
+    const auto plain = last_frame(On::Nothing);
+    CHECK(plain.size() == 320 * 180 && plain == last_frame(On::Nothing));
+    CHECK(last_frame(On::Blur) != plain);
+    CHECK(last_frame(On::Spray) != plain);
+    CHECK(SDL_WaitForGPUIdle(ctx->device()));
+}
+
 // A model made with prepare() gets its ray tracing tree as one made directly does (without it, it casts no traced shadow).
 TEST(render_gpu_prepared_model_rt_tree) {
     const char* mode = SDL_getenv("GT3R_TEST_GPU");
@@ -124,4 +203,233 @@ TEST(render_gpu_prepared_model_rt_tree) {
             CHECK((m->rt_blas() != nullptr) == on);
         }
     }
+}
+
+// The warm-up makes its whole list, however many threads share it: every key is there afterwards, and asking for it makes none.
+// A context that goes while its list is being built stops it.
+TEST(render_gpu_warm_up_makes_its_whole_list) {
+    const char* mode = SDL_getenv("GT3R_TEST_GPU");
+    const bool debug = mode && SDL_strcmp(mode, "debug") == 0;
+    if (!debug && (!mode || SDL_strcmp(mode, "1") != 0))
+        SKIP("needs GT3R_TEST_GPU and a Vulkan or Metal device");
+    const bool video = SDL_InitSubSystem(SDL_INIT_VIDEO);
+    CHECK(video);
+    if (!video) return;
+    struct QuitVideo {
+        ~QuitVideo() { SDL_QuitSubSystem(SDL_INIT_VIDEO); }
+    } quit;
+    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
+        SDL_CreateWindow("Render test", 320, 180, SDL_WINDOW_HIDDEN | SDL_WINDOW_NOT_FOCUSABLE), SDL_DestroyWindow);
+    CHECK(window);
+    if (!window) return;
+    GpuOptions gpu;
+    gpu.debug = debug;
+    gpu.vsync = false;
+    for (bool finish : {false, true}) {
+        auto ctx = GpuContext::create(window.get(), gpu);
+        CHECK(ctx);
+        if (!ctx) return;
+        ctx->warm_pipelines();
+        const WarmDevice device{.multisampled = ctx->msaa() > 1, .stencil = ctx->stencil(), .spin_copies = ctx->spin_copies(),
+                                .half_samples = ctx->half_samples()};
+        const std::vector<PipelineKey> keys = warm_keys(device);
+        CHECK(ctx->warm_progress().total == int(keys.size()));
+        if (!finish) continue; // (gone with most of the list left)
+        const Uint64 start = SDL_GetTicks();
+        while (!ctx->warm_progress().ready() && SDL_GetTicks() - start < 300000) SDL_Delay(1);
+        CHECK(ctx->warm_progress().ready());
+        const size_t made = ctx->pipeline_count();
+        CHECK(made == keys.size());
+        for (const PipelineKey& k : keys) CHECK(ctx->pipeline(k) != nullptr);
+        CHECK(ctx->pipeline_count() == made);
+        CHECK(ctx->warm_misses() == 0);
+        PipelineKey wire;
+        wire.lines = true; // debug wireframe is outside the list
+        CHECK(ctx->pipeline(wire) != nullptr);
+        CHECK(ctx->pipeline(wire) != nullptr);
+        CHECK(ctx->warm_misses() == 1);
+    }
+}
+
+// A still scene (GpuContext::set_scene_still) shows its last picture again only while everything it is drawn from is the
+// same: each change alone draws it again, and what is shown is always the picture a new view draws of the same scene.
+TEST(render_gpu_still_scene) {
+    const char* mode = SDL_getenv("GT3R_TEST_GPU");
+    const bool debug = mode && SDL_strcmp(mode, "debug") == 0;
+    if (!debug && (!mode || SDL_strcmp(mode, "1") != 0))
+        SKIP("needs GT3R_TEST_GPU and a Vulkan or Metal device");
+    const bool video = SDL_InitSubSystem(SDL_INIT_VIDEO);
+    CHECK(video);
+    if (!video) return;
+    struct QuitVideo {
+        ~QuitVideo() { SDL_QuitSubSystem(SDL_INIT_VIDEO); }
+    } quit;
+    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
+        SDL_CreateWindow("Render test", 320, 180, SDL_WINDOW_HIDDEN | SDL_WINDOW_NOT_FOCUSABLE), SDL_DestroyWindow);
+    CHECK(window);
+    if (!window) return;
+    GpuOptions gpu;
+    gpu.debug = debug;
+    gpu.vsync = false;
+    auto ctx = GpuContext::create(window.get(), gpu);
+    CHECK(ctx);
+    if (!ctx) return;
+
+    const auto scene = make_test_model(0);
+    GpuModel model(*ctx, scene), moving(*ctx, model);
+    CHECK(moving.update_geometry(scene.meshes));
+    CHECK(model.valid() && moving.valid());
+    if (!model.valid() || !moving.valid()) return;
+    OrbitCamera camera;
+    camera.frame(scene.bounds_min, scene.bounds_max);
+
+    SDL_Renderer* renderer = ctx->renderer2d();
+    View3D view(*ctx);
+    std::vector<DrawItem> items(2), cube_items(1);
+    items[0].model = &model, items[1].model = &moving;
+    items[1].transform = translate({0.5f, 0, 0});
+    cube_items[0].model = &model;
+    ItemLights lights;
+    lights.count = 1;
+    items[0].lights = &lights;
+    std::vector<u16> nodes;
+    ScreenBatch overlay;
+    overlay.rect = {0, 0, 320, 180};
+    const float faint[4] = {0.2f, 0.2f, 0.2f, 1};
+    overlay.add_rect(nullptr, {10, 10, 50, 50}, faint);
+    DrawOptions options, cube_options;
+    options.gt3_lighting = true;
+    options.overlay = &overlay;
+    SDL_FRect rect{0, 0, 320, 180};
+    std::vector<scene::Mesh> meshes = scene.meshes; // (written again each frame, as a course's moving nodes)
+    bool still = true;
+    u64 now = 1; // (set_scene_still's clock)
+    auto draw = [&](View3D& v) {
+        moving.update_geometry(meshes);
+        v.begin_batch();
+        options.env_cube = v.render_env_cube({0, 0, 0}, cube_items, cube_options, 32);
+        items[1].texture = v.render_offscreen(0, 32, 32, camera.view(), camera.projection(1), camera.eye(), cube_items, cube_options);
+        v.draw(renderer, rect, camera, items, options);
+    };
+    // One frame; true when it showed the last picture again.
+    auto frame = [&] {
+        SDL_PumpEvents();
+        SDL_RenderClear(renderer);
+        if (still) ctx->set_scene_still(now);
+        draw(view);
+        SDL_RenderPresent(renderer);
+        ctx->frame_presented();
+        return ctx->shown_again();
+    };
+    auto right = [&] { // the picture is the one a new view draws
+        std::vector<u32> shown, fresh;
+        int w = 0, h = 0, fw = 0, fh = 0;
+        CHECK(view.read_picture(shown, w, h));
+        const DrawOptions o = options;
+        const std::vector<DrawItem> i = items;
+        View3D other(*ctx);
+        draw(other);
+        CHECK(other.read_picture(fresh, fw, fh));
+        options = o, items = i;
+        SDL_RenderPresent(renderer);
+        ctx->frame_presented();
+        CHECK(w == fw && h == fh && shown == fresh);
+    };
+    auto settle = [&] {
+        int drawn = 0;
+        while (drawn < 5 && !frame()) ++drawn;
+        CHECK(drawn < 5); // (the models' last contents are known from the second still frame, so a few are drawn first)
+        for (int k = 0; k < 3; ++k) CHECK(frame());
+        right();
+    };
+    // `change` alone: drawn, right, and still again after it.
+    auto redrawn = [&](const char* what, auto&& change) {
+        settle();
+        while (!frame()) {}
+        change();
+        const bool again = frame();
+        if (again) printf("  still after: %s\n", what);
+        CHECK(!again);
+        right();
+    };
+    settle();
+    redrawn("camera", [&] { camera.yaw += 0.1f; });
+    redrawn("transform", [&] { items[0].transform = translate({0, 0.1f, 0}); });
+    redrawn("item", [&] { items[0].tint = 0.5f; });
+    redrawn("items", [&] { items.push_back(items[0]), items.back().transform = translate({-1, 0, 0}); });
+    redrawn("lights", [&] { lights.diffuse[0][1] = 1; });
+    redrawn("node list", [&] { items[0].nodes = &nodes; });
+    redrawn("nodes", [&] { nodes.push_back(0); });
+    redrawn("no nodes", [&] { items[0].nodes = nullptr; });
+    redrawn("overlay", [&] { overlay.verts[0].rgba[0] = 1; });
+    redrawn("options", [&] { options.ambient = 0.9f; });
+    redrawn("grade", [&] { options.post_grade.on = true, options.post_grade.saturation = 0.5f; });
+    redrawn("geometry", [&] { meshes[0].vertices[0].pos[1] += 0.5f; });
+    redrawn("mesh", [&] { meshes[0].transform[12] += 0.25f; });
+    redrawn("mutable mesh", [&] { model.mutable_mesh(0)->transform.at(1, 3) += 0.25f; });
+    redrawn("reflection", [&] { cube_items[0].tint = 0.2f; });
+    if (const auto& t = model.textures(); !t.empty() && t[0].has_texture()) {
+        const std::vector<u32> red(size_t(t[0].width) * t[0].height, 0xFF0000FFu);
+        redrawn("texels", [&] { CHECK(model.update_textures({{0, &red}})); });
+    }
+    redrawn("view size", [&] { rect.w = 200; });
+    redrawn("3D resolution", [&] { ctx->set_render_scale(0.5f); });
+    redrawn("anisotropy", [&] { ctx->set_anisotropy(ctx->anisotropy() == 1 ? 4 : 1); });
+    redrawn("MSAA", [&] { ctx->set_msaa(ctx->msaa() == 1 ? 4 : 1); });
+    redrawn("GPU contents in doubt", [&] { note_gpu_change(); });
+    redrawn("a frame without the view", [&] { ctx->frame_presented(); });
+    redrawn("not still", [&] { still = false; });
+    for (int k = 0; k < 3; ++k) CHECK(!frame()); // (never unless the game asks)
+    still = true;
+    // Pictures that move by themselves.
+    options.keep_last = true;
+    options.trail = 0.5f;
+    for (int k = 0; k < 5; ++k) CHECK(!frame());
+    options.trail = 0, options.dissolve = 0.5f;
+    for (int k = 0; k < 5; ++k) CHECK(!frame());
+    options.dissolve = 0;
+    settle();
+    // A change that nothing counts (a picture written behind the context's back): right again within kStillNs.
+    {
+        while (!frame()) {}
+        SDL_GPUTexture* written = items[1].texture;
+        CHECK(written != nullptr);
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(ctx->device());
+        SDL_GPUColorTargetInfo clear{};
+        clear.texture = written, clear.clear_color = {1, 0, 1, 1};
+        clear.load_op = SDL_GPU_LOADOP_CLEAR, clear.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd, &clear, 1, nullptr));
+        CHECK(SDL_SubmitGPUCommandBuffer(cmd));
+        now += GpuContext::kStillNs - 1;
+        CHECK(frame()); // (not seen)
+        CHECK(ctx->holding_scene());
+        now += 1;
+        CHECK(!frame());
+        CHECK(ctx->holding_scene()); // (its time is still not judged)
+        right();
+        while (!frame()) {}
+        still = false;
+        frame();
+        CHECK(ctx->holding_scene()); // (the frame before's time)
+        frame();
+        CHECK(!ctx->holding_scene());
+        still = true;
+        settle();
+    }
+    // The last picture kept for a dissolve is there after frames that only showed it.
+    options.snapshot = true, options.dissolve = 1;
+    std::vector<u32> before, after;
+    int w = 0, h = 0;
+    while (options.snapshot = false, options.dissolve = 0, !frame()) {}
+    CHECK(view.read_picture(before, w, h));
+    options.snapshot = true, options.dissolve = 1, items[0].tint = 0;
+    CHECK(!frame());
+    CHECK(view.read_picture(after, w, h));
+    CHECK(before == after);
+    // With shader mods every frame is drawn, whatever they do.
+    options.snapshot = false, options.dissolve = 0;
+    settle();
+    ctx->set_mod_shaders({ModShaderPass{}});
+    for (int k = 0; k < 5; ++k) CHECK(!frame());
+    CHECK(SDL_WaitForGPUIdle(ctx->device()));
 }

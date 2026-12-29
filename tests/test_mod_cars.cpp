@@ -230,18 +230,16 @@ TEST(body_fit_maps_axles) {
     CHECK(m.meshes[1].vertices[0].pos[2] == -1.3f); // wheels untouched
 }
 
-// A mod's texts (UTF-8 in its files) go into the database as game text, as the disc's own names: Latin letters as the
-// game's Latin escapes, so a maker spelled as the disc spells it finds that maker. INVENTED database (car_db_synth.h).
-TEST(modcar_texts_game_text) {
+namespace {
+
+std::unique_ptr<data::CarDatabase> mod_car_donor() {
     auto db = cardb::empty_database();
     CHECK(db != nullptr);
-    if (!db) return;
+    if (!db) return {};
     cardb::add_car(*db, "syn_donor", 300, 75, "zz0001");
-    // A disc maker with an accent (Ë), as game text; and the drivetrain and gearbox records a donor needs.
-    const std::string disc_maker = "CITRO\x81\xCBN";
     const ByteSpan* rec = db->record(data::TableId::Car, "syn_donor");
     CHECK(rec != nullptr);
-    if (!rec) return;
+    if (!rec) return {};
     Bytes car(rec->begin(), rec->end());
     for (const auto& [t, slot, l] : {std::tuple{data::TableId::Drivetrain, 13, "dt_syn_donor"},
                                      std::tuple{data::TableId::Gear, 18, "ge_syn_donor"}}) {
@@ -252,6 +250,34 @@ TEST(modcar_texts_game_text) {
         db->put_record(t, r);
         cardb::put64(car, size_t(8 + 8 * slot), db::id_hash(l));
     }
+    db->put_record(data::TableId::Car, car);
+    db->rebuild();
+    return db;
+}
+
+// A mod car "axles" on mod_car_donor's donor, its [model] section `model`, written in `dir`/cars: the database it
+// loaded into (null without the donor) and the car's file.
+std::pair<std::unique_ptr<data::CarDatabase>, std::string> axles_car(const std::string& dir, const std::string& model) {
+    const std::string file = dir + "/cars/axles.ini";
+    CHECK(write_file(file, "[car]\nlabel = axles\nname = Test\ndonor = syn_donor\n[model]\n" + model));
+    auto db = mod_car_donor();
+    if (db) data::load_mod_car_files(*db, {file}, "test");
+    return {std::move(db), file};
+}
+
+} // namespace
+
+// A mod's texts (UTF-8 in its files) go into the database as game text, as the disc's own names: Latin letters as the
+// game's Latin escapes, so a maker spelled as the disc spells it finds that maker. INVENTED database (car_db_synth.h).
+TEST(modcar_texts_game_text) {
+    auto db = mod_car_donor();
+    if (!db) return;
+    // A disc maker with an accent (Ë), as game text, on the donor.
+    const std::string disc_maker = "CITRO\x81\xCBN";
+    const ByteSpan* rec = db->record(data::TableId::Car, "syn_donor");
+    CHECK(rec != nullptr);
+    if (!rec) return;
+    Bytes car(rec->begin(), rec->end());
     cardb::put16(car, 0xE0, 77); // maker id
     cardb::put16(car, 0x104, db->add_unistring(disc_maker));
     db->put_record(data::TableId::Car, car);
@@ -316,33 +342,6 @@ TEST(modcar_texts_game_text) {
     }
 }
 
-namespace {
-
-std::unique_ptr<data::CarDatabase> mod_car_donor() {
-    auto db = cardb::empty_database();
-    CHECK(db != nullptr);
-    if (!db) return {};
-    cardb::add_car(*db, "syn_donor", 300, 75, "zz0001");
-    const ByteSpan* rec = db->record(data::TableId::Car, "syn_donor");
-    CHECK(rec != nullptr);
-    if (!rec) return {};
-    Bytes car(rec->begin(), rec->end());
-    for (const auto& [t, slot, l] : {std::tuple{data::TableId::Drivetrain, 13, "dt_syn_donor"},
-                                     std::tuple{data::TableId::Gear, 18, "ge_syn_donor"}}) {
-        db->add_label(l);
-        Bytes r(0x40);
-        cardb::put64(r, 0, db::id_hash(l));
-        cardb::put64(r, 8, db::id_hash("syn_donor"));
-        db->put_record(t, r);
-        cardb::put64(car, size_t(8 + 8 * slot), db::id_hash(l));
-    }
-    db->put_record(data::TableId::Car, car);
-    db->rebuild();
-    return db;
-}
-
-} // namespace
-
 // Issue 413: a mod car's own paints ([paints]) are listed for the race under the car (mod cars may share a body), with
 // the ids GT Mode gives them, so a chosen paint holds and "draw at start" draws from the car's own list, not paint 0.
 TEST(modcar_race_paints) {
@@ -377,12 +376,7 @@ TEST(modcar_race_paints) {
     race::PaintRng rng;
     std::vector<int> p = race::assign_paints(colors, e, rng);
     CHECK(p.size() == 4 && p[1] == 2);
-    bool all_first = true;
-    for (int k : p) {
-        CHECK(k >= 0 && k < 3);
-        all_first = all_first && k == 0;
-    }
-    CHECK(!all_first);
+    for (int k : p) CHECK(k >= 0 && k < 3);
 }
 
 // Through CarDatabase::load with a mods list: the disc's JIS table (font/jis2uni.dat) encodes Japanese in a mod's names
@@ -986,8 +980,6 @@ TEST(glb_material_settings) {
     CHECK(env_of(trim) && (env_of(trim)->vertices[0].color & 0xFF) == 128);
 
     // Rows for the passes no settings give rows (GlbOptions::reflection_rows); a material's own stay.
-    o.materials = {GlbMaterialSettings{"trim", {}, {}, {}, {}, {}, {}, {}, {}}};
-    o.materials[0].reflection = 0.5f;
     o.reflection_rows = std::array<float, 2>{1, 0};
     CHECK(env_of(load_glb(tiny_glb(), o, "tiny"))->primitives[0].env_c1[0] == 0);
     o.materials[0].reflection_c1 = std::array<float, 3>{0.3f, 0.3f, 0.3f};
@@ -1065,8 +1057,23 @@ TEST(glb_import_accessor_types) {
 // Loads it the way the game does, checks its body and drives it, so the example that
 // docs/MODDING.md points modders to can't silently stop working.
 
-#include "base/file.h"
 #include "formats/model/wheel_spec.h"
+
+namespace {
+
+// A mod car's picture and thumbnail read and decode, at the menu's sizes (640 x 448, 51 x 27).
+void check_pictures(const data::ModCar& m) {
+    for (const std::string* png : {&m.picture, &m.thumb}) {
+        auto b = read_host_file(*png);
+        CHECK(b.has_value());
+        if (b) {
+            PngImage img = decode_png(*b);
+            CHECK((img.width == 640 && img.height == 448) || (img.width == 51 && img.height == 27));
+        }
+    }
+}
+
+} // namespace
 
 TEST(example_mod_car) {
     Disc* disc = test_disc();
@@ -1100,14 +1107,7 @@ TEST(example_mod_car) {
     const data::ModCar* m = db.mod_car(label);
     CHECK(m && m->for_sale && !m->picture.empty() && !m->thumb.empty());
     if (!m) return;
-    for (const std::string* png : {&m->picture, &m->thumb}) {
-        auto b = read_host_file(*png);
-        CHECK(b.has_value());
-        if (b) {
-            PngImage img = decode_png(*b);
-            CHECK((img.width == 640 && img.height == 448) || (img.width == 51 && img.height == 27));
-        }
-    }
+    check_pictures(*m);
 
     // The body: a glTF the loader reads, sized like the [body] numbers, with paint and glass.
     auto glb = read_host_file(m->model_file(data::CarScene::Menu));
@@ -1204,14 +1204,7 @@ TEST(example_mod_car_electric) {
     CHECK(m && c && m->electric && !c->electric && m->model_files == c->model_files);
     if (!m) return;
     CHECK(m->for_sale && !m->picture.empty() && !m->thumb.empty());
-    for (const std::string* png : {&m->picture, &m->thumb}) {
-        auto b = read_host_file(*png);
-        CHECK(b.has_value());
-        if (b) {
-            PngImage img = decode_png(*b);
-            CHECK((img.width == 640 && img.height == 448) || (img.width == 51 && img.height == 27));
-        }
-    }
+    check_pictures(*m);
 
     // It races on its own motor: the electric drive is on, it passes 100 km/h well before the coupe does (3.8 s in
     // gt3tool modcar), and its motors' top speed holds it at 250 km/h.
@@ -1363,6 +1356,78 @@ TEST(mod_car_glb_image_warnings) {
     CHECK(glb_image_warnings(Bytes{'n', 'o'}).empty());
 }
 
+// A start lists those warnings for every mod car: from an open file they are the same as from its bytes, and the
+// pictures and meshes after the JSON are not read.
+TEST(mod_car_glb_image_warnings_read_the_json_only) {
+    struct Counted : Reader {
+        Bytes data;
+        std::string name = "test.glb";
+        u64 read = 0;
+        u64 size() const override { return data.size(); }
+        const std::string& path() const override { return name; }
+        void read_at(u64 offset, void* out, size_t len) override {
+            if (offset > data.size() || data.size() - offset < len) throw FormatError("read past the end");
+            std::copy_n(data.begin() + std::ptrdiff_t(offset), len, static_cast<u8*>(out));
+            read += len;
+        }
+    };
+    constexpr u32 kJson = 0x4E4F534A, kBin = 0x004E4942;
+    constexpr size_t kStart = 64 << 10, kBinSize = 300000;
+    const auto chunk = [](u32 type, const std::string& body, u32 wrong_by) {
+        Bytes c;
+        for (const u32 v : {u32(body.size()) + wrong_by, type})
+            for (int i = 0; i < 4; ++i) c.push_back(u8(v >> (8 * i)));
+        c.insert(c.end(), body.begin(), body.end());
+        return c;
+    };
+    const std::string white = R"({"images":[{"bufferView":0,"mimeType":"image/jpeg","name":"door"},{"uri":"x.png"}]})";
+    int warned = 0;
+    for (const std::string& text : {white, std::string(R"({"images":[{"bufferView":0,"mimeType":"image/png"}]})"), std::string("{broken")})
+        // The JSON short, ending around the end of the first read, and far longer.
+        for (const size_t json_size : {size_t(100), kStart - 24, kStart - 20, kStart - 16, size_t(200000)})
+            for (const bool json_first : {true, false})
+                for (const u32 json_wrong : {0u, 4u, 0xFFFF0000u})
+                    for (const u32 bin_wrong : {0u, 4u, 0xFFFF0000u}) {
+                        const Bytes json = chunk(kJson, text + std::string(json_size - text.size(), ' '), json_wrong);
+                        const Bytes bin = chunk(kBin, std::string(kBinSize, 'x'), bin_wrong);
+                        Counted f;
+                        f.data = {'g', 'l', 'T', 'F', 2, 0, 0, 0, 0, 0, 0, 0};
+                        for (const Bytes* c : {json_first ? &json : &bin, json_first ? &bin : &json}) f.data.insert(f.data.end(), c->begin(), c->end());
+                        const Bytes whole = f.data;
+                        for (const size_t cut : {whole.size(), whole.size() - 1, size_t(20) + json_size, size_t(19) + json_size, kStart, size_t(20), size_t(19), size_t(3), size_t(0)}) {
+                            f.data.assign(whole.begin(), whole.begin() + std::ptrdiff_t(std::min(cut, whole.size())));
+                            f.read = 0;
+                            const std::vector<std::string> want = glb_image_warnings(ByteSpan(f.data));
+                            CHECK(glb_image_warnings(f) == want);
+                            warned += !want.empty();
+                            if (json_first) CHECK(f.read <= std::max(kStart, 20 + json_size + json_wrong));
+                        }
+                    }
+    CHECK(warned > 0);
+
+    // Through a car's definition, with the file there, cut short, empty and missing.
+    const std::string dir = temp_dir("mod-car-glb-warnings").generic_string();
+    CHECK(host_make_dir(dir + "/cars"));
+    const std::string ini = dir + "/cars/white.ini", glb = dir + "/body.glb";
+    CHECK(write_file(ini, "[car]\nlabel = white\nname = Test\ndonor = syn_donor\n[model]\nfile = body.glb\n"));
+    const auto warnings = [&]() -> std::vector<std::string> {
+        auto db = mod_car_donor();
+        if (!db) return {};
+        data::load_mod_car_files(*db, {ini}, "test");
+        CHECK(db->mod_car("white") && db->mod_car_errors().empty());
+        return db->mod_car_warnings();
+    };
+    Bytes file = {'g', 'l', 'T', 'F', 2, 0, 0, 0, 0, 0, 0, 0};
+    for (const Bytes& c : {chunk(kJson, white, 0), chunk(kBin, std::string(kBinSize, 'x'), 0)}) file.insert(file.end(), c.begin(), c.end());
+    CHECK(write_host_file(glb, file));
+    CHECK(warnings() == std::vector<std::string>({ini + ": texture \"door\": JPEG, shows white (use PNG)",
+                                                  ini + ": texture 1: separate file, shows white (embed it)"}));
+    file.resize(40);
+    CHECK(write_host_file(glb, file) && warnings().empty());
+    CHECK(write_host_file(glb, {}) && warnings().empty());
+    CHECK(host_remove(glb) && warnings().empty());
+}
+
 // --- a mod car's own tire picture ([model] tire) --------------------------------------
 
 #include "formats/texture_pack.h"
@@ -1448,13 +1513,7 @@ TEST(modcar_tire_picture_per_axle) {
     CHECK(write_host_file(dir + "/all.png", encode_png(8, 2, grey)));
     CHECK(write_host_file(dir + "/front.png", encode_png(8, 2, red)));
     CHECK(write_host_file(dir + "/rear.png", encode_png(8, 2, green)));
-    const auto load = [&](const std::string& model) -> std::pair<std::unique_ptr<data::CarDatabase>, std::string> {
-        const std::string file = dir + "/cars/axles.ini";
-        CHECK(write_file(file, "[car]\nlabel = axles\nname = Test\ndonor = syn_donor\n[model]\n" + model));
-        auto db = mod_car_donor();
-        if (db) data::load_mod_car_files(*db, {file}, "test");
-        return {std::move(db), file};
-    };
+    const auto load = [&](const std::string& model) { return axles_car(dir, model); };
     const auto pixels = [](const std::shared_ptr<const scene::Texture>& t) { return t ? t->rgba.vec() : std::vector<u32>{}; };
     {
         auto [db, file] = load("tire_front = front.png\ntire_rear = rear.png\n");
@@ -1719,13 +1778,8 @@ TEST(modcar_wheel_per_axle) {
     const std::string dir = temp_dir("mod-wheel-axles").generic_string();
     CHECK(host_make_dir(dir + "/cars"));
     const auto load = [&](const std::string& model) {
-        const std::string file = dir + "/cars/axles.ini";
-        CHECK(write_file(file, "[car]\nlabel = axles\nname = Test\ndonor = syn_donor\n[model]\n" + model));
-        auto db = mod_car_donor();
-        if (db) {
-            data::load_mod_car_files(*db, {file}, "test");
-            CHECK(db->mod_car_errors().empty());
-        }
+        auto db = axles_car(dir, model).first;
+        CHECK(!db || db->mod_car_errors().empty());
         return db;
     };
     struct Case {

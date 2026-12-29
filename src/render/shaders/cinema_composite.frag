@@ -5,7 +5,7 @@
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_color;
 
-layout(set = 2, binding = 0) uniform sampler2D u_hdr;   // linear HDR scene (RGBA16F)
+layout(set = 2, binding = 0) uniform sampler2D u_hdr;   // linear HDR scene (RGB)
 layout(set = 2, binding = 1) uniform sampler2D u_ao;    // blurred GTAO (white when off)
 layout(set = 2, binding = 2) uniform sampler2D u_gi;    // blurred SSGI indirect bounce (black when off)
 layout(set = 2, binding = 3) uniform sampler2D u_bloom; // bloom (black when off)

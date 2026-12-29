@@ -8,7 +8,7 @@
 
 namespace gt3r {
 
-// The envelope's step, once a voice a sample: inlined into its callers' loops (run_envelope, render_voice; in this file).
+// The envelope's step, once a voice a sample: inlined into its caller's loop (run_envelope, in this file).
 #if defined(_MSC_VER)
 #define GT3R_MIX_INLINE __forceinline
 #else
@@ -384,20 +384,16 @@ void VoiceMixer::set_tick_hook(std::function<void()> hook, u32 samples_per_tick)
 // Decodes the voice's next frame, following the frame flags the way the SPU
 // does: a loop-start frame latches the loop address; after an end frame the
 // voice jumps to the loop address if the repeat flag is set, else it stops
-// (false, and the voice is marked ended).
+// (false).
 bool VoiceMixer::next_frame(Voice& v) {
     if (v.frame_flags & kFlagEnd) {
         if (v.frame_flags & kFlagRepeat) {
             v.addr = v.loop_addr;
         } else {
-            v.ended = true;
             return false;
         }
     }
-    if (v.addr + PsAdpcmDecoder::kFrameBytes > v.data->size()) {
-        v.ended = true;
-        return false;
-    }
+    if (v.addr + PsAdpcmDecoder::kFrameBytes > v.data->size()) return false;
     const u8* f = v.data->data() + v.addr;
     if (f[1] & kFlagLoopStart) v.loop_addr = v.addr;
     v.frame_flags = v.dec.decode_frame(f, v.block);
@@ -571,7 +567,6 @@ void VoiceMixer::render_block(s16* out, size_t frames) {
     for (int k = 0; k < sounding_count_; ++k) {
         const size_t i = sounding_[size_t(k)];
         voices_[i] = std::move(block_[i]);
-        block_[i].data.reset();
     }
     rendering_ = false;
     for (const Change& c : changes_) apply(c);
@@ -649,8 +644,8 @@ void add_voice(size_t count, const s32* __restrict smp, const s32* __restrict en
 // Frame by frame this is: advance the position by pitch/0x1000 samples (decoding
 // as it goes; a voice whose data ends stops on that frame, silent and before its
 // envelope steps), interpolate, step the envelope, ease the volume, add; a voice
-// whose envelope ends stops after adding that frame. The voice's state afterwards is
-// what frame by frame leaves.
+// whose envelope ends stops after adding that frame. A voice still sounding is left
+// as frame by frame leaves it; a voice that stops is left Off.
 bool VoiceMixer::render_voice(Voice& v, size_t frames, const BlockParams& p, s32* const sum[4]) {
     RenderScratch& s = *scratch_;
     s32* const env = s.env;
@@ -659,9 +654,6 @@ bool VoiceMixer::render_voice(Voice& v, size_t frames, const BlockParams& p, s32
     s16(*const taps)[4] = s.gauss_taps;
     s16(*const win4)[4] = s.gauss_win;
 
-    const Phase phase0 = v.phase;
-    const s32 env0 = v.env;
-    const u32 env_counter0 = v.env_counter;
     size_t count = run_envelope(v, env, frames);
     const bool env_end = v.phase == Phase::Off;
 
@@ -675,13 +667,11 @@ bool VoiceMixer::render_voice(Voice& v, size_t frames, const BlockParams& p, s32
     const bool ended = got < want;
     if (ended) {
         // The pull that found the end still moved the position and entered a 0, on the
-        // first frame that needed sample `got`; that frame and the rest are not rendered,
-        // and the envelope stepped only for the frames before it.
+        // first frame that needed sample `got`; that frame and the rest are not rendered
+        // (the frames before it keep their envelope values from the pass above).
         src[16 + got] = 0;
         pushed = got + 1;
         const size_t stop = size_t(((u64(got) + 1) * 0x1000 - c0 + pitch - 1) / pitch) - 1;
-        v.phase = phase0, v.env = env0, v.env_counter = env_counter0;
-        for (size_t n = 0; n < stop; ++n) step_envelope(v);
         v.counter = u32(u64(c0) + (u64(stop) + 1) * pitch - (u64(got) + 1) * 0x1000);
         count = stop;
     } else {
@@ -787,12 +777,10 @@ void VoiceMixer::render(s16* out, size_t frames, const BlockParams& p) {
     s32* const plane = sums_.data();
     for (int k = 0; k < sounding_count_; ++k) {
         Voice& v = block_[sounding_[size_t(k)]];
-        if (v.phase == Phase::Off) continue;
         const size_t bus = v.bus;
-        // A chunk consumes at most 4 * kChunk + 4 source samples at any pitch up to 0x4000.
-        const size_t most = std::clamp<size_t>((size_t(4 * kChunk + 4) * 0x1000 - 0xFFF) / std::max<u32>(v.hw_pitch, 1), 1, kChunk);
+        // A chunk consumes at most 4 * kChunk + 4 source samples at any pitch up to hardware_pitch's 0x4000.
         for (size_t done = 0; done < frames;) {
-            const size_t n = std::min(most, frames - done);
+            const size_t n = std::min(kChunk, frames - done);
             s32* const sum[4] = {plane + bus * stride + done, plane + (2 + bus) * stride + done,
                                  plane + (4 + bus) * stride + done, plane + (6 + bus) * stride + done};
             if (!render_voice(v, n, p, sum)) break;

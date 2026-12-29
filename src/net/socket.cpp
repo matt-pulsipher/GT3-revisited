@@ -61,8 +61,7 @@ std::string Address::to_string() const {
     if (family() == AF_INET6) {
         auto* s = reinterpret_cast<const sockaddr_in6*>(storage);
         const u8* b = reinterpret_cast<const u8*>(&s->sin6_addr);
-        static const u8 kMapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
-        if (std::memcmp(b, kMapped, 12) == 0) { // IPv4 peer on a dual-stack socket
+        if (std::memcmp(b, kV4Mapped, 12) == 0) { // IPv4 peer on a dual-stack socket
             inet_ntop(AF_INET, b + 12, buf, sizeof buf);
             return std::string(buf) + ":" + std::to_string(port());
         }
@@ -135,9 +134,13 @@ bool lookup_address(const std::string& text, u16 default_port, int flags, Addres
     if (!out.valid() && error) *error = "unsupported address for " + text;
     return out.valid();
 }
+std::atomic<decltype(&resolve)> g_resolver{nullptr}; // set_resolver (tests)
 } // namespace
 
+void set_resolver(bool (*resolver)(const std::string&, u16, Address&, std::string*)) { g_resolver.store(resolver); }
+
 bool resolve(const std::string& text, u16 default_port, Address& out, std::string* error) {
+    if (auto* resolver = g_resolver.load(std::memory_order_relaxed)) return resolver(text, default_port, out, error);
     return lookup_address(text, default_port, 0, out, error);
 }
 

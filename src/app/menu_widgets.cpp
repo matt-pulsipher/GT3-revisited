@@ -28,27 +28,6 @@ void footer_actions(Ui& ui, std::string_view hint, const std::vector<FooterActio
     if (room > 16) ui.text(ui.safe().x + 8, y + 4, Ui::clip(hint, room), colors::kDim);
 }
 
-void value_arrows(Ui& ui, const UiRect& r, std::string_view value, Color c, HitList& hits, int left, int right, int arg,
-                  const PointerInput& pointer, float indent, const ValueArrowStyle* left_style,
-                  const ValueArrowStyle* right_style) {
-    constexpr float kArrowW = 24;
-    auto arrow = [&](float x, const char* glyph, int id, const ValueArrowStyle* style) {
-        const UiRect a{x, r.y, kArrowW, r.h};
-        const bool hot = hovering(pointer, a);
-        const Color fill = style ? (hot ? style->hover_fill : style->fill) : hot ? colors::kHighlight : Color{40, 44, 58};
-        const Color edge = style ? (hot ? style->hover_edge : style->edge) : hot ? colors::kAccent : colors::kOutline;
-        ui.fill_round(a.x, a.y, a.w, a.h, 3, fill);
-        ui.frame_round(a.x, a.y, a.w, a.h, 3, 1, edge);
-        ui.text_center_in(a.x, a.w, r.y + (r.h - Ui::kChar) / 2, style ? style->glyph : glyph,
-                          hot ? colors::kAccent : colors::kText);
-        hits.add(a, id, arg);
-    };
-    arrow(r.x, "<", left, left_style);
-    arrow(r.right() - kArrowW, ">", right, right_style);
-    const float x = r.x + kArrowW + 6 + indent;
-    ui.text(x, r.y + (r.h - Ui::kChar) / 2, Ui::clip(value, r.right() - kArrowW - 4 - x), c);
-}
-
 void draw_paint_chip(Ui& ui, float x, float y, float w, float h, u32 rgb, bool focused) {
     if (focused) ui.fill_round(x - 2, y - 2, w + 4, h + 4, 3, colors::kAccent);
     ui.fill_round(x - 1, y - 1, w + 2, h + 2, 2, Color{0, 0, 0});

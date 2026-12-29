@@ -34,11 +34,11 @@ constexpr u8 kCaps = kCapTireWear | kCapFavorites;
 enum class Msg : u8 {
     Hello = 1,    // C->H  u16 version, str name, str car, u8 paint, str build, u8 n, {str endpoint}, u8 caps,
                   //       str disc id, str disc name
-    Welcome = 2,  // H->C  u8 your id
+    Welcome = 2,  // H->C  u8 your id, u64 token, str build (newer hosts)
     Reject = 3,   // H->C  str reason
     Roster = 4,   // H->*  u8 n, {u8 id, str name, str car, u8 paint, u8 flags (1 ready, 2 loaded, 4 relayed to host), u16 ping ms,
-                  //       u8 n, {str endpoint}}
-    Settings = 5, // H->*  str course, u8 laps, u8 mods, u16 ghost ms, u8 stock only, u16 max PS,
+                  //       u8 n, {str endpoint}}, then (newer hosts) u8 waiting for the relay, u16 place, u16 wait s
+    Settings = 5, // H->*  str course, u8 laps, u8 mods (bit 0 cars, bits 1-2 HUD policy), u16 ghost ms, u8 stock only, u16 max PS,
                   //       u8 class, u8 category, u8 drive, u8 aspiration, u16 tires, u8 tire wear,
                   //       u8 stock settings, u8 CPU cars ahead of the players,
                   //       u8 n, {u8 paint, u8 skill, 16 bytes driver overrides}, u8 favorites only,
@@ -50,17 +50,18 @@ enum class Msg : u8 {
     State = 10,   // *     CarSnapshot (unreliable; the host relays clients' states and sends its CPU cars')
     Finish = 11,  // *     u8 id, f64 race time, f64 best lap (reliable; relayed; the host's for its CPU cars)
     Ping = 12,    // *     f64 sender time (unreliable)
-    Pong = 13,    // *     f64 echoed time (unreliable)
+    Pong = 13,    // *     f64 echoed time, f64 arrival time, f64 send time (unreliable)
     Bye = 14,     // *     (unreliable, sent a few times)
     Lobby = 15,   // H->*  back to the lobby after a race
     Retire = 16,  // *     u8 id (left the race; reliable; relayed)
     CarInfo = 17, // C->H  bytes (game::OnlineCar); H->* u8 id, bytes (a CPU car's too)
-    PkgRequest = 18, // *  str sha256, u8 owner: send me that package (docs/dev/ONLINE.md "Mod cars")
-    PkgChunk = 19,   // *  str sha256, u32 total, u32 offset, bytes
+    PkgRequest = 18, // *  str sha256, u8 owner, u32 request number: send me that package (docs/dev/ONLINE.md "Mod cars");
+                     //    with the number, over the bulk channel (net/bulk.h; older games send none)
+    PkgChunk = 19,   // *  str sha256, u32 total, u32 offset, bytes (to older games)
     PkgError = 20,   // *  str sha256, str reason
     Contact = 21,    // *  u8 target, u8 from, u32 tick, f32 point x, z, f32 impulse x, z (reliable; relayed; a CPU
                      //    car's hits go to and come from the host)
-    Flag = 22,       // C->H u8 suspect, u8 FlagKind, f32 value (reliable); H->C u8 suspect, u8 kind, f32 value, u8 reporter
+    Flag = 22,       // C->H u8 suspect, u8 FlagKind, f32 value (reliable)
     Kick = 23,       // H->C str reason (the host removed us)
     CourseReady = 24, // C->H str sha256: the selected course is installed and checked here
 };
@@ -145,7 +146,7 @@ struct CarEntry {
     bool operator==(const CarEntry&) const = default;
 };
 
-// One car's state at the end of a step, as its owner ran it on the exact core: 110 to 145 bytes on the wire. What the
+// One car's state at the end of a step, as its owner ran it on the exact core: 112 to 148 bytes on the wire. What the
 // receiver needs besides (the course-frame position and velocity the checks read) it derives (race::complete_snapshot).
 struct CarSnapshot {
     u8 player = 0;

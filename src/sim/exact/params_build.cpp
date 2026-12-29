@@ -157,23 +157,20 @@ F stage_boost(const Ctx& c, u32 E, s32 rpm, u32 st) {
     return c.p.f(E + 0xA4 + 4 * st) - c.p.f(E + 0xB4 + 4 * st) * d * d;
 }
 
-// 0x1E0E08: 1 + the two stages' boost (rpm per stage); each stage's share into out.
-F boost(const Ctx& c, u32 E, s32 rpm0, s32 rpm1, F* out) {
+// 0x1E0E08: 1 + the two stages' boost (rpm per stage).
+F boost(const Ctx& c, u32 E, s32 rpm0, s32 rpm1) {
     const s16 rpm[2] = {s16(rpm0), s16(rpm1)};
     F sum = k0;
-    out[0] = k0, out[1] = k0;
     for (u32 st = 0; st < 2; ++st) {
         if (c.p.f(E + 0xA4 + 4 * st) == k0) continue;
-        const F b = stage_boost(c, E, rpm[st], st);
-        sum = sum + b;
-        out[st] = b;
+        sum = sum + stage_boost(c, E, rpm[st], st);
     }
     return sum + k1;
 }
 
 // 0x1E0ED8: the boost, capped at 1 + E+0xBC.
-F boost_capped(const Ctx& c, u32 E, s32 rpm0, s32 rpm1, F* out) {
-    F b = boost(c, E, s16(rpm0), s16(rpm1), out);
+F boost_capped(const Ctx& c, u32 E, s32 rpm0, s32 rpm1) {
+    F b = boost(c, E, s16(rpm0), s16(rpm1));
     const F cap = c.p.f(E + 0xBC) + k1;
     if (cap < b) b = cap;
     return b;
@@ -258,9 +255,8 @@ void engine(Ctx& c, u32 E, s32 cap) {
     turbo(c, E);
     for (s32 i = 0; i < p.sh(E); ++i) {
         const s32 rpm = s32(s.b(0x72 + u32(i))) * 100;
-        F out[2];
-        F f = boost_capped(c, E, rpm, rpm, out);
-        f = f / boost(c, E, s16(rpm), s16(rpm), out);
+        F f = boost_capped(c, E, rpm, rpm);
+        f = f / boost(c, E, s16(rpm), s16(rpm));
         p.set(E + 0x4C + 4 * u32(i), p.f(E + 0x4C + 4 * u32(i)) * f);
     }
     p.set8(E + 0x9B, 0);
@@ -867,7 +863,6 @@ s32 convert_params(Spec& spec, const ConvertInputs& in, ParamImage& image) {
     const F cd = cvt(s.b(0x32)) * k001;
     F drag = area * cd;
     p.set(0xE5C, cd);
-    p.set(0xE60, drag);
     F lf = area * (cvt(s.b(0x33)) * k001);
     p.set(0xE64, lf);
     const F lr = area * (cvt(s.b(0x34)) * k001);
@@ -965,7 +960,7 @@ s32 convert_params(Spec& spec, const ConvertInputs& in, ParamImage& image) {
         // Springs and dampers.
         spring_block(c, 0x2B8, 0x3A, s.b(0x5E));
         spring_block(c, 0x2FC, 0x4A, s.b(0x5F));
-        // Ride heights (both read spec 0x5C) and the load-transfer heights.
+        // Ride heights (spec 0x5C; the rear 0x5D from Rule::ParamsBuild's ConceptSeoul on) and the load-transfer heights.
         const F rh = cvt(s.b(0x5C)) * c.k.milli;
         const F wfr = p.f(0x24), wre = p.f(0x20), tr = p.f(0x1C), wb = p.f(0x18);
         p.set(0x40, rh);
@@ -983,7 +978,6 @@ s32 convert_params(Spec& spec, const ConvertInputs& in, ParamImage& image) {
         if (const s16 kg = s.sh(0x2A); kg != 0) {
             F m = cvt(kg);
             const F unsprung = p.f(0x2F0) + p.f(0x334);
-            p.set(0x48, m);
             const F u2 = unsprung + unsprung;
             // (the later builds: a layout 7 car carries the static block's first weight alone)
             if (!gt3_program(conv) && p.b(0x1F8) == 7) m = m + cvt(c.st(3));

@@ -63,7 +63,6 @@ struct Row {
     std::string label, desc, value;
     float frac = 0;      // Slider 0..1
     bool enabled = true; // false: greyed, nothing happens
-    bool accent = false; // Action: its value in the accent colour (the active car)
     bool chip = false;   // Choice: a paint chip of `rgb` before the value
     u32 rgb = 0;
     std::vector<std::string> options;
@@ -77,12 +76,6 @@ struct Row {
 };
 
 std::string credits(s64 v) { return game::format_credits(v) + " Cr."; }
-
-std::string ordinal(int place) { // 0-based
-    const int n = place + 1;
-    const char* suf = n % 100 >= 11 && n % 100 <= 13 ? "th" : n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th";
-    return std::to_string(n) + suf;
-}
 
 class SaveEditorScreen : public Screen {
 public:
@@ -355,7 +348,7 @@ private:
             return;
         }
         if (editing() && dirty_) {
-            ask("Save the changes to " + name_ + "?", {"Cancel", "Discard", "Save"}, 0, [this](int a) {
+            ask("Save the changes to " + name_ + "?", {"Cancel", "Discard", "Save"}, [this](int a) {
                 if (a == 2) save();
                 if (a == 2 && dirty_) return; // (not saved: stay)
                 if (a >= 1) close_save();
@@ -386,8 +379,8 @@ private:
         return rows_.back();
     }
     Row& heading(std::string label) { return add(Row::Kind::Heading, std::move(label), ""); }
-    Row& info(std::string label, std::string value, std::string desc = "") {
-        Row& r = add(Row::Kind::Info, std::move(label), std::move(desc));
+    Row& info(std::string label, std::string value) {
+        Row& r = add(Row::Kind::Info, std::move(label), {});
         r.value = std::move(value);
         return r;
     }
@@ -430,18 +423,14 @@ private:
         Row& r = add(Row::Kind::Slider, std::move(label), std::move(desc));
         r.frac = frac;
         r.value = std::move(text);
-        r.change = [this, set, frac](int d) {
-            float to = std::clamp(std::round(frac * 20 + d) / 20, 0.0f, 1.0f);
+        auto apply = [this, set, frac](float steps) { // in twentieths
+            float to = std::clamp(std::round(steps) / 20, 0.0f, 1.0f);
             if (to == frac) return;
             set(to);
             changed();
         };
-        r.set_frac = [this, set, frac](float f) {
-            float to = std::clamp(std::round(f * 20) / 20, 0.0f, 1.0f);
-            if (to == frac) return;
-            set(to);
-            changed();
-        };
+        r.change = [apply, frac](int d) { apply(frac * 20 + d); };
+        r.set_frac = [apply](float f) { apply(f * 20); };
         return r;
     }
     Row& action(std::string label, std::string desc, std::string value, std::function<void()> fn) {
@@ -476,25 +465,23 @@ private:
             const game::SaveInfo& s = saves_[i];
             const bool playing = game::same_save_file(s.path, playing_);
             if (!s.state) {
-                Row& r = info(s.name, "Cannot be read", "This save cannot be read (" + s.error + "); it is left as it is.");
+                Row& r = info(s.name, "Cannot be read");
                 r.enabled = false;
                 continue;
             }
-            Row& r = action(s.name + (playing ? "  (playing)" : ""),
-                            playing ? "Changes to this save apply to your current game." : "",
-                            summaries_[i], [this, i] {
-                                if (!library_) return open_save(saves_[i]);
-                                ask(saves_[i].name, {"Cancel", "Edit", "Select game"}, 0, [this, i](int choice) {
-                                    if (choice == 1) open_save(saves_[i]);
-                                    if (choice == 2) {
-                                        std::string error;
-                                        if (!game::select_saved_game(saves_[i].path, error)) return show_note(error);
-                                        show_note("Current game: " + saves_[i].name);
-                                        refresh_saves();
-                                    }
-                                });
-                            });
-            r.accent = playing;
+            action(s.name + (playing ? "  (playing)" : ""), playing ? "Changes to this save apply to your current game." : "",
+                   summaries_[i], [this, i] {
+                       if (!library_) return open_save(saves_[i]);
+                       ask(saves_[i].name, {"Cancel", "Edit", "Select game"}, [this, i](int choice) {
+                           if (choice == 1) open_save(saves_[i]);
+                           if (choice == 2) {
+                               std::string error;
+                               if (!game::select_saved_game(saves_[i].path, error)) return show_note(error);
+                               show_note("Current game: " + saves_[i].name);
+                               refresh_saves();
+                           }
+                       });
+                   });
         }
     }
 
@@ -515,8 +502,7 @@ private:
         number("Trophies",
                "Trophies won, as the Status page counts them: every top-three race finish, championship and arcade race won.",
                s.trophies, 0, game::kEditMaxCount, 1, game::format_credits(s.trophies), [&s](s64 v) { s.trophies = u32(v); });
-        info("Completion", gt_->completion_text(),
-             "How much of the game is done: races won, license tests, arcade results. It follows the other pages.");
+        info("Completion", gt_->completion_text());
         heading("Endings");
         either("Short ending seen", "No: the short ending plays again after a win once the Beginner League is complete.",
                "No", "Yes", s.ending_short_seen, [&s](bool on) { s.ending_short_seen = on; });
@@ -548,14 +534,13 @@ private:
             const bool ride = int(i) == s.ride;
             std::string value = i < garage_values_.size() ? garage_values_[i] : std::string();
             if (ride) value = "Active car   " + value;
-            Row& r = action(car_name(c.car), "Change this car, or remove it.", value, [this, i] {
+            action(car_name(c.car), "Change this car, or remove it.", value, [this, i] {
                 car_row_ = sel_;
                 car_ = int(i);
                 sel_ = -1;
                 table_.reset();
                 follow_sel_ = true;
             });
-            r.accent = ride;
         }
     }
 
@@ -574,7 +559,7 @@ private:
             follow_sel_ = true;
         });
         if (idx == s.ride) {
-            info("Active car", "This car", "The car you drive in GT Mode's races.");
+            info("Active car", "This car");
         } else {
             action("Active car", "Make this the car you drive in GT Mode's races.", "Make it the active car", [this, idx] {
                 gt_->ride(idx);
@@ -612,9 +597,9 @@ private:
         slider("Dirt", "How dirty the car looks (a car wash cleans it).", dirt,
                dirt == 0 ? "Clean" : std::to_string(int(std::lround(dirt * 100))) + "%",
                [&c](float f) { c.cond.dirt = f * 0.8f; });
-        info("Power", gt_->power_text(gt_->power_ps(c), " "), "With its parts and engine condition.");
+        info("Power", gt_->power_text(gt_->power_ps(c), " "));
         action("Remove from the garage", "The car leaves the garage (not sold: no credits).", "", [this, idx] {
-            ask("Remove the " + car_name(gt_->state().garage[size_t(idx)].car) + " from the garage?", {"Cancel", "Remove"}, 0,
+            ask("Remove the " + car_name(gt_->state().garage[size_t(idx)].car) + " from the garage?", {"Cancel", "Remove"},
                 [this, idx](int a) {
                     if (a != 1) return;
                     gt_->remove_car(idx);
@@ -691,10 +676,10 @@ private:
         }
         const int cars = f->second;
         std::vector<std::string> names{"Not raced"};
-        for (int p = 0; p < cars; ++p) names.push_back(ordinal(p));
+        for (int p = 0; p < cars; ++p) names.push_back(ordinal(p + 1));
         const int best = gt_->state().best_position(code);
         const int idx = best >= 0 && best < cars ? best + 1 : 0;
-        if (best >= cars && best < game::kNoPosition) names[0] = ordinal(best); // (a place this field cannot have)
+        if (best >= cars && best < game::kNoPosition) names[0] = ordinal(best + 1); // (a place this field cannot have)
         choice(name, "The best place in this race (1st: won).", names, idx, [this, code](int k) {
             game::set_race_best(gt_->state(), code, k == 0 ? game::kNoPosition : k - 1);
         });
@@ -962,12 +947,11 @@ private:
         std::vector<UiRect> rects;
     } confirm_;
 
-    void ask(std::string text, std::vector<std::string> buttons, int focus, std::function<void(int)> answer) {
+    void ask(std::string text, std::vector<std::string> buttons, std::function<void(int)> answer) {
         confirm_ = Confirm{};
         confirm_.active = true;
         confirm_.text = std::move(text);
         confirm_.buttons = std::move(buttons);
-        confirm_.focus = focus;
         confirm_.answer = std::move(answer);
     }
 

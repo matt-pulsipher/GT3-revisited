@@ -15,12 +15,7 @@
 namespace gt3r::race {
 
 namespace {
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 } // namespace
 
 std::array<float, 3> SunParams::light_scale(float a, float b) const {
@@ -129,13 +124,11 @@ SunParams SunParams::from_env0(ByteSpan b) {
     p.grade_g = {f(0x980), f(0x984), f(0x988)};
     p.grade_black = f(0x98C), p.grade_white = f(0x990);
     p.saturation = f(0x994);
-    // Car light 0 (Env0 +0xD0: direction towards the light, w 0; +0xE0 ambient, +0xF0 diffuse,
-    // +0x100 specular; enabled by flag bit 0) and the global ambient (+0xEF0).
-    p.car_light = (rd32(b, 0x10) & 1) != 0;
+    // Car light 0 (Env0 +0xD0: direction towards the light, w 0; +0xE0 ambient, +0xF0 diffuse)
+    // and the global ambient (+0xEF0).
     p.light_dir = {f(0xD0), f(0xD4), f(0xD8)};
     p.light_ambient = {f(0xE0), f(0xE4), f(0xE8)};
     p.light_diffuse = {f(0xF0), f(0xF4), f(0xF8)};
-    p.light_specular = {f(0x100), f(0x104), f(0x108)};
     if (b.size() >= 0xEFC) p.global_ambient = {f(0xEF0), f(0xEF4), f(0xEF8)};
     if (b.size() >= 0xABC) {
         p.has_shadow = true;
@@ -150,7 +143,6 @@ SunParams SunParams::from_env0(ByteSpan b) {
     }
     for (size_t n = 0; n < 4; ++n) {
         size_t o = 0xD0 + 0x80 * n;
-        if (o + 0x80 > b.size()) break;
         SunParams::LampType& t = p.lamps[n];
         t.ambient = {f(o + 0x10), f(o + 0x14), f(o + 0x18)};
         t.diffuse = {f(o + 0x20), f(o + 0x24), f(o + 0x28)};

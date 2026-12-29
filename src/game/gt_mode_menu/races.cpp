@@ -6,6 +6,7 @@
 #include "game/gt_mode_menu/internal.h"
 
 #include "base/log.h"
+#include "game/data/mod_events.h"
 #include "game/language_rules.h"
 
 #include <algorithm>
@@ -35,8 +36,12 @@ std::string prize_reason(const std::string& set) {
     return "championship_win";
 }
 
-// The ride car (gt_menu::fill_car below).
-void fill_car(GameRequest& r, const GtMode& gt) { gt_menu::fill_car(r, gt, gt.state().ride_car()); }
+// The ride car and its engine condition (fill_car, fill_condition below).
+void fill_ride_car(GameRequest& r, const GtMode& gt) {
+    const GarageCar* c = gt.state().ride_car();
+    fill_car(r, gt, c);
+    fill_condition(r, gt, c);
+}
 
 } // namespace
 
@@ -91,24 +96,18 @@ void prepare_request(GameRequest& r) {
         if (const data::ModEvent* me = gt.db().mod_event(r.race_code))
             if (const data::ModEventRace* mr = me->race_of(r.race_code)) {
                 r.listed_grid = mr->grid == 1;
-                r.player_slot = mr->place > 0 ? std::min(mr->place - 1, int(r.opponents.size())) : -1;
+                r.player_slot = mr->place > 0 ? data::mod_event_player_slot(r.opponents.size(), mr->place) : -1;
             }
-        fill_car(r, gt);
-        fill_condition(r, gt, gt.state().ride_car());
+        fill_ride_car(r, gt);
     } else if (r.mode == "go_license") {
         r.event = r.race_code;
         // The test's car in the game's language (gt_mode §21, docs/dev/GT_MODE.md "Language").
         if (const data::Event* ev = gt.db().event(r.race_code))
             r.car = license_car(gt.db(), *ev, gt.data().language).entry;
-    } else if (r.mode == "go_machine_test") {
+    } else if (r.mode == "go_machine_test" || r.mode == "go_free_run") {
         r.event = r.race_code;
-        fill_car(r, gt);
-        fill_condition(r, gt, gt.state().ride_car());
-    } else if (r.mode == "go_free_run") {
-        r.event = r.race_code;
-        r.course = ms.free_run_course;
-        fill_car(r, gt);
-        fill_condition(r, gt, gt.state().ride_car());
+        if (r.mode == "go_free_run") r.course = ms.free_run_course;
+        fill_ride_car(r, gt);
     } else if (r.mode == "go_preview") {
         r.race_code = s->race_code;
         r.event = s->race_code;
@@ -126,7 +125,6 @@ std::vector<std::string> on_result(const GameResult& r) {
     MenuState& ms = menu_state();
     std::vector<std::string> log;
     ms.round_pending = false;
-    const size_t first_show = ms.shows.size();
     GtModeSession* s = S();
     if (!s) return to_log_file(log);
     GtMode& gt = s->gt();
@@ -171,7 +169,7 @@ std::vector<std::string> on_result(const GameResult& r) {
         // each with the prize money counted into the credits; nothing without prize money.
         if (place >= 0 && a.money - a.bonus > 0 && !r.prize_shown)
             if (std::optional<Show> sh = race_prize_show(gt, r.event.empty() ? r.race_code : r.event, place, a.money - a.bonus))
-                ms.shows.insert(ms.shows.begin() + std::ptrdiff_t(first_show), std::move(*sh));
+                ms.shows.push_back(std::move(*sh));
     } else if (r.mode == "go_license") {
         if (r.license_medal >= -1) {
             // Judged race-side: take the medal as is (and cross-check with our own judgement).

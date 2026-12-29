@@ -86,6 +86,22 @@ TEST(warm_keys_hold_the_cars_rims_and_the_overlays) {
     CHECK(keys.count(overlay.pack()) == 1);
 }
 
+// Passes Gran Turismo 4's races draw with (PipelineKey::pack(), on a stencil device): the blurred face of a turning wheel
+// and its full alpha, what is blended over a car without its depth, and the cars of the gap pop-ups.
+TEST(warm_keys_hold_gran_turismo_4s_cars) {
+    for (bool multisampled : {false, true}) {
+        const std::set<u64> keys = packed(warm_keys(device(multisampled)));
+        for (u64 k : {0x4008229ull, 0x8088008ull, 0x9004020209ull, 0x19004020209ull, 0x19004020211ull, 0x9040020000ull, 0x9040020008ull})
+            CHECK(keys.count(k) == 1);
+        // The same glint in a gap picture and on the track (Tsukuba, 32 cars): only the latter writes frame alpha.
+        for (AlphaWrite alpha : {AlphaWrite::Keep, AlphaWrite::Write}) {
+            PipelineKey glint = plain(BlendMode::DestAlphaAdd, CullMode::Back, false, alpha);
+            glint.stencil = 1, glint.no_discard = true;
+            CHECK(keys.count(glint.pack()) == 1);
+        }
+    }
+}
+
 // A GT Mode screen's car (a transmission picture on the frame alpha): its glass's coverage laid again, its reflections,
 // its glass's first pass and the alpha 0 where the cover bit is set.
 TEST(warm_keys_hold_a_transmission_pictures_car) {
@@ -115,4 +131,14 @@ TEST(warm_keys_canonical_key_drops_what_makes_no_difference) {
     k = plain(BlendMode::Alpha, CullMode::Back, true, AlphaWrite::Write);
     k.depth_only = true;
     CHECK(canonical_key(k, device(true)).blend == BlendMode::Opaque && canonical_key(k, device(true)).alpha == AlphaWrite::Keep);
+}
+
+// Shaders and pipelines are made at once on a Mac's Metal alone, on half the cores.
+TEST(warm_up_threads) {
+    for (const char* driver : {"vulkan", "direct3d12", "gles", ""}) CHECK(gpu_build_threads(driver, false, 32) == 1);
+    CHECK(gpu_build_threads("metal", false, 0) == 1);
+    CHECK(gpu_build_threads("metal", false, 2) == 1);
+    CHECK(gpu_build_threads("metal", false, 8) == 4);
+    CHECK(gpu_build_threads("metal", false, 32) == 6);
+    CHECK(gpu_build_threads("metal", true, 6) == 1); // (an iPhone, an iPad)
 }

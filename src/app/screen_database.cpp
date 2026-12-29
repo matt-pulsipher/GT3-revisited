@@ -90,7 +90,7 @@ public:
                 build_sheet(app, c);
             }
         }
-        view_.draw(ui, sheet_);
+        view_.draw(ui, sheet_, &app.overlays);
     }
 
 private:
@@ -182,10 +182,6 @@ private:
         size_t done = 0;
         std::string err;
         for (const std::string& l : labels) {
-            if (db().mod_car(l)) {
-                err = "a mod car can't be exported";
-                continue;
-            }
             if (data::export_car(db(), read, l, app.mods_dir() + "/" + mod, key, source_name(app), &err)) ++done;
         }
         status_bad_ = done < labels.size();

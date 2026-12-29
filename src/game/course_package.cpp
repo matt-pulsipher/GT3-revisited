@@ -38,8 +38,7 @@ std::string course_name(const IniDocument& ini, const std::string& label) {
 
 // Reject duplicate keys and unknown sections. The only paths in the installed INI are ones
 // we assign below. In particular, there is no files/ tree to override another game file.
-void check_definition(const IniDocument& ini, const CourseFormat& format, const std::string& label) {
-    if (!valid_course_label(label)) throw FormatError("invalid course label");
+void check_definition(const IniDocument& ini, const CourseFormat& format) {
     if (!ini.find("course")) throw FormatError("missing [course]");
     for (const auto& s : ini.sections()) {
         if (s.name.empty() && s.entries.empty()) continue;
@@ -114,7 +113,7 @@ void field(net::Writer& w, ByteSpan b, size_t limit) {
 // against its assigned name on receipt. No file lookup on the receiver beyond this package.
 ModPackage inputs(IniDocument& ini, const CourseFormat& format, const std::string& label,
                   const Vfs& vfs, const std::string& root, net::Reader* wire) {
-    check_definition(ini, format, label);
+    check_definition(ini, format);
     ModPackage p;
     p.label = label;
     size_t total = 0;

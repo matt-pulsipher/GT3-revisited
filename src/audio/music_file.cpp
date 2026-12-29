@@ -72,15 +72,10 @@ struct Source {
         if (len == 0) return 0;
         if (mem) {
             std::memcpy(out, mem->data() + pos, len);
-        } else if (reader) {
-            try {
-                reader(pos, out, len);
-            } catch (const std::exception&) {
-                return 0;
-            }
         } else {
             try {
-                file->read_at(pos, out, len);
+                if (reader) reader(pos, out, len);
+                else file->read_at(pos, out, len);
             } catch (const std::exception&) {
                 return 0;
             }
@@ -100,10 +95,13 @@ struct Source {
 
 size_t on_read(void* user, void* out, size_t len) { return static_cast<Source*>(user)->read(out, len); }
 
+bool key_is(std::string_view comment, std::string_view key) {
+    return comment.size() > key.size() && comment[key.size()] == '=' && to_lower(comment.substr(0, key.size())) == key;
+}
+
 // A Vorbis comment's value as a frame count ("LOOPSTART=44100"), if it is `key` (any case).
 std::optional<u64> loop_tag(std::string_view comment, std::string_view key) {
-    if (comment.size() <= key.size() || comment[key.size()] != '=' || to_lower(comment.substr(0, key.size())) != key)
-        return std::nullopt;
+    if (!key_is(comment, key)) return std::nullopt;
     const std::string_view v = comment.substr(key.size() + 1);
     if (v.empty() || v.size() > 18) return std::nullopt;
     u64 n = 0;
@@ -141,8 +139,6 @@ public:
         frame_ += got;
         return got;
     }
-    u64 loop_start() const { return loop_start_; }
-    u64 loop_end() const { return loop_end_; }
 
 protected:
     virtual size_t decode(s16* out, size_t frames) = 0;
@@ -290,12 +286,10 @@ public:
             data_ = src.mem;
         } else {
             auto bytes = std::make_shared<Bytes>(size_t(size));
-            src.pos = 0;
             if (src.read(bytes->data(), bytes->size()) != bytes->size()) return false;
             data_ = std::move(bytes);
         }
-        int error = 0;
-        v_ = stb_vorbis_open_memory(data_->data(), int(data_->size()), &error, nullptr);
+        v_ = stb_vorbis_open_memory(data_->data(), int(data_->size()), nullptr, nullptr);
         if (!v_) return false;
         info_ = stb_vorbis_get_info(v_);
         if (info_.channels <= 0 || info_.sample_rate == 0) return false;
@@ -460,10 +454,6 @@ void parse_id3v1(ByteSpan d, MusicTags& t) {
     if (t.artist.empty()) t.artist = trim(latin1(d.subspan(33, 30)));
 }
 
-bool key_is(std::string_view comment, std::string_view key) {
-    return comment.size() > key.size() && comment[key.size()] == '=' && to_lower(comment.substr(0, key.size())) == key;
-}
-
 // A Vorbis comment block (FLAC block type 4): vendor string, then "KEY=value" comments.
 void parse_vorbis_comments(ByteSpan d, MusicTags& t) {
     if (d.size() < 8) return;
@@ -547,12 +537,12 @@ void parse_info_list(ByteSpan d, MusicTags& t) {
 
 // Walks a RIFF WAVE file's chunks: `chunk(id, offset, length)` for each; `size` the file's length.
 template <typename Fn>
-void walk_wav(ByteSpan head, u64 size, Fn&& chunk, const std::function<bool(u64, u8*)>& header_at) {
+void walk_wav(ByteSpan head, u64 size, Fn&& chunk, const std::function<void(u64, u8*)>& header_at) {
     if (head.size() < 12 || !has_magic(head, "RIFF") || std::memcmp(head.data() + 8, "WAVE", 4) != 0) return;
     u64 at = 12;
     for (int guard = 0; guard < 256 && at + 8 <= size; ++guard) {
         u8 h[8];
-        if (!header_at(at, h)) return;
+        header_at(at, h);
         const u64 len = rd32(ByteSpan(h, 8), 4);
         chunk(std::string_view(reinterpret_cast<const char*>(h), 4), at + 8, len);
         at += 8 + len + (len & 1);
@@ -584,32 +574,15 @@ bool playable(const MusicStream& s) {
 }
 
 std::unique_ptr<MusicStream> open_source(Source src, MusicFileType type, bool loop) {
-    std::unique_ptr<MusicStream> s = [&]() -> std::unique_ptr<MusicStream> {
-        switch (type) {
-        case MusicFileType::Mp3: {
-            auto m = std::make_unique<Mp3Stream>();
-            if (m->open(std::move(src), loop)) return m;
-            break;
-        }
-        case MusicFileType::Flac: {
-            auto f = std::make_unique<FlacStream>();
-            if (f->open(std::move(src), loop)) return f;
-            break;
-        }
-        case MusicFileType::Wav: {
-            auto w = std::make_unique<WavStream>();
-            if (w->open(std::move(src), loop)) return w;
-            break;
-        }
-        case MusicFileType::Ogg: {
-            auto o = std::make_unique<OggStream>();
-            if (o->open(std::move(src), loop)) return o;
-            break;
-        }
-        case MusicFileType::None: break;
-        }
-        return nullptr;
-    }();
+    auto opened = [&](auto m) -> std::unique_ptr<MusicStream> { return m->open(std::move(src), loop) ? std::move(m) : nullptr; };
+    std::unique_ptr<MusicStream> s;
+    switch (type) {
+    case MusicFileType::Mp3: s = opened(std::make_unique<Mp3Stream>()); break;
+    case MusicFileType::Flac: s = opened(std::make_unique<FlacStream>()); break;
+    case MusicFileType::Wav: s = opened(std::make_unique<WavStream>()); break;
+    case MusicFileType::Ogg: s = opened(std::make_unique<OggStream>()); break;
+    case MusicFileType::None: break;
+    }
     return s && playable(*s) ? std::move(s) : nullptr;
 }
 
@@ -671,7 +644,7 @@ MusicTags parse_music_tags(MusicFileType type, ByteSpan head, ByteSpan tail) {
                     if (id == "LIST") parse_info_list(head.subspan(size_t(at), size_t(len)), t);
                     else if (id == "id3 " || id == "ID3 ") id3 = head.subspan(size_t(at), size_t(len));
                 },
-                [&](u64 at, u8* h) { return at + 8 <= head.size() && (std::memcpy(h, head.data() + at, 8), true); });
+                [&](u64 at, u8* h) { std::memcpy(h, head.data() + at, 8); });
             if (!id3.empty()) parse_id3v2(id3, t);
             break;
         }
@@ -683,8 +656,9 @@ MusicTags parse_music_tags(MusicFileType type, ByteSpan head, ByteSpan tail) {
     return t;
 }
 
-MusicTags read_music_tags(const std::string& path, MusicFileType type) {
+MusicTags read_music_tags(const std::string& path, MusicFileType type, bool* complete) {
     MusicTags t;
+    if (complete) *complete = false;
     std::unique_ptr<File> f;
     try {
         f = File::open(path);
@@ -695,6 +669,7 @@ MusicTags read_music_tags(const std::string& path, MusicFileType type) {
     try {
         const u64 size = f->size();
         Bytes head = f->read_at(0, size_t(std::min<u64>(size, kHead)));
+        if (complete) *complete = true;
         if (type == MusicFileType::Mp3 || type == MusicFileType::Flac) {
             // A tag longer than the first read (cover art first): read it whole, up to 1 MB.
             const size_t want = id3v2_size(head);
@@ -721,14 +696,11 @@ MusicTags read_music_tags(const std::string& path, MusicFileType type) {
                     if (id == "LIST") parse_info_list(f->read_at(at, size_t(len)), t);
                     else if ((id == "id3 " || id == "ID3 ") && id3.empty()) id3 = f->read_at(at, size_t(len));
                 },
-                [&](u64 at, u8* h) {
-                    if (at + 8 > size) return false;
-                    f->read_at(at, h, 8);
-                    return true;
-                });
+                [&](u64 at, u8* h) { f->read_at(at, h, 8); });
             if (!id3.empty()) parse_id3v2(id3, t);
         }
     } catch (const std::exception&) {
+        if (complete) *complete = false;
     }
     return t;
 }

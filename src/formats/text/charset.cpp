@@ -347,7 +347,6 @@ u16 tw_code_to_big5(u16 code) {
     if (row < 0x21 || row > 0x7E || col < 0x21 || col > 0x7E) return 0;
     u32 index = (row - 0x21) * 94 + (col - 0x21);
     u32 lead = 0xA1 + index / 157, t = index % 157;
-    if (lead > 0xFE) return 0;
     return u16(lead << 8 | (t < 63 ? 0x40 + t : 0xA1 + t - 63));
 }
 

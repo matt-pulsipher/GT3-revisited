@@ -4,6 +4,23 @@
 
 include(FetchContent)
 
+# Overlay mods. Build the interpreter and selected libraries from the same source on every platform.
+# No CLI, dynamic module loader, io, os, coroutine or debug libraries.
+if(POLICY CMP0135)
+  cmake_policy(SET CMP0135 NEW)
+endif()
+FetchContent_Declare(lua
+  URL https://www.lua.org/ftp/lua-5.5.1.tar.gz
+  URL_HASH SHA256=1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce)
+FetchContent_MakeAvailable(lua)
+set(_lua_sources lapi lauxlib lbaselib lcode lctype ldebug ldo ldump lfunc lgc llex lmathlib
+    lmem lobject lopcodes lparser lstate lstring ltable ltm lundump lvm lzio)
+list(TRANSFORM _lua_sources APPEND ".c")
+list(TRANSFORM _lua_sources PREPEND "${lua_SOURCE_DIR}/src/")
+add_library(gt3r_lua STATIC ${_lua_sources})
+set_target_properties(gt3r_lua PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(gt3r_lua SYSTEM PUBLIC "${lua_SOURCE_DIR}/src")
+
 # --- zstd: suspend-checkpoint compression (and libchdr CD images) ----------
 # Build the full upstream static library before libchdr. libchdr vendors only
 # zstd's decoder as a target also named `zstd`; exposing libzstd_static under

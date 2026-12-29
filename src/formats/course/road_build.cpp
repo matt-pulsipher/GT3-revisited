@@ -12,21 +12,8 @@ namespace gt3r::course {
 
 namespace {
 
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
-void put16(Bytes& d, size_t o, u16 v) { d[o] = u8(v), d[o + 1] = u8(v >> 8); }
-void put32(Bytes& d, size_t o, u32 v) {
-    for (int k = 0; k < 4; ++k) d[o + size_t(k)] = u8(v >> (8 * k));
-}
-void putf(Bytes& d, size_t o, float f) {
-    u32 v;
-    std::memcpy(&v, &f, 4);
-    put32(d, o, v);
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
+void putf(Bytes& d, size_t o, float f) { write_le<float>(d, o, f); }
 void append(Bytes& out, ByteSpan d, size_t off, size_t n) {
     if (off > d.size() || n > d.size() - off) throw FormatError("GTRW: a table is out of range");
     out.insert(out.end(), d.begin() + long(off), d.begin() + long(off + n));
@@ -91,7 +78,8 @@ std::vector<float> widened(std::vector<float> bp, float lo, float hi, bool& chan
     return bp;
 }
 
-// Separated (seen from above) along one of the polygons' edge normals.
+// Whether two convex polygons overlap seen from above, touching included: false when they are
+// separated along one of their edge normals.
 bool overlap_2d(const std::vector<std::array<float, 2>>& a, const std::vector<std::array<float, 2>>& b) {
     for (const auto* p : {&a, &b}) {
         const size_t n = p->size();
@@ -162,8 +150,6 @@ std::vector<std::vector<u16>> sharing(const RoadMesh& road, u32 nseg) {
     return out;
 }
 
-// Per segment `which` names, the checkpoints whose stretch (to the next checkpoint) overlaps one of its triangles seen
-// from above, with the stretches before and after them; ascending.
 std::vector<Checkpoint> checkpoint_records(ByteSpan d) {
     const u32 ncp = rd32(d, 0x40), cp_off = rd32(d, 0x44);
     if (u64(cp_off) + 32 * u64(ncp) > d.size()) throw FormatError("GTRW: checkpoint table out of range");
@@ -175,6 +161,8 @@ std::vector<Checkpoint> checkpoint_records(ByteSpan d) {
     return out;
 }
 
+// Per segment `which` names, the checkpoints whose stretch (to the next checkpoint) overlaps one of its triangles seen
+// from above, with the stretches before and after them when `either_side`; ascending.
 std::vector<std::vector<u16>> checkpoints_over(const std::vector<Checkpoint>& cps, bool wraps, const RoadMesh& road, u32 nseg,
                                                const std::vector<bool>& which, bool either_side = true) {
     const u32 ncp = u32(cps.size());
@@ -443,8 +431,8 @@ Bytes gtrw_build(ByteSpan d, const RoadMesh& road, RoadBuildReport* report, cons
             const size_t o = grid_off + 16 * i;
             putf(out, o, g[i].pos.x), putf(out, o + 4, g[i].pos.y), putf(out, o + 8, g[i].pos.z), putf(out, o + 12, g[i].yaw);
         }
-        put32(out, 0x28, u32(g.size()));
-        put32(out, 0x34, seg_at);
+        wr32(out, 0x28, u32(g.size()));
+        wr32(out, 0x34, seg_at);
     }
     if (new_checkpoints) {
         // The lap length, and the markers (the sector split points and the data logger's marks, by track distance) moved
@@ -463,33 +451,33 @@ Bytes gtrw_build(ByteSpan d, const RoadMesh& road, RoadBuildReport* report, cons
     for (u32 s = 0; s < nseg; ++s) {
         const Segment& g = segs[s];
         const size_t r = seg_at + 0x40 * size_t(s);
-        put16(out, r, u16(g.vertices.size())), put16(out, r + 2, u16(g.triangles.size()));
-        put32(out, r + 4, u32(out.size()));
+        wr16(out, r, u16(g.vertices.size())), wr16(out, r + 2, u16(g.triangles.size()));
+        wr32(out, r + 4, u32(out.size()));
         for (u32 v : g.vertices) {
             const RoadMesh::Vertex& rv = road.vertices[v];
             const size_t o = out.size();
             out.resize(o + 16, 0);
             putf(out, o, rv.pos[0]), putf(out, o + 4, rv.pos[1]), putf(out, o + 8, rv.pos[2]);
-            put16(out, o + 12, rv.light[0]), put16(out, o + 14, rv.light[1]);
+            wr16(out, o + 12, rv.light[0]), wr16(out, o + 14, rv.light[1]);
         }
-        put32(out, r + 8, u32(out.size()));
+        wr32(out, r + 8, u32(out.size()));
         for (size_t k = 0; k < g.triangles.size(); ++k) {
             const size_t o = out.size();
             out.resize(o + 16, 0);
-            for (size_t c = 0; c < 3; ++c) put16(out, o + 2 * c, g.corners[k][c]);
-            put16(out, o + 8, g.triangles[k]->material), put16(out, o + 12, g.triangles[k]->flags);
+            for (size_t c = 0; c < 3; ++c) wr16(out, o + 2 * c, g.corners[k][c]);
+            wr16(out, o + 8, g.triangles[k]->material), wr16(out, o + 12, g.triangles[k]->flags);
         }
-        put32(out, r + 0x10, u32(out.size()));
+        wr32(out, r + 0x10, u32(out.size()));
         for (u16 c : g.checkpoints) {
             out.push_back(u8(c)), out.push_back(u8(c >> 8));
         }
         pad(out, 16);
-        put16(out, r + 0x14, u16(g.checkpoints.size()));
-        put16(out, r + 0x16, u16(g.neighbours.size()));
-        for (size_t k = 0; k < g.neighbours.size(); ++k) put16(out, r + 0x18 + 2 * k, g.neighbours[k]);
+        wr16(out, r + 0x14, u16(g.checkpoints.size()));
+        wr16(out, r + 0x16, u16(g.neighbours.size()));
+        for (size_t k = 0; k < g.neighbours.size(); ++k) wr16(out, r + 0x18 + 2 * k, g.neighbours[k]);
     }
-    put32(out, 0x30, nseg);
-    put32(out, 0x3C, u32(out.size()));
+    wr32(out, 0x30, nseg);
+    wr32(out, 0x3C, u32(out.size()));
     const bool new_walls = layout && layout->walls;
     if (new_walls) {
         const std::vector<WallPoint>& w = *layout->walls;
@@ -497,13 +485,13 @@ Bytes gtrw_build(ByteSpan d, const RoadMesh& road, RoadBuildReport* report, cons
         for (const WallPoint& p : w) {
             const size_t o = out.size();
             out.resize(o + 16, 0);
-            putf(out, o, p.pos.x), putf(out, o + 4, p.pos.y), putf(out, o + 8, p.pos.z), put32(out, o + 12, p.tag);
+            putf(out, o, p.pos.x), putf(out, o + 4, p.pos.y), putf(out, o + 8, p.pos.z), wr32(out, o + 12, p.tag);
         }
-        put32(out, 0x38, u32(w.size()));
+        wr32(out, 0x38, u32(w.size()));
     } else {
         append(out, d, wall_off, 16 * size_t(nwall));
     }
-    put32(out, 0x44, u32(out.size()));
+    wr32(out, 0x44, u32(out.size()));
     if (new_checkpoints) {
         for (const Checkpoint& c : cps) {
             const size_t o = out.size();
@@ -511,7 +499,7 @@ Bytes gtrw_build(ByteSpan d, const RoadMesh& road, RoadBuildReport* report, cons
             const float v[8] = {c.x0, c.z0, c.x1, c.z1, c.distance, c.dir_x, c.dir_z, c.unknown};
             for (size_t k = 0; k < 8; ++k) putf(out, o + 4 * k, v[k]);
         }
-        put32(out, 0x40, u32(cps.size()));
+        wr32(out, 0x40, u32(cps.size()));
     } else {
         append(out, d, cp_off, 32 * size_t(ncp));
     }
@@ -519,15 +507,15 @@ Bytes gtrw_build(ByteSpan d, const RoadMesh& road, RoadBuildReport* report, cons
     // A cell's list: its segments' groups, in order (ids ascending within a group), ended by 4 zero bytes.
     auto write_cells = [&](u32 cells_off, const std::vector<std::vector<std::pair<u16, u16>>>& in) {
         for (u32 c = 0; c < u32(in.size()); ++c) {
-            put32(out, cells_off + 4 * c, u32(out.size()));
+            wr32(out, cells_off + 4 * c, u32(out.size()));
             const auto& list = in[c];
             for (size_t i = 0; i < list.size();) {
                 size_t j = i;
                 while (j < list.size() && list[j].first == list[i].first) ++j;
                 const size_t o = out.size();
                 out.resize(o + 4 + 2 * (j - i), 0);
-                put16(out, o, u16(j - i)), put16(out, o + 2, list[i].first);
-                for (size_t k = i; k < j; ++k) put16(out, o + 4 + 2 * (k - i), list[k].second);
+                wr16(out, o, u16(j - i)), wr16(out, o + 2, list[i].first);
+                for (size_t k = i; k < j; ++k) wr16(out, o + 4 + 2 * (k - i), list[k].second);
                 i = j;
             }
             out.resize(out.size() + 4, 0);
@@ -537,7 +525,7 @@ Bytes gtrw_build(ByteSpan d, const RoadMesh& road, RoadBuildReport* report, cons
         const u32 nx = u32(xs.size()), nz = u32(zs.size()), cells = (nx - 1) * (nz - 1);
         const u32 cells_off = off + 8 + 4 * (nx + nz);
         out.resize(cells_off + 4 * size_t(cells), 0);
-        put32(out, off, cells_off), put16(out, off + 4, u16(nx)), put16(out, off + 6, u16(nz));
+        wr32(out, off, cells_off), wr16(out, off + 4, u16(nx)), wr16(out, off + 6, u16(nz));
         for (u32 i = 0; i < nx; ++i) putf(out, off + 8 + 4 * i, xs[i]);
         for (u32 i = 0; i < nz; ++i) putf(out, off + 8 + 4 * (nx + i), zs[i]);
         return cells_off;
@@ -565,7 +553,7 @@ Bytes gtrw_build(ByteSpan d, const RoadMesh& road, RoadBuildReport* report, cons
             }
         }
         write_cells(cells_off, in);
-        put32(out, 0x48, off);
+        wr32(out, 0x48, off);
     }
 
     // The wall grid: made again over new walls (the triangle grid's breakpoints; each point in the cell that holds it,
@@ -602,26 +590,26 @@ Bytes gtrw_build(ByteSpan d, const RoadMesh& road, RoadBuildReport* report, cons
         }
         for (auto& list : in) std::sort(list.begin(), list.end());
         write_cells(cells_off, in);
-        put32(out, 0x4C, off);
+        wr32(out, 0x4C, off);
     } else if (grid_b) {
         const u32 off = u32(out.size());
         const s64 delta = s64(off) - s64(grid_b->off);
         append(out, d, grid_b->off, grid_b->end - grid_b->off);
-        put32(out, off, u32(s64(grid_b->cells_off) + delta));
+        wr32(out, off, u32(s64(grid_b->cells_off) + delta));
         const u32 cells = u32(grid_b->xs.size() - 1) * u32(grid_b->zs.size() - 1);
         for (u32 c = 0; c < cells; ++c) {
             const size_t at = size_t(s64(grid_b->cells_off) + delta) + 4 * c;
-            put32(out, at, u32(s64(rd32(out, at)) + delta));
+            wr32(out, at, u32(s64(rd32(out, at)) + delta));
         }
-        put32(out, 0x4C, off);
+        wr32(out, 0x4C, off);
     }
     pad(out, 16);
-    put32(out, 0x54, u32(out.size()));
+    wr32(out, 0x54, u32(out.size()));
     append(out, d, extra_off, 32 * size_t(nextra));
-    put32(out, 0x5C, u32(out.size()));
+    wr32(out, 0x5C, u32(out.size()));
     append(out, d, lamp_off, 32 * size_t(nlamp));
     pad(out, 64);
-    put32(out, 0x0C, u32(out.size() - 16));
+    wr32(out, 0x0C, u32(out.size() - 16));
 
     if (report) {
         report->segments = nseg, report->new_segments = nseg - nbase, report->reshaped_segments = reshaped;

@@ -19,7 +19,7 @@ struct Timeline {
     bool landed_on_target = false, held_after_landing = true, released_before_landing = false;
 };
 
-Timeline run(int n, int target, const std::array<CarGetRoulette::Size, 4>& sizes, CarGetRoulette* out = nullptr) {
+Timeline run(int n, int target, const std::array<CarGetRoulette::Size, 4>& sizes) {
     CarGetRoulette r;
     GameRandom shared;
     r.start(n, target, sizes, shared);
@@ -40,7 +40,6 @@ Timeline run(int n, int target, const std::array<CarGetRoulette::Size, 4>& sizes
             if (t.land < 0) t.released_before_landing = true;
         }
     }
-    if (out) *out = r;
     return t;
 }
 
@@ -127,18 +126,16 @@ TEST(car_get_roulette_lights_and_carousel) {
     CHECK(std::abs(r.side.host() - (2.3f + 2.1f) * 1.1f) < 1e-4f);
     CHECK(std::abs(r.tall.host() - 1.35f * 1.1f) < 1e-4f);
     CHECK(std::abs(r.radius.host() - r.side.host() * 0.70710677f) < 1e-5f);
-    int spin_frames = 0;
     for (int f = 1; f <= 2000 && !r.released; ++f) {
         r.step();
         // The light: 1 under the car the roulette is on, the others fading 0.05 a frame.
         for (int i = 0; i < 4; ++i) {
-            if (r.current[size_t(i)]) CHECK(r.spot[size_t(i)].host() == 1.0f && i == r.shown());
+            const bool lit = i == r.shown();
+            CHECK(r.current[size_t(i)] == lit);
+            if (lit) CHECK(r.spot[size_t(i)].host() == 1.0f);
             else CHECK(r.spot[size_t(i)].host() < 1.0f);
         }
-        if (!r.slowing) {
-            CHECK(r.turn.host() == CarGetRoulette::kTurnSpeed && r.spin.host() == 1.0f);
-            ++spin_frames;
-        }
+        if (!r.slowing) CHECK(r.turn.host() == CarGetRoulette::kTurnSpeed && r.spin.host() == 1.0f);
     }
     CHECK(r.released && r.shown() == 2 && r.alone());
     // After the release: the carousel stops (150 frames), the cars' own turn slows to 0.35.
@@ -151,7 +148,6 @@ TEST(car_get_roulette_lights_and_carousel) {
     CHECK(std::abs(r.look[1].x.host() - r.tall.host() * 0.3f) < 0.01f);
     CHECK(std::abs(r.eye[1].x.host() - r.tall.host() * 1.8f) < 0.01f);
     CHECK(std::abs(r.eye[2].x.host() - (z + r.side.host() * 1.6f)) < 0.01f);
-    (void)spin_frames;
 }
 
 TEST(car_get_roulette_silhouettes_and_fades) {
@@ -168,9 +164,7 @@ TEST(car_get_roulette_silhouettes_and_fades) {
     for (int f = 1; f <= 2000 && release < 0; ++f) {
         r.step();
         if (!r.alone()) CHECK(r.shade() == 0.0f);
-        if (r.state < 4 || (r.state == 4 && glow_start < 0)) {
-            if (r.state < 4) CHECK(r.others_opacity() == 1.0f);
-        }
+        if (r.state < 4) CHECK(r.others_opacity() == 1.0f);
         if (r.state >= 4 && glow_start < 0) glow_start = f;
         if (glow_start > 0 && !r.slowing) {
             // The constant alpha int((1 - glow) x 128) / 128 put back over the others.

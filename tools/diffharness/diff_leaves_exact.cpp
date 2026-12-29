@@ -26,7 +26,6 @@
 #include "sim/exact/sparks.h"
 
 #include <cmath>
-#include <cstdio>
 #include <map>
 
 using namespace gt3r;
@@ -38,13 +37,6 @@ namespace ex = sim::exact;
 namespace ce = car_exact;
 using ee::F;
 using namespace leaves_probe;
-
-// (the arguments passed as they are: integers to %d / %X, doubles to %f)
-template <class... A> std::string fmt(const char* f, A... a) {
-    char s[256];
-    std::snprintf(s, sizeof s, f, a...);
-    return s;
-}
 
 } // namespace
 
@@ -135,7 +127,13 @@ DIFF_TEST_ALL(leaves_emit_exact, "leaves (later builds): the tire effect emitter
     const ex::ProgramData& data = ce::program_data(*ctx.disc);
     const sim::Behaviour how = disc_behaviour();
     const F dt = ex::particle_dt(how);
-    // The first event on a course with leaf ground (GT3R_LEAF_EVENT: another), its first car.
+    // The first event on a course with leaf ground (GT3R_LEAF_EVENT: another), its first car. The leaf ground's triangles'
+    // centers (the verges, 8 .. 30 m off the road's center line at Autumn Ring): the driver's targets.
+    struct Patch {
+        float x, z;
+        bool used = false;
+    };
+    std::vector<Patch> patches;
     const data::Event* ev = std::getenv("GT3R_LEAF_EVENT") ? db.event(std::getenv("GT3R_LEAF_EVENT")) : nullptr;
     Bytes course;
     for (const data::Event& x : db.events()) {
@@ -146,30 +144,17 @@ DIFF_TEST_ALL(leaves_emit_exact, "leaves (later builds): the tire effect emitter
         const course::CourseFile cf = course::CourseFile::parse(f);
         const ByteSpan rs = cf.section(f, 28);
         if (rs.empty()) continue;
-        bool leaves = false;
-        for (const course::RoadSegment& s : course::Road::parse(rs).segments)
-            for (const course::RoadTriangle& t : s.triangles) leaves = leaves || (t.flags & 0x20) != 0;
-        if (!leaves) continue;
-        ev = &x, course = std::move(f);
-        break;
-    }
-    if (!ev || course.empty()) return ctx.check(false, "no event on a course with leaf ground");
-    // The leaf ground's triangles' centers (the verges, 8 .. 30 m off the road's center line at Autumn Ring): the driver's
-    // targets.
-    struct Patch {
-        float x, z;
-        bool used = false;
-    };
-    std::vector<Patch> patches;
-    {
-        const course::CourseFile cf = course::CourseFile::parse(course);
-        for (const course::RoadSegment& sg : course::Road::parse(cf.section(course, 28)).segments)
+        for (const course::RoadSegment& sg : course::Road::parse(rs).segments)
             for (const course::RoadTriangle& t : sg.triangles)
                 if (t.flags & 0x20) {
                     const course::Vec3 &a = sg.vertices[t.a], &b = sg.vertices[t.b], &c = sg.vertices[t.c];
                     patches.push_back({(a.x + b.x + c.x) / 3, (a.z + b.z + c.z) / 3});
                 }
+        if (patches.empty()) continue;
+        ev = &x, course = std::move(f);
+        break;
     }
+    if (!ev || course.empty()) return ctx.check(false, "no event on a course with leaf ground");
     std::string car = std::getenv("GT3R_LEAF_CAR") ? std::getenv("GT3R_LEAF_CAR") : "";
     for (const std::string& l : ev->entries)
         if (car.empty() && (db.car(l) || db.variant(l))) car = l;

@@ -1,8 +1,8 @@
 // Track runtime diagnostics.
 //
 //   track-survey [prefix] [bench]   load every course as a track::Track and check
-//                                   grid poses, lap progress along AI line 0,
-//                                   probe vs Road::height_at, wall sidedness;
+//                                   grid poses, lap progress along the racing line,
+//                                   probe vs Road::height_at, wall hits within 1 m;
 //                                   `bench` adds probe timings.
 //   track-probe <vol-path> x z [y_max]   one probe, with the surface decode
 
@@ -30,8 +30,8 @@ struct LapCheck {
     size_t samples = 0;
 };
 
-// Drives the timer along AI line 0 (road-following samples), twice the line
-// so a full lap must be recorded once the start line is crossed.
+// Drives the timer along the racing line (Track::racing_line's first usable AI
+// line), 1.05 laps from the pole so a full lap must be recorded.
 LapCheck drive_ai_line(const track::Track& t) {
     LapCheck r;
     std::vector<sim::Vec3> pts = t.racing_line(-1, 2.0f);
@@ -131,7 +131,7 @@ int track_survey(Disc& disc, const Args& a) {
             track::TrackPosition tp = t->locate(p.position);
             min_fwd = std::min(min_fwd, p.forward.x * tp.direction.x + p.forward.z * tp.direction.z);
         }
-        bool grid_ok = on == slots && min_fwd > 0.7f;
+        bool grid_ok = slots > 0 && on == slots && min_fwd > 0.7f; // (no grid: not ok)
         ok_grid += grid_ok;
         LapCheck lc = drive_ai_line(*t);
         int resp = 0, resp_on = 0, resp_wall = 0;
@@ -198,8 +198,7 @@ int track_survey(Disc& disc, const Args& a) {
         for (int i = 0; i < kSamples; ++i) {
             float x = ux(rng), z = uz(rng), y = uy(rng);
             qs.push_back({x, z, y});
-            u32 surf = 0;
-            auto ref = t->road().height_at(x, z, y, &surf);
+            auto ref = t->road().height_at(x, z, y);
             sim::SurfaceHit h = t->probe(x, z, y);
             if (bool(ref) != h.hit || (ref && std::fabs(*ref - h.height) > 1e-3f)) ++mismatch;
         }

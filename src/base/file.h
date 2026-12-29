@@ -51,6 +51,20 @@ SDL_IOStream* host_open_read_write(const std::string& path);
 std::optional<s64> host_file_mtime(const std::string& path);
 bool host_path_exists(const std::string& path);
 bool host_is_directory(const std::string& path);
+// The names of a host folder's immediate children, sorted (none when it is missing).
+std::vector<std::string> list_host_dir(const std::string& dir);
+
+// What the system keeps about a file (or the file a link leads to), read without opening it for its
+// contents: when any of it differs, the contents may differ too.
+struct HostFileState {
+    u64 size = 0;
+    s64 modified = 0; // nanoseconds since 1970, as fine as the file system keeps them
+    s64 changed = 0;  // the last change of contents, name, dates or access; 0 where there is none
+    u64 number = 0;   // the file's own number on its drive; 0 where there is none
+    bool operator==(const HostFileState&) const = default;
+};
+// nullopt when missing or not a file, and for the files of a folder picked on Android.
+std::optional<HostFileState> host_file_state(const std::string& path);
 
 // Folders and files of the save folder (game/save_folder.h). These and the functions above
 // also take the paths of a folder picked on Android (platform/document_tree.h); failures set
@@ -64,6 +78,14 @@ struct HostDirEntry {
 // A folder's files and folders (not what is inside those), sorted by name; empty when it
 // cannot be read.
 std::vector<HostDirEntry> host_dir_entries(const std::string& dir);
+// The names of a folder's files and folders, sorted, and which are folders (as host_is_directory says: a link to one is
+// one). The folder's listing tells, so the system is not asked about each. Empty when it cannot be read; not for the
+// folders picked on Android.
+struct HostName {
+    std::string name;
+    bool dir = false;
+};
+std::vector<HostName> host_dir_names(const std::string& dir);
 // Creates a folder and the missing ones above it; true when it is there.
 bool host_make_dir(const std::string& dir);
 // Removes a file or an empty folder.

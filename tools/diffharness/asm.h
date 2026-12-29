@@ -30,22 +30,6 @@ constexpr u32 FPU_S(u32 funct, u32 fd, u32 fs, u32 ft) {
 constexpr u32 nop = 0;
 constexpr u32 jr_ra = 0x03E00008;
 constexpr u32 addiu(u32 rt, u32 rs, s32 imm) { return I(0x09, rs, rt, u32(imm)); }
-constexpr u32 daddiu(u32 rt, u32 rs, s32 imm) { return I(0x19, rs, rt, u32(imm)); }
-constexpr u32 lui(u32 rt, u32 imm) { return I(0x0F, 0, rt, imm); }
-constexpr u32 ori(u32 rt, u32 rs, u32 imm) { return I(0x0D, rs, rt, imm); }
-constexpr u32 daddu(u32 rd, u32 rs, u32 rt) { return R(0x2D, rs, rt, rd); }
-constexpr u32 lw(u32 rt, s32 off, u32 base) { return I(0x23, base, rt, u32(off)); }
-constexpr u32 sw(u32 rt, s32 off, u32 base) { return I(0x2B, base, rt, u32(off)); }
-constexpr u32 ld(u32 rt, s32 off, u32 base) { return I(0x37, base, rt, u32(off)); }
-constexpr u32 sd(u32 rt, s32 off, u32 base) { return I(0x3F, base, rt, u32(off)); }
-constexpr u32 lq(u32 rt, s32 off, u32 base) { return I(0x1E, base, rt, u32(off)); }
-constexpr u32 sq(u32 rt, s32 off, u32 base) { return I(0x1F, base, rt, u32(off)); }
-constexpr u32 lwc1(u32 ft, s32 off, u32 base) { return I(0x31, base, ft, u32(off)); }
-constexpr u32 swc1(u32 ft, s32 off, u32 base) { return I(0x39, base, ft, u32(off)); }
-constexpr u32 lqc2(u32 vf, s32 off, u32 base) { return I(0x36, base, vf, u32(off)); }
-constexpr u32 sqc2(u32 vf, s32 off, u32 base) { return I(0x3E, base, vf, u32(off)); }
-constexpr u32 mtc1(u32 rt, u32 fs) { return (0x11u << 26) | (0x04u << 21) | (rt << 16) | (fs << 11); }
-constexpr u32 mfc1(u32 rt, u32 fs) { return (0x11u << 26) | (0x00u << 21) | (rt << 16) | (fs << 11); }
 // QMFC2/QMTC2 (interlock bit 0 clear).
 constexpr u32 qmfc2(u32 rt, u32 vf) { return (0x12u << 26) | (0x01u << 21) | (rt << 16) | (vf << 11); }
 constexpr u32 qmtc2(u32 rt, u32 vf) { return (0x12u << 26) | (0x05u << 21) | (rt << 16) | (vf << 11); }

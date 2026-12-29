@@ -184,7 +184,7 @@ license run plays no replay by itself (§A8).
 ### §A6 License quick menu
 
 License tests open with `qm_gt_license1.pmb` before the first run and after
-every run. The test's name ("B-3", from the event code, `license_title`), its
+every run. The test's name ("B-3", from the event code, `license_test_label`), its
 three target times and the test's description panel (the page layout named
 after the event) fill the page.
 
@@ -2250,7 +2250,7 @@ course's surface (none off the road or on a wall).
 ### §G16 Dissolves and the trail
 
 A dissolve freezes the last picture shown and fades it out over the new one
-(`race::DissolveClock`, `RaceScreen::start_dissolve`; test `race_dissolve_clock`).
+(`race::DissolveClock`, `RaceScreen::dissolve_`; test `race_dissolve_clock`).
 Over d seconds, x starts at 1 - 1 / (60 d) and falls by 1 / (60 d) a 60 Hz frame
 (from the frame after the freeze); the frozen picture's weight is
 trunc(128 x^3) / 128. A 0.5 s dissolve lasts 29 frames. Dissolves come:
@@ -2975,7 +2975,8 @@ halo-sized square is on screen. Per kept lamp:
 3. **Visibility.** The fraction of a 10 x 10 pixel box (of the 448-line frame)
    at the lamp, 0.2 m nearer than it, that passes the depth test, doubled and
    capped at 1; the engine casts a 3 x 3 grid of rays against the scenery and
-   the bodies of the cars the camera draws.
+   the bodies and wheels of the cars the camera draws, averaged over 8
+   frames unless the whole box is covered or clear.
 4. **Glow.** The disc's `race/flare.bin` (three untextured meshes: a 0.425 m disc
    and three thin rays 60 degrees apart, a six-point star) at the lamp pulled
    0.5 m towards the camera, scaled by the glow size, not depth-tested: vertex

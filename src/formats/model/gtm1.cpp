@@ -21,12 +21,7 @@ namespace gt3r::gtm1 {
 
 namespace {
 
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
 constexpr Matrix kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
@@ -54,8 +49,6 @@ Matrix rotation(float ax, float ay, float az, float radians) {
             0, 0, 0, 1};
 }
 
-// Operand bytes after each opcode for the fixed-size ops. -1 = variable or
-// control flow handled explicitly, -2 = unknown.
 // A GS vertex colour in our 0..255 terms, 0x80 = 1.0: alpha is a blend weight, RGB a factor (a
 // texture's MODULATE, or the VU's lighting / reflection maths). `rgb_as_is`: the RGB bytes as
 // they are: a pre-lit packet's colour that the VU passes straight to an untextured primitive,
@@ -230,7 +223,6 @@ void Gtm1::run_at(u32 node, const RunParams& p, std::vector<Matrix>& stack, std:
     if (depth > 16) throw FormatError("GTM1 node call depth exceeded");
     const std::vector<u32>& sets = texset_tables[std::clamp<size_t>(size_t(std::max(p.texture_lod, 0)), 0,
                                                                      texset_tables.size() - 1)];
-    size_t pc = nodes[node];
     u32 texset = sets.empty() ? 0 : sets[0];
     bool matrix_used = false;
     u8 alpha_mode = 0x44, alpha_fix = 0;
@@ -315,17 +307,16 @@ void Gtm1::run_at(u32 node, const RunParams& p, std::vector<Matrix>& stack, std:
         state->env_c0 = env_c0, state->env_c1 = env_c1;
         state->fog_rgb = fog_rgb;
     };
-    // Runs the program from `from` until it reaches `until` (true) or its end (false).
+    // Runs the program from `pc` until it reaches `until` or its end.
     int steps = 0;
-    std::function<bool(size_t, size_t)> exec = [&](size_t from, size_t until) -> bool {
-    pc = from;
+    std::function<void(size_t, size_t)> exec = [&](size_t pc, size_t until) {
     for (; steps < 100000; ++steps) {
-        if (pc == until) return true;
+        if (pc == until) return;
         if (pc >= data.size()) throw FormatError("GTM1 program ran off the end");
         u8 op = data[pc];
         size_t a = pc + 1; // operand address
         switch (op) {
-        case 0x00: leave(); return false;
+        case 0x00: leave(); return;
         case 0x02: if (data[a] < nodes.size()) run_at(data[a], p, stack, out, depth + 1, nullptr, when); pc = a + 1; continue;
         case 0x03: if (rd16(data, a) < nodes.size()) run_at(rd16(data, a), p, stack, out, depth + 1, nullptr, when); pc = a + 2; continue;
         case 0x04: draw(data[a], pc); pc = a + 1; continue;
@@ -463,7 +454,7 @@ void Gtm1::run_at(u32 node, const RunParams& p, std::vector<Matrix>& stack, std:
             int n = fixed_operand_bytes(op);
             if (n < 0) {
                 leave();
-                return false;
+                return;
             }
             pc = a + n; // render-state ops: not needed for geometry
             continue;
@@ -594,9 +585,9 @@ DecodedPacket Gtm1::decode_packet(const Packet& pk, bool prelit) const {
 
 namespace {
 
-// 4/8-bit indexed texture with a 32-bit CSM1 CLUT, honouring TEX0.CSA (the
-// CLUT entry offset in units of 16). GsMemory::decode_rgba ignores CSA, and
-// car paint variants depend on it.
+// 4/8-bit indexed texture with a 32-bit CSM1 CLUT, honoring all of TEX0.CSA
+// (the CLUT entry offset in units of 16). GsMemory::decode_rgba uses only its
+// low four bits, and car paint variants depend on it.
 std::vector<u32> decode_indexed_csa(const GsMemory& gs, const Tex0& t, u32 width, u32 height) {
     bool is4 = t.psm == u32(Psm::T4) || t.psm == u32(Psm::T4HL) || t.psm == u32(Psm::T4HH);
     u32 n = is4 ? 16 : 256;
@@ -779,6 +770,7 @@ void overlay_livery(scene::Texture& t, const texture_pack::Image& pic, TemplateT
         return u32(std::clamp(std::lround(top * (1 - ay) + bot * ay), 0L, 255L));
     };
     std::vector<u32> out(size_t(w) * h);
+    std::vector<u8> cov(size_t(w) * h);
     for (u32 y = 0; y < h; ++y)
         for (u32 x = 0; x < w; ++x) {
             const u32 base = sample(t.rgba, t.width, t.height, x, y, !t.nearest);
@@ -791,12 +783,9 @@ void overlay_livery(scene::Texture& t, const texture_pack::Image& pic, TemplateT
                 v |= ((b * (255 - a) + c * a + 127) / 255) << (8 * k);
             }
             out[size_t(y) * w + x] = v;
+            cov[size_t(y) * w + x] = u8(a);
         }
     if (w != t.width || h != t.height) t.nearest = false;
-    std::vector<u8> cov(size_t(w) * h);
-    for (u32 y = 0; y < h; ++y)
-        for (u32 x = 0; x < w; ++x)
-            cov[size_t(y) * w + x] = u8(pic.width == w && pic.height == h ? cover[size_t(y) * w + x] : cover_at(x, y));
     t.width = w, t.height = h, t.rgba = std::move(out);
     t.livery_cover = std::make_shared<const std::vector<u8>>(std::move(cov));
 }
@@ -904,22 +893,36 @@ int decode_texture_set(ByteSpan tex1, std::vector<scene::Texture>& out, const st
     std::vector<bool> replaced(t.textures.size(), false); // by the pack or the livery
     // Texture pack pictures, keyed by the textures as decoded so far. A replaced texture no
     // longer follows its CLUT animations.
-    if (const auto pack = use_pack ? texture_pack::current_pack() : nullptr)
-        for (size_t i = size_t(first); i < out.size(); ++i) {
-            scene::Texture& st = out[i];
-            const size_t index = i - size_t(first);
+    if (const auto pack = use_pack ? texture_pack::current_pack() : nullptr) {
+        struct Found {
+            size_t index;
+            u64 key;
+            Tex0 tex0;
+            bool done = false;
+        };
+        std::vector<Found> found;
+        const GsMemory* memory = computed ? nullptr : &gs;
+        for (size_t index = 0; index < t.textures.size(); ++index) {
+            const scene::Texture& st = out[size_t(first) + index];
             Tex0 tex0 = t.textures[index].tex0;
             if (pv && pack->has_pcsx2())
                 for (const PaintVariant::Entry& entry : pv->clut)
                     if (entry.texture == index) tex0.cbp = entry.cbp, tex0.csa = entry.csa, tex0.cpsm = entry.cpsm;
-            const u32* pixels = st.rgba.vec().data();
-            const auto r = texture_pack::replacement_for_set(*pack, t, index, computed ? nullptr : &gs, pixels,
-                                                              texture_pack::key_of(st.width, st.height, pixels), &tex0);
-            if (!r) continue;
-            st.width = r->width, st.height = r->height, st.rgba = r->rgba, st.nearest = false, st.no_mips = false;
-            c.erase(u32(i - size_t(first)));
-            replaced[i - size_t(first)] = true;
+            const u64 key = texture_pack::key_of(st.width, st.height, st.rgba.data());
+            if (texture_pack::has_picture_for(*pack, t, index, memory, key, tex0)) found.push_back({index, key, tex0});
         }
+        texture_pack::for_each_picture(found.size(), [&](size_t k) {
+            Found& f = found[k];
+            scene::Texture& st = out[size_t(first) + f.index];
+            const auto r = texture_pack::replacement_for_set(*pack, t, f.index, memory, st.rgba.vec().data(), f.key, &f.tex0);
+            if (!r) return;
+            st.rgba = r->rgba; // (first: the copy can fail)
+            st.width = r->width, st.height = r->height, st.nearest = false, st.no_mips = false;
+            f.done = true;
+        });
+        for (const Found& f : found)
+            if (f.done) c.erase(u32(f.index)), replaced[f.index] = true;
+    }
     // The livery's pictures over the paint (and the pack's picture). A covered texture no longer animates.
     if (livery)
         for (size_t i = 0; i < livery_keys.size(); ++i)
@@ -986,7 +989,6 @@ void colour_cut_texels(scene::Texture& t, bool wrap_u, bool wrap_v) {
             for (int k = 0; k < 3; ++k) rgb |= ((sum[k] + n / 2) / n) << (8 * k);
             ring.emplace_back(i, rgb);
         }
-        if (ring.empty()) break; // cut texels no kept one reaches (a clamped corner): left as they are
         for (const auto& [i, rgb] : ring) t.rgba[i] = (t.rgba[i] & 0xFF000000u) | rgb, done[i] = 1;
         todo = std::move(rest);
     }
@@ -1614,6 +1616,17 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
             for (int j = 0; j < 3; ++j) q[j] = p[0] * m[j] + p[1] * m[4 + j] + p[2] * m[8 + j] + m[12 + j];
             for (int j = 0; j < 3; ++j) p[j] = q[j];
         };
+        // What a vertex of this pass writes to the frame alpha: its alpha times the texel's at its UV.
+        auto written = [&](const scene::Vertex& v, int t) {
+            Written w;
+            w.pass = pass;
+            w.vertex_alpha = v.color >> 24;
+            w.weight = w.vertex_alpha;
+            w.texture = t;
+            w.uv[0] = v.uv[0], w.uv[1] = v.uv[1];
+            if (t >= 0) w.weight = w.weight * texel_alpha(model.textures[size_t(t)], v.uv[0], v.uv[1]) / 255;
+            return w;
+        };
         auto emit_draws = [&](size_t from, size_t to) {
         for (size_t di = from; di < to; ++di) {
             const Draw& d = (*list)[di];
@@ -1637,13 +1650,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                     std::vector<Written> ws;
                     for (scene::Vertex v : dp.vertices) {
                         if (d.has_matrix) place_vertex(d.matrix, v);
-                        Written w;
-                        w.pass = pass;
-                        w.vertex_alpha = v.color >> 24;
-                        w.weight = w.vertex_alpha;
-                        w.texture = t;
-                        w.uv[0] = v.uv[0], w.uv[1] = v.uv[1];
-                        if (t >= 0) w.weight = w.weight * texel_alpha(model.textures[size_t(t)], v.uv[0], v.uv[1]) / 255;
+                        const Written w = written(v, t);
                         written_alpha[{v.pos[0], v.pos[1], v.pos[2]}] = w;
                         masked_alpha.erase({v.pos[0], v.pos[1], v.pos[2]});
                         placed.push_back(v);
@@ -1857,14 +1864,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                         opt.program_alpha_test && d.alpha_test && prim.texture >= 0 && !dp.prim.abe ? &d : nullptr;
                     for (u32 vi = base; vi < mesh.vertices.size(); ++vi) {
                         const scene::Vertex& v = mesh.vertices[vi];
-                        Written w;
-                        w.pass = pass;
-                        w.vertex_alpha = v.color >> 24;
-                        w.weight = w.vertex_alpha;
-                        w.texture = prim.texture;
-                        w.uv[0] = v.uv[0], w.uv[1] = v.uv[1];
-                        if (prim.texture >= 0)
-                            w.weight = w.weight * texel_alpha(model.textures[size_t(prim.texture)], v.uv[0], v.uv[1]) / 255;
+                        const Written w = written(v, prim.texture);
                         std::array<float, 3> key{v.pos[0], v.pos[1], v.pos[2]};
                         // (of two write-masked passes, the more reflective estimate stands, as in write_tri)
                         if (!masked) written_alpha[key] = w, masked_alpha.erase(key);
@@ -1893,12 +1893,10 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                 // Car decals are drawn with depth writes off (op 0x25), colour only: the body's depth
                 // stays under them, so the reflection passes after them add over the decal as over
                 // the paint around it (weighted by the body's alpha, which the decal keeps).
-                if (opt.weighted_reflection && !d.depth_write) prim.flags |= scene::kNoDepthWrite;
+                if ((opt.weighted_reflection || opt.gs_state) && !d.depth_write) prim.flags |= scene::kNoDepthWrite;
                 bool gs_tested = false;
-                if (opt.program_cull && !d.cull) prim.flags |= scene::kDoubleSided;
+                if ((opt.program_cull || opt.gs_state) && !d.cull) prim.flags |= scene::kDoubleSided;
                 if (opt.gs_state) {
-                    if (!d.depth_write) prim.flags |= scene::kNoDepthWrite;
-                    if (!d.cull) prim.flags |= scene::kDoubleSided;
                     // GS alpha test of the fragment alpha (texel x vertex alpha, 0x80 = 1.0):
                     // GREATER AREF / GEQUAL AREF as a "discard alpha <= ref" threshold. An opaque pre-lit
                     // packet without a texture is tested by its vertex alpha alone (one with alpha 0
@@ -1988,7 +1986,6 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                         const bool cut = (prim.flags & scene::kAlphaTest) && tt.name.size() > 5 &&
                                          tt.name.compare(tt.name.size() - 5, 5, "_cutk") == 0;
                         if (cut) {
-                            tlo = 255;
                             for (u32 c : tt.rgba.vec())
                                 if (c >> 24) tlo = std::min(tlo, c >> 24);
                             prim.alpha_ref = float(tlo) * 0.5f / 255.0f;
@@ -2104,8 +2101,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
             RunParams pressed = opt.run;
             pressed.brake = true;
             std::vector<Draw> lit_draws = g.run(node, pressed);
-            std::vector<Draw> lit_moving; // (the morphs drawn from the first build's)
-            take_moving(lit_draws, lit_moving);
+            std::erase_if(lit_draws, moving); // (the morphs drawn from the first build's)
             Branch branch{lit_draws, 0, {}, {}};
             while (branch.shared < draws.size() && branch.shared < lit_draws.size() &&
                    draws[branch.shared] == lit_draws[branch.shared])
@@ -2136,7 +2132,6 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
         an.g_.data = *an.programs_;
         an.run_ = opt.run;
         an.run_.operands = nullptr;
-        an.animators_ = g.animators;
         an.reset();
         // Chunk numbers the type 5 animators write (op 0x05 operands): every one they can draw.
         std::map<u32, std::pair<u32, u32>> flip;
@@ -2231,7 +2226,6 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
     if (opt.brake_variant) {
         if (!lit) lit.emplace().model.name = name; // (no node 0)
         std::swap(built, *lit);
-        branched = true;
         colour_cuts();
         *opt.brake_variant = std::move(model);
         std::swap(built, *lit);
@@ -2288,8 +2282,8 @@ AnimatedNodes::Key AnimatedNodes::key(const Draw& d) {
 }
 
 void AnimatedNodes::reset() {
-    values_.assign(animators_.size(), 0.0f);
-    for (size_t i = 0; i < animators_.size(); ++i) values_[i] = animators_[i].start;
+    values_.assign(g_.animators.size(), 0.0f);
+    for (size_t i = 0; i < g_.animators.size(); ++i) values_[i] = g_.animators[i].start;
     update(0.0f);
 }
 
@@ -2329,8 +2323,8 @@ bool advance_animator(u16 type, float speed, u16 first, u16 end, float seconds, 
 } // namespace
 
 void AnimatedNodes::update(float seconds) {
-    for (size_t i = 0; i < animators_.size(); ++i) {
-        const Gtm1::Animator& a = animators_[i];
+    for (size_t i = 0; i < g_.animators.size(); ++i) {
+        const Gtm1::Animator& a = g_.animators[i];
         u32 out = 0;
         if (!advance_animator(a.type, a.speed, a.first, a.end, seconds, values_[i], out)) continue;
         for (u32 t : a.targets) operands_[t] = out;
@@ -2369,8 +2363,8 @@ MovingParts AnimatedNodes::moving_parts() const {
     MovingParts m;
     std::map<u32, size_t> owner; // operand -> animator
     std::map<u32, u32> reset_ops;
-    for (size_t i = 0; i < animators_.size(); ++i) {
-        const Gtm1::Animator& a = animators_[i];
+    for (size_t i = 0; i < g_.animators.size(); ++i) {
+        const Gtm1::Animator& a = g_.animators[i];
         m.animators.push_back({a.type, a.speed, a.start, a.first, a.end});
         float v = a.start;
         u32 out = 0;
@@ -2387,7 +2381,7 @@ MovingParts AnimatedNodes::moving_parts() const {
     };
     auto with_value = [&](size_t i, u32 bits) {
         std::map<u32, u32> ops = reset_ops;
-        for (u32 t : animators_[i].targets) ops[t] = bits;
+        for (u32 t : g_.animators[i].targets) ops[t] = bits;
         return ops;
     };
     auto f32 = [](float f) {
@@ -2415,10 +2409,10 @@ MovingParts AnimatedNodes::moving_parts() const {
         std::vector<int> by(draws.size(), -1);
         for (size_t k = 0; k < draws.size(); ++k)
             if (g_.data[draws[k].op] == 0x05)
-                if (auto it = owner.find(draws[k].op + 1); it != owner.end() && animators_[it->second].type == 5)
+                if (auto it = owner.find(draws[k].op + 1); it != owner.end() && g_.animators[it->second].type == 5)
                     by[k] = int(it->second);
-        for (size_t i = 0; i < animators_.size(); ++i) {
-            const u16 type = animators_[i].type;
+        for (size_t i = 0; i < g_.animators.size(); ++i) {
+            const u16 type = g_.animators[i].type;
             if (!(type >= 2 && type <= 4) && type != 7) continue;
             std::vector<Draw> moved;
             try {
@@ -2438,7 +2432,7 @@ MovingParts AnimatedNodes::moving_parts() const {
             MovingParts::Draw md;
             md.animator = by[k];
             md.matrix = d.matrix, md.has_matrix = d.has_matrix, md.morph = d.morph;
-            const u16 type = by[k] < 0 ? 0 : animators_[size_t(by[k])].type;
+            const u16 type = by[k] < 0 ? 0 : g_.animators[size_t(by[k])].type;
             if (type >= 2 && type <= 4) { // the matrix it turns: the one at angle 0
                 const std::vector<Draw> at0 = run_with(with_value(size_t(by[k]), f32(0.0f)), n);
                 md.matrix = at0[k].matrix, md.has_matrix = at0[k].has_matrix;

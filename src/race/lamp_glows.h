@@ -49,7 +49,7 @@ public:
         std::vector<Vertex> verts;
         std::vector<int> tris; // three vertex indices each
     };
-    // Empty (with a warning) when the file is missing or malformed.
+    // Empty when the file is empty (missing), or with a warning when it is malformed.
     static std::vector<Mesh> parse(ByteSpan flare);
     void load(ByteSpan flare) { meshes_ = parse(flare); }
     bool empty() const { return meshes_.empty(); }
@@ -181,16 +181,13 @@ public:
         render::Mat4 model; // car (model) frame -> world
         float k = 0;        // lamp factor k/4
         bool brake_now = false;
+        int slot = 0;       // which car it is (OcclusionHistory::add's `car`)
     };
     using Blocked = LampGlows::Blocked;
     // As LampGlows::add / draw.
     void add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
              const render::Frustum& fr, const std::vector<Car>& cars, const Blocked& blocked,
              const render::Mat4* proj = nullptr, OcclusionHistory* hist = nullptr) const;
-    void add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
-             float fovy, const std::vector<Car>& cars, const Blocked& blocked) const {
-        add(b, rect, view, eye, render::Frustum::symmetric(fovy, rect.w / rect.h), cars, blocked);
-    }
     void draw(SDL_Renderer* r, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
               const render::Frustum& fr, const std::vector<Car>& cars, const Blocked& blocked,
               OcclusionHistory* hist = nullptr) const;

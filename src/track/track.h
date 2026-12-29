@@ -105,8 +105,9 @@ struct WallLine {
 struct WallContact {
     bool hit = false;
     sim::Vec3 point;       // closest point on the wall (y = query y)
-    sim::Vec3 normal;      // horizontal unit vector from the wall towards the query centre
-    float penetration = 0; // radius - distance (> 0 when hit)
+    sim::Vec3 normal;      // horizontal unit vector from the wall towards the query centre (behind the wall: the
+                           // wall's own normal, towards the drivable side)
+    float penetration = 0; // radius - distance (> 0 when hit; behind the wall: radius + the depth behind it)
     int wall = -1;         // index into walls()
     int edge = -1;         // segment index within that polyline
 };
@@ -135,17 +136,16 @@ public:
     float length() const { return length_; }
 
     // --- surface (sim::TrackQuery) ------------------------------------------
-    // Highest road triangle under (x, z) at or below y_max. Uses a uniform
-    // grid built at load time; overlapping road (bridges, tunnels) resolves by
-    // y_max. Misses return hit = false, surface = 0, segment = -1 (OffRoad).
+    // Highest road triangle under (x, z) at or below y_max, through the course's
+    // lookup grid when it validates, else one built at load time; overlapping road
+    // (bridges, tunnels) resolves by y_max. Misses return hit = false, surface = 0, segment = -1.
     sim::SurfaceHit probe(float x, float z, float y_max) const override;
-    // Like probe(), but never "misses": off the road mesh it returns a ground
-    // estimate (height of the nearest road edge, normal up, surface OffRoad);
-    // hit is false in that case. See TRACK.md.
+    // Like probe(), but off the road mesh it returns a ground estimate (the height of the
+    // nearest road vertex within about 24 m, else the centre line's; normal up, surface 0); hit stays false.
     sim::SurfaceHit probe_or_ground(float x, float z, float y_max) const;
 
     // --- start grid ----------------------------------------------------------
-    int grid_count() const { return int(grid_.size()); }
+    int grid_count() const { return int(road_.grid.size()); }
     // Slot i (0 = pole). Position on the road surface; facing along the lap.
     Pose grid_pose(int slot) const;
 
@@ -157,16 +157,17 @@ public:
     // Deepest contact of a sphere (centre, radius) with any solid wall edge
     // (sensor edges are skipped; closed lines include their closing edge),
     // ignoring walls whose height span (with a few metres of margin) does not
-    // include centre.y. hit = false when nothing is within `radius`.
+    // include centre.y. hit = false when nothing is within `radius` and the centre is not
+    // just behind a wall (up to 2 m, within the edge's span).
     WallContact wall_contact(const sim::Vec3& centre, float radius) const;
     // All contacts (one per wall edge touched), for box-shaped bodies the
     // caller can test each corner sphere.
     void wall_contacts(const sim::Vec3& centre, float radius, std::vector<WallContact>& out) const;
 
     // --- lap geometry --------------------------------------------------------
-    // Projects (x, z) onto the centre line. `hint` (a previous distance, or a
-    // negative value for none) restricts the search to +-hint_window metres,
-    // which keeps the result stable where the track passes near itself.
+    // Projects (x, z) onto the centre line. `hint` (a previous distance, or a negative value for none) prefers
+    // +-hint_window metres, which keeps the result stable where the track passes near itself; with no match
+    // there, or only a distant one, the whole lap is searched.
     TrackPosition locate(const sim::Vec3& p, float hint = -1, float hint_window = 150) const;
     // Centre-line point at track distance s (wrapped) with lateral offset d.
     sim::Vec3 point_at(float s, float lateral = 0) const;
@@ -176,10 +177,10 @@ public:
     Pose centre_pose(float s) const;
 
     // AI line `index` (0 = racing line; < 0 = the first non-empty line of
-    // 0, 1, 2, 5, 6, since some courses leave line 0 empty) as a dense polyline about `step`
-    // metres apart that follows the road: each control point is located as
-    // (distance, lateral) and the line is interpolated in that space, so its
-    // track distance increases monotonically. Empty if the line is absent.
+    // 0, 1, 2, 5, 6 with at least two points, since some courses leave line 0 empty) as a
+    // dense polyline about `step` metres apart: the line's straights and arcs
+    // (AiLine::sample_arcs), closed when its points cover most of the lap, each
+    // point at the road's height there. Empty if the line is absent.
     std::vector<sim::Vec3> racing_line(int index = -1, float step = 2.0f) const;
 
     // Checkpoint lines in lap order (by distance).
@@ -197,7 +198,6 @@ private:
     course::AiLines ai_;
     course::DriverSets driver_sets_;
     float length_ = 0;
-    std::vector<course::GridSlot> grid_;
     std::vector<course::Checkpoint> cps_; // sorted by distance
     std::vector<WallLine> wall_lines_;
     std::unique_ptr<Impl> impl_;
@@ -252,7 +252,8 @@ public:
     // crossing does not start it). `before_line`: the current lap time runs from GO before
     // the car reaches the line (races); else it shows 0 until then. Kept by reset().
     void set_lap1_from_go(bool from_go, bool before_line = true) { from_go_ = from_go, time_before_line_ = before_line; }
-    // A finished car: no more laps or lap times (its lap count stops); distance is still followed.
+    // A finished car: no more laps, splits or lap records (its lap count stops); the current lap's clock
+    // runs on and distance is still followed.
     void freeze() { frozen_ = true; }
 
     void set_sector_distances(std::vector<float> ends); // ascending, last = lap length
@@ -273,8 +274,8 @@ public:
     const std::vector<double>& last_sector_times() const { return last_sectors_; } // previous lap
     float distance() const { return distance_; }         // current track distance
     float lap_progress() const;                          // 0..1 within the current lap
-    // Total race distance travelled (laps * length + distance); monotonic when
-    // driving forwards, decreases when reversing.
+    // The race progress from the start line, unwrapped and signed (negative before the line on
+    // the grid); monotonic when driving forwards, decreases when reversing.
     double race_distance() const;
     // True after the car has moved backwards along the lap for a while.
     bool wrong_way() const { return wrong_way_; }

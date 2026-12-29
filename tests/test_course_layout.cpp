@@ -4,6 +4,7 @@
 // checkpoints and AI line, on another course's scenery) is raced and lapped by CPU cars.
 
 #include "test_framework.h"
+#include "disc_fixtures.h"
 
 #include "disc/core_image.h"
 #include "formats/course/ai_lines.h"
@@ -118,7 +119,7 @@ GlbPlainLayer ring_road(float cx, float y, float cz, float r, float half, int pi
 // Its layout: walls along both outer edges (a loop each), `places` grid places behind the start line on the racing
 // line, a checkpoint every ~15 m (the first at the start line, angle 0), and AI lines 0, 1, 2 and 5: eight arcs round
 // the ring's middle.
-GlbPlainLayer ring_layout(float cx, float y, float cz, float r, float half, int places, bool ai = true) {
+GlbPlainLayer ring_layout(float cx, float y, float cz, float r, float half, int places) {
     GlbPlainLayer l;
     l.name = "layout";
     l.materials = {{"wall", {1, 0, 0}, ""}, {"checkpoint", {0, 0, 1}, ""}, {"ai", {0, 1, 0}, ""}};
@@ -162,25 +163,24 @@ GlbPlainLayer ring_layout(float cx, float y, float cz, float r, float half, int 
         m.primitives = {p};
         l.meshes.push_back(std::move(m));
     }
-    if (ai)
-        for (int li : {0, 1, 2, 5}) {
-            GlbPlainMesh m;
-            m.name = "ai line " + std::to_string(li);
-            GlbPlainAttribute rad{"_GT3R_AI_RADIUS", 1, {}};
-            GlbPlainPrimitive p{2, {}, true};
-            const int n = 8;
-            for (int k = 0; k < n; ++k) {
-                // (half a step past the start line: a point on the line itself would have its race distance at the
-                // lap's end, out of the line's order)
-                const auto q = at(-2 * kPi * (k + 0.5) / n, r);
-                m.positions.insert(m.positions.end(), q.begin(), q.end());
-                rad.values.push_back(r); // (turning left: a positive radius)
-                if (k + 1 < n) p.indices.insert(p.indices.end(), {u32(k), u32(k + 1)});
-            }
-            m.attributes = {rad};
-            m.primitives = {p};
-            l.meshes.push_back(std::move(m));
+    for (int li : {0, 1, 2, 5}) {
+        GlbPlainMesh m;
+        m.name = "ai line " + std::to_string(li);
+        GlbPlainAttribute rad{"_GT3R_AI_RADIUS", 1, {}};
+        GlbPlainPrimitive p{2, {}, true};
+        const int n = 8;
+        for (int k = 0; k < n; ++k) {
+            // (half a step past the start line: a point on the line itself would have its race distance at the
+            // lap's end, out of the line's order)
+            const auto q = at(-2 * kPi * (k + 0.5) / n, r);
+            m.positions.insert(m.positions.end(), q.begin(), q.end());
+            rad.values.push_back(r); // (turning left: a positive radius)
+            if (k + 1 < n) p.indices.insert(p.indices.end(), {u32(k), u32(k + 1)});
         }
+        m.attributes = {rad};
+        m.primitives = {p};
+        l.meshes.push_back(std::move(m));
+    }
     return l;
 }
 
@@ -334,7 +334,7 @@ TEST(course_layout_ring) {
         const std::vector<Vec3> arc = l.sample_arcs(2.0f, true);
         size_t on = 0;
         for (const Vec3& v : arc) on += std::fabs(std::hypot(v.x, v.z) - R) < 0.05f;
-        CHECK(on == arc.size());
+        CHECK(arc.size() > 150 && on == arc.size()); // (the ring, 2 pi R = 377 m, a point every 2 m)
     }
     CHECK(lines.lines[3].points.empty() && rd32(ai, 0x0C + 12) == 0);
 
@@ -521,37 +521,15 @@ TEST(course_layout_disc_round_trip) {
     CHECK(same_road == files && same_ai == files && ai_rewritten == files);
 }
 
-
 namespace {
 
-// A disc course's file by name ("trialmt"), from the US folder (or the first region's).
+// A disc course's file by name ("trialmt"): the first region folder's copy in the volume's order.
 Bytes disc_course(Disc* disc, const std::string& name) {
     for (const Volume::Entry& e : disc->volume().entries())
         if (e.path.rfind("courses/", 0) == 0 && e.path.size() > name.size() + 1 &&
             e.path.compare(e.path.size() - name.size() - 1, name.size() + 1, "/" + name) == 0)
             return disc->volume().read(e);
     return {};
-}
-
-data::CarDatabase* database() {
-    static data::CarDatabase db;
-    static bool tried = false, ok = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* d = test::test_disc()) ok = db.load(d->volume());
-    }
-    return ok ? &db : nullptr;
-}
-std::shared_ptr<const sim::exact::ProgramData> program() {
-    static std::shared_ptr<const sim::exact::ProgramData> d;
-    static bool tried = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* disc = test::test_disc())
-            if (std::optional<Bytes> core = disc->volume().read_program())
-                d = std::make_shared<const sim::exact::ProgramData>(sim::exact::ProgramData::load(CoreImage::decode(*core)));
-    }
-    return d;
 }
 
 } // namespace
@@ -603,7 +581,13 @@ TEST(course_layout_disc_edits) {
     const CourseQuery q0(road), q1(r);
     const auto s1 = q1.slot(0, 0), s0 = q0.slot(0, 0);
     CHECK(std::fabs(s1.x.host() - (s0.x.host() + 2 * std::sin(g0.yaw))) < 1e-3f && std::fabs(s1.z.host() - (s0.z.host() + 2 * std::cos(g0.yaw))) < 1e-3f);
-    CHECK(s1.yaw.host() == s0.yaw.host() && bits(q1.slot(1, 0).x.host()) == bits(q0.slot(1, 0).x.host()));
+    CHECK(s1.yaw.host() == s0.yaw.host());
+    CHECK(q1.grid().size() == q0.grid().size());
+    for (int i = 1; i < int(std::min<size_t>(q0.grid().size(), 8)); ++i) {
+        const auto a = q0.slot(i, 0), b = q1.slot(i, 0);
+        CHECK(bits(b.x.host()) == bits(a.x.host()) && bits(b.y.host()) == bits(a.y.host()) && bits(b.z.host()) == bits(a.z.host()) &&
+              bits(b.yaw.host()) == bits(a.yaw.host()));
+    }
     // (2 m further along the lap)
     const float d0 = progress(q0, s0.x.host(), s0.z.host()), d1 = progress(q1, s1.x.host(), s1.z.host());
     CHECK(std::fabs(std::remainder(d1 - d0, r.length) - 2) < 0.3f);
@@ -646,7 +630,7 @@ TEST(course_layout_disc_new_course) {
     // it (the Vfs serving the mod's recipe), it loads, draws the ring where the cars drive it, and every car's laps are
     // counted from the start line as the race's lap counter shows them.
     Disc* disc = test::test_disc();
-    if (!disc || !database() || !program()) SKIP("needs GT3R_DISC (US)");
+    if (!disc || !test::database() || !test::program()) SKIP("needs GT3R_DISC (US)");
     const Bytes base = disc_course(disc, "trialmt");
     const CourseFile file = CourseFile::parse(base);
     const Road trial = Road::parse(file.section(base, kSlotRoad));
@@ -654,11 +638,8 @@ TEST(course_layout_disc_new_course) {
     const float R = 80, H = 7;
     std::vector<GlbBlob> blobs;
     const std::array<Bytes, kSlotCount> sections = sections_of(base);
-    std::vector<std::string> names;
     for (size_t s = 0; s < kSlotCount; ++s)
-        if (!sections[s].empty()) names.push_back("slot " + std::to_string(s));
-    for (size_t s = 0, k = 0; s < kSlotCount; ++s)
-        if (!sections[s].empty()) blobs.push_back({names[k++], sections[s]});
+        if (!sections[s].empty()) blobs.push_back({"slot " + std::to_string(s), sections[s]});
     const GlbPlainLayer road = ring_road(at.x, at.y, at.z, R, H, 24);
     // (its objects stand 300 m along x from their own points, as one moved in a 3D program, and its root is one made
     // there: none of the exported properties, the name alone)
@@ -757,12 +738,12 @@ TEST(course_layout_disc_new_course) {
         CHECK(lined == 24);
     }
 
-    // The race as the app sets it up: the course file as served, its label, the event's laps (3), the race's AI
-    // driving the player's car.
+    // The race as the app sets it up: the course file as served, its label, the event's field, 30 laps so the race
+    // runs the whole two minutes, the race's AI driving the player's car.
     auto track = race::make_track(*vfs, course, "ring");
     CHECK(track != nullptr);
     if (!track) return;
-    const data::Event* ev = database()->event("Gsunday_e_0001");
+    const data::Event* ev = test::database()->event("Gsunday_e_0001");
     CHECK(ev != nullptr);
     if (!ev) return;
     race::FieldConfig cfg;
@@ -770,7 +751,7 @@ TEST(course_layout_disc_new_course) {
     for (int k = 0; k < 5; ++k) cfg.opponents.push_back(ev->entries[size_t(k) % ev->entries.size()]);
     cfg.max_opponents = 5;
     race::ExactFieldOptions o;
-    o.data = program();
+    o.data = test::program();
     o.course_file = std::make_shared<const Bytes>(course);
     o.course = "ring";
     o.laps = 30;
@@ -778,7 +759,7 @@ TEST(course_layout_disc_new_course) {
     o.config = 3; // (the race's AI drives the player's car too)
     cfg.exact = o;
     std::string err;
-    auto field = race::RaceField::create(*track, *database(), cfg, &err);
+    auto field = race::RaceField::create(*track, *test::database(), cfg, &err);
     if (!field) std::printf("  %s\n", err.c_str());
     CHECK(field != nullptr);
     if (!field) return;

@@ -34,8 +34,8 @@ struct Quat {
     float w = 1, x = 0, y = 0, z = 0;
 };
 
-// Simulation rate: confirmed 60 Hz, one step per frame, no substeps.
-// Keep code parameterised on it anyway.
+// The default simulation rate, one step per frame, no substeps; a release made for 50 steps a second uses
+// Behaviour::rate.
 constexpr double kDefaultTickHz = 60.0;
 
 // What the driver asks for this tick, already mapped from the virtual pad
@@ -77,7 +77,7 @@ struct WheelState {
     float spin_angle = 0;    // radians, the wheel's rotation (for rendering; may wrap by whole turns)
     float spin_step = 0;     // radians the wheel turned over the last tick (0: not given; race::interpolate)
     float angular_velocity = 0; // rad/s
-    float suspension = 0;    // compression in metres (0 = fully extended)
+    float suspension = 0;    // compression in metres (+ = compressed; airborne: minus the droop; see static_suspension)
     float slip_ratio = 0;
     float slip_angle = 0;    // radians
     float load = 0;          // vertical load in N
@@ -124,7 +124,8 @@ struct VehicleSetup {
         // rest_center.y + (WheelState::suspension - static_suspension) (+ = compressed, the wheel
         // rises into the arch; airborne = max droop) [physics §4.2].
         float static_suspension = 0;
-        float ride_height = 0; // [physics §4.2] q = the front ride-height setting x 0.001 m (both axles read the front's)
+        float ride_height = 0; // [physics §4.2] q = the ride-height setting x 0.001 m (before the 2002 Tokyo-Seoul build
+                               // both axles read the front's)
         float radius = 0.3f;
         float width = 0.2f;
     };
@@ -185,14 +186,14 @@ struct VehicleTelemetry {
     float turbo_load = 0;              // turbo load after the step, x * Bcap(lag) [physics §2.3]
     std::array<int, 2> turbo_lag{};    // stage lag states, s16 rpm [physics §2.3]
     // Tyre wear [physics §8] (wear 0 / grip 1 when wear is off).
-    std::array<float, 4> tire_wear{};      // wear units (fresh set -20000, worn out 210000)
+    std::array<float, 4> tire_wear{};      // wear units (by the race config, wear_params: e.g. fresh -20000, worn 210000)
     std::array<float, 4> wear_grip{1, 1, 1, 1}; // grip factor from wear (physics §8.4)
     std::array<int, 4> wear_level{};       // tyre gauge level -63..127 (physics §8.4)
     std::array<float, 4> smoke{};          // slip intensity (skid smoke / squeal, physics §8.3)
     std::array<float, 4> smoke_emit{};     // smoke-emission intensity 0..1 (physics §8.3b): tyre smoke / dust puffs, car dirt
     std::array<float, 4> skid_pitch{1, 1, 1, 1}; // second slip channel (physics §8.3c): tyre loops' pitch (sound §7.6)
     std::array<float, 4> brake_heat{};     // brake-disc heat 0..1, visual only (physics §8.5)
-    bool tires_worn = false;               // some wheel wear >= 0 and grip < threshold (physics §8.7)
+    bool tires_worn = false;               // x535 bit 2: set by the wear flags (pits on), cleared out of the pit box (physics §8.7)
     bool on_pit_surface = false;           // a wheel on a pit-lane triangle (flag bit 0, physics §8.6)
     std::array<bool, 2> diff_locked{}; // clutch-pack lock flag per axle
     float wall_impulse = 0;       // the collision step's wall impulse on the car this step, N*s
@@ -211,17 +212,17 @@ struct VehicleTelemetry {
     float dirt = -1; // the car's dirt (engine condition word 3, F+0x404; 0..0.8)
 };
 
-// [physics §3.6] The surface index 0..15 of a raw SurfaceHit::surface value (material | flags << 8): with flags & 2
-// (wet), material 0 / 7 -> 12, 1 -> 13, 9 -> 14.
-inline int surface_index(u32 raw) {
-    const int m = int(raw & 0xFF), f = int((raw >> 8) & 0xFF);
+// [physics §3.6] The surface of a material m with flags f: with f & 2 (wet), material 0 / 7 -> 12, 1 -> 13, 9 -> 14; else m.
+inline int wet_material(int m, int f) {
     if (f & 2) {
         if (m == 0 || m == 7) return 12;
         if (m == 1) return 13;
         if (m == 9) return 14;
     }
-    return std::clamp(m, 0, 15);
+    return m;
 }
+// The surface index 0..15 of a raw SurfaceHit::surface value (material | flags << 8).
+inline int surface_index(u32 raw) { return std::clamp(wet_material(int(raw & 0xFF), int((raw >> 8) & 0xFF)), 0, 15); }
 
 // [physics §10.3] The engine condition a car carries through a run: the odometer in 2 m
 // units and the running-in / wear (E) and oil (O) counters in metres. All zero is a fresh

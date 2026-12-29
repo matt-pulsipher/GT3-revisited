@@ -377,7 +377,6 @@ void Analyzer::jump(int dir) {
 }
 
 bool Analyzer::tick(u16 held) {
-    ++frames_;
     ignore_ &= held;
     held &= u16(~ignore_);
     const u16 pressed = held & u16(~held_);
@@ -447,14 +446,12 @@ void Analyzer::draw(SDL_Renderer* r, const SDL_FRect& dst) {
     if (view_ == View::Graph) draw_graph(r, dst);
     renderer_->set_scene(&*scene_);
     std::vector<menu::ElementDraw> list;
-    auto add = [&](const menu::Element* e, float dx = 0, float dy = 0, float brightness = 1,
-                   const std::string* txt = nullptr) {
+    auto add = [&](const menu::Element* e, float dx = 0, float dy = 0, float brightness = 1) {
         if (!e) return;
         menu::ElementDraw d;
         d.element = e;
         d.dx = dx, d.dy = dy;
         d.brightness = brightness;
-        if (txt) d.text = std::make_shared<const std::string>(*txt);
         list.push_back(d);
     };
     // The bottom band.
@@ -499,7 +496,6 @@ void Analyzer::draw(SDL_Renderer* r, const SDL_FRect& dst) {
         if (!inst) continue;
         const float dx = inst->x - tmpl->x, dy = inst->y - tmpl->y;
         const SDL_Color c = t == 0 ? kRed : kBlue;
-        // The panel's title: TRACK A / TRACK B and the car.
         // TRACK A / TRACK B where the template's icon goes, the car's name at its title.
         if (const menu::Element* ic = find(*scene_, "r_icon"))
             text(fonts_, f, ic->x + dx - 32, ic->y + dy + ic->h / 2, t == 0 ? "TRACK A" : "TRACK B", "sw_16#!1", 1, c);
@@ -631,24 +627,23 @@ void Analyzer::draw_graph(SDL_Renderer* r, const SDL_FRect& dst) {
     // The cursor line.
     fill(r, f, gxof(cursor_), by0, 1, sy0 + sh - by0, SDL_Color{255, 255, 255, 160});
     // The course map (LoggerMapCourse_GraphMode) with both cars at the cursor.
-    if (scene_)
-        if (const menu::Element* mb = find(*scene_, "LoggerMapCourse_GraphMode")) {
-            fill(r, f, mb->x - 4, mb->y - 4, mb->w + 8, mb->h + 8, SDL_Color{0, 0, 0, 200});
-            if (map_tex_) {
-                SDL_FRect q = f.box(mb->x, mb->y, mb->w, mb->h);
-                SDL_RenderTexture(r, map_tex_, nullptr, &q);
-            }
-            if (map_)
-                for (int k = 1; k >= 0; --k) {
-                    const AnalyzerTrack& t = k == 0 ? a_ : b_;
-                    if (!t.valid() || t.trace.x.size() != t.trace.size()) continue;
-                    size_t i = t.index_at_distance(cursor_);
-                    auto [px, py] = map_->project(t.trace.x[i], t.trace.z[i]);
-                    float mx = mb->x + px * mb->w / float(std::max(1, map_->width));
-                    float my = mb->y + mb->h - py * mb->h / float(std::max(1, map_->height));
-                    fill(r, f, mx - 3, my - 3, 6, 6, k == 0 ? kRed : kBlue);
-                }
+    if (const menu::Element* mb = find(*scene_, "LoggerMapCourse_GraphMode")) {
+        fill(r, f, mb->x - 4, mb->y - 4, mb->w + 8, mb->h + 8, SDL_Color{0, 0, 0, 200});
+        if (map_tex_) {
+            SDL_FRect q = f.box(mb->x, mb->y, mb->w, mb->h);
+            SDL_RenderTexture(r, map_tex_, nullptr, &q);
         }
+        if (map_)
+            for (int k = 1; k >= 0; --k) {
+                const AnalyzerTrack& t = k == 0 ? a_ : b_;
+                if (!t.valid() || t.trace.x.size() != t.trace.size()) continue;
+                size_t i = t.index_at_distance(cursor_);
+                auto [px, py] = map_->project(t.trace.x[i], t.trace.z[i]);
+                float mx = mb->x + px * mb->w / float(std::max(1, map_->width));
+                float my = mb->y + mb->h - py * mb->h / float(std::max(1, map_->height));
+                fill(r, f, mx - 3, my - 3, 6, 6, k == 0 ? kRed : kBlue);
+            }
+    }
 }
 
 } // namespace gt3r::race

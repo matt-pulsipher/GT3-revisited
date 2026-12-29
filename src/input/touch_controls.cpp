@@ -23,20 +23,6 @@ constexpr float kMargin = 14.0f;
 constexpr float kGap = 10.0f;
 constexpr float kHitScale = 1.2f; // circles take touches out to 1.2 x their radius: fingers are bigger
 
-float parse_float(const std::optional<std::string>& s, float def, float lo, float hi) {
-    if (!s) return def;
-    char* end = nullptr;
-    float v = std::strtof(s->c_str(), &end);
-    if (end == s->c_str()) return def;
-    return std::clamp(v, lo, hi);
-}
-
-std::string format_float(float v) {
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), "%.2f", v);
-    return buf;
-}
-
 // Placement keys (TouchConfig::placements) of each layout's controls, in config.ini order.
 constexpr const char* kDriveKeys[] = {"drive.gas",     "drive.brake", "drive.up",     "drive.down",  "drive.handbrake",
                                       "drive.reverse", "drive.pause", "drive.camera", "drive.steer", "drive.music",
@@ -140,7 +126,7 @@ std::string TouchPlacement::to_string() const {
         part(ay == AnchorY::Top ? "top" : "bottom");
         part(format_units(y));
     }
-    if (scale != 1.0f) part("size " + format_float(scale));
+    if (scale != 1.0f) part("size " + format_hundredths(scale));
     if (hidden) part("hidden");
     else if (shown) part("shown");
     return out;
@@ -194,13 +180,13 @@ TouchConfig TouchConfig::load(const IniDocument& ini) {
         std::string m = to_lower(*v);
         c.pedals = m == "area" ? Pedals::Area : m == "full" ? Pedals::Full : Pedals::Position;
     }
-    c.pedal_min = parse_float(get("pedal_min"), c.pedal_min, 0.0f, 1.0f);
-    c.steer_range = parse_float(get("steer_range"), c.steer_range, 0.03f, 0.5f);
+    c.pedal_min = parse_range(get("pedal_min"), c.pedal_min, 0.0f, 1.0f);
+    c.steer_range = parse_range(get("steer_range"), c.steer_range, 0.03f, 0.5f);
     if (auto v = get("look")) c.look = to_lower(*v) != "off" && *v != "0";
-    c.tilt_range = parse_float(get("tilt_range"), c.tilt_range, 10.0f, 90.0f);
-    c.tilt_deadzone = parse_float(get("tilt_deadzone"), c.tilt_deadzone, 0.0f, 0.5f);
-    c.opacity = parse_float(get("opacity"), c.opacity, 0.05f, 1.0f);
-    c.size = parse_float(get("size"), c.size, 0.6f, 1.6f);
+    c.tilt_range = parse_range(get("tilt_range"), c.tilt_range, 10.0f, 90.0f);
+    c.tilt_deadzone = parse_range(get("tilt_deadzone"), c.tilt_deadzone, 0.0f, 0.5f);
+    c.opacity = parse_range(get("opacity"), c.opacity, 0.05f, 1.0f);
+    c.size = parse_range(get("size"), c.size, 0.6f, 1.6f);
     if (auto v = get("left_handed")) c.left_handed = to_lower(*v) == "on" || *v == "1";
     auto load_keys = [&](const auto& keys) {
         for (const char* k : keys)
@@ -215,13 +201,13 @@ void TouchConfig::save(IniDocument& ini) const {
     ini.set("touch", "mode", mode == Mode::On ? "on" : mode == Mode::Off ? "off" : "auto");
     ini.set("touch", "steering", steering == Steering::Tilt ? "tilt" : steering == Steering::Buttons ? "buttons" : "drag");
     ini.set("touch", "pedals", pedals == Pedals::Area ? "area" : pedals == Pedals::Full ? "full" : "position");
-    ini.set("touch", "pedal_min", format_float(pedal_min));
-    ini.set("touch", "steer_range", format_float(steer_range));
+    ini.set("touch", "pedal_min", format_hundredths(pedal_min));
+    ini.set("touch", "steer_range", format_hundredths(steer_range));
     ini.set("touch", "look", look ? "drag" : "off");
-    ini.set("touch", "tilt_range", format_float(tilt_range));
-    ini.set("touch", "tilt_deadzone", format_float(tilt_deadzone));
-    ini.set("touch", "opacity", format_float(opacity));
-    ini.set("touch", "size", format_float(size));
+    ini.set("touch", "tilt_range", format_hundredths(tilt_range));
+    ini.set("touch", "tilt_deadzone", format_hundredths(tilt_deadzone));
+    ini.set("touch", "opacity", format_hundredths(opacity));
+    ini.set("touch", "size", format_hundredths(size));
     ini.set("touch", "left_handed", left_handed ? "on" : "off");
     auto save_keys = [&](const auto& keys) {
         for (const char* k : keys) {
@@ -323,8 +309,6 @@ void TouchControls::build_layout() {
     };
     auto button = [&](float cx, float cy, float r, PadButton b, std::string label) {
         Widget w;
-        w.kind = Widget::Kind::Button;
-        w.shape = Widget::Shape::Circle;
         w.x = cx, w.y = cy, w.w = r, w.h = r;
         w.button = b;
         w.label = std::move(label);
@@ -467,7 +451,6 @@ void TouchControls::build_layout() {
         const float sr = 56 * s;
         Widget stick;
         stick.kind = Widget::Kind::Stick;
-        stick.shape = Widget::Shape::Circle;
         stick.x = stick.knob_x = mL + sr, stick.y = stick.knob_y = mB - sr, stick.w = stick.h = sr;
         add(stick, "photo.stick");
         const float r = 24 * s;
@@ -556,9 +539,7 @@ void TouchControls::apply_placements(const Area& a) {
         auto it = cfg_.placements.find(key);
         if (!first || it == cfg_.placements.end()) continue;
         const TouchPlacement& p = it->second;
-        TouchRect b;
-        for (size_t j = i; j < widgets_.size(); ++j)
-            if (key == widgets_[j].key) b = unite(b, drawn_bounds(widgets_[j]));
+        const TouchRect b = group_bounds(key);
         const float gx = b.x + b.w / 2, gy = b.y + b.h / 2, k = p.scale;
         float nx = gx, ny = gy;
         if (p.moved()) {

@@ -1,10 +1,11 @@
-// Replays of races on the exact core (replay format v11, sim/exact/race_record.h): a scripted race through the game's race
-// code (race::ExactField), its record through a replay file, and the replay's race (ExactFieldOptions::playback) stepped
-// beside the live one's recording: every car record, the race order, clock, collision bodies and random register equal after
-// every step (by race_hash; every record byte compared every 300 steps and at the end). They need the program's tables and
-// the courses from the disc (GT3R_DISC).
+// Replays of races on the exact core (the race block that replay format v11 added, sim/exact/race_record.h): a scripted
+// race through the game's race code (race::ExactField), its record through a replay file, and the replay's race
+// (ExactFieldOptions::playback) stepped beside the live one's recording: every car record, the race order, clock, collision
+// bodies and random register equal after every step (by race_hash; every record byte compared every 300 steps and at the
+// end). They need the program's tables and the courses from the disc (GT3R_DISC).
 
 #include "test_framework.h"
+#include "disc_fixtures.h"
 #include "exact_drive.h"
 
 #include "disc/core_image.h"
@@ -32,39 +33,7 @@ namespace ex = gt3r::sim::exact;
 
 namespace {
 
-data::CarDatabase* database() {
-    static data::CarDatabase db;
-    static bool tried = false, ok = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* d = test::test_disc()) ok = db.load(d->volume());
-    }
-    return ok ? &db : nullptr;
-}
-
-std::shared_ptr<const ex::ProgramData> program() {
-    static std::shared_ptr<const ex::ProgramData> d;
-    static bool tried = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* disc = test::test_disc())
-            if (std::optional<Bytes> core = disc->volume().read_program())
-                d = std::make_shared<const ex::ProgramData>(ex::ProgramData::load(CoreImage::decode(*core)));
-    }
-    return d;
-}
-
-std::optional<Bytes> course_file(const std::string& label) {
-    Disc* d = test::test_disc();
-    const Volume::Entry* e = d ? d->volume().find("courses/US/" + label) : nullptr;
-    if (!e) return std::nullopt;
-    return d->volume().read(*e);
-}
-
-void hold(PadState& p, PadButton b, u8 pressure) {
-    p.buttons = u16(p.buttons | (1u << unsigned(b)));
-    p.pressure[size_t(b)] = pressure;
-}
+using test::hold;
 
 // A driver toward the car's AI line ahead: the stick's x (positive steer = left), and throttle or brake.
 struct Aim {
@@ -112,11 +81,11 @@ struct Result {
 
 Result round_trip(const Scenario& sc) {
     Result out;
-    data::CarDatabase& db = *database();
+    data::CarDatabase& db = *test::database();
     const data::Event* ev = db.event(sc.event);
     CHECK(ev != nullptr);
     if (!ev) return out;
-    std::optional<Bytes> file = course_file(ev->course);
+    std::optional<Bytes> file = test::course_file(ev->course);
     CHECK(file.has_value());
     if (!file) return out;
     Vfs vfs(&test::test_disc()->volume());
@@ -131,7 +100,7 @@ Result round_trip(const Scenario& sc) {
     cfg.no_rubber_band = sc.no_rubber_band;
     cfg.player_slot = sc.player_slot;
     race::ExactFieldOptions o;
-    o.data = program();
+    o.data = test::program();
     o.course_file = std::make_shared<const Bytes>(*file);
     o.course = ev->course;
     o.kind = sc.kind;
@@ -211,7 +180,6 @@ Result round_trip(const Scenario& sc) {
     // The replay's race: its own pads and inputs are not used.
     race::FieldConfig pcfg = cfg;
     pcfg.exact.playback = q.exact;
-    pcfg.exact.player.car = {car};
     std::unique_ptr<race::RaceField> play = race::RaceField::create(*track, db, pcfg, &err);
     if (!play) std::printf("  %s playback: %s\n", sc.name.c_str(), err.c_str());
     CHECK(play != nullptr);
@@ -255,7 +223,7 @@ Result round_trip(const Scenario& sc) {
 } // namespace
 
 TEST(exact_replay_round_trip) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     std::vector<Scenario> scenarios;
     // A GT-mode race on the race pad (the pad read), the gearbox changed in the pause menu, an engine condition seeded.
     {
@@ -313,9 +281,9 @@ struct GridRace {
 GridRace grid_race(const std::string& event, std::vector<std::string> opponents, std::vector<std::string> skills, bool no_band,
                    int steps, int player_slot = -1) {
     GridRace r;
-    data::CarDatabase& db = *database();
+    data::CarDatabase& db = *test::database();
     const data::Event* ev = db.event(event);
-    std::optional<Bytes> file = ev ? course_file(ev->course) : std::nullopt;
+    std::optional<Bytes> file = ev ? test::course_file(ev->course) : std::nullopt;
     CHECK(file.has_value());
     if (!file) return r;
     Vfs vfs(&test::test_disc()->volume());
@@ -327,7 +295,7 @@ GridRace grid_race(const std::string& event, std::vector<std::string> opponents,
     cfg.no_rubber_band = no_band;
     cfg.player_slot = player_slot;
     race::ExactFieldOptions o;
-    o.data = program();
+    o.data = test::program();
     o.course_file = std::make_shared<const Bytes>(*file);
     o.course = ev->course;
     o.kind = ex::Conductor::SinglePlayer;
@@ -370,7 +338,7 @@ TEST(exact_custom_race_skill_events) {
 // Quick race's custom race: each opponent's driver has its own skill's overrides (an entry without one the race's event's),
 // and each skill is faster than the one before. The event's rubber band moves the cars' time scales only if the race keeps it.
 TEST(exact_custom_race_skills) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     const std::string car = "r34_gtr_v_99";
     const std::vector<std::string> cars(4, car), skills = {"AEST0001", "ANST0001", "AHST0001", "APST0001"};
     GridRace a = grid_race("Gsunday_e_0003", cars, skills, true, 7200);
@@ -379,7 +347,7 @@ TEST(exact_custom_race_skills) {
     auto cpu = [&](const GridRace& r, int i) -> const ex::Car& { return r.race->cars()[size_t(i + 1)]; };
     // The disc's overrides (throttle, corner speed), from the events as the race reads them.
     for (int i = 0; i < 4; ++i) {
-        const ex::DriverOverrides d = ex::driver_overrides(ex::race_config(database()->event(skills[size_t(i)])->bytes));
+        const ex::DriverOverrides d = ex::driver_overrides(ex::race_config(test::database()->event(skills[size_t(i)])->bytes));
         const int cls = cpu(a, i).p.drive_class;
         const float throttle = d[size_t(cls)] == 100 ? 1.0f : float(d[size_t(cls)]) / 100.0f;
         CHECK(std::abs(cpu(a, i).ai.throttle_scale.host() - throttle) < 0.001f);
@@ -411,7 +379,7 @@ TEST(exact_custom_race_skills) {
 // The player's place in a custom race's lineup: the opponents fill the other slots in order, each once; the race's order
 // starts from the grid.
 TEST(exact_custom_race_player_place) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     const std::vector<std::string> cars(5, "r34_gtr_v_99");
     for (int slot = 0; slot < 6; ++slot) {
         GridRace r = grid_race("Gsunday_e_0003", cars, {}, true, 1, slot);
@@ -433,12 +401,12 @@ TEST(exact_custom_race_player_place) {
 // the first run's car 0's after every step; the player's car is not touched by it (the time trial's collision step is
 // walls-only); a replay of the run with its ghost plays to the same race.
 TEST(exact_replay_ghost) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
-    data::CarDatabase& db = *database();
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
+    data::CarDatabase& db = *test::database();
     const data::Event* ev = db.event("AT020001");
     CHECK(ev != nullptr);
     if (!ev) return;
-    std::optional<Bytes> file = course_file(ev->course);
+    std::optional<Bytes> file = test::course_file(ev->course);
     CHECK(file.has_value());
     if (!file) return;
     Vfs vfs(&test::test_disc()->volume());
@@ -448,7 +416,7 @@ TEST(exact_replay_ghost) {
     cfg.event = ev->label;
     cfg.max_opponents = 0;
     race::ExactFieldOptions o;
-    o.data = program();
+    o.data = test::program();
     o.course_file = std::make_shared<const Bytes>(*file);
     o.course = ev->course;
     o.kind = ex::Conductor::TimeTrial;
@@ -521,12 +489,12 @@ TEST(exact_replay_ghost) {
 // works the ABS (a wheel at the tyre's best braking slip, then past it), and the brake held at a standstill gives none,
 // though GT3 keeps those wheels' pressure under the pedal by the tyre's peak force there too.
 TEST(exact_abs_level_hard_stop) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
-    data::CarDatabase& db = *database();
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
+    data::CarDatabase& db = *test::database();
     const data::Event* ev = db.event("Gsunday_e_0001");
     CHECK(ev != nullptr);
     if (!ev) return;
-    std::optional<Bytes> file = course_file(ev->course);
+    std::optional<Bytes> file = test::course_file(ev->course);
     CHECK(file.has_value());
     if (!file) return;
     Vfs vfs(&test::test_disc()->volume());
@@ -535,7 +503,7 @@ TEST(exact_abs_level_hard_stop) {
     cfg.event = ev->label;
     cfg.max_opponents = 0;
     race::ExactFieldOptions o;
-    o.data = program();
+    o.data = test::program();
     o.course_file = std::make_shared<const Bytes>(*file);
     o.course = ev->course;
     o.laps = ev->laps;
@@ -572,9 +540,8 @@ TEST(exact_abs_level_hard_stop) {
 TEST(exact_traction_level_recorded_laps) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs an NTSC-U GT3R_DISC");
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
-    data::CarDatabase& db = *database();
-    Vfs vfs(&disc->volume());
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
+    data::CarDatabase& db = *test::database();
     const data::Event* ev = db.event("AT010001");
     const Volume::Entry* de = disc->volume().find("demo/AT010001");
     CHECK(ev != nullptr && de != nullptr);
@@ -583,11 +550,11 @@ TEST(exact_traction_level_recorded_laps) {
     CHECK(demo.has_value());
     if (!demo) return;
     std::string err;
-    std::optional<ex::RaceRecord> rec = race::demo_record(*demo, *ev, db, program()->fingerprint(), 600, &err);
-    std::optional<Bytes> file = course_file(ev->course);
+    std::optional<ex::RaceRecord> rec = race::demo_record(*demo, *ev, db, test::program()->fingerprint(), 600, &err);
+    std::optional<Bytes> file = test::course_file(ev->course);
     CHECK(rec.has_value() && file.has_value());
     if (!rec || !file) return;
-    ex::ProgramData d = *program();
+    ex::ProgramData d = *test::program();
     if (!(d.behaviour() == rec->behaviour) && d.can_behave(rec->behaviour)) d.set_behaviour(rec->behaviour);
     ex::ExactRace race(rec->setup(d, db, ex::RaceCourse::load(*file, d)));
     ex::RacePlayback play(&*rec);

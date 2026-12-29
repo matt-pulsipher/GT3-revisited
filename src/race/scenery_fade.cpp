@@ -7,8 +7,7 @@ namespace gt3r::race {
 
 void SceneryFade::update(const std::vector<u16>* list, const render::Vec3& eye, float dt) {
     const render::Vec3 moved = eye - eye_;
-    const bool cut = !started_ || all_ || std::sqrt(dot(moved, moved)) >= kCut;
-    started_ = true;
+    const bool cut = !list_ || std::sqrt(dot(moved, moved)) >= kCut;
     eye_ = eye;
     solid_.clear();
     faded_.resize(2 * (kLevels - 1));
@@ -17,12 +16,10 @@ void SceneryFade::update(const std::vector<u16>* list, const render::Vec3& eye, 
         faded_[k].nodes.clear();
     }
     if (!list) {
-        all_ = true;
         list_ = nullptr;
         weight_.clear(), listed_.clear(), leaving_.clear();
         return;
     }
-    all_ = false;
     size_t top = 0;
     for (u16 n : *list) top = std::max(top, size_t(n) + 1);
     if (list_)
@@ -46,8 +43,7 @@ void SceneryFade::update(const std::vector<u16>* list, const render::Vec3& eye, 
     for (u16 n : *list) {
         float& w = weight_[n];
         w = std::min(1.0f, w + step);
-        if (w >= 1.0f) solid_.push_back(n);
-        else group(n, false);
+        group(n, false);
         listed_[n] = 0;
     }
     for (u16 n : leaving_) {

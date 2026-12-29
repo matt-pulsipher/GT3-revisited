@@ -25,7 +25,7 @@ public:
     void update(const std::vector<u16>* list, const render::Vec3& eye, float dt);
     // The nodes drawn whole: the list's nodes at full weight, in the list's order; null = every
     // node.
-    const std::vector<u16>* solid() const { return all_ ? nullptr : &solid_; }
+    const std::vector<u16>* solid() const { return list_ ? &solid_ : nullptr; }
     // The nodes being faded in or out in groups by weight (1/16 .. 15/16, some empty): fifteen of the
     // list's ones in its order, then fifteen of the leaving ones in the order they left. A leaving
     // group's dither is the other end of the joining one's (DrawItem::fade_leaving): a list that
@@ -47,7 +47,6 @@ private:
     std::vector<u16> leaving_;      // nodes out of the list with a weight left
     const std::vector<u16>* list_ = nullptr;
     render::Vec3 eye_;
-    bool started_ = false, all_ = true;
     std::vector<u16> solid_;
     std::vector<Group> faded_;
 };

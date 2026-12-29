@@ -64,7 +64,6 @@ extern const char* const kCustomLeaguePage;
 namespace mod_menu {
 
 bool starts(const std::string& s, const char* p);
-std::string lower(std::string s);
 // The database with the enabled mods' cars and events, loaded through the set's reader (cached
 // per mod list and region); null without mods.
 const data::CarDatabase* database(const menu::flow::FileReader& read);
@@ -78,6 +77,14 @@ void set_text(menu::Element& e, const std::string& text);
 menu::Layer* find_layer(menu::Page& p, const std::string& name);
 const menu::Element* find_item(const menu::Page& p, const std::string& name);
 menu::Page* layout_page(menu::MenuScene& scene, const std::string& name);
+const menu::MblPage* page_of(const menu::MblFile& mbl, const std::string& name);
+// The first car's (or maker's, or series') item and layers on a page: the template for one more.
+struct Slot {
+    const menu::Element* item = nullptr;
+    const menu::Layer* m = nullptr; // m_01: full-screen picture
+    const menu::Layer* s = nullptr; // s_01: texts, logo, price
+};
+Slot first_slot(const menu::Page& pg, const menu::MblPage& flow);
 
 } // namespace mod_menu
 

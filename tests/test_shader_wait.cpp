@@ -22,7 +22,7 @@ MenuInput pressing(PadButton b) {
 } // namespace
 
 TEST(shader_wait_holds_the_game_while_its_pipelines_build) {
-    ShaderWait w;
+    ShaderWait w(ShaderWait::Policy::AllowBackground);
     const MenuInput none;
     CHECK(!w.frame(false, {0, 1000}, none, kFrame)); // (no disc open yet)
     for (int i = 0; i < 99; ++i) CHECK(w.frame(true, {10 + i, 1000}, none, 0.1)); // (10 a second)
@@ -32,11 +32,11 @@ TEST(shader_wait_holds_the_game_while_its_pipelines_build) {
     CHECK(!w.frame(true, {0, 1000}, none, kFrame)); // (a new list, after a change of MSAA: once a run)
 }
 
-TEST(shader_wait_lets_a_quick_build_through) {
+TEST(shader_wait_allows_background_only_when_requested) {
     const MenuInput none;
     ShaderWait nothing;
     CHECK(!nothing.frame(true, {0, 0}, none, kFrame)); // (nothing is built ahead on OpenGL ES)
-    ShaderWait quick; // (500 a second: the rest within 2 s)
+    ShaderWait quick(ShaderWait::Policy::AllowBackground); // (500 a second: the rest within 2 s)
     int done = 0, frames = 0;
     while (frames < 100 && quick.frame(true, {done, 1200}, none, 0.1)) done += 50, ++frames;
     CHECK(frames >= 2 && frames <= 5);
@@ -51,4 +51,20 @@ TEST(shader_wait_skip) {
     CHECK(w.frame(true, {11, 1000}, none, 1.0));
     CHECK(!w.frame(true, {12, 1000}, cross, kFrame));
     CHECK(!w.frame(true, {13, 1000}, none, kFrame));
+}
+
+TEST(shader_wait_until_ready_holds_quick_builds_and_rebuilds) {
+    ShaderWait w;
+    CHECK(!w.frame(true, {0, 0}, {}, kFrame));
+    CHECK(w.frame(true, {0, 1200}, {}, kFrame));
+    CHECK(w.frame(true, {1100, 1200}, {}, 0.5));
+    CHECK(w.frame(true, {1199, 1200}, {}, kFrame));
+    CHECK(!w.frame(true, {1200, 1200}, {}, kFrame));
+    CHECK(w.frame(true, {1, 1800}, {}, kFrame));
+    CHECK(!w.frame(true, {1000, 1800}, pressing(PadButton::Cross), 1.0));
+    CHECK(!w.frame(true, {1200, 1800}, {}, kFrame)); // Skip lasts until this build completes.
+    CHECK(!w.frame(true, {1800, 1800}, {}, kFrame));
+    CHECK(w.frame(true, {1, 1200}, {}, kFrame));
+    CHECK(!w.frame(true, {2, 1200}, pressing(PadButton::Cross), 1.0));
+    CHECK(w.frame(true, {1, 1200, 1}, {}, kFrame)); // new list before the skipped one reports completion
 }

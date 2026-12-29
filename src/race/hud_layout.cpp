@@ -184,10 +184,6 @@ constexpr HudRow kLogger[] = {
     {P::Gear, 1, kAny, 44, 180, 0, 0, 0, 0},
 };
 
-} // namespace
-
-namespace {
-
 // set_hud_tables' rows by mode number.
 std::map<u8, std::vector<HudRow>>& disc_rows() {
     static std::map<u8, std::vector<HudRow>> rows;
@@ -258,8 +254,7 @@ const HudRow* find_row(std::span<const HudRow> rows, HudPart part, int sub, int 
 } // namespace
 
 std::span<const HudRow> hud_layout(HudMode m) {
-    if (!disc_rows().empty())
-        if (const auto it = disc_rows().find(u8(m)); it != disc_rows().end()) return it->second;
+    if (const auto it = disc_rows().find(u8(m)); it != disc_rows().end()) return it->second;
     return builtin_layout(m);
 }
 

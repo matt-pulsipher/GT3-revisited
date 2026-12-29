@@ -145,18 +145,8 @@ bool wheel_list(const MenuController& ctl, const GtModeSession& s, WheelList& r)
 
 namespace {
 
-// The button under a point (inside the window), or -1.
-int wheel_button_at(const WheelList& r, float x, float y) {
-    if (x < r.win->x || x > r.win->x + r.win->w) return -1;
-    for (int i = 0; i < r.n; ++i) {
-        SDL_FRect b = r.box(i);
-        if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return i;
-    }
-    return -1;
-}
-
-// The tile under a point (inside the window), or -1.
-int wheel_tile_at(const WheelRow& r, float x, float y) {
+// The button or tile of a horizontal row (WheelList, WheelRow) under a point (inside the window), or -1.
+int wheel_button_at(const auto& r, float x, float y) {
     if (x < r.win->x || x > r.win->x + r.win->w) return -1;
     for (int i = 0; i < r.n; ++i) {
         SDL_FRect b = r.box(i);
@@ -200,20 +190,7 @@ void map_input(MenuController& ctl, menu::flow::MenuKeys held) {
     if ((dx != 0 || dy != 0) && ms.map.target >= 0) {
         float cx, cy;
         map_centre(ctl, ms.map.target, cx, cy);
-        float dl = std::sqrt(dx * dx + dy * dy), best = 0;
-        int pick = -1;
-        for (int i = 0; i < int(ctl.items().size()); ++i) {
-            if (i == ms.map.target || !ctl.items()[size_t(i)].element) continue;
-            float bx, by;
-            map_centre(ctl, i, bx, by);
-            float vx = bx - cx, vy = by - cy, dist = std::sqrt(vx * vx + vy * vy);
-            if (dist < 1e-3f) continue;
-            float cosv = (vx * dx + vy * dy) / (dist * dl);
-            if (cosv < 0) continue;
-            float score = cosv * cosv / dist;
-            if (score > best) best = score, pick = i;
-        }
-        if (pick >= 0) {
+        if (const int pick = menu::flow::map_pick(ctl, ms.map.target, cx, cy, dx, dy); pick >= 0) {
             ms.map.target = pick;
             ms.map.moving = true;
             ms.sounds.push_back("cursor");
@@ -376,7 +353,7 @@ int garage_hover(MenuController& ctl, float x, float y) {
             return 2;
         }
     if (WheelRow r; wheel_row(ctl, r)) {
-        int i = wheel_tile_at(r, x, y);
+        int i = wheel_button_at(r, x, y);
         if (i < 0) return 0;
         if (i == ctl.focus()) return 1;
         const float off = r.off;
@@ -409,7 +386,7 @@ int garage_tap(MenuController& ctl, float x, float y) {
             return 1;
         }
     if (WheelRow r; wheel_row(ctl, r)) {
-        int i = wheel_tile_at(r, x, y);
+        int i = wheel_button_at(r, x, y);
         if (i < 0) return 0;
         if (i == ctl.focus()) return 2;
         ctl.set_focus(ctl.items()[size_t(i)].flow->name);

@@ -8,8 +8,8 @@
 // u64 id code (db::id_hash of its label). Purchasable part records share a
 // common prefix: u64 id, u64 car (label of the car the part fits),
 // u8 stage at +0x10 (0 = stock), and a u32 price in credits in the last
-// four bytes of the record (GT3's; Gran Turismo Concept's gear records append
-// 8 bytes after it).
+// four bytes of the record, except tires (+0x14) and Gran Turismo Concept's
+// gear records (+0x2C, GT3's last four bytes, with 8 bytes appended after it).
 //
 // Gran Turismo Concept's databases are the same container with the last six
 // tables in another order (table_layout below) and three longer part records
@@ -45,7 +45,8 @@ struct Texture;
 
 namespace gt3r::data {
 
-// Table indices inside paramdb (= GTDT header index). Names follow the
+// Table indices inside paramdb (= GTDT header index for the 30 part tables and for GT3's
+// layout; the last six can sit elsewhere, see table_layout). Names follow the
 // part prefixes in the record labels and the game's PTEXT_* strings.
 enum class TableId : int {
     Brake = 0,           // br_
@@ -143,18 +144,11 @@ bool country_drives_on_left(std::string_view country);
 // The side for a maker's country; Unknown for none.
 DriverSide country_driver_side(std::string_view maker_country);
 
-// One record of any table, plus the ids resolved for convenience.
-struct RawRecord {
-    u64 id = 0;
-    std::string label;
-    ByteSpan bytes;
-};
-
 struct PartInfo {
     std::string label; // e.g. "tk_r34_gtr_v_99_c"
     std::string car;   // e.g. "r34_gtr_v_99"
     u8 stage = 0;      // 0 = stock, 1.. = sports/semi-racing/racing... (+0x10)
-    u32 price = 0;     // last u32 of the record (+0x14 for tires), in the disc's money units (GtMode::part_price)
+    u32 price = 0;     // the record's price (see above), in the disc's money units (GtMode::part_price)
 };
 
 // Engine (table 6, 88 bytes). Physics confirmed by the spec builder in
@@ -243,8 +237,6 @@ struct Tire {
     std::array<std::string, 4> force_vol; // table 26 labels
 };
 
-struct TireCompound { std::string label; ByteSpan bytes; };
-
 // Car (table 30): default parts + catalogue data.
 struct Car {
     std::string label; // e.g. "r34_gtr_v_99"
@@ -269,6 +261,8 @@ struct Car {
 
 // The table each u64 slot at Car + 8 + 8*i refers to. -1 = unknown slot.
 extern const std::array<int, 27> kCarPartTables;
+// The car's default part id in table `table` (0: no slot for it).
+u64 part_id(const Car& car, TableId table);
 
 struct CarVariant { // tables 31 and 35
     std::string label; // e.g. "ar_s14_ks_aero_96", "corvette_z06_00_385"

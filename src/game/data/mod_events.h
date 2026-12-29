@@ -23,9 +23,21 @@
 namespace gt3r::data {
 
 // Parses a definition (`id`: the file's name without .ini). nullopt with *error on a hard error;
-// unknown keys and dropped values go to *warnings.
+// unknown keywords, out-of-range numbers and dropped values go to *warnings (unknown keys are ignored).
+// GT4 campaigns have longer championships.
 std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::string& id, std::string* error,
-                                           std::vector<std::string>* warnings = nullptr);
+                                           std::vector<std::string>* warnings = nullptr, int round_limit = ModEventDef::kMaxRaces);
+// All three titles keep the player's entry at index 0. File places are one-based
+// (0 means last), simulation slots are zero-based. The remaining entries keep
+// their relative order, including repeated models with different drivers.
+int mod_event_player_slot(size_t opponents, int place);
+std::vector<int> mod_event_places(size_t opponents, int place);
+// Recognize a race's optional sections before validating their round, keys and values.
+bool mod_event_rule_section(std::string_view section);
+// A race's tire wear or fuel usage scale (ModEventRace::tire_wear_scale): "default" 0, "1x" 1, "2x" 2, "4x" 4 (any case);
+// none for anything else. mod_event_scale_key writes one back ("default" for 0).
+std::optional<int> mod_event_scale(std::string_view text);
+const char* mod_event_scale_key(int scale);
 // The definition as a file parse_mod_event reads back. `picture` and `icon` are written as given
 // (the creator passes them relative to the mod folder).
 std::string format_mod_event(const ModEventDef& def);

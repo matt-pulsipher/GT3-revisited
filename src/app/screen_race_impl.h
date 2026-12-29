@@ -121,8 +121,7 @@ namespace gt3r::race_screen {
 
 using namespace race;
 
-// The menus' logical keys from a pad (menus §2): confirm = Circle or Cross,
-// cancel = Triangle or Square, the left stick doubles the D-pad.
+// The menus' logical keys from a pad (keys_from_pad), without L2 and R2.
 u16 menu_keys(const PadState& pad);
 
 struct CourseEntry {
@@ -182,7 +181,7 @@ struct DebugPreset {
     int hud_mode = -1;       // screenshots: draw the HUD in this layout (race::HudMode number)
     int ritems = -1;         // replays (screenshots): these REPLAY OPTIONS ITEM bits (not stored)
     int rcam = -1;           // replays (screenshots): this camera mode instead of the replay cameras (2: in-car)
-    float lcursor = -1;      // the Analyzer (screenshots): its cursor at this distance (m); lpanel=1: EXPRESSION open
+    float lcursor = -1;      // the Analyzer (screenshots): its cursor at this distance (m)
     float oyaw = 0.6f, opitch = 0.25f, odist = 7.0f;
     // The device test's scene (section=1, app/device_test.cpp): after warp= the race runs on, its section measured and
     // played again and again (RaceScreen::note_section_step).
@@ -191,9 +190,6 @@ struct DebugPreset {
 
 // The GT3R_RACE debug preset (have = false when the variable is not set).
 DebugPreset read_preset();
-
-// The course file of a course label (any region's folder), or "".
-std::string course_path(const Vfs& vfs, const std::string& label);
 
 // Rolling frame statistics, logged every few seconds.
 struct Perf {
@@ -268,6 +264,7 @@ public:
     void render(App& app, Ui& ui) override;
     bool landscape_ui() const override { return stage_ == Stage::Select && !from_menu_ && !online_ && !launch_failed_; }
     bool menu_input_any_device() const override { return landscape_ui(); }
+    bool waits_for_picture() const override { return (from_menu_ || online_) && (!init_ || begin_pending_); } // (update: the loading picture first)
     bool clickable(float x, float y) const override;
     void cancel_contact() override;
     bool presence(App& app, PresenceText& t) override; // screen_race_presence.cpp
@@ -331,10 +328,13 @@ private:
     void resolve_online();
     void resolve_launch();
     void resolve_suspended_launch();
+    void list_course(const std::string& label); // on the course list (if not there yet) by its label
     void restore_suspended_shell(const race::suspend::RestoredCheckpoint& box);
 
     // Run setup (screen_race_setup.cpp)
     void start(App& app, const Replay* replay = nullptr);
+    // The road's height under a point (none off the road, on a wall or without a course), for the cameras.
+    race::GroundHeight road_height();
     void warp(App& app, double seconds);
     void build_tv_cameras();
     bool load_saved_ghost(); // false: none found (the ghost is unchanged)
@@ -430,8 +430,8 @@ private:
     void update_drive(App& app, double dt);
     static ForceFeedbackState feedback(const sim::VehicleState& s, const sim::VehicleTelemetry& t, const sim::ControlInputs& in,
                                        float wall, float car_hit);
-    void update_gear_hint(const sim::VehicleState& s);
-    void update_dirt(double dt);
+    void update_gear_hint();
+    void update_dirt();
     void update_pylons(double dt);
     void update_smoke(double dt);
     void update_weather_sound(App& app);
@@ -520,10 +520,10 @@ private:
                         const render::Frustum& fr, const render::DrawOptions& o);
     // The cars a view draws (collect_items' `player` and `second`, the opponents but
     // `hidden_opponent`), for the glow passes: their lamps (GT3 visits the lamps of the cars the
-    // camera draws: not its own car on board) and their bodies, which hide glows behind them.
+    // camera draws: not its own car on board) and their bodies and wheels, which hide glows behind them.
     struct GlowCars {
         std::vector<CarLampGlows::Car> lamps;
-        std::vector<std::pair<const Occluder*, render::Mat4>> bodies; // world -> the body's frame
+        std::vector<race::CarOccluder> bodies;
     };
     GlowCars glow_cars(bool player, bool second, int hidden_opponent) const;
     bool has_glows() const { return lamps_.count() > 0 || car_lamps_.active(); }
@@ -531,9 +531,9 @@ private:
     bool needs_glow_cars() const { return has_glows() || sun_.params().enabled; }
     // The ray tests' histories (OcclusionHistory): the flat views' (player 1, player 2) and the VR eyes'.
     OcclusionHistory occlusion_[2], vr_occlusion_[2];
-    // The glows' ray test: the course's scenery and the bodies of `cars`.
+    // The glows' ray test: the course's scenery and the bodies and wheels of `cars`.
     bool glow_blocked(const GlowCars& cars, const render::Vec3& a, const render::Vec3& b) const;
-    // How much of the sun a view sees (SunParams::visibility): the course and the bodies of `cars`
+    // How much of the sun a view sees (SunParams::visibility): the course and the bodies and wheels of `cars`
     // hide it, smoothed over the view's `hist` (begun this frame).
     float sun_visibility(const render::Vec3& eye, float fovy, const GlowCars& cars, OcclusionHistory& hist) const;
     static sim::Vec3 to_sim(const render::Vec3& v) { return {v.x, v.y, v.z}; }
@@ -553,9 +553,9 @@ private:
     // (the video export's setup, where it picks the recording's song).
     void draw_song(Ui& ui, bool controls, float min_top = 0, bool always = false);
     void update_course_ambience(App& app);
-    // Every car's tyre loops and the followed cars' collision one-shots, each physics step (sound §7.6).
     // One race step of every car's look that runs with the race (CarVisual::step_look: the pod's face animations).
     void step_car_looks(float seconds);
+    // Every car's tire loops and the followed cars' collision one-shots, each physics step (sound §7.6).
     void update_tyre_sounds(App& app, const sim::VehicleState& s);
     // The race sounds' listener on camera_ (sound §6-§8): its eye and axes, the eye's velocity (the
     // listener's motion for the Doppler), the camera's sound kind and its target, the car it
@@ -663,6 +663,7 @@ private:
     void update_photo(App& app, double dt);
     void render_photo(Ui& ui);
     void save_photo(App& app); // the finished picture as a PNG in the screenshots folder
+    void photo_saves_done();   // each frame: the toast of a photo whose file is there, or could not be written
     std::string photo_status() const; // its follow setting, shutter, aspect ("Roadside, 1/60 s, 16:9")
     static constexpr int kPhotoMenuRows = 6; // the camera menu: follow, shutter, aperture, aspect, orientation, grid (kPhotoMenuActions)
     std::vector<std::string> photo_menu_values() const; // its rows' values
@@ -689,13 +690,12 @@ private:
         void notice(const std::string& text) override { r.toast(text); }
         void settings_changed(const VideoExportSettings& s) override;
     };
-    static VideoExportSettings export_defaults();
     void open_export_setup(App& app);
     void update_export_setup(App& app, double dt);
     void render_export_setup(Ui& ui);
     struct ExportRun {
         VideoExport run;
-        VideoExport::Render render;  // the render being drawn (begin_export_render .. end_export_render)
+        VideoExport::Render render;  // the render being drawn (begin_export_render .. end_tick_render)
         CameraRig::Pose prev, pose;  // the camera at the tick before the last one stepped and at that one
         sim::VehicleState state;     // the player's car as drawn (put back after each render)
         bool cube_ok = false;        // the reflection map built for this group of renders
@@ -771,9 +771,9 @@ private:
     bool ss_more(double render_ms); // after a render of `render_ms` (CPU): another this frame
     PhotoRender ss_render();
     void begin_ss_render(const race::PhotoSample& sample);
-    void end_ss_render();
     bool ss_env_cube();
-    void end_export_render();
+    // After a render of the video export or Super Sampled PS2: the tick's own camera `pose` and car `state` again.
+    void end_tick_render(const CameraRig::Pose& pose, const sim::VehicleState& state);
     void render_export(App& app, Ui& ui);
     // A photo render's time (PhotoHistory's ticks): the cars there and the camera by the mode;
     // end_photo_render puts the paused moment back.
@@ -801,7 +801,6 @@ private:
     void render_pause(Ui& ui);
 
     // Results (screen_race_results.cpp)
-    static std::string ascii(const std::string& s);
     std::string car_display_name(const std::string& label, bool full = false) const;
     std::vector<ResultRow> result_rows(bool full_names = false) const;
     std::vector<ResultRow> result_menu_rows() const;
@@ -853,9 +852,6 @@ private:
     void avant_garde_frame();
     // The standing-start hold (the cars held on the grid before the signal).
     bool start_hold() const;
-    // A dissolve from the last picture over `seconds` (presentation §G16), and its 60 Hz step.
-    void start_dissolve(float seconds);
-    void step_dissolve();
     // The followed car and its battle partner (presentation §G3): the pad (Up / Down, Cross; view
     // mode 1's cut buttons), TARGET, then the camera's aim (screen_race_replay.cpp).
     void replay_pad(const MenuInput& m);
@@ -869,11 +865,10 @@ private:
     bool scrub_possible() const; // a replay that can be scrubbed (keyframes are kept)
     bool scrub_allowed() const;  // ... and its controls work now
     void capture_replay_keyframe();
-    void restore_replay_keyframe(App& app, const ReplayKeyframe& k);
+    void restore_replay_keyframe(const ReplayKeyframe& k);
     std::shared_ptr<const ScrubState> scrub_state() const;
     void set_scrub_state(const ScrubState& s);
     u32 replay_frame() const;
-    void request_seek(u32 target_tick);
     void land_seek(App& app);
     void scrub_quiet(App& app);
     // Returns true when the frame belongs to the scrubbing (paused, or a seek running): the race does not advance.
@@ -888,6 +883,10 @@ private:
     // The race camera's frame: the followed car's track distance and lap counter (the replay
     // director's shot picker reads them), its aim and mounts, then the camera's update.
     void update_race_camera(const PadState& pad, double dt);
+    void mod_camera(const sim::VehicleState& s, const sim::VehicleSetup& setup, int focus);
+    bool mod_camera_cut_ = true;
+    CameraRig::Shot mod_camera_shot_;
+    int mod_camera_snaps_ = 0;
     void update_shot_filter();
     // The post-process pass (presentation §G6, §G16): the grade (the shot's levels / filter over
     // the course's Env0 values), the dissolve and the trail.
@@ -930,15 +929,19 @@ private:
     void load_analyzer(App& app);
     void open_session_analyzer(App& app);
     void setup_logger(App& app);
+    // Replay `r`'s race on the exact core with the data logger recording; `analysis`: the Analyzer's race of it, with
+    // `b`'s recording as its ghost car (exact_analysis_pass).
+    std::unique_ptr<RaceField> exact_logger_field(App& app, const Replay& r, bool analysis,
+                                                  std::shared_ptr<const sim::exact::RaceRecord> b, std::string* err);
     AnalyzerTrack exact_logger_track(App& app, const Replay& r);
     // GT3's Analyzer race over two replays on the exact core (tracks A and B in one race, B as its ghost car): the pass's
     // tracks, and its tables for the REPLAY view's jumps (false: not such a pair of replays, or the race cannot be built).
     bool exact_analysis_pass(App& app, const Replay& a, std::shared_ptr<const sim::exact::RaceRecord> b, AnalyzerTrack& ta,
                              AnalyzerTrack& tb);
     // The REPLAY view of it: its race (a replay of track A, built with the analysis) jumped to the logger's entry k.
-    void exact_analysis_jump(App& app, int k);
+    void exact_analysis_jump(int k);
     void logger_seek(App& app, float d);
-    bool update_logger(App& app, double dt);
+    void update_logger(App& app, double dt);
 
     // The camera editor (screen_race_camera_editor.cpp): the race a few seconds after its start (the
     // computer drives), frozen, seen through the camera being edited; nothing of it is kept.
@@ -972,7 +975,6 @@ private:
     void start_preview();
     void stop_preview(App& app);
     void end_demo(App& app);
-    static std::string license_title(const std::string& code);
     void begin_license();
     // The licence run is over, as the race flow judged it (finished with `time` and `medal`, -1 none, or failed).
     void license_end(LicenseRun::State r, double time, int medal, const std::string& failure);
@@ -1058,7 +1060,6 @@ private:
     sim::EngineCondition start_condition_, run_condition_;
     bool live_condition_ = false;
     double car_dirt_ = 0;
-    int launch_tire_stage_ = -1;
     int car2_paint_ = -1, manual2_ = -1; // 2P: player 2's paint and gearbox (-1 = default)
     bool dirt_dims_ = true;               // false on the wet Route 5 (GT3 uses 0 there)
     std::string course_label_for_dirt_;   // course label (course table category)
@@ -1184,7 +1185,7 @@ private:
     int level_step_ = 0, music_cut_step_ = 0; // view mode 1's Up / Down, Right / Left (+1 / -1)
     race::CutClock cut_clock_;               // the camera manager's requests and shot length
     double cut_acc_ = 0;
-    race::DissolveClock dissolve_; // the post pass's dissolve
+    race::DissolveClock dissolve_; // the post pass's dissolve from the last picture (presentation §G16)
     race::FinishCue replay_finish_; // a field replay's finish jingle (the followed car's finish)
     int hidden_opponent_ = -1;      // collect_items: an opponent not drawn (an on-board replay view)
     bool driver_view_ = false;
@@ -1366,6 +1367,7 @@ private:
     sim::VehicleState photo_state_;
     std::optional<float> alpha_at_;   // frame_alpha's override while a photo render draws
     bool photo_save_ = false;         // Cross pressed: the photo is saved once it is finished
+    std::deque<PictureWriter::Ticket> photo_saves_; // photos being written
     race::PhotoHistory photo_history_; // the replay's or race's last ticks (a shutter longer than one)
     std::vector<sim::VehicleState> photo_cars_; // record_photo_history's, kept between ticks
     u32 photo_ticks_ = 0;             // ticks pushed into it
@@ -1383,12 +1385,14 @@ private:
     // Replay scrubbing (app/replay_scrubber.h: the transport, the scrub controls, the seek, the timeline; race/replay_scrub.h).
     ReplayScrubber scrubber_;
     race::KeyframeStore<ReplayKeyframe> keyframes_;
+    race::DroppedKeyframes<ReplayKeyframe> dropped_keyframes_;
     PointerInput scrub_pointer_;
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
-    static constexpr size_t kReplayKeyframeBytes = size_t(64) << 20; // the keyframes' memory at most (phones)
+    static constexpr size_t kReplayNearBytes = size_t(8) << 20; // the near states' memory at most, beside the keyframes' (phones)
 #else
-    static constexpr size_t kReplayKeyframeBytes = size_t(192) << 20; // the keyframes' memory at most
+    static constexpr size_t kReplayNearBytes = size_t(32) << 20; // the near states' memory at most, beside the keyframes'
 #endif
+    const race::KeyframeLimit keyframe_limit_ = race::KeyframeLimit::of(platform::is_mobile(), SDL_GetSystemRAM());
     bool seeking_ = false;     // tick() runs a seek's steps (no sounds)
     bool scrub_muted_ = false; // the car sounds were stopped for the scrubbing (paused, seeking, not 1x)
     std::optional<float> photo_focus_; // the focus set at the crosshair (m)
@@ -1601,12 +1605,21 @@ private:
         wet_.clut_animations().upload();
         billboards_.clut_animations().upload();
     }
-    // Photo mode: the course's animations as they stand at the paused moment, which each of its
-    // renders starts from (screen_race_photo.cpp: photo_animate) and leaves them as again.
+    // The course's animations as they stand: a replay keyframe's, and photo mode's at the paused moment, which each of
+    // its renders starts from (screen_race_photo.cpp: photo_animate) and leaves them as again.
     struct CourseAnimations {
         CourseScene::AnimationState course;
         std::vector<ClutPlayer> wet, billboards;
     };
+    CourseAnimations course_animations() const {
+        return {course_scene_ ? course_scene_->animation_state() : CourseScene::AnimationState{}, wet_.clut_animations().state(),
+                billboards_.clut_animations().state()};
+    }
+    void set_course_animations(const CourseAnimations& a) {
+        if (course_scene_) course_scene_->set_animation_state(a.course);
+        wet_.clut_animations().set_state(a.wet);
+        billboards_.clut_animations().set_state(a.billboards);
+    }
     std::optional<CourseAnimations> photo_anims_;
     bool photo_haze_ = false; // the replay's shot photo mode opened on had the heat haze (CameraRig::replay_haze)
     void photo_animate(float seconds); // the moment's animations, then `seconds` on, uploaded
@@ -1623,6 +1636,13 @@ private:
     RumbleModel rumble_;
     CameraRig camera_;
     Hud hud_;
+    bool reset_overlays_ = true;
+    std::vector<overlay::Entry> overlay_entries_;
+    bool overlay_manual_ = false, overlay_follow_ = false;
+    bool can_direct_overlay() const;
+    bool overlay_view() const;
+    void sample_overlay(App& app);
+    std::span<const overlay::Command> prepare_overlays(App& app, Ui& ui, HudData& d);
     EngineSound engine_;
     MotorBanks motor_, motor2_; // synthesised banks when player 1's / player 2's car is an electric mod car
     // The engine sound each player's banks were loaded for (load_player_engines).

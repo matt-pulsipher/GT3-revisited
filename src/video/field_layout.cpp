@@ -79,10 +79,6 @@ void FieldLayoutDetector::add(const Frame& f) {
     if (r > kSeamThreshold) ++split_;
 }
 
-} // namespace gt3r::video
-
-namespace gt3r::video {
-
 namespace {
 
 // One plane of one field. Field rows are `rows` lines of `w` bytes; `f0` is the field being

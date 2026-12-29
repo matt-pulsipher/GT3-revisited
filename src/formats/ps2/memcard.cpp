@@ -13,9 +13,6 @@ constexpr u16 kModeDir = 0x8427, kModeFile = 0x8497, kModeParent = 0xA426;
 constexpr u16 kExists = 0x8000, kIsDir = 0x0020, kIsFile = 0x0010;
 const char kMagic[] = "Sony PS2 Memory Card Format ";
 
-void wr16(Bytes& b, size_t o, u16 v) { std::memcpy(&b[o], &v, 2); }
-void wr32(Bytes& b, size_t o, u32 v) { std::memcpy(&b[o], &v, 4); }
-
 // Card times are Japan time (UTC+9).
 void put_time(Bytes& b, size_t o, s64 t) {
     if (t <= 0) t = s64(std::time(nullptr));
@@ -60,7 +57,6 @@ std::string entry_name(ByteSpan e) {
 // A directory entry; `cluster` / `parent_entry` as the card stores them (0 in a .psu).
 void put_entry(Bytes& b, size_t o, u16 mode, u32 length, s64 t, u32 cluster, u32 parent_entry,
                const std::string& name) {
-    std::memset(&b[o], 0, kEntry);
     wr16(b, o, mode);
     wr32(b, o + 4, length);
     put_time(b, o + 8, t);
@@ -138,9 +134,8 @@ std::vector<McDir> read_card(ByteSpan d) {
     const size_t stride = card_page_stride(d);
     if (!stride) throw FormatError("memory card: not a formatted card image");
     if (rd16(d, 0x28) != kPage || rd16(d, 0x2A) != 2) throw FormatError("memory card: unsupported page layout");
-    const u32 clusters = rd32(d, 0x30), alloc_offset = rd32(d, 0x34), root = rd32(d, 0x3C);
+    const u32 alloc_offset = rd32(d, 0x34), root = rd32(d, 0x3C);
     const size_t card_clusters = d.size() / stride / 2;
-    if (clusters > card_clusters) throw FormatError("memory card: bad superblock");
     // One cluster's data (absolute cluster number).
     auto cluster = [&](u32 c) {
         if (c >= card_clusters) throw FormatError("memory card: cluster out of range");

@@ -249,7 +249,6 @@ private:
     bool same_song_ = false;      // set_first_song was called
     bool run_song_ = false;       // a race song started in this run
     bool song_changed_ = false;   // a race song started (take_song_change)
-    sound::MadsMarkers fallback_; // the markers of a race song without its own (follow_piece)
     Cues last_;
     std::mt19937 rng_{frame_clock::random_seed()}; // (--shot: the same songs on every run)
 };
@@ -283,8 +282,6 @@ public:
 
     int max_voiced = 5;    // cars with an engine note at once
     int max_wind = 2;      // of those, the nearest with their wind unit (voice budget)
-    // GT3: full volume within 32 m, then 32 / d.
-    static float attenuation(float horizontal_distance);
     // Doppler factor for a source moving with v_src and a listener with v_lis
     // along the unit direction listener -> source (speed of sound 331.45 m/s).
     static float doppler(const sim::Vec3& dir, const sim::Vec3& v_src, const sim::Vec3& v_lis);

@@ -62,9 +62,10 @@ struct Tri {
     u32 flags = 0; // the primitive's scene::PrimitiveFlags
 };
 
-// A triangle clipped by up to four planes, in fixed arrays: the profile clips every body triangle for every
-// mount, and a std::vector per clip allocated each time. Each input vertex adds at most two, so
-// 3 -> 6 -> 12 -> 24 -> 48 bounds it whatever the rounding.
+// A triangle clipped by up to six planes (four, then two per roof slice), in fixed arrays: the profile clips
+// every body triangle for every mount, and a std::vector per clip allocated each time. A clip keeps the
+// inside points and adds one per crossing (at most 1.5 times its input), so 3 -> 4 -> 6 -> 9 -> 13 -> 19
+// -> 28 stays within 48 whatever the rounding.
 struct Poly {
     render::Vec3 v[48];
     int n = 0;
@@ -83,6 +84,20 @@ void clip(const Poly& in, Poly& out, const render::Vec3& n, float d) {
         if (db >= 0) out.v[out.n++] = b;
         a = b, da = db;
     }
+}
+
+// The part of `tri` within `strip` of the center line and between z_front and z_back, in p (q is scratch).
+void clip_strip(const Tri& tri, float strip, float z_front, float z_back, Poly& p, Poly& q) {
+    p.v[0] = tri.a, p.v[1] = tri.b, p.v[2] = tri.c, p.n = 3;
+    clip(p, q, {1, 0, 0}, strip);
+    clip(q, p, {-1, 0, 0}, strip);
+    clip(p, q, {0, 0, 1}, -z_front);
+    clip(q, p, {0, 0, -1}, z_back);
+}
+
+// A setup dimension: v when finite and positive (clamped to lo-hi), else fallback.
+float sane(float v, float fallback, float lo, float hi) {
+    return std::isfinite(v) && v > 0 ? std::clamp(v, lo, hi) : fallback;
 }
 
 bool skip_mesh(const scene::Mesh& m) {
@@ -107,11 +122,7 @@ void find_roof(const std::vector<Tri>& tris, float front_z, float length, float 
         if (tri.flags & (scene::kAlphaTest | scene::kUnlit)) continue;
         const render::Vec3 nrm = render::cross(tri.b - tri.a, tri.c - tri.a);
         if (std::fabs(nrm.y) < kRoofFlat * render::length(nrm)) continue;
-        p.v[0] = tri.a, p.v[1] = tri.b, p.v[2] = tri.c, p.n = 3;
-        clip(p, q, {1, 0, 0}, strip);
-        clip(q, p, {-1, 0, 0}, strip);
-        clip(p, q, {0, 0, 1}, -r_lo);
-        clip(q, p, {0, 0, -1}, r_hi);
+        clip_strip(tri, strip, r_lo, r_hi, p, q);
         if (p.n < 3) continue;
         float z0 = FLT_MAX, z1 = -FLT_MAX;
         for (int k = 0; k < p.n; ++k) z0 = std::min(z0, p.v[k].z), z1 = std::max(z1, p.v[k].z);
@@ -220,11 +231,7 @@ HoodCameraProfile make_hood_camera_profile(const scene::Model& body, float wheel
         float top = -std::numeric_limits<float>::infinity();
         Poly p, q;
         for (const Tri& t : tris) {
-            p.v[0] = t.a, p.v[1] = t.b, p.v[2] = t.c, p.n = 3;
-            clip(p, q, {1, 0, 0}, strip);
-            clip(q, p, {-1, 0, 0}, strip);
-            clip(p, q, {0, 0, 1}, -front_z);
-            clip(q, p, {0, 0, -1}, z);
+            clip_strip(t, strip, front_z, z, p, q);
             for (int k = 0; k < p.n; ++k) top = std::max(top, p.v[k].y);
         }
         profile.surface_y[i] = top;
@@ -271,9 +278,6 @@ render::Vec3 hood_camera_eye(const HoodCameraProfile& profile, const sim::Vehicl
         eye.x += side, eye.y += height;
         return eye;
     }
-    const auto sane = [](float v, float fallback, float lo, float hi) {
-        return std::isfinite(v) && v > 0 ? std::clamp(v, lo, hi) : fallback;
-    };
     const float length = sane(setup.length, 4.5f, 1.0f, 12.0f);
     const float height0 = sane(setup.height, 1.35f, 0.3f, 4.0f);
     const float wb = sane(setup.wheelbase, 0.6f * length, 0.5f, length);
@@ -298,9 +302,6 @@ render::Vec3 roof_camera_eye(const HoodCameraProfile& profile, const sim::Vehicl
     if (profile.valid && profile.roof_valid) return profile.roof_eye + n;
     // No mesh: the roof at the setup's height over the body origin (which sits the ride height
     // up), its front edge a little ahead of the middle.
-    const auto sane = [](float v, float fallback, float lo, float hi) {
-        return std::isfinite(v) && v > 0 ? std::clamp(v, lo, hi) : fallback;
-    };
     const float length = sane(setup.length, 4.5f, 1.0f, 12.0f);
     const float height = sane(setup.height, 1.35f, 0.3f, 4.0f);
     const float q = sane(setup.wheels[0].ride_height, 0.13f, 0.0f, 1.0f);

@@ -4,6 +4,8 @@
 // skipped without it).
 
 #include "test_framework.h"
+#include "menu_steps.h"
+#include "test_env.h"
 
 #include "concept_discs.h"
 #include "disc/disc.h"
@@ -29,27 +31,10 @@ using namespace gt3r::menu::flow;
 
 namespace {
 
-void set_env(const char* name, const char* value) {
-#ifdef _WIN32
-    _putenv_s(name, value);
-#else
-    setenv(name, value, 1);
-#endif
-}
+using test::set_env;
 
-void settle(GameFlow& f) {
-    for (int i = 0; i < 300; ++i) {
-        if (!f.switching() && f.controller() && !f.controller()->busy()) break;
-        f.tick(0);
-    }
-    f.tick(0);
-}
-
-void press(GameFlow& f, MenuKey k) {
-    f.tick(key_bit(k));
-    f.tick(0);
-    settle(f);
-}
+using test::settle;
+using test::press;
 
 std::string page(const GameFlow& f) { return f.controller() && f.controller()->has_page() ? f.controller()->page_name() : std::string(); }
 
@@ -172,10 +157,11 @@ TEST(concept_disc_settings) {
             CHECK(tire_stage(gt, dirt, false) == 12 && tire_stage(gt, dirt, true) == 12);
         }
         // Reset: the Custom set again, every setting its part's own; Normal: back as it was made.
+        const auto custom_final = car->settings.final_drive;
         car->settings.final_drive += 1;
         game::concept_reset_custom(gt, *car);
         CHECK(!game::concept_car_normal(gt, *car) && game::concept_tire_position(gt, *car, false) == 1 &&
-              game::concept_tire_position(gt, *car, true) == 1);
+              game::concept_tire_position(gt, *car, true) == 1 && car->settings.final_drive == custom_final);
         game::concept_fit_normal(gt, *car);
         CHECK(game::concept_car_normal(gt, *car) && car->settings.final_drive == normal.final_drive &&
               car->settings.spring == normal.spring && car->settings.ride_height == normal.ride_height);
@@ -229,7 +215,9 @@ TEST(concept_disc_settings) {
         }
 
         // A race request takes the garage car: its parts and settings, and they follow the settings menu.
-        if (const ConceptHooks& h = concept_hooks(); h.prepare) {
+        const ConceptHooks& h = concept_hooks();
+        CHECK(h.prepare != nullptr);
+        if (h.prepare) {
             GameRequest r;
             r.mode = "single_race", r.course = course, r.car_class = cls, r.car = game::concept_car_image(entry);
             h.prepare(r);

@@ -1,6 +1,7 @@
 #include "formats/model/gltf_export.h"
 
 #include "base/app_identity.h"
+#include "formats/json.h"
 #include "formats/model/gltf_state.h"
 #include "formats/model/gtm1.h"
 #include "formats/png_writer.h"
@@ -20,22 +21,7 @@ namespace gt3r {
 
 namespace {
 
-std::string quoted(std::string_view s) {
-    std::string out = "\"";
-    for (char c : s) {
-        if (c == '"' || c == '\\') {
-            out += '\\';
-            out += c;
-        } else if (u8(c) < 0x20) {
-            char b[8];
-            std::snprintf(b, sizeof b, "\\u%04x", unsigned(u8(c)));
-            out += b;
-        } else {
-            out += c;
-        }
-    }
-    return out + "\"";
-}
+std::string quoted(std::string_view s) { return json::Value::of_string(std::string(s)).dump(); }
 
 // glTF faces +Z, GT3 -Z: a half turn about Y, r = (-1, 1, -1).
 constexpr float kTurn[4] = {-1, 1, -1, 1};
@@ -120,9 +106,6 @@ std::string state_extras(const scene::Primitive& p, bool texel_scaled) {
     return "{\"gt3r\":{" + e + "}}";
 }
 
-// The bytes of primitives' draw state that tell pieces apart (their indices, texture, flags and state extras).
-std::string state_extras_key(const std::vector<scene::Primitive>& prims);
-
 // A node's "matrix" for a transform in GT3's axes (row vectors, translation in row 3: the same order as glTF's
 // column-major), turned with the vertices: R M R (R its own inverse). Empty for the identity.
 std::string turned_matrix(const std::array<float, 16>& m) {
@@ -134,6 +117,7 @@ std::string turned_matrix(const std::array<float, 16>& m) {
     return out + "]";
 }
 
+// The bytes of primitives' draw state that tell pieces apart (their indices, texture, flags and state extras).
 std::string state_extras_key(const std::vector<scene::Primitive>& prims) {
     std::string k;
     for (const scene::Primitive& p : prims)
@@ -186,7 +170,7 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
                         const std::vector<GlbPlainLayer>& plain) {
     Writer w;
     std::string images, textures, sampler_list, materials, meshes, nodes, animations;
-    int image_count = 0, texture_count = 0, sampler_count = 0, mesh_count = 0, node_count = 0, animation_count = 0;
+    int image_count = 0, sampler_count = 0, mesh_count = 0, node_count = 0;
     std::map<int, int> samplers; // (clamp u, clamp v, nearest, no mips) -> sampler
     std::map<std::string, int> material_of; // material JSON (without its name) -> material
     std::map<std::string, int> names;       // material name -> uses
@@ -242,12 +226,11 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
                                 ",\"wrapT\":" + (tx.clamp_v ? "33071" : "10497") + "}";
                 it = samplers.emplace(s, sampler_count++).first;
             }
-            textures += std::string(texture_count ? "," : "") + "{\"source\":" + std::to_string(image_count) +
+            textures += std::string(image_count ? "," : "") + "{\"source\":" + std::to_string(image_count) +
                         ",\"sampler\":" + std::to_string(it->second) + extras + "}";
-            ++image_count;
-            return texture_count++;
+            return image_count++;
         };
-        const int first_texture = texture_count;
+        const int first_texture = image_count;
         std::vector<std::string> image_of, seen_of(model.textures.size());
         for (const scene::Texture& tx : model.textures) add_image(tx, nullptr, {}), image_of.push_back(last_image);
         std::map<int, int> scaled_of; // model texture -> its copy as seen (-1: a texel past 0x80, none)
@@ -384,14 +367,19 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
             const int ac = w.accessor(w.view(a0.col.data(), a0.col.size() * 4, 34962), 5121, n, "VEC4", ",\"normalized\":true");
             std::string attrs = "\"POSITION\":" + std::to_string(ap) + (an >= 0 ? ",\"NORMAL\":" + std::to_string(an) : std::string()) +
                                 ",\"TEXCOORD_0\":" + std::to_string(au) + ",\"COLOR_0\":" + std::to_string(ac);
-            if (opt.exact_colors) {
+            // The colors as floats, 0xFF as 1: attributes <prefix>RGB and <prefix>ALPHA.
+            auto float_colors = [&](const std::vector<u32>& col, const std::string& prefix) {
                 std::vector<float> rgb(n * 3), alpha(n);
                 for (size_t i = 0; i < n; ++i) {
-                    for (int k = 0; k < 3; ++k) rgb[i * 3 + size_t(k)] = float((a0.col[i] >> (8 * k)) & 0xFF) / 255.0f;
-                    alpha[i] = float(a0.col[i] >> 24) / 255.0f;
+                    for (int k = 0; k < 3; ++k) rgb[i * 3 + size_t(k)] = float((col[i] >> (8 * k)) & 0xFF) / 255.0f;
+                    alpha[i] = float(col[i] >> 24) / 255.0f;
                 }
-                attrs += ",\"_RGB\":" + std::to_string(w.accessor(w.view(rgb.data(), rgb.size() * 4, 34962), 5126, n, "VEC3"));
-                attrs += ",\"_ALPHA\":" + std::to_string(w.accessor(w.view(alpha.data(), alpha.size() * 4, 34962), 5126, n, "SCALAR"));
+                attrs += ",\"" + prefix + "RGB\":" + std::to_string(w.accessor(w.view(rgb.data(), rgb.size() * 4, 34962), 5126, n, "VEC3"));
+                attrs += ",\"" + prefix + "ALPHA\":" +
+                         std::to_string(w.accessor(w.view(alpha.data(), alpha.size() * 4, 34962), 5126, n, "SCALAR"));
+            };
+            if (opt.exact_colors) {
+                float_colors(a0.col, "_");
                 // (a 3D program that stores v as 1 - v gives small ones back a little off)
                 attrs += ",\"_TEXCOORD\":" + std::to_string(w.accessor(w.view(a0.uv.data(), a0.uv.size() * 4, 34962), 5126, n, "VEC2"));
                 if (normals) // (exactly: a 3D program keeps its own normals a little apart per corner)
@@ -419,15 +407,9 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
                 if (normals)
                     attrs += ",\"_KEY1_NORMAL\":" + std::to_string(w.accessor(w.view(a1.nrm.data(), a1.nrm.size() * 4, 34962), 5126, n, "VEC3"));
                 attrs += ",\"_KEY1_TEXCOORD_0\":" + std::to_string(w.accessor(w.view(a1.uv.data(), a1.uv.size() * 4, 34962), 5126, n, "VEC2"));
-                // (the colors as floats, 0xFF as 1: a 3D program takes four normalized bytes for a second set of vertex
-                // colors, and then writes the first set wrong)
-                std::vector<float> rgb(n * 3), alpha(n);
-                for (size_t i = 0; i < n; ++i) {
-                    for (int k = 0; k < 3; ++k) rgb[i * 3 + size_t(k)] = float((a1.col[i] >> (8 * k)) & 0xFF) / 255.0f;
-                    alpha[i] = float(a1.col[i] >> 24) / 255.0f;
-                }
-                attrs += ",\"_KEY1_RGB\":" + std::to_string(w.accessor(w.view(rgb.data(), rgb.size() * 4, 34962), 5126, n, "VEC3"));
-                attrs += ",\"_KEY1_ALPHA\":" + std::to_string(w.accessor(w.view(alpha.data(), alpha.size() * 4, 34962), 5126, n, "SCALAR"));
+                // (floats: a 3D program takes four normalized bytes for a second set of vertex colors, and then writes the
+                // first set wrong)
+                float_colors(a1.col, "_KEY1_");
                 if (morph) { // (the differences: what a 3D program blends by the weight)
                     std::vector<float> dp(n * 3), dn(normals ? n * 3 : 0);
                     float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
@@ -478,7 +460,7 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
         }
 
         // Moving parts: a node "moving parts" with a node per moving node, and under it a node per draw (extras
-        // "draw": its animator and data), its pieces as meshes; a glTF animation per animator moves them.
+        // "draw": its animator and data), its pieces as meshes; the file's one glTF animation moves them.
         std::string layer_extras;
         std::vector<int> layer_children;
         if (layer.moving && !layer.moving->empty()) {
@@ -697,10 +679,8 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
                     const Tex1::ClutAnimation& a = anims[ai];
                     std::vector<float> secs;
                     for (const Tex1::ClutAnimation::Frame& f : a.frames) secs.push_back(f.seconds);
-                    std::vector<u32> sources;
-                    for (const Tex1::ClutAnimation::Frame& f : a.frames) sources.push_back(f.source);
                     std::string src;
-                    for (size_t k = 0; k < sources.size(); ++k) src += (k ? "," : "") + std::to_string(sources[k]);
+                    for (size_t k = 0; k < a.frames.size(); ++k) src += (k ? "," : "") + std::to_string(a.frames[k].source);
                     layer_extras += std::string(ai ? "," : "") + "{\"group\":" + std::to_string(a.group) + ",\"mode\":" +
                                     std::to_string(a.mode) + ",\"words\":" + std::to_string(a.words) + ",\"target\":" +
                                     std::to_string(a.target) + ",\"seconds\":" + list(secs.data(), int(secs.size())) +
@@ -809,7 +789,6 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
             const GlbPlainMaterial& pm = layer.materials[i];
             const int n = int(material_of.size());
             material_of["plain:" + layer.name + ":" + std::to_string(i)] = n;
-            names[pm.name]++;
             const float c[4] = {pm.color[0], pm.color[1], pm.color[2], 1};
             materials += std::string(n ? "," : "") + "{\"name\":" + quoted(pm.name) + ",\"pbrMetallicRoughness\":{\"baseColorFactor\":" +
                          list(c, 4) + ",\"metallicFactor\":0,\"roughnessFactor\":1},\"extensions\":{\"KHR_materials_unlit\":{}}" +
@@ -868,7 +847,6 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
         int k = 0;
         for (const Channel& c : channels) {
             const size_t keys = c.times.size();
-            if (keys == 0) continue;
             const int in = w.accessor(w.view(c.times.data(), keys * 4, 0), 5126, keys, "SCALAR",
                                       ",\"min\":[" + num(c.times.front()) + "],\"max\":[" + num(c.times.back()) + "]");
             const size_t comps = c.values.size() / keys;
@@ -880,7 +858,7 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
                   ",\"path\":\"" + c.path + "\"}}";
             ++k;
         }
-        if (k) animations = "{\"name\":\"moving parts\",\"channels\":[" + ch + "],\"samplers\":[" + sm + "]}", animation_count = 1;
+        animations = "{\"name\":\"moving parts\",\"channels\":[" + ch + "],\"samplers\":[" + sm + "]}";
     }
 
     // The course's other sections, in a node's extras (a 3D program keeps those; docs/formats/gltf.md "Course files").
@@ -904,7 +882,7 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
     json += ",\"scene\":0,\"scenes\":[{\"name\":" + quoted(scene_name) + ",\"nodes\":[" + join(roots) + "]}]";
     if (node_count) json += ",\"nodes\":[" + nodes + "]";
     if (mesh_count) json += ",\"meshes\":[" + meshes + "]";
-    if (animation_count) json += ",\"animations\":[" + animations + "]";
+    if (!animations.empty()) json += ",\"animations\":[" + animations + "]";
     if (!materials.empty()) json += ",\"materials\":[" + materials + "]";
     if (image_count)
         json += ",\"images\":[" + images + "],\"textures\":[" + textures + "],\"samplers\":[" + sampler_list + "]";
