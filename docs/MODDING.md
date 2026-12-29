@@ -55,24 +55,92 @@ With a compatible mod highlighted, **L2** (keyboard **Z**) opens the same editor
 directly. This works offline for local ZIPs, copied folders and RecompLauncher
 installs. It does not require a GameBanana listing or change launcher records.
 
-Status applies to this disc. Priority and any numeric shader values apply to
-all discs in the profile. Use left/right or the minus and plus buttons, or
-select a number to enter an exact value. **Save changes** (Start) applies the
-edits. **Cancel** discards them. Both return to where you opened the editor.
-Priority and shader changes are written to the selected folder’s `mod.ini`.
-An external installer may replace that file on update.
+Status applies to this disc. Priority and mod options apply to all discs in
+this profile. Use left/right to adjust the selected value. Open a dropdown
+to choose one option. Switches are independent. Tap or drag a slider, use
+minus and plus, or select the number to enter an exact value.
 
-A gold number with a dot differs from its default, even after saving.
-Highlight a number and press **L2** (keyboard **Z**) to reset just that value.
-With a mouse or touchscreen, select the number and choose **Default** on the
-on-screen keyboard. Other edits stay in the draft. **Reset all to defaults**
-(Square, keyboard **S**) restores priority and all shader values.
-Both actions keep the selected status. Use **Save changes** to apply the draft
-or **Cancel** to discard it.
+Gold values with dots differ from the defaults, even after saving. Highlight
+a setting and press **L2** (keyboard **Z**) to restore just that value.
+For pointer input, use **Default** on the number keyboard, **Reset to default**
+in the dropdown, or flip the switch back.
+
+**Reset all to defaults** (Square or **S**) asks for confirmation with **Cancel**
+selected. Cancel or Back keeps your edits. Confirming resets priority and all
+options for this mod in the draft. Status stays as selected. **Save changes**
+(Start) applies the draft. **Cancel** in the editor discards it. Both return
+to the previous page. The game writes priority and option values to the mod's
+`mod.ini`. An external installer may replace this file.
+
 GameBanana updates keep your adjustments and refresh the defaults from the new
-package. For existing or externally installed mods, the game remembers the
+package. For priority and legacy shader parameters, the game remembers the
 values in the current `mod.ini` before your first edit. An external change to
 that file starts a new baseline. Earlier values cannot be recovered this way.
+
+## Author-defined settings
+
+Any mod can declare controls in `mod.ini`. A setting takes effect when a
+content rule, shader or native loader uses it. For a working shader example,
+see [Film Finish](../examples/mods/film_finish). Install its whole folder to try it.
+
+```ini
+[setting.badges]
+type = toggle
+label = Door badges
+description = Show sponsor badges on the doors.
+default = on
+
+[setting.style]
+type = choice
+label = Paint style
+options = Classic, Modern, Race
+default = Classic
+
+[setting.glow]
+type = slider
+label = Glow intensity
+min = 0
+max = 1
+step = 0.05
+default = 0.65
+shader = glowAmount
+
+[settings.requires]
+files/graphics/badges.bin = badges:on
+cars/classic.ini = style:Classic
+cars/modern.ini = style:Modern
+cars/race.ini = style:Race
+```
+
+- Use a stable section ID after `setting.` with 1–48 letters (A–Z, a–z),
+  digits or underscores. Each mod can have up to 32 settings. Give each a
+  `type` and a `default`. Optional `label` and `description` allow 80 and
+  320 UTF-8 bytes respectively. Keep them on one line. Semicolons and hash
+  signs start comments.
+- A `toggle` takes `on` or `off`. A `choice` selects one of 2–16 distinct,
+  comma-separated names, each up to 48 bytes. Keep names stable across releases.
+  The menu reserves `Reset to default`. Use independent toggles for options
+  that can be combined.
+- A `slider` needs a minimum, maximum and positive step. Use a step of at
+  least 0.000001 that divides the range into 1–10,000 equal intervals.
+  The default must fall on a step. Numeric limits are −1 billion to 1 billion.
+- Omit `value` when publishing. The game writes it into the setting's section
+  on edit. It leaves the declared default intact. In-game updates carry forward
+  nondefault values by ID when the type and value are still valid. An incompatible
+  update stops before replacement. Reset that setting and save, or back up the
+  mod before replacing it yourself.
+- Optional `[settings.requires]` rules match exact, case-sensitive paths from
+  the mod root with forward slashes. The example paths are illustrative.
+  Each listed file loads only when its setting matches the stated value.
+  Multiple rules for a path must all match. Rules filter files already supported
+  by the game under `files/`, `cars/`, `makers/`, `courses/`, `events/`,
+  `liveries/`, `wheels/`, `textures/`, `replacements/` or `shaders/`.
+  They cannot open new paths or run commands. Restart the game if the content
+  was already loaded.
+- An optional `shader` names a parameter for the mod's shader passes. Switches
+  supply 0 or 1, choices supply their zero-based index and sliders supply their
+  number. Keep the option order aligned with the shader. The limit of 16
+  parameters includes existing `[shader.parameters]` entries. Use unique names.
 
 ## GameBanana mods
 
@@ -115,7 +183,7 @@ Return to **Mods** to reorder or remove a mod. ZIP import
 and local management work offline. To look for newer files, choose **Check for
 updates**, open the submission and review the new file. Check its description
 before changing variants. The game keeps the existing folder for single-mod
-updates, preserving per-disc preferences, priority and compatible shader settings.
+updates, preserving per-disc preferences, priority and compatible mod settings.
 If the contents changed locally or an update changes the package layout, back up
 your edits and resolve the conflict before reinstalling.
 

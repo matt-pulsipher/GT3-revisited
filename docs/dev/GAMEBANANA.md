@@ -28,25 +28,35 @@ when priority changes the display order.
 The regular menu opens the selected VFS folder directly. It never creates a
 GameBanana receipt. The browser supplies a storage adapter that also verifies
 the receipt and payload before reading and saving. Both use `vfs/mod_settings`
-to read priority and shader parameters and preserve all other manifest bytes.
+to edit priority, shader parameters and declared options while preserving other manifest bytes.
 The writer rejects linked folders and files, checks for concurrent changes and
 stages a replacement in a temporary subdirectory on the same filesystem.
 Cancel discards the draft.
 
-Keep minus and plus in the two rightmost slots of each numeric row. L2 or the
-setting keyboard's Default key copies just that field's default into the draft.
-A gold value and dot mark a numeric difference from the default, including
-saved overrides. Compare at the game's precision so 1 and 1.0 match. Square resets
-priority (zero if absent) and all numeric shader parameters. Status is a
-per-disc preference and stays unchanged. The active
-profile keeps one small INI file per edited or downloaded folder under
-`mod-defaults/`. Its filename hashes the folder ID. Only a matching SHA-256
-digest of the exact installed manifest allows the editor to use the recorded
-values. Missing or stale records fall back to the current values. Settings saves
-and GT4R/TTR reordering retain the baseline. For an in-game update, read the
-package values before merging overrides and bind them to the resulting file.
-Stage and roll back the defaults with the installation. No launcher metadata
-or GameBanana requests are involved in a reset.
+The reset dialog opens on Cancel. Only an explicit Reset all selection
+changes the draft. Start cannot bypass the question. The editor still needs
+Save changes, and status remains a separate per-disc preference.
+
+See [author-defined settings](../MODDING.md#author-defined-settings) for the
+manifest format. `mod_options` validates defaults and current values for the
+editor, updater and discovery. Native loaders can read the validated strings
+in the selected `ModInfo::settings` map. VFS filtering compares paths already
+discovered in that mod against `[settings.requires]`. The rules never open
+files, evaluate expressions or grant script access. Shader bindings share the
+existing parameter budget. Test with `gt3r_tests gamebanana mod_settings mod_shader`.
+
+For author-defined options, only a section's `value` is mutable. The receipt
+fingerprint protects its schema, defaults, rules and bindings. Check the new
+declarations before preserving a nondefault value by ID. A removed setting,
+different type or invalid selection blocks replacement. Unmodified settings
+take the incoming defaults.
+
+Priority and legacy shader values have no separate factory default. The profile
+stores their initial values in `mod-defaults/` under a hash of the folder ID,
+bound to the exact installed manifest digest. Existing or externally replaced
+files supply their own baseline. For updates, capture package defaults before
+merging player values and commit or roll them back with the installation.
+Resetting does not contact GameBanana or edit launcher records.
 
 ## Requests and lifetime
 
