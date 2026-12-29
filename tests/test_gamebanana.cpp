@@ -17,7 +17,8 @@ Bytes blob(std::string_view text) {
     return {text.begin(), text.end()};
 }
 std::string read(const fs::path& p) {
-    std::ifstream stream(p);
+    // Compare the exact bytes, including CRLF in an author's mod.ini on Windows.
+    std::ifstream stream(p, std::ios::binary);
     return {std::istreambuf_iterator<char>(stream), {}};
 }
 template <class F> bool refused(F work) {
