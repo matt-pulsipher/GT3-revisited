@@ -220,9 +220,10 @@ Client::~Client() { shutdown(); }
 
 void Client::start(std::string directory, bool interactive, Transport transport) {
     auto& s = *impl_;
+    s.stop();
     s.interactive = interactive;
     s.transport = std::move(transport);
-    s.path = directory.empty() ? "" : directory + "retroachievements.login";
+    s.path = interactive ? Account::path_for(directory) : "";
     s.message = "Sign in to load this disc's achievements.";
     if (interactive) retry();
 }
