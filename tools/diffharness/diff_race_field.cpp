@@ -33,24 +33,13 @@ namespace rs = race_setup;
 
 constexpr Pa kCourseTires = 0x0017CC80; // RaceBase::vf40 (this): this+4 the race information
 constexpr Pa kInfoCtor = 0x0018F3E0, kInfoEvent = 0x00179C48, kInfoField = 0x0018F540, kPaints = 0x00176FD0;
-constexpr Pa kNewArray = 0x0027C2D8, kDelete = 0x0027C0C0;
 constexpr Pa kGlobalDb = 0x002EBD88, kRaceState = 0x00351DE0, kLanguage = 0x00352FD8;
 
-std::string fmt(const char* f, auto... a) {
-    char b[512];
-    std::snprintf(b, sizeof b, f, a...);
-    return b;
-}
+using report::fmt;
 
-// A fresh machine with the C runtime, the class check and the heap (operator new[] / delete); the database at `gtar`.
+// rs::fresh_machine with the database at `gtar`.
 u32 fresh(Ee& ee, const Bytes& gtar_bytes) {
-    ee.reset();
-    ee.clear_hle();
-    ee.clear_probes();
-    ee.hle_libc_defaults();
-    ee.hle(rs::kClassCheck, [](Ee& e) { e.set_v0(1); }, "class check");
-    ee.hle(kNewArray, [](Ee& e) { e.set_v0(e.alloc(std::max<u32>(u32(e.a(0)), 16))); }, "operator new[]");
-    ee.hle(kDelete, [](Ee&) {}, "operator delete");
+    rs::fresh_machine(ee);
     return ee.alloc_bytes(gtar_bytes);
 }
 
@@ -69,27 +58,12 @@ ex::Equipment entry_equipment(Ee& ee, u32 entry) {
     return ex::equipment_image(ByteSpan(img.data(), img.size()));
 }
 
-bool load(DiffContext& ctx, data::CarDatabase& db, Bytes& gtar) {
-    Volume& vol = ctx.disc->volume();
-    if (!db.load(vol)) {
-        ctx.check(false, "database load: " + db.error());
-        return false;
-    }
-    const Volume::Entry* e = vol.find(db_path(vol));
-    if (!e) {
-        ctx.check(false, db_path(vol) + " not found");
-        return false;
-    }
-    gtar = vol.read(*e);
-    return true;
-}
-
 } // namespace
 
 DIFF_TEST_ALL(race_course_tires_exact, "the course's tyres RaceBase::vf40 0x17CC80 vs sim::exact::course_tires, every car") {
     data::CarDatabase db;
     Bytes gtar_bytes;
-    if (!load(ctx, db, gtar_bytes)) return;
+    if (!rs::load_database(ctx, db, gtar_bytes)) return;
     std::vector<std::string> labels;
     for (const data::Car& c : db.cars()) labels.push_back(c.label);
     for (const data::CarVariant& v : db.variants()) labels.push_back(v.label);
@@ -151,7 +125,7 @@ DIFF_TEST_ALL(race_course_tires_exact, "the course's tyres RaceBase::vf40 0x17CC
 DIFF_TEST_ALL(gt_field_exact, "GT Mode's field: RaceGTmodeInformation vf12 (the draw, 0x238550) vs race::draw_opponents, exact_equipment") {
     data::CarDatabase db;
     Bytes gtar_bytes;
-    if (!load(ctx, db, gtar_bytes)) return;
+    if (!rs::load_database(ctx, db, gtar_bytes)) return;
     std::string err;
     const ex::ProgramData* tables = start_setup::program_data(ctx, err);
     if (!tables) {

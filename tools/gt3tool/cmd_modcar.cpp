@@ -55,11 +55,7 @@ bool is_ini(const std::string& n) { return n.size() > 4 && to_lower(n.substr(n.s
 
 // A .ini file, a mod (has cars/), or a mods folder (holds mods).
 void collect(const std::string& path, std::vector<std::string>& out) {
-    if (path.rfind("disc:", 0) == 0) {
-        out.push_back(path);
-        return;
-    }
-    if (!host_is_directory(path)) {
+    if (path.rfind("disc:", 0) == 0 || !host_is_directory(path)) {
         out.push_back(path);
         return;
     }

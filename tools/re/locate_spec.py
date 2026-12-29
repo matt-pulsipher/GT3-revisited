@@ -188,9 +188,9 @@ def table_site(P, start, size, prefer, gp_loads=False):
             if hi is None or f is None or P.func_of(hi) != f:
                 continue
             if hi != a:
-                got = (((P.word(hi) & 0xFFFF) << 16) + vm_sext(w)) & 0xFFFFFFFF
+                got = (((P.word(hi) & 0xFFFF) << 16) + bm.vm_sext(w)) & 0xFFFFFFFF
             else:
-                got = (P.gp + vm_sext(w)) & 0xFFFFFFFF
+                got = (P.gp + bm.vm_sext(w)) & 0xFFFFFFFF
             if got != to or (op != 9 and (op < 0x20 or (hi == a and not gp_loads))):
                 continue
             key = (to != start, f not in prefer, op != 9, to - start, a)
@@ -218,7 +218,7 @@ def scan_site(P, start, size, prefer):
                 v = P.word(a)
                 op, rs, rt = v >> 26, (v >> 21) & 31, (v >> 16) & 31
                 if (op == 9 or 0x20 <= op) and op not in (0x2F, 0x33) and rs == r:
-                    to = (((w & 0xFFFF) << 16) + vm_sext(v)) & 0xFFFFFFFF
+                    to = (((w & 0xFFFF) << 16) + bm.vm_sext(v)) & 0xFFFFFFFF
                     if start <= to < start + size:
                         key = (to != start, f not in prefer, op != 9, to - start, a)
                         if best is None or key < best[0]:
@@ -233,11 +233,6 @@ def scan_site(P, start, size, prefer):
                         0x20 <= op < 0x28 and rt == r):
                     break
     return best[1] if best else None
-
-
-def vm_sext(w):
-    v = w & 0xFFFF
-    return v - 0x10000 if v & 0x8000 else v
 
 
 def main(argv=None):

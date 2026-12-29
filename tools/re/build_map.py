@@ -231,11 +231,8 @@ class Build(vm.Prog):
                 val.pop(rs, None)  # added to something: an offset or an address, not a value of the source
                 val.pop(rt, None)
             # whatever else reads a built value uses it as a constant; a register written loses what it held
-            if op == 0 and k not in (Insn.JR, Insn.JALR):
-                for r in (rs, rt):
-                    if r in val:
-                        settle(r)
-            elif op in (0x08, 0x0A, 0x0B, 0x0C, 0x0E, 0x18, 0x1C) or k == Insn.BRANCH:
+            if (op == 0 and k not in (Insn.JR, Insn.JALR)) or (
+                    op in (0x08, 0x0A, 0x0B, 0x0C, 0x0E, 0x18, 0x1C) or k == Insn.BRANCH):
                 for r in (rs, rt):
                     if r in val:
                         settle(r)

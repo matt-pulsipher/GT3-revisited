@@ -37,6 +37,22 @@ void unary(DiffContext& ctx, u32 fn, Gen gen, Ref ref, double abs_tol, double re
         ctx.expect_near(orig, ref(x), abs_tol, rel_tol, [&] { return "x=" + f2s(x); });
     }
 }
+
+// Random arguments, ctx.iterations * 20 of them, in turn: uniform in (-w0, w0), (-w1, w1) and (-w2, w2), then any sign and
+// mantissa with an exponent field of base .. base + count - 1.
+void push_random(DiffContext& ctx, std::vector<u32>& xs, float w0, float w1, float w2, u32 base, u32 count) {
+    for (int i = 0; i < ctx.iterations * 20; ++i) {
+        switch (i % 4) {
+        case 0: xs.push_back(ps2f::from_host(ctx.rng.uniform(-w0, w0))); break;
+        case 1: xs.push_back(ps2f::from_host(ctx.rng.uniform(-w1, w1))); break;
+        case 2: xs.push_back(ps2f::from_host(ctx.rng.uniform(-w2, w2))); break;
+        default: {
+            const u32 b = u32(ctx.rng.next());
+            xs.push_back((b & 0x807FFFFFu) | ((base + b % count) << 23));
+        }
+        }
+    }
+}
 } // namespace
 
 DIFF_TEST(libm_sinf, "sinf 0x26A5F0 vs std::sin") {
@@ -81,17 +97,7 @@ DIFF_TEST_ALL(libm_trig_exact, "sinf 0x26A5F0 / cosf 0x26A1A0 / sincosf 0x26A4D0
         u32 c = ps2f::from_host(float(k * (std::numbers::pi / 2)));
         for (int d = -3; d <= 3; ++d) xs.push_back(c + u32(d));
     }
-    for (int i = 0; i < ctx.iterations * 20; ++i) {
-        switch (i % 4) {
-        case 0: xs.push_back(ps2f::from_host(ctx.rng.uniform(-4.0f, 4.0f))); break;
-        case 1: xs.push_back(ps2f::from_host(ctx.rng.uniform(-50.0f, 50.0f))); break;
-        case 2: xs.push_back(ps2f::from_host(ctx.rng.uniform(-2000.0f, 2000.0f))); break;
-        default: {
-            u32 b = u32(ctx.rng.next());
-            xs.push_back((b & 0x807FFFFFu) | ((100 + b % 52) << 23)); // 2^-27 .. 2^24
-        }
-        }
-    }
+    push_random(ctx, xs, 4.0f, 50.0f, 2000.0f, 100, 52); // 2^-27 .. 2^24
     u32 ps = ctx.ee.alloc(16), pc = ctx.ee.alloc(16);
     for (u32 xb : xs) {
         u32 os = ctx.ee.call(pa(kSinf), {Arg::fbits(xb)}).f0, oc = ctx.ee.call(pa(kCosf), {Arg::fbits(xb)}).f0;
@@ -118,17 +124,7 @@ DIFF_TEST_ALL(libm_atan_exact, "atanf 0x26A088 / atan2f 0x269FC8 vs ee::atan / a
                            0x7F800000u, 0xFF800000u, 0x7FFFFFFFu, 0xFFFFFFFFu};
     for (u32 edge : {0x3ED413CDu, 0x401A827Au, 0x3F800000u})
         for (int d = -4; d <= 4; ++d) xs.push_back(edge + u32(d)), xs.push_back((edge + u32(d)) | 0x80000000u);
-    for (int i = 0; i < ctx.iterations * 20; ++i) {
-        switch (i % 4) {
-        case 0: xs.push_back(ps2f::from_host(ctx.rng.uniform(-3.0f, 3.0f))); break;
-        case 1: xs.push_back(ps2f::from_host(ctx.rng.uniform(-100.0f, 100.0f))); break;
-        case 2: xs.push_back(ps2f::from_host(ctx.rng.uniform(-0.5f, 0.5f))); break;
-        default: {
-            u32 b = u32(ctx.rng.next());
-            xs.push_back((b & 0x807FFFFFu) | ((b % 256) << 23)); // any exponent
-        }
-        }
-    }
+    push_random(ctx, xs, 3.0f, 100.0f, 0.5f, 0, 256); // any exponent
     for (u32 xb : xs) {
         const u32 o = ctx.ee.call(pa(kAtanf), {Arg::fbits(xb)}).f0;
         ctx.expect_eq(o, ee::atan(ee::F::raw(xb)).bits, [&] {
@@ -174,17 +170,7 @@ DIFF_TEST_ALL(libm_tan_exact, "tanf 0x26A6C0 vs ee::tan, bit for bit") {
             const u32 e = ps2f::from_host(float(m) * 0.78539816f) + u32(d);
             xs.push_back(e), xs.push_back(e | 0x80000000u);
         }
-    for (int i = 0; i < ctx.iterations * 20; ++i) {
-        switch (i % 4) {
-        case 0: xs.push_back(ps2f::from_host(ctx.rng.uniform(-3.0f, 3.0f))); break;
-        case 1: xs.push_back(ps2f::from_host(ctx.rng.uniform(-100.0f, 100.0f))); break;
-        case 2: xs.push_back(ps2f::from_host(ctx.rng.uniform(-0.8f, 0.8f))); break;
-        default: {
-            u32 b = u32(ctx.rng.next());
-            xs.push_back((b & 0x807FFFFFu) | ((b % 160) << 23)); // exponents up to 2^32
-        }
-        }
-    }
+    push_random(ctx, xs, 3.0f, 100.0f, 0.8f, 0, 160); // exponents up to 2^32
     for (u32 xb : xs) {
         const u32 o = ctx.ee.call(pa(kTanf), {Arg::fbits(xb)}).f0;
         ctx.expect_eq(o, ee::tan(ee::F::raw(xb)).bits, [&] {
@@ -200,23 +186,12 @@ DIFF_TEST_ALL(libm_tan_exact, "tanf 0x26A6C0 vs ee::tan, bit for bit") {
 // ln 2), the scale's ends (k + 127 at 0 and 255), zeros, denormals, Inf / NaN patterns, the largest values and random
 // arguments over the range the display's callers use and far past it.
 DIFF_TEST_ALL(libm_exp_exact, "expf 0x26A270 vs ee::exp (the later builds' vs ee::exp_later), bit for bit") {
-    constexpr u32 kExpf = 0x0026A270;
     const bool later = sim::concept_program(program()), folded = program() >= Program::ConceptGenevaEu;
     std::vector<u32> xs = {0x00000000u, 0x80000000u, 0x00000001u, 0x80000001u, 0x007FFFFFu, 0x3F800000u, 0xBF800000u,
                            0x7F800000u, 0xFF800000u, 0x7FFFFFFFu, 0xFFFFFFFFu, 0x7F7FFFFFu, 0xFF7FFFFFu};
     for (int m = -130; m <= 130; ++m) // the steps of k (m ln 2) and the scale's ends
         for (int d = -2; d <= 2; ++d) xs.push_back(ps2f::from_host(float(m) * 0.6931472f) + u32(d));
-    for (int i = 0; i < ctx.iterations * 20; ++i) {
-        switch (i % 4) {
-        case 0: xs.push_back(ps2f::from_host(ctx.rng.uniform(-10.0f, 10.0f))); break;
-        case 1: xs.push_back(ps2f::from_host(ctx.rng.uniform(-90.0f, 90.0f))); break;
-        case 2: xs.push_back(ps2f::from_host(ctx.rng.uniform(-0.7f, 0.7f))); break;
-        default: {
-            const u32 b = u32(ctx.rng.next());
-            xs.push_back((b & 0x807FFFFFu) | ((b % 140) << 23)); // exponents up to 2^12
-        }
-        }
-    }
+    push_random(ctx, xs, 10.0f, 90.0f, 0.7f, 0, 140); // exponents up to 2^12
     for (u32 xb : xs) {
         const u32 o = ctx.ee.call(pa(kExpf), {Arg::fbits(xb)}).f0;
         const ee::F x = ee::F::raw(xb);

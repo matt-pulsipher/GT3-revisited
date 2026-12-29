@@ -191,6 +191,9 @@ private:
     void exec_regimm(u32 op);
     void branch(bool taken, s32 off, bool likely);
     void check_call(u32 target);
+    // R5900 DIV / DIVU semantics for one 32-bit pair; writes sign-extended lo/hi (ee_mmi.cpp).
+    static void div_s(s32 n, s32 d, u64& lo, u64& hi);
+    static void div_u(u32 n, u32 d, u64& lo, u64& hi);
 
     Bytes ram_, pristine_;
     std::array<u8, kScratchSize> scratch_{};
