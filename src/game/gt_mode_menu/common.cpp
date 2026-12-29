@@ -19,8 +19,6 @@ MenuState& menu_state() {
 }
 
 std::string cr(s64 v) { return format_credits(v) + " Cr."; } // log lines (English, not shown in the game)
-std::string cr_pre(s64 v) { return credits_text(v); }
-std::string cr_num(s64 v) { return format_credits(v); }
 
 std::string car_name(const GtMode& gt, const std::string& label) {
     const data::Car* c = gt.db().car(label);

@@ -305,7 +305,7 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
     if (std::exchange(practice_pit_exit_, false)) flying_start_signal(app); // free practice: START out of the pit lane
     // The pre-race shot's cuts, and its cut to the player's view, dissolve over 1 s
     // (presentation §B3).
-    if (live_camera() && race::start_shot_dissolve(frames_to_signal())) start_dissolve(1.0f);
+    if (live_camera() && race::start_shot_dissolve(frames_to_signal())) dissolve_.start(1.0f);
     // Races: the race's clock (0 = GO, the same for every car).
     bool lap_done = !holding && track_->lap_update(s.position, field_ ? std::max(field_->race_time(), 0.0) : race_time_);
     const bool timer_updated = !holding;
@@ -842,7 +842,7 @@ void RaceScreen::update_drive(App& app, double dt) {
     update_race_camera(pad, cam_dt);
     if (director_.take_aim_cut()) aim_left_ = aim_total_ = 0; // a new shot ends the aim's move (presentation §G4e)
     update_shot_filter();
-    if (const float d = director_.take_dissolve(); d > 0) start_dissolve(d); // a course record's own
+    if (const float d = director_.take_dissolve(); d > 0) dissolve_.start(d); // a course record's own
 
     // (A car the computer drives sends nothing, physics §1.2; nor an online race while its window is away, focus_quiet_.)
     bool feel = rumble_on_ && !replaying_ && !demo_ && !race_preview_ && !focus_quiet_;

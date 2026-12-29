@@ -229,26 +229,22 @@ void draw_prize_reason(const PageRef& ref, const std::string& page, DrawList& ou
 // widget_art.cpp.)
 void draw_race_buttons(const MenuController& ctl, GtModeSession& s, const PageRef& ref, const std::string& page,
                        DrawList& out) {
-    if (starts(page, "r/") && ref.flow) {
-        for (int i = 0; i < int(ctl.items().size()); ++i) {
-            const MenuController::ItemState& it = ctl.items()[size_t(i)];
-            if (!it.flow || !it.element || it.flow->action != "set_race_code") continue;
-            if (i == ctl.focus())
-                if (auto rules = s.gt().rules(it.flow->name))
-                    if (const Element* doc = hidden_element(ref.layout(), rules->course + "_doc"))
-                        for (const menu::Layer& l : ref.layout().layers)
-                            for (const Element& bar : l.elements)
-                                if (bar.name == "bar_text1" || bar.name == "bar_text") {
-                                    menu::ElementDraw d;
-                                    d.scene = ref.scene;
-                                    d.element = doc;
-                                    d.has_box = true;
-                                    d.box = {bar.x, bar.y, bar.w, bar.h};
-                                    d.z = bar.z + 0.01f;
-                                    out.push_back(d);
-                                }
-        }
-    }
+    const MenuController::ItemState* it = ctl.focused();
+    if (!starts(page, "r/") || !ref.flow || !it || !it->flow || !it->element || it->flow->action != "set_race_code")
+        return;
+    if (auto rules = s.gt().rules(it->flow->name))
+        if (const Element* doc = hidden_element(ref.layout(), rules->course + "_doc"))
+            for (const menu::Layer& l : ref.layout().layers)
+                for (const Element& bar : l.elements)
+                    if (bar.name == "bar_text1" || bar.name == "bar_text") {
+                        menu::ElementDraw d;
+                        d.scene = ref.scene;
+                        d.element = doc;
+                        d.has_box = true;
+                        d.box = {bar.x, bar.y, bar.w, bar.h};
+                        d.z = bar.z + 0.01f;
+                        out.push_back(d);
+                    }
 }
 
 // Expert mode (ours): a race's entry page ("r/<league>/<race>_entry") shows, while Expert mode is on, the rules the race

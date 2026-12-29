@@ -810,8 +810,7 @@ bool add_mod_car(CarDatabase& db, const ModCarDef& def, std::string* error, cons
         if (!part_table || ti == 2) continue; // steer records are shared ("n", "n1")
         if (def.electric && engine_part_table(ti)) continue;
         TableId t = TableId(ti);
-        std::vector<ByteSpan> rows = db.table(t).records;
-        for (ByteSpan r : rows) {
+        for (ByteSpan r : db.table(t).records) {
             if (r.size() < 16 || rd64(r, 8) != donor_code) continue;
             u64 id = rd64(r, 0);
             // Race bodies use other models; electric cars keep only their stock gearing/driveline.

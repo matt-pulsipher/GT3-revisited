@@ -121,8 +121,6 @@ std::vector<int> license_slots_for(const menu::flow::GameRequest& r) {
     return {lic * game::kTestsPerLicense + test};
 }
 
-bool hash_equal(const std::array<u8, 32>& a, const std::array<u8, 32>& b) { return a == b; }
-
 std::array<u8, 32> text_sha256(const std::string& text) {
     return sha256(ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size()));
 }
@@ -166,7 +164,7 @@ std::array<u8, 32> career_sha256(const xs::LaunchMetadata& launch, const std::st
 // As it was saved at the suspend, or as it was in memory then (an arcade race since has saved that).
 bool career_matches(const xs::LaunchMetadata& launch, const std::string& text) {
     const std::array<u8, 32> now = career_sha256(launch, text);
-    return hash_equal(now, launch.base_save_state_sha256) || hash_equal(now, launch.capture_live_state_sha256);
+    return now == launch.base_save_state_sha256 || now == launch.capture_live_state_sha256;
 }
 
 std::string differing_record_keys(const std::string& a_text, const std::string& b_text) {
@@ -506,7 +504,7 @@ bool restore_career(const xs::LaunchMetadata& launch,
         return false;
     }
     const std::string reconstructed_text = apply_career_delta(base_text, launch.career_delta_lines);
-    if (!hash_equal(career_sha256(launch, reconstructed_text), launch.capture_live_state_sha256)) {
+    if (career_sha256(launch, reconstructed_text) != launch.capture_live_state_sha256) {
         if (error) *error = "career reconstruction proof failed";
         return false;
     }

@@ -31,7 +31,6 @@ bool run_counter(Show& sh, const GameState& st, bool confirm) {
 
 } // namespace
 
-bool counter_done(const Show& sh) { return sh.counter.state == 3; }
 bool trophy_ok() {
     const MenuState& ms = menu_state();
     return ms.show && ms.show->counter.done_frame >= 0 &&
@@ -72,8 +71,6 @@ bool car_get_holding() {
     const MenuState& ms = menu_state();
     return ms.show && ms.show->page == "car_get" && !ms.show->car_get.roulette.released;
 }
-
-bool car_get_ok() { return !car_get_holding(); }
 
 namespace {
 

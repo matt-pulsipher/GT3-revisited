@@ -441,14 +441,12 @@ void add_custom_league(MenuScene& scene, const EventPlan& plan, const MblFile& m
     row.x += dx, row.y += dy;
     // The disc's row is a picture of its name: ours is the name in the menu font, with the
     // focused look's colours.
-    std::optional<std::array<menu::Rgba, 4>> focus_colors;
-    if (!row.alt.empty()) focus_colors = row.alt.front().colors;
-    std::vector<Element> alt = row.alt;
+    const std::vector<Element>& alt = le->alt; // (set_name_text clears row's)
     set_name_text(row, kCustomTitle);
     if (!alt.empty()) {
         Element a = row;
         a.name = std::string(kCustomItem) + "_a";
-        if (focus_colors) a.text->color = {(*focus_colors)[0].r, (*focus_colors)[0].g, (*focus_colors)[0].b, 0x80};
+        if (const auto& c = alt.front().colors) a.text->color = {(*c)[0].r, (*c)[0].g, (*c)[0].b, 0x80};
         a.z = alt.front().z;
         row.alt.push_back(std::move(a));
         row.type = u16(row.type | Element::kAlt);

@@ -20,10 +20,6 @@ namespace {
 
 using namespace gt3r::menu;
 
-bool ends_with(const std::string& s, std::string_view suf) {
-    return s.size() >= suf.size() && s.compare(s.size() - suf.size(), suf.size(), suf) == 0;
-}
-
 std::string hex_rgba(const Rgba& c) {
     char b[16];
     std::snprintf(b, sizeof(b), "%02x%02x%02x%02x", c.r, c.g, c.b, c.a);
@@ -167,9 +163,10 @@ int cmd_survey(Disc& disc, const Args&) {
     std::map<std::string, Stat> st;
     size_t pages = 0, elements = 0, images = 0, image_fail = 0;
     for (const auto& e : disc.volume().entries()) {
-        std::string kind = ends_with(e.path, ".pmb") ? "pmb" : ends_with(e.path, ".mbl") ? "mbl"
-                           : ends_with(e.path, ".imgs")                                   ? "imgs"
-                                                                                          : "";
+        std::string kind = e.path.ends_with(".pmb")    ? "pmb"
+                           : e.path.ends_with(".mbl")  ? "mbl"
+                           : e.path.ends_with(".imgs") ? "imgs"
+                                                       : "";
         if (kind.empty()) continue;
         Stat& s = st[kind];
         ++s.total;

@@ -15,21 +15,19 @@ using ee::F;
 constexpr float kPi = 3.14159265f;
 constexpr float kToDeg = 57.29578f;
 
-F f(float x) { return F(x); }
-
 // fn_00206260: a - b, brought into -180 .. 180 by one turn.
 F diff(F a, F b) {
     F d = a - b;
-    if (f(180.0f) < d) d = d - f(360.0f);
-    if (d < f(-180.0f)) d = d + f(360.0f);
+    if (F(180.0f) < d) d = d - F(360.0f);
+    if (d < F(-180.0f)) d = d + F(360.0f);
     return d;
 }
 
 // fn_002062B0: into 0 .. 360 by whole turns (truncated), from below as 360 - (|a| mod 360).
 F wrap360(F a) {
-    const F turn = f(360.0f);
+    const F turn = F(360.0f);
     if (turn < a) a = a - ee::int_to_f(ee::to_int(a / turn)) * turn;
-    if (a < f(0.0f)) {
+    if (a < F(0.0f)) {
         a = -a;
         a = a - ee::int_to_f(ee::to_int(a / turn)) * turn;
         a = turn - a;
@@ -39,14 +37,14 @@ F wrap360(F a) {
 
 // fn_00206460 on the curve fn_00206330(1, 0, 2): ((0 t - 0.5) t + 1) t 2, t clamped to 0 .. 1.
 F ease(F t) {
-    if (t < f(0.0f)) t = f(0.0f);
-    if (f(1.0f) < t) t = f(1.0f);
-    F p = f(0.0f) * t;
-    p = p + f(-0.5f);
+    if (t < F(0.0f)) t = F(0.0f);
+    if (F(1.0f) < t) t = F(1.0f);
+    F p = F(0.0f) * t;
+    p = p + F(-0.5f);
     p = p * t;
-    p = p + f(1.0f);
+    p = p + F(1.0f);
     p = p * t;
-    return p * f(2.0f);
+    return p * F(2.0f);
 }
 
 } // namespace
@@ -76,29 +74,29 @@ void OperatorNoise::step(float amp_in) {
     } else {
         calls = 0;
         F amp = F(amp_in);
-        if (amp < f(0.0f)) amp = -amp;
-        if (f(1.0f) < amp) amp = f(1.0f);
+        if (amp < F(0.0f)) amp = -amp;
+        if (F(1.0f) < amp) amp = F(1.0f);
         const F p = amp * F::raw(0xBE2147A8u) + F::raw(0x3F7E4B17u); // -0.1575, 0.99333
         if (p < r) {
             rng.next();
             (void)rng.rand01(); // a draw whose value is never used
             const F r3 = F(rng.rand01());
             frames = 0;
-            target = (((r3 * f(0.8f)) + f(0.2f)) * f(256.0f) - f(128.0f)).host();
+            target = (((r3 * F(0.8f)) + F(0.2f)) * F(256.0f) - F(128.0f)).host();
         }
     }
     // fn_00206E68: v += (60 n (target - x) - 10 v) / 60, x += v / 60 (n the frames, at least 1).
     if (frames <= 0) ++frames;
     const F n = ee::int_to_f(frames);
-    F a = n * f(60.0f);
+    F a = n * F(60.0f);
     const F e = F(target) - F(x);
-    const F b = F(v) * f(-10.0f);
+    const F b = F(v) * F(-10.0f);
     a = a * e;
     a = a + b;
-    a = a / f(60.0f);
+    a = a / F(60.0f);
     const F nv = F(v) + a;
     v = nv.host();
-    x = (F(x) + nv / f(60.0f)).host();
+    x = (F(x) + nv / F(60.0f)).host();
 }
 
 void AimFilter::push(float theta) {
@@ -111,17 +109,17 @@ void AimFilter::push(float theta) {
 
 float AimFilter::lead(float k_in) const {
     const F k = F(k_in);
-    const F d = F(delta) * f(5.0f);
+    const F d = F(delta) * F(5.0f);
     const F at = F(newest) + d;
-    if (f(0.0f) < d) {
-        const F kp = k * ease(d / (k * f(3.0f)));
-        if (!(kp < f(0.0f))) return (at + kp).host();
+    if (F(0.0f) < d) {
+        const F kp = k * ease(d / (k * F(3.0f)));
+        if (!(kp < F(0.0f))) return (at + kp).host();
         const F nd = -kp;
-        return (at + (-k) * ease(nd / (k * f(3.0f)))).host();
+        return (at + (-k) * ease(nd / (k * F(3.0f)))).host();
     }
-    if (d < f(0.0f)) {
+    if (d < F(0.0f)) {
         const F nd = -d;
-        return (at + (-k) * ease(nd / (k * f(3.0f)))).host();
+        return (at + (-k) * ease(nd / (k * F(3.0f)))).host();
     }
     return (at + d).host();
 }
@@ -129,8 +127,8 @@ float AimFilter::lead(float k_in) const {
 float AimFilter::reset(float cur, float target, float k, int mode_in, float scale, u32 seed) {
     F c = F(cur);
     if (mode_in == 1) { // scale ((k 0.4) cos(cur))
-        const F a = c * f(kPi) / f(180.0f);
-        F off = F(k) * f(0.4f);
+        const F a = c * F(kPi) / F(180.0f);
+        F off = F(k) * F(0.4f);
         off = off * ee::cos(a);
         off = F(scale) * off;
         c = c - off;
@@ -149,8 +147,8 @@ float AimFilter::step(float theta_in, float k_in, float scale, bool full_gain) {
     const F k = F(k_in);
     F theta = F(theta_in);
     if (mode == 1) { // ((scale 0.4) k) cos(theta)
-        const F a = theta * f(kPi) / f(180.0f);
-        F off = F(scale) * f(0.4f);
+        const F a = theta * F(kPi) / F(180.0f);
+        F off = F(scale) * F(0.4f);
         off = off * k;
         off = off * ee::cos(a);
         theta = theta - off;
@@ -160,41 +158,41 @@ float AimFilter::step(float theta_in, float k_in, float scale, bool full_gain) {
     const F e0 = diff(theta, F(out));
     F e = ahead - theta;
     e = e0 + e;
-    F g = (F(noise.value()) + f(1.0f)) * f(0.5f);
-    g = g + f(0.2f);
-    if (full_gain) g = f(1.0f);
-    F a = g * f(300.0f);
+    F g = (F(noise.value()) + F(1.0f)) * F(0.5f);
+    g = g + F(0.2f);
+    if (full_gain) g = F(1.0f);
+    F a = g * F(300.0f);
     a = a * e;
-    a = a + F(v) * f(-30.0f);
-    a = a / f(60.0f);
+    a = a + F(v) * F(-30.0f);
+    a = a / F(60.0f);
     F dv = a + a;
     if (!full_gain) {
-        if (f(0.0f) < dv) {
-            if (f(25.0f) < dv) dv = f(25.0f);
-        } else if (dv < f(-25.0f)) {
-            dv = f(-25.0f);
+        if (F(0.0f) < dv) {
+            if (F(25.0f) < dv) dv = F(25.0f);
+        } else if (dv < F(-25.0f)) {
+            dv = F(-25.0f);
         }
     }
     F nv = F(v) + dv;
-    if (nv < f(0.0f)) {
-        if (nv < f(-250.0f)) nv = f(-250.0f);
-    } else if (f(250.0f) < nv) {
-        nv = f(250.0f);
+    if (nv < F(0.0f)) {
+        if (nv < F(-250.0f)) nv = F(-250.0f);
+    } else if (F(250.0f) < nv) {
+        nv = F(250.0f);
     }
     v = nv.host();
-    out = wrap360(F(out) + nv / f(60.0f)).host();
+    out = wrap360(F(out) + nv / F(60.0f)).host();
     return out;
 }
 
 float ZoomSpring::step(float want, float progress) {
     const F x0 = F(x), w = F(want);
-    F pull = (w - x0) * f(30.0f);
+    F pull = (w - x0) * F(30.0f);
     if (x0 < w) pull = pull * F(progress);
-    F nv = F(v) + (pull + F(v) * f(-10.0f)) / f(60.0f);
-    if (f(10.0f) < nv) nv = f(10.0f);
-    if (nv < f(-30.0f)) nv = f(-30.0f);
+    F nv = F(v) + (pull + F(v) * F(-10.0f)) / F(60.0f);
+    if (F(10.0f) < nv) nv = F(10.0f);
+    if (nv < F(-30.0f)) nv = F(-30.0f);
     v = nv.host();
-    x = (x0 + nv / f(60.0f)).host();
+    x = (x0 + nv / F(60.0f)).host();
     return x;
 }
 
@@ -234,14 +232,14 @@ CourseCameraAim::Out CourseCameraAim::step(const In& in) {
         // The bob: a second spring, its odds raised by the yaw's speed, tips the pitch by up to
         // a third of min(k, 5) degrees as the camera pans.
         F pan = F(yaw_.v);
-        if (f(30.0f) <= pan) pan = f(30.0f);
-        if (pan <= f(-30.0f)) pan = f(-30.0f);
-        bob_.step((pan / f(30.0f)).host());
-        const F k5 = f(5.0f) < k ? f(5.0f) : k;
-        F tip = F(bob_.value()) / f(3.0f);
+        if (F(30.0f) <= pan) pan = F(30.0f);
+        if (pan <= F(-30.0f)) pan = F(-30.0f);
+        bob_.step((pan / F(30.0f)).host());
+        const F k5 = F(5.0f) < k ? F(5.0f) : k;
+        F tip = F(bob_.value()) / F(3.0f);
         tip = tip * k5;
         tip = tip * pan;
-        tip = tip / f(30.0f);
+        tip = tip / F(30.0f);
         o.pitch = (F(o.pitch) + tip).host();
     } else { // aimed at its target curves: no filter
         o.yaw = yaw_raw, o.pitch = pitch_raw;

@@ -1756,7 +1756,7 @@ current camera CM + 0x5D4 + 0x24C0 v):
   recursive) over the frame with FIX = trunc(128 min(clamp(timer, 0, 1), 0.8))
   (`fn_00209498`). Footage (61.22 s): 0.8^(k+1).
 - **Order**: the grade, the dissolve, the trail, then the 2-D layer.
-- Ours: `race::DissolveClock` (`RaceScreen::start_dissolve`: mode-1 cuts, `restart_director`,
+- Ours: `race::DissolveClock` (`RaceScreen::dissolve_.start`: mode-1 cuts, `restart_director`,
   the modes 0 / 3 car change, `ReplayDirector::take_dissolve` for records), `ShotLook::step` /
   `trail_weight`; View3D keeps every picture (a GPU copy) and draws the frozen and the last one
   over the graded frame (`DrawOptions::snapshot / dissolve / trail / keep_last`).

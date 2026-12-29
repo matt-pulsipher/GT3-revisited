@@ -1100,7 +1100,6 @@ public:
     // --- the player's car ---
     const CarView& car(int i) const { return cars_[size_t(i)]; }
     const ex::Car& record(int i) const { return race_->cars()[size_t(i)]; }
-    void player_step(const sim::ControlInputs& in, double dt) { step(in, dt); }
     // 0x1E3C78 on the race's AI course: the AI drives car i on.
     bool drive_on(int i) {
         if (play_) return true; // (a replay has it among its changes)
@@ -1437,7 +1436,7 @@ bool ExactLaps::wrong_way() const { return (f_.record(0).x535 & 1) != 0; }
 std::vector<LapCrossing> ExactLaps::lap_crossings() const { return f_.player_crossings(); }
 double ExactLaps::race_distance() const { return f_.player_distance(); }
 
-void ExactPlayer::step(const sim::ControlInputs& in, double dt) { f_.player_step(in, dt); }
+void ExactPlayer::step(const sim::ControlInputs& in, double dt) { f_.step(in, dt); }
 const sim::VehicleState& ExactPlayer::state() const { return f_.car(car_).state; }
 const sim::VehicleSetup& ExactPlayer::setup() const { return f_.car(car_).setup; }
 float ExactPlayer::boost() const { return f_.car(car_).tel.boost; }

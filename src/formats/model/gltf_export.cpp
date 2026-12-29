@@ -693,10 +693,8 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
                     const Tex1::ClutAnimation& a = anims[ai];
                     std::vector<float> secs;
                     for (const Tex1::ClutAnimation::Frame& f : a.frames) secs.push_back(f.seconds);
-                    std::vector<u32> sources;
-                    for (const Tex1::ClutAnimation::Frame& f : a.frames) sources.push_back(f.source);
                     std::string src;
-                    for (size_t k = 0; k < sources.size(); ++k) src += (k ? "," : "") + std::to_string(sources[k]);
+                    for (size_t k = 0; k < a.frames.size(); ++k) src += (k ? "," : "") + std::to_string(a.frames[k].source);
                     layer_extras += std::string(ai ? "," : "") + "{\"group\":" + std::to_string(a.group) + ",\"mode\":" +
                                     std::to_string(a.mode) + ",\"words\":" + std::to_string(a.words) + ",\"target\":" +
                                     std::to_string(a.target) + ",\"seconds\":" + list(secs.data(), int(secs.size())) +

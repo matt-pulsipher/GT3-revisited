@@ -2374,7 +2374,7 @@ private:
             a->touch().controls().configure(n);
             a->save_config();
         };
-        bool desktop = touch_hidden();
+        bool desktop = !platform::is_mobile();
         if (desktop) info("On this computer", "Only used with a touchscreen");
         add(Row::Kind::Preview, "Preview", "");
         const bool custom = c.customized(TouchLayout::Driving) || c.customized(TouchLayout::Menu);
@@ -2757,8 +2757,6 @@ private:
     }
 
     // --- behaviour ---------------------------------------------------------
-
-    static bool touch_hidden() { return !platform::is_mobile(); }
 
     int first_selectable() const {
         for (size_t i = 0; i < rows_.size(); ++i)

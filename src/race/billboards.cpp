@@ -47,8 +47,7 @@ scene::Model Billboards::build(ByteSpan b, const std::string& name, std::vector<
     try {
         if (tex_off < b.size() && Tex1::is_tex1(b.subspan(tex_off))) {
             ByteSpan td = b.subspan(tex_off);
-            Tex1 tex = Tex1::parse(td);
-            set = tex;
+            const Tex1& tex = set.emplace(Tex1::parse(td));
             GsMemory gs;
             tex.upload(td, gs);
             // (Textures fed by CLUT animations: in the animations' state.)

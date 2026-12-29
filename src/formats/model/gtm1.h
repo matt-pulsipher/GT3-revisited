@@ -521,7 +521,6 @@ private:
     Gtm1 g_;                                // over programs_
     RunParams run_;
     std::vector<u32> nodes_;
-    std::vector<Gtm1::Animator> animators_;
     std::vector<float> values_; // per animator: the angle or phase
     std::map<u32, u32> operands_;
     std::map<Key, Part> parts_;

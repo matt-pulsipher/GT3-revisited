@@ -18,8 +18,6 @@ namespace gt3r {
 
 namespace {
 
-bool starts(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }
-
 // This conversion is for the disc's encoded strings. Mod files already contain UTF-8.
 std::string ascii(const std::string& s) {
     std::string out;
@@ -39,7 +37,7 @@ std::map<std::string, std::string> game_menu_titles(const Vfs& vfs, const std::s
         menu::MblFile mbl = menu::MblFile::parse(*mb);
         std::map<int, std::optional<menu::PmbFile>> pmbs;
         for (const menu::MblPage& p : mbl.pages) {
-            if (!starts(p.name, "r/") && !starts(p.name, "lc/")) continue;
+            if (!p.name.starts_with("r/") && !p.name.starts_with("lc/")) continue;
             int n = menu::flow::pmb_number(p);
             if (!pmbs.count(n)) {
                 std::optional<Bytes> b = vfs.read("menu/" + lang + "/gt_mode" + std::to_string(n) + ".pmb");
@@ -57,7 +55,7 @@ std::map<std::string, std::string> game_menu_titles(const Vfs& vfs, const std::s
                     for (const menu::Element& w : l.widgets)
                         if (w.text && w.widget_class == "event_text") title = w.text->text;
                     for (const menu::Element& e : l.elements)
-                        if (e.text && starts(e.name, "license_title")) title = e.text->text;
+                        if (e.text && e.name.starts_with("license_title")) title = e.text->text;
                     title = ascii(title);
                     if (!title.empty()) out[it.link.empty() ? it.name : it.link] = title;
                 }

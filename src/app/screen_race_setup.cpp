@@ -109,7 +109,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
     app.begin_race_load(ce.label);
     Uint64 t0 = SDL_GetPerformanceCounter();
     try {
-        std::string path = course_path(*app.vfs(), ce.label);
+        std::string path = course_file_path(*app.vfs(), ce.label);
         // The menus may have read the course and built its scene while their transition ran (race/course_ahead.h).
         std::unique_ptr<race::CourseAhead> ahead = race::take_course_ahead(app.vfs(), path, ce.label, preset_.sheen);
         std::shared_ptr<const Bytes> course = ahead ? ahead->file : nullptr;
@@ -339,13 +339,11 @@ void RaceScreen::start(App& app, const Replay* replay) {
     if (two_player_) extra2_.load(*app.vfs(), &engine_banks_);
     sound_car_ = car_sound_facts(car_.label);
     sound_car2_ = car_sound_facts(preset_.car2.empty() ? car_.label : preset_.car2);
-    if (from_menu_ || online_) // GT mode: the garage car's fitted gearbox
-        [&](const auto& rq) {
-            if constexpr (requires { rq.racing_gearbox; })
-                if (launch_source_ && launch_source_->parts && !attract_) sound_car_.whine = rq.racing_gearbox;
-            if constexpr (requires { rq.racing_gearbox2; }) // 2P battle: player 2's garage car
-                if (two_player_ && rq.car2_parts) sound_car2_.whine = rq.racing_gearbox2;
-        }(launch_.request);
+    if (from_menu_ || online_) { // GT mode: the garage car's fitted gearbox
+        const menu::flow::GameRequest& rq = launch_.request;
+        if (launch_source_ && launch_source_->parts && !attract_) sound_car_.whine = rq.racing_gearbox;
+        if (two_player_ && rq.car2_parts) sound_car2_.whine = rq.racing_gearbox2; // 2P battle: player 2's garage car
+    }
     LOG_INFO("Race: car sounds: C_d %.2f, gearbox whine %s, course ambience %s", sound_car_.cd,
              sound_car_.whine ? "on" : "off", crss_ok_ ? "on" : "none");
     if (!results_loaded_) results_loaded_ = results_.load(*app.vfs(), app.renderer(), lang_) || true;
@@ -1058,12 +1056,8 @@ void RaceScreen::build_player_visual(App& app, const std::string& model, ByteSpa
     // GT mode: the garage car's bought wheels.
     std::shared_ptr<const Bytes> wheel_file;
     std::string wheel_label;
-    if (from_menu_ || online_)
-        [&](const auto& rq) {
-            if constexpr (requires { rq.car_wheel; })
-                if (!rq.car_wheel.empty())
-                    wheel_file = read_once(app, "wheel/" + rq.car_wheel), wheel_label = rq.car_wheel;
-        }(launch_.request);
+    if ((from_menu_ || online_) && !launch_.request.car_wheel.empty())
+        wheel_file = read_once(app, "wheel/" + launch_.request.car_wheel), wheel_label = launch_.request.car_wheel;
     CarBodyMod body_mod = body_mod_for_car(db_, car_.label, preset_.paint, car_scene());
     if (wheel_file) body_mod.fit_wheel(wheel_label); // (on all four)
     if (!wheel_file && !body_mod.wheel.empty())

@@ -287,13 +287,11 @@ void read_sampler(const Value& s, scene::Texture& t) {
 // A texture written with its colours times `scale` (gltf_state::kTexelScale) as the model holds it.
 void unscale(scene::Texture& t, float scale) {
     if (scale == 1) return;
-    std::vector<u32> v(t.rgba.begin(), t.rgba.end());
-    for (u32& c : v) {
+    for (u32& c : t.rgba.edit()) {
         u32 o = c & 0xFF000000u;
         for (int k = 0; k < 3; ++k) o |= u32(std::min(255L, std::lround(float((c >> (8 * k)) & 0xFF) / scale))) << (8 * k);
         c = o;
     }
-    t.rgba = std::move(v);
 }
 
 // The layer a root node holds (export_glb_layers), "" for none.

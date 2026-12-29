@@ -31,9 +31,7 @@ public:
 
     // The se.inf banks (index = bank number; null when missing) and the index,
     // for players that drive effects themselves (course ambience).
-    std::vector<std::shared_ptr<const sound::InstBank>> banks() const {
-        return {banks_.begin(), banks_.end()};
-    }
+    const std::vector<std::shared_ptr<const sound::InstBank>>& banks() const { return banks_; }
     const std::vector<sound::SoundEffect>& index() const { return index_; }
 
 private:
@@ -43,7 +41,7 @@ private:
     };
     std::vector<VoiceId> key_on(VoiceMixer& mixer, const Effect& e, float volume, float pitch, float pan);
 
-    std::vector<std::shared_ptr<sound::InstBank>> banks_;
+    std::vector<std::shared_ptr<const sound::InstBank>> banks_;
     std::map<std::string, Effect> effects_;
     std::vector<sound::SoundEffect> index_;
     std::vector<VoiceId> oneshots_;

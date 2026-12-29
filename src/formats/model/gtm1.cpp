@@ -2103,8 +2103,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
             RunParams pressed = opt.run;
             pressed.brake = true;
             std::vector<Draw> lit_draws = g.run(node, pressed);
-            std::vector<Draw> lit_moving; // (the morphs drawn from the first build's)
-            take_moving(lit_draws, lit_moving);
+            std::erase_if(lit_draws, moving); // (the morphs drawn from the first build's)
             Branch branch{lit_draws, 0, {}, {}};
             while (branch.shared < draws.size() && branch.shared < lit_draws.size() &&
                    draws[branch.shared] == lit_draws[branch.shared])
@@ -2135,7 +2134,6 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
         an.g_.data = *an.programs_;
         an.run_ = opt.run;
         an.run_.operands = nullptr;
-        an.animators_ = g.animators;
         an.reset();
         // Chunk numbers the type 5 animators write (op 0x05 operands): every one they can draw.
         std::map<u32, std::pair<u32, u32>> flip;
@@ -2286,8 +2284,8 @@ AnimatedNodes::Key AnimatedNodes::key(const Draw& d) {
 }
 
 void AnimatedNodes::reset() {
-    values_.assign(animators_.size(), 0.0f);
-    for (size_t i = 0; i < animators_.size(); ++i) values_[i] = animators_[i].start;
+    values_.assign(g_.animators.size(), 0.0f);
+    for (size_t i = 0; i < g_.animators.size(); ++i) values_[i] = g_.animators[i].start;
     update(0.0f);
 }
 
@@ -2327,8 +2325,8 @@ bool advance_animator(u16 type, float speed, u16 first, u16 end, float seconds, 
 } // namespace
 
 void AnimatedNodes::update(float seconds) {
-    for (size_t i = 0; i < animators_.size(); ++i) {
-        const Gtm1::Animator& a = animators_[i];
+    for (size_t i = 0; i < g_.animators.size(); ++i) {
+        const Gtm1::Animator& a = g_.animators[i];
         u32 out = 0;
         if (!advance_animator(a.type, a.speed, a.first, a.end, seconds, values_[i], out)) continue;
         for (u32 t : a.targets) operands_[t] = out;
@@ -2367,8 +2365,8 @@ MovingParts AnimatedNodes::moving_parts() const {
     MovingParts m;
     std::map<u32, size_t> owner; // operand -> animator
     std::map<u32, u32> reset_ops;
-    for (size_t i = 0; i < animators_.size(); ++i) {
-        const Gtm1::Animator& a = animators_[i];
+    for (size_t i = 0; i < g_.animators.size(); ++i) {
+        const Gtm1::Animator& a = g_.animators[i];
         m.animators.push_back({a.type, a.speed, a.start, a.first, a.end});
         float v = a.start;
         u32 out = 0;
@@ -2385,7 +2383,7 @@ MovingParts AnimatedNodes::moving_parts() const {
     };
     auto with_value = [&](size_t i, u32 bits) {
         std::map<u32, u32> ops = reset_ops;
-        for (u32 t : animators_[i].targets) ops[t] = bits;
+        for (u32 t : g_.animators[i].targets) ops[t] = bits;
         return ops;
     };
     auto f32 = [](float f) {
@@ -2413,10 +2411,10 @@ MovingParts AnimatedNodes::moving_parts() const {
         std::vector<int> by(draws.size(), -1);
         for (size_t k = 0; k < draws.size(); ++k)
             if (g_.data[draws[k].op] == 0x05)
-                if (auto it = owner.find(draws[k].op + 1); it != owner.end() && animators_[it->second].type == 5)
+                if (auto it = owner.find(draws[k].op + 1); it != owner.end() && g_.animators[it->second].type == 5)
                     by[k] = int(it->second);
-        for (size_t i = 0; i < animators_.size(); ++i) {
-            const u16 type = animators_[i].type;
+        for (size_t i = 0; i < g_.animators.size(); ++i) {
+            const u16 type = g_.animators[i].type;
             if (!(type >= 2 && type <= 4) && type != 7) continue;
             std::vector<Draw> moved;
             try {
@@ -2436,7 +2434,7 @@ MovingParts AnimatedNodes::moving_parts() const {
             MovingParts::Draw md;
             md.animator = by[k];
             md.matrix = d.matrix, md.has_matrix = d.has_matrix, md.morph = d.morph;
-            const u16 type = by[k] < 0 ? 0 : animators_[size_t(by[k])].type;
+            const u16 type = by[k] < 0 ? 0 : g_.animators[size_t(by[k])].type;
             if (type >= 2 && type <= 4) { // the matrix it turns: the one at angle 0
                 const std::vector<Draw> at0 = run_with(with_value(size_t(by[k]), f32(0.0f)), n);
                 md.matrix = at0[k].matrix, md.has_matrix = at0[k].has_matrix;

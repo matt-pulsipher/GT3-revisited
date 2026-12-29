@@ -28,11 +28,6 @@ void RaceScreen::ExportHost::settings_changed(const VideoExportSettings& s) {
     app.save_config();
 }
 
-VideoExportSettings RaceScreen::export_defaults() {
-    VideoExportSettings d; // (1080p 16:9 at 30 fps, a 180 degree shutter, 16 samples, 4 reflections, sound and music)
-    return d;
-}
-
 void RaceScreen::open_export_setup(App& app) {
     if (!photo_allowed() || !replaying_) return; // (replays only: a live race's photo mode has no replay to play again)
 #if GT3R_XR
@@ -44,7 +39,7 @@ void RaceScreen::open_export_setup(App& app) {
     close_photo();
     menu_pointer_.take(); // (the click that chose it)
     export_setup_ = std::make_unique<VideoExportSetup>();
-    export_setup_->open(VideoExportSettings::load(app.config(), export_defaults()));
+    export_setup_->open(VideoExportSettings::load(app.config(), {}));
     if (view_) view_->reset_accumulation();
 }
 

@@ -114,8 +114,8 @@ public:
             if (m && player >= 0) {
                 // menu/showroom_split.fbi; player 2 mirrored.
                 const ShowroomCamera& split = showroom_camera(app, "split");
-                showroom(app, r, placed(box), *m, entry, player == 1 ? mirrored(split) : split, frame, player + 1,
-                         false, 1, env, 2);
+                showroom(app, r, placed(box), *m, entry, player == 1 ? render::mirrored(split) : split, frame,
+                         player + 1, false, 1, env, 2);
             } else if (m) {
                 const bool compulsory = page.rfind("ar/select_compulsory", 0) == 0;
                 showroom(app, r, placed(box), *m, entry, showroom_camera(app, compulsory ? "compulsory" : "single"),
@@ -220,12 +220,6 @@ private:
         ShowroomCamera& c = cameras_[kind];
         if (std::optional<Bytes> f = app.vfs()->read("menu/showroom_" + kind + ".fbi")) c = render::parse_showroom_camera(*f);
         return c;
-    }
-    static ShowroomCamera mirrored(const ShowroomCamera& c) { return render::mirrored(c); }
-    static render::DrawOptions showroom_options(const ShowroomCamera& cam, const render::Mat4& view,
-                                                bool mirror = false, SDL_GPUTexture* env = nullptr,
-                                                float reflect = 1) {
-        return render::showroom_options(cam, view, mirror, env, reflect);
     }
 
     // `frame` >= 0: the menu's frame count since the car appeared (steps the intro by menu
@@ -348,7 +342,7 @@ private:
         const int mirror_passes = passes <= 2 || fade < 0.8f ? 1 : 2;
         if (entry.rfind("buycar:", 0) != 0) // car_render_buy draws no floor mirror
         add_mirror(r, page, 0.65f * fade * std::clamp(reflect, 0.0f, 1.0f), [&](int w, int h) {
-            render::DrawOptions o = showroom_options(cam, view, true, env, reflect);
+            render::DrawOptions o = render::showroom_options(cam, view, true, env, reflect);
             o.repeated = canvas_ != nullptr;
             o.clear[0] = o.clear[1] = o.clear[2] = 0;
             o.clear[3] = 1;
@@ -361,7 +355,7 @@ private:
             });
         });
         composite(r, page, [&](SDL_Texture* tex, int w, int h) {
-            render::DrawOptions o = showroom_options(cam, view, false, env, reflect);
+            render::DrawOptions o = render::showroom_options(cam, view, false, env, reflect);
             o.repeated = canvas_ != nullptr;
             picture_options(o);
             render::View3D& v = *view_;

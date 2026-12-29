@@ -406,12 +406,12 @@ void RaceScreen::init(App& app) {
     if (db_ok_) colors_.add_mod_cars(db_); // mod cars' own paints, under paint_key
     if (!db_ok_) error_ = db_.player_error();
     for (const data::Course& c : db_.courses()) {
-        if (c.label.rfind("L_", 0) == 0 || course_path(*app.vfs(), c.label).empty()) continue;
+        if (c.label.rfind("L_", 0) == 0 || course_file_path(*app.vfs(), c.label).empty()) continue;
         courses_.push_back({c.label, c.name.empty() ? c.label : c.name});
     }
     if (courses_.empty())
         for (const char* l : {"trialmt", "deepforest", "grandvalley", "laguna", "midfield", "seattle", "rome"})
-            if (!course_path(*app.vfs(), l).empty()) courses_.push_back({l, l});
+            if (!course_file_path(*app.vfs(), l).empty()) courses_.push_back({l, l});
     for (const data::Car& c : db_.cars()) {
         std::string model = db_.model_of(c);
         if (model.empty() || !app.vfs()->exists("cars/day/" + model)) continue;

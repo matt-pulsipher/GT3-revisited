@@ -126,11 +126,13 @@ float row_layout(const Items& items, float scroll, float window_w, std::vector<f
     return menu::flow::row_layout(widths, scroll, window_w, x, total);
 }
 
+} // namespace
+
 // Text style flags (TextStyle::align bits 4-7): 0x10 marquee (enters from the
 // right and scrolls left by one box width every 240 frames, restarting once the
 // text has passed),
 // 0x20 typewriter (one more character per frame).
-void apply_text_effects(ElementDraw& d, const Element& e, u32 age) {
+void text_effects(ElementDraw& d, const Element& e, u32 age) {
     const TextStyle& t = *e.text;
     if (t.align & 0x10) {
         FontSpec fs = FontSpec::parse(t.font);
@@ -154,10 +156,6 @@ void apply_text_effects(ElementDraw& d, const Element& e, u32 age) {
         d.text_bytes = int(bytes);
     }
 }
-
-} // namespace
-
-void text_effects(ElementDraw& d, const Element& e, u32 age) { apply_text_effects(d, e, age); }
 
 namespace {
 
@@ -868,7 +866,7 @@ void MenuController::add_level_draws(std::vector<ElementDraw>& out, const Level&
         d.alpha = alpha;
         d.widget = widget;
         d.z = zbase + e->z;
-        if (e->text) apply_text_effects(d, *e, frame_ - (since == ~0u ? lv.built : since));
+        if (e->text) text_effects(d, *e, frame_ - (since == ~0u ? lv.built : since));
         out.push_back(d);
         return out.back();
     };

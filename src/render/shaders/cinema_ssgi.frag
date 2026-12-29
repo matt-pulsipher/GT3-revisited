@@ -14,10 +14,6 @@ layout(set = 3, binding = 0) uniform SsgiUBO {
     vec4 size_info; // x: inv_w, y: inv_h, zw: the lens's offset (proj[2].xy: 0 but in a VR eye)
 } u;
 
-float linearize_depth(vec2 uv) {
-    return texture(u_depth, uv).r;
-}
-
 vec3 reconstruct_view_pos(vec2 uv, float depth) {
     vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0) + u.size_info.zw;
     return vec3(ndc.x * u.proj_info.x * depth, ndc.y * u.proj_info.y * depth, -depth);
@@ -32,7 +28,7 @@ float hash21(vec2 p) {
 }
 
 void main() {
-    float depth = linearize_depth(v_uv);
+    float depth = texture(u_depth, v_uv).r;
     if (depth <= 0.1 || depth > 180.0) {
         o_gi = vec4(0.0);
         return;
@@ -68,7 +64,7 @@ void main() {
             vec2 suv = v_uv + dir * rad_uv * frac;
             if (suv.x < 0.005 || suv.x > 0.995 || suv.y < 0.005 || suv.y > 0.995) continue;
 
-            float sd = linearize_depth(suv);
+            float sd = texture(u_depth, suv).r;
             if (sd <= 0.1 || sd > 260.0) continue;
 
             vec3 S = reconstruct_view_pos(suv, sd);

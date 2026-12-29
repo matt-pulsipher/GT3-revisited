@@ -33,11 +33,6 @@ namespace gt3r::game {
 
 namespace {
 
-bool ends(const std::string& s, const char* p) {
-    std::string_view v(p);
-    return s.size() >= v.size() && s.compare(s.size() - v.size(), v.size(), v) == 0;
-}
-
 // A series of a mod event (its codes start with data::kModEventPrefix): on a league page, not part of the league.
 bool mod_series(const RaceSeries& s) { return !s.races.empty() && !s.races.front().empty() && s.races.front()[0] == data::kModEventPrefix; }
 
@@ -154,27 +149,10 @@ std::string format_credits(s64 v) {
     return out;
 }
 
-namespace {
-// A program format string with its "%s" fields filled in order.
-std::string fill(std::string_view format, std::initializer_list<std::string_view> fields) {
-    std::string out;
-    auto f = fields.begin();
-    for (size_t i = 0; i < format.size(); ++i) {
-        if (format.compare(i, 2, "%s") == 0 && f != fields.end()) {
-            out += *f++;
-            ++i;
-        } else {
-            out.push_back(format[i]);
-        }
-    }
-    return out;
-}
-} // namespace
-
-// Program constants, the same strings in the PAL and NTSC-J programs (PAL 0x352C98 /
+// Program constants "Cr. %s" and "%s Cr. %s", the same strings in the PAL and NTSC-J programs (PAL 0x352C98 /
 // 0x315280, NTSC-J 0x34B4D8 / 0x30E390).
-std::string credits_text(s64 v) { return fill("Cr. %s", {format_credits(v)}); }
-std::string prize_remain_text(std::string_view prefix, s64 v) { return fill("%s Cr. %s", {prefix, format_credits(v)}); }
+std::string credits_text(s64 v) { return "Cr. " + format_credits(v); }
+std::string prize_remain_text(std::string_view prefix, s64 v) { return std::string(prefix) + " " + credits_text(v); }
 
 std::string format_time_ms(u32 ms) { return race::menu_time_text(ms); }
 
@@ -1460,14 +1438,13 @@ bool GtMode::series_unlocked(const std::string& code) const {
 
 std::vector<std::string> GtMode::pick_opponents(const std::string& code, const std::string& mode, GameRandom& rng,
                                                std::vector<int>* paints) {
-    std::optional<EventRules> r = rules(code);
     const data::Event* ev = db().event(code);
     if (paints) paints->clear();
-    if (!r || !ev) return {};
+    if (!ev || ev->bytes.size() < 0x1F8) return {};
     // Slots 1 .. cars-1 (slot 0 is the player), gt_mode §20.4; ours (Expert mode > Opponents) rules the count
     // where career_opponents applies it.
     const int opponents =
-        career_opponents(std::max(int(r->cars), 1) - 1, mode, code, active_expert_rules(state_).opponents);
+        career_opponents(std::max(int(ev->bytes[kEvCars]), 1) - 1, mode, code, active_expert_rules(state_).opponents);
     std::vector<u32> ids;
     std::vector<std::string> out;
     const data::ModEvent* me = db().mod_event(code);
@@ -1692,8 +1669,8 @@ std::vector<int> GtMode::award_prizes(const std::string& code) {
             // Championship (…_0500/_0700/_1000), endurance (E…_0001), license (L??0000) or a series set
             // named by the code itself: the caller has established the win.
             if (int lic = license_index_of(n); lic >= 0) eligible = license_all_gold(lic);
-            else eligible = state_.best_position(code) == 0 || ends(n, "_0000");
-        } else if (ends(n, "_0000") && n.size() > 4 && n.substr(0, n.size() - 4) == series &&
+            else eligible = state_.best_position(code) == 0 || n.ends_with("_0000");
+        } else if (n.ends_with("_0000") && n.substr(0, n.size() - 4) == series &&
                    license_index_of(n) < 0) {
             // Every race of the series won.
             auto [races, won] = series_results(n);
@@ -1732,7 +1709,7 @@ bool GtMode::prize_earned(const PrizeSet& set) const {
     if (const char* tier = league_key_tier(n)) return league_complete(tier);
     if (n == "gtmode_complete") return all_races_won();
     if (const float ratio = completion_key_ratio(n); ratio > 0) return completion() >= ratio;
-    if (ends(n, "_0000")) {
+    if (n.ends_with("_0000")) {
         auto [races, won] = series_results(n);
         return races > 0 && won == races;
     }
@@ -1743,7 +1720,7 @@ std::pair<int, int> GtMode::series_results(const std::string& set) const {
     const size_t prefix = set.size() - 4; // (the set's name less its "0000")
     int races = 0, won = 0;
     auto count = [&](const std::string& rc) {
-        if (rc.size() == set.size() && rc.compare(0, prefix, set, 0, prefix) == 0 && !ends(rc, "_0000"))
+        if (rc.size() == set.size() && rc.compare(0, prefix, set, 0, prefix) == 0 && !rc.ends_with("_0000"))
             ++races, won += state_.best_position(rc) == 0;
     };
     for (const std::string& rc : data_->race_codes) count(rc);

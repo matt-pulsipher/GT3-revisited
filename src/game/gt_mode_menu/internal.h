@@ -194,10 +194,6 @@ inline bool starts(const std::string& s, const char* p) { return s.rfind(p, 0) =
 
 // --- common.cpp: helpers the files share.
 std::string cr(s64 v); // log lines
-// Menu money texts: the game's "Cr. %s" ("Cr. 14,660", credits_text) on the dealer pages,
-// the plain number next to a Cr. icon elsewhere.
-std::string cr_pre(s64 v);
-std::string cr_num(s64 v);
 std::string car_name(const GtMode& gt, const std::string& label);
 // Item name -> goods for the price widgets ("price_tbk_1") and shop items.
 int goods_of_item(const std::string& item);
@@ -251,12 +247,10 @@ int attract_idle_frames();
 std::optional<GameRequest> attract_demo();
 
 // --- presentations.cpp: race prize pages, license card, trophy, prize car, name entry.
-bool counter_done(const Show& sh);
 // Trophy: OK (and mess1) 15 frames after the count, and not before the bonus box's 60 frames.
 bool trophy_ok();
 // Prize car (car_get): the roulette still holds the controls; OK once it has given them back.
 bool car_get_holding();
-bool car_get_ok();
 // The car_get page opens: its roulette over the show's candidates (sizes from the database,
 // headings from the shared state).
 void start_car_get(Show& sh);
