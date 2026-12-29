@@ -4,7 +4,6 @@
 //   o_depth (R32F):    the linear depth, 32-bit (FP16 would show moire)
 //   o_vel   (RG16F):   the largest velocity of the 2x2 pixels, scaled by the shutter and capped (lower on cars),
 //                      for motion blur
-layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_dn;
 layout(location = 1) out float o_depth;
 layout(location = 2) out vec2 o_vel;

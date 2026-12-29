@@ -567,7 +567,6 @@ jobs:
           distribution: zulu
           java-version: 21
       - name: Gradle cache (restore)
-        id: gradle-cache
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -640,7 +639,6 @@ jobs:
       - *nightly-version
       - *setup-java
       - name: Gradle cache (restore)
-        id: gradle-cache
         uses: actions/cache/restore@v4
         with:
           path: |

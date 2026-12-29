@@ -53,7 +53,6 @@ layout(set = 2, binding = 0) uniform RtShadowUBO {
     vec4 car_shade[6];  // xyz: car pos, w: course shade 0..1
     vec4 light_pos[kMaxLights]; // xyz: world pos, w: range
     vec4 light_dir[kMaxLights]; // xyz: world aim dir, w: cos_outer
-    vec4 light_col[kMaxLights]; // rgb: color, w: cos_inner
     uvec4 tlas_roots;           // x: car_tlas_root, y: shadow_tlas_root (kInvalidRoot if empty)
 } u;
 

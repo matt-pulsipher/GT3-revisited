@@ -86,8 +86,7 @@ Vec3 inv_inertia(const float* R, const Vec3& I, float k, const Vec3& v) {
 
 // Contact impulse at world offset r from the centre with unit normal n against a static
 // (or infinitely heavy) partner moving with velocity `other` at that point.
-// Returns the normal impulse (0 when separating).
-float impulse(Pylons::Body& b, const Pylons::Type& t, const Vec3& r, const Vec3& n, const Vec3& other, float e,
+void impulse(Pylons::Body& b, const Pylons::Type& t, const Vec3& r, const Vec3& n, const Vec3& other, float e,
               float inertia_scale, float mu) {
     Vec3 w = mul(b.rot, b.omega);
     Vec3 vp = b.vel + w.cross(r) - other;
@@ -95,7 +94,7 @@ float impulse(Pylons::Body& b, const Pylons::Type& t, const Vec3& r, const Vec3&
     if (e > 0 && vp.dot(vp) < 0.81f) e = 0; // under 0.9 m/s: no bounce
     float K = 1.0f / t.mass + n.dot(inv_inertia(b.rot, t.inertia, inertia_scale, r.cross(n)).cross(r));
     float j = -(1 + e) * vn / std::max(K, 1e-6f);
-    if (j < 0) return 0;
+    if (j < 0) return;
     Vec3 J = n * j;
     if (mu > 0) { // Coulomb friction: may stop the slide, never reverse it
         Vec3 vt = vp - n * vn;
@@ -108,7 +107,6 @@ float impulse(Pylons::Body& b, const Pylons::Type& t, const Vec3& r, const Vec3&
     b.vel += J * (1.0f / t.mass);
     Vec3 dw = inv_inertia(b.rot, t.inertia, inertia_scale, r.cross(J));
     b.omega += mul_t(b.rot, dw);
-    return j;
 }
 
 } // namespace

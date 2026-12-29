@@ -92,25 +92,20 @@ bool stop_line_segment(const CourseQuery& q, const AiCourse& k, s32& seg, F x, F
     return false;
 }
 
-// 0x1F8F40: the road under a point: its height, surface index, pit-lane flag and the slope along / bank across the heading
+// 0x1F8F40: the road under a point: its height, surface index and the slope along / bank across the heading
 // from four probes half a metre away (one side alone when its opposite misses); false off the road.
 struct RoadFrame {
     F height, slope, bank;
-    s32 surface = 0, x32 = 0, flags = 0;
+    s32 surface = 0, x32 = 0;
 };
 bool road_frame(const Behaviour& bh, const CourseQuery& q, F x, F y, F heading, s32 seg, RoadFrame& out) {
     Ground g;
     g.x = x, g.h = k100, g.z = -y, g.seg = seg;
     q.ground(g);
     s32 hint = g.seg;
-    out.bank = k0, out.slope = k0;
-    if (g.miss) {
-        out.flags = 0, out.surface = 0, out.height = k0, out.x32 = 0;
-        return false;
-    }
+    if (g.miss) return false;
     const F centre = g.height;
     out.height = centre;
-    out.flags = g.flags & 1;
     out.surface = surface_index(g);
     out.x32 = g.x32;
     const F s = ee::sin(heading) * kHalf;

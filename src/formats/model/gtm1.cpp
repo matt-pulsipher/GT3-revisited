@@ -223,7 +223,6 @@ void Gtm1::run_at(u32 node, const RunParams& p, std::vector<Matrix>& stack, std:
     if (depth > 16) throw FormatError("GTM1 node call depth exceeded");
     const std::vector<u32>& sets = texset_tables[std::clamp<size_t>(size_t(std::max(p.texture_lod, 0)), 0,
                                                                      texset_tables.size() - 1)];
-    size_t pc = nodes[node];
     u32 texset = sets.empty() ? 0 : sets[0];
     bool matrix_used = false;
     u8 alpha_mode = 0x44, alpha_fix = 0;
@@ -308,17 +307,16 @@ void Gtm1::run_at(u32 node, const RunParams& p, std::vector<Matrix>& stack, std:
         state->env_c0 = env_c0, state->env_c1 = env_c1;
         state->fog_rgb = fog_rgb;
     };
-    // Runs the program from `from` until it reaches `until` (true) or its end (false).
+    // Runs the program from `pc` until it reaches `until` or its end.
     int steps = 0;
-    std::function<bool(size_t, size_t)> exec = [&](size_t from, size_t until) -> bool {
-    pc = from;
+    std::function<void(size_t, size_t)> exec = [&](size_t pc, size_t until) {
     for (; steps < 100000; ++steps) {
-        if (pc == until) return true;
+        if (pc == until) return;
         if (pc >= data.size()) throw FormatError("GTM1 program ran off the end");
         u8 op = data[pc];
         size_t a = pc + 1; // operand address
         switch (op) {
-        case 0x00: leave(); return false;
+        case 0x00: leave(); return;
         case 0x02: if (data[a] < nodes.size()) run_at(data[a], p, stack, out, depth + 1, nullptr, when); pc = a + 1; continue;
         case 0x03: if (rd16(data, a) < nodes.size()) run_at(rd16(data, a), p, stack, out, depth + 1, nullptr, when); pc = a + 2; continue;
         case 0x04: draw(data[a], pc); pc = a + 1; continue;
@@ -456,7 +454,7 @@ void Gtm1::run_at(u32 node, const RunParams& p, std::vector<Matrix>& stack, std:
             int n = fixed_operand_bytes(op);
             if (n < 0) {
                 leave();
-                return false;
+                return;
             }
             pc = a + n; // render-state ops: not needed for geometry
             continue;

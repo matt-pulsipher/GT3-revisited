@@ -105,7 +105,6 @@ class Build(vm.Prog):
         super().__init__(path)
         A, R = self.analysis, self.rtti
         self.name = name or os.path.basename(path)
-        self.path = path
         self.mem_end = A.mem_end
         self.strings = {a: s for a, s in A.strings.items() if len(s) >= 4}
         self.fnames = {s: f.label() for s, f in A.functions.items()}

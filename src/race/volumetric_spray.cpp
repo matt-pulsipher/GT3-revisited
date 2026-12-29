@@ -137,7 +137,6 @@ void VolumetricSpray::set_wheel(size_t car_idx, int wheel_idx, const render::Vec
     ws.data.surface_kind = surf_kind;
     ws.data.side_sign = side_sign;
     ws.data.is_rear = is_rear ? 1.0f : 0.0f;
-    ws.data.road_light = road_light;
     ws.data.slip_angle = std::clamp(slip_angle, -0.8f, 0.8f);
 
     auto s2l = [](float c) { return std::pow(std::clamp(c, 0.0f, 1.0f), 2.2f); };

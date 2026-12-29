@@ -11,7 +11,7 @@ layout(location = 0) out vec4 o_color;
 layout(set = 2, binding = 0) uniform sampler2D u_depth; // full-res reversed-Z depth (D32_FLOAT)
 
 layout(set = 3, binding = 0) uniform SprayFragUBO {
-    vec4 inv_res;   // xy = 1 / (w, h), z = near_plane, w = 0
+    vec4 inv_res;   // xy = 1 / (w, h), zw = 0
     vec4 proj_info; // x = proj[2][2], y = proj[2][3], zw = 0
 } u;
 

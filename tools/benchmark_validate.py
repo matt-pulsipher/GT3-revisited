@@ -9,8 +9,7 @@ import argparse, hashlib, json, os, shutil, struct, subprocess, sys, tempfile
 from pathlib import Path
 
 
-def u32(d, p, v=None):
-    if v is None: return struct.unpack_from('<I', d, p)[0]
+def u32(d, p, v):
     struct.pack_into('<I', d, p, v)
 
 

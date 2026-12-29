@@ -1,5 +1,5 @@
 #version 450
-// The cars' emissive light, added to the HDR scene; the lamps as model.frag lifts them on its HDR target.
+// The cars' emissive light, added to the HDR scene.
 layout(location = 0) in vec3 v_world;
 layout(location = 1) in vec3 v_normal;
 layout(location = 2) in vec2 v_uv;

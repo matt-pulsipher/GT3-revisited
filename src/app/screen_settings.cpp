@@ -1041,13 +1041,12 @@ private:
         int si = 0;
         for (int i = 0; i < 6; ++i)
             if (std::fabs(kScales[i] - s.eye_scale) < std::fabs(kScales[si] - s.eye_scale)) si = i;
-        Row& res = choice("3D resolution", "Of the headset's recommended size. Takes effect after a restart.",
-                          {"70%", "80%", "90%", "100%", "110%", "120%"}, si, [apply, s](int i) {
-                              xr::Settings n = s;
-                              n.eye_scale = kScales[i];
-                              apply(n);
-                          });
-        (void)res;
+        choice("3D resolution", "Of the headset's recommended size. Takes effect after a restart.",
+               {"70%", "80%", "90%", "100%", "110%", "120%"}, si, [apply, s](int i) {
+                   xr::Settings n = s;
+                   n.eye_scale = kScales[i];
+                   apply(n);
+               });
         if (!platform::is_mobile())
             toggle("Window view centered",
                    "The computer's window shows a race from the left eye. On: centered where your head looks. Off: "
@@ -2474,8 +2473,7 @@ private:
         v.physics.clear();
         if (!app.disc()) return;
         // The race physics (race_physics: the disc's own, or GT3's standing in for a program it does not know).
-        std::string why;
-        if (const auto exact = race::exact_program_data(*app.vfs(), &why); !exact) {
+        if (const auto exact = race::exact_program_data(*app.vfs()); !exact) {
             v.physics = "Unavailable";
         } else if (const race::RacePhysics how = race::race_physics(*exact); how.own && exact->changed()) {
             v.physics = std::string(race::race_core_name(how.core)) + " (modified)";

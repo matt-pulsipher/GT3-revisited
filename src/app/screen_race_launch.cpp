@@ -376,8 +376,7 @@ void RaceScreen::resolve_launch() {
     // (drift, "_l") records; dirt courses force stage 12 ("_m"), the wet Route 5 stage + 13.
     if (!rq.car_parts && theater_demo_.empty()) {
         const int tire_mode = std::max(0, rq.tire_mode);
-        std::string err;
-        if (std::optional<ArcadeCar> ac = arcade_car(db_, launch_.request.car, tire_mode, preset_.course, &err)) {
+        if (std::optional<ArcadeCar> ac = arcade_car(db_, launch_.request.car, tire_mode, preset_.course)) {
             launch_source_ = ExactCarSource{ac->label, std::nullopt, std::nullopt, ac->stage};
             LOG_INFO("Race: arcade car %s, tyres stage %d (%s)", ac->label.c_str(), ac->stage,
                      tire_mode == 1 ? "drift" : "racing");
@@ -405,11 +404,10 @@ void RaceScreen::resolve_launch() {
         if (!rq.car2.empty()) {
             std::string c2 = base_car(rq.car2);
             if (!c2.empty()) preset_.car2 = c2;
-            std::string err2;
             if (rq.car2_parts) { // a garage car: its fitted parts and settings
                 launch_source2_ = ExactCarSource{rq.car2, rq.car2_parts, rq.car2_settings};
                 LOG_INFO("Race: player 2 garage car %s", rq.car2.c_str());
-            } else if (std::optional<ArcadeCar> ac = arcade_car(db_, rq.car2, std::max(0, rq.tire_mode2), course, &err2)) {
+            } else if (std::optional<ArcadeCar> ac = arcade_car(db_, rq.car2, std::max(0, rq.tire_mode2), course)) {
                 launch_source2_ = ExactCarSource{ac->label, std::nullopt, std::nullopt, ac->stage};
                 LOG_INFO("Race: player 2 arcade car %s, tyres stage %d", ac->label.c_str(), ac->stage);
             }

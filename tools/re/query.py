@@ -21,7 +21,6 @@ class Db:
         self.dir = d
         with open(os.path.join(d, "db.json")) as f:
             j = json.load(f)
-        self.j = j
         self.funcs = {int(k, 16): v for k, v in j["functions"].items()}
         self.starts = sorted(self.funcs)
         self.by_name = {v[1]: k for k, v in self.funcs.items()}

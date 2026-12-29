@@ -24,7 +24,6 @@ class Iso:
     second file system); offsets given to _read are relative to it."""
 
     def __init__(self, path, base_sector=0):
-        self.path = path
         self.base_sector = base_sector
         self.f = open(path, "rb")
         pvd = self._read(16 * SECTOR, SECTOR)

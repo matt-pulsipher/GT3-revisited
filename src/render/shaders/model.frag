@@ -179,10 +179,7 @@ layout(set = 3, binding = 0) uniform FragmentUniforms {
     // max u, max v); an axis with max <= min: none (region_uv).
     vec4 uv_region;
     // DrawOptions::picture_scale: the colour c leaves as c + c x picture.x - picture.y (0, 0: as it is).
-    // z: the sampler's anisotropic taps at most (1: none; 0: the base level only), for region_uv;
-    // on the HDR target's lamp billboards (w 3), 1 / the bulb's pass count instead.
-    // w: the HDR target (cinema tier1): 0 off; 1 unclamped color with emissive car lamps; 2 an
-    // additive car glow; 3 a streetlamp bulb or sun billboard.
+    // z: the sampler's anisotropic taps at most (1: none; 0: the base level only), for region_uv.
     // The RESAMPLE variant: y, w the off-screen particles' outlines (dof_sample).
     vec4 picture;
 } u;
@@ -286,8 +283,6 @@ vec4 wheel_texture(vec2 uv) {
     return sum * 0.0625;
 }
 // ---- end of the wheel spin blurs ----
-#elif defined(GS_FILTER)
-vec4 wheel_texture(vec2 uv) { return gs_bilinear(uv); }
 #else
 vec4 wheel_texture(vec2 uv) { return texture(u_tex, uv); }
 #endif
@@ -421,8 +416,8 @@ vec3 gs_fog(vec3 c, vec3 fog, float amount) {
 void shade() {
 #ifndef PLAIN // (the plain draws, PipelineKey::plain: the texel, its lighting and the sheen)
     if (u.params.w > 4.5) {
-        // The post pass (View3D): a finished picture drawn over the frame, graded when asked,
-        // at the weight tint.a (the dissolve's frozen picture, the trail's previous one).
+        // The copy of the picture under the heat haze's lenses (View3D::encode_screen), drawn
+        // over the frame at the weight tint.a.
         vec3 c = texture(u_tex, v_uv).rgb;
 #ifdef FX
         if (u.flat_color.w > 0.5) {
@@ -510,17 +505,14 @@ void shade() {
             env = texture(u_sphere, vec2(0.5 + 0.5 * e.x / m, 0.5 - 0.5 * e.y / m)).rgb;
         }
         vec3 env_raw = gs_texel(env) * min(v_color.rgb * w, vec3(255.0 / 128.0)) * u.params.z;
-        vec3 rgb = u.picture.w > 0.5 ? max(env_raw, vec3(0.0)) : gs_color(env_raw);
-        if (u.fog_color.w > 0.0) rgb = u.picture.w > 0.5 ? rgb * (1.0 - fog_amount()) : gs_fog(rgb, vec3(0.0), fog_amount());
+        vec3 rgb = gs_color(env_raw);
+        if (u.fog_color.w > 0.0) rgb = gs_fog(rgb, vec3(0.0), fog_amount());
         o_color = vec4(rgb, ad * u.tint.a);
         return;
     }
 #endif // PLAIN
     // (Only the model's own textures carry a region: never the GS filter's items or the spin blurs,
     // which sample a texture of their own or around the wheel.)
-#ifdef GS_FILTER
-    vec4 t = wheel_texture(v_uv);
-#else
     vec4 t;
     if (any(greaterThan(u.uv_region.zw, u.uv_region.xy))) {
         vec2 duv_dx = dFdx(v_uv), duv_dy = dFdy(v_uv);
@@ -528,15 +520,14 @@ void shade() {
     } else {
         t = wheel_texture(v_uv);
     }
-#endif
     vec4 c = vec4(gs_texel(t.rgb), t.a) * v_color;
     if (u.params.w > 1.5) {
         // Road sheen: the texel modulated by its VU program's lit colour (model.vert), fogged
         // to black (the node program sets the fog colour to 0 for this pass); added weighted by
         // the frame-buffer alpha (Cs * Ad + Cd) or, without one, by its own alpha.
         vec3 sheen_raw = gs_texel(t.rgb) * v_lit;
-        c.rgb = u.picture.w > 0.5 ? max(sheen_raw, vec3(0.0)) : gs_color(sheen_raw);
-        if (u.fog_color.w > 0.0) c.rgb = u.picture.w > 0.5 ? c.rgb * (1.0 - fog_amount()) : gs_fog(c.rgb, vec3(0.0), fog_amount());
+        c.rgb = gs_color(sheen_raw);
+        if (u.fog_color.w > 0.0) c.rgb = gs_fog(c.rgb, vec3(0.0), fog_amount());
         o_color = c;
         return;
     }
@@ -577,48 +568,8 @@ void shade() {
         }
     }
 #endif
-#ifdef NO_DISCARD
     c.rgb = gs_color(c.rgb);
     if (u.fog_color.w > 0.0) c.rgb = gs_fog(c.rgb, u.fog_color.rgb, fog_amount());
-#elif defined(PLAIN)
-    // Non-HDR plain draws: View3D clears PipelineKey::plain when hdr_active_ is on, so the
-    // HDR lamp-glow path stays out of PLAIN (keeping v_normal and v_world dead there).
-    c.rgb = gs_color(c.rgb);
-    if (u.fog_color.w > 0.0) c.rgb = gs_fog(c.rgb, u.fog_color.rgb, fog_amount());
-#else
-    if (u.picture.w > 0.5) {
-        // The RGBA16F HDR target: the color unclamped, emissive car lamps lifted above 1.
-        c.rgb = max(c.rgb, vec3(0.0));
-        float em_str = (u.mat_ambient.w > 0.5) ? max(max(u.mat_emission.r, u.mat_emission.g), u.mat_emission.b) : 0.0;
-        if (em_str > 0.15) {
-            vec3 n_em = normalize(v_normal);
-            if (!gl_FrontFacing) n_em = -n_em;
-            vec3 to_cam = normalize(u.camera_pos.xyz - v_world);
-            float facing = max(dot(n_em, to_cam), 0.0);
-            vec3 lens = max(t.rgb * u.mat_emission.rgb, vec3(0.0));
-            float is_red = clamp((lens.r - max(lens.g, lens.b)) * 3.0, 0.0, 1.0);
-            // Headlights (white lenses): a narrow lobe around the surface normal, brightest head-on.
-            // Tail and brake lights (red lenses): a wider, dimmer lobe. Divided by 1 + u.picture.x.
-            float hdr_mul = mix(2.5 + 24.0 * pow(facing, 1.8), 2.2 + 6.5 * pow(facing, 0.8), is_red);
-            float inv_scale = 1.0 / max(1.0 + u.picture.x, 1.0);
-            c.rgb += pow(lens, vec3(1.5)) * (hdr_mul * inv_scale);
-        } else if (u.picture.w > 2.5) {
-            // Streetlamp bulb and sun billboards: only the bright core (above 0.5) is lifted, scaled by
-            // 1 / the pass count (u.picture.z) so a bulb drawn in several additive passes stays its size.
-            float mx = max(max(c.r, c.g), c.b);
-            float core = smoothstep(0.50, 1.0, mx);
-            float inv_passes = u.picture.z > 0.01 ? u.picture.z : 1.0;
-            c.rgb *= (1.0 + 1.55 * core * core * inv_passes);
-        } else if (u.picture.w > 1.5) {
-            // Additive car glows (brake rotors, exhaust flames).
-            c.rgb *= 6.5;
-        }
-        if (u.fog_color.w > 0.0) c.rgb = mix(c.rgb, u.fog_color.rgb, fog_amount());
-    } else {
-        c.rgb = gs_color(c.rgb);
-        if (u.fog_color.w > 0.0) c.rgb = gs_fog(c.rgb, u.fog_color.rgb, fog_amount());
-    }
-#endif
     o_color = c * u.tint;
     if (u.grade2.w > 0.5) o_color.a = 1.0;
 }
@@ -693,12 +644,8 @@ void main() {
     vec4 vc = u.output_mode.y > 0.5 ? v_color_in * inv_w : v_color_in;
     vec4 t = gs_bilinear(v_uv);
     vec3 rgb = gs_texel(t.rgb) * vc.rgb;
-    if (u.picture.w > 0.5) rgb = max(rgb, vec3(0.0));
-    else rgb = gs_color(rgb);
-    if (u.fog_color.w > 0.0) {
-        if (u.picture.w > 0.5) rgb = mix(rgb, u.fog_color.rgb, v_fog_w.x * inv_w);
-        else rgb = gs_fog(rgb, u.fog_color.rgb, v_fog_w.x * inv_w);
-    }
+    rgb = gs_color(rgb);
+    if (u.fog_color.w > 0.0) rgb = gs_fog(rgb, u.fog_color.rgb, v_fog_w.x * inv_w);
     rgb = rgb * u.tint.rgb;
     rgb = rgb + rgb * u.picture.x - u.picture.y;
     o_color = vec4(rgb, t.a * vc.a * u.tint.a);

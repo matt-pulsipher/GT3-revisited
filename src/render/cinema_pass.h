@@ -77,7 +77,6 @@ struct CinemaFluidWheel {
     float surface_kind = 0.0f; // 0 wet, 1 snow, 2 dirt, 3 dry (smoke)
     float side_sign = 1.0f;    // -1 left, 1 right
     float is_rear = 1.0f;      // 0 front, 1 rear
-    float road_light = 1.0f;
     float slip_angle = 0.0f;
     int car_slot = 0; // its car in CinemaFluidFrame::cars (whose box does not push the wheel's spray aside)
 };
@@ -383,7 +382,6 @@ private:
     SDL_GPUTexture* spray_reveal_ = nullptr;  // the mist's transmittance (RGBA8), the product of (1 - alpha)
     int spray_w_ = 0, spray_h_ = 0;
     bool spray_failed_ = false;
-    float spray_time_ = 0.0f;
 
     // The cars' shadow maps (D32_FLOAT), around the followed car, and the half-resolution shadow picture they give,
     // blurred bilaterally:

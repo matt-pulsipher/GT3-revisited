@@ -20,7 +20,6 @@ def plate_png(text="GT3R"):
     for y in range(H):
         for x in range(W):
             if x < 3 or y < 3 or x >= W - 3 or y >= H - 3: px[y][x] = edge
-            elif x < 6 or y < 6 or x >= W - 6 or y >= H - 6: px[y][x] = bg
     sx, sy = 7, 6                       # scale of one font pixel (taller than wide, like plate type)
     gw, gap = 5 * sx, 2 * sx
     total = len(text) * gw + (len(text) - 1) * gap
@@ -99,8 +98,8 @@ for m in doc['materials']:
     new = {'name': name, 'pbrMetallicRoughness': {'baseColorFactor': [linear(c) for c in rgba[:3]] + [rgba[3]],
                                                   'metallicFactor': metal, 'roughnessFactor': rough}}
     if name == 'plate':
-        if tex is None: raise SystemExit('plate lost its texture')
-        new['pbrMetallicRoughness']['baseColorTexture'] = {'index': tex['index']}
+        if tex is None or 'index' not in tex: raise SystemExit('plate lost its texture')
+        new['pbrMetallicRoughness']['baseColorTexture'] = {'index': 0}
     if rgba[3] < 1: new['alphaMode'] = 'BLEND'
     if ds: new['doubleSided'] = True
     m.clear(); m.update(new)
@@ -112,9 +111,6 @@ views[img['bufferView']] = png
 doc['images'] = [{'name': 'plate', 'mimeType': 'image/png', 'bufferView': img['bufferView']}]
 doc['textures'] = [{'source': 0, 'sampler': 0}]
 doc['samplers'] = [{'magFilter': 9729, 'minFilter': 9987, 'wrapS': 33071, 'wrapT': 33071}]
-for m in doc['materials']:
-    t = m['pbrMetallicRoughness'].get('baseColorTexture')
-    if t: t['index'] = 0
 doc.pop('extensionsUsed', None); doc.pop('extensionsRequired', None); doc.pop('extensions', None)
 for n in doc['nodes']: n.pop('extras', None)
 doc['asset'] = {'version': '2.0', 'generator': 'GT3 Revisited example_coupe (Blender + finish.py)',

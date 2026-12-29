@@ -52,7 +52,6 @@ private:
     int delay_ = 0;      // DelayFadeout: frames before it starts drawing
     int lines_ = 0;      // Lineout: current sweep width
     std::array<float, 256> rows_{}; // Combout: per row-pair sweep position
-    u32 rng_ = 0;
 };
 
 // What stays on screen while a race loads (menus §6): the menu's last frame (a 640 x 448

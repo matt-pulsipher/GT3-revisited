@@ -458,9 +458,8 @@ bool fill_career_capture(xs::LaunchMetadata& launch, const menu::flow::GameReque
         if (error) *error = "no active GT Mode session";
         return false;
     }
-    std::string err;
     const std::string path = session->save_path();
-    std::optional<game::GameState> base = game::read_save(path, &err);
+    std::optional<game::GameState> base = game::read_save(path);
     if (!base) {
         // A new game starts from hardware randomness, so its capture cannot be reconstructed deterministically.
         if (error) *error = host_path_exists(path) ? "the GT Mode save cannot be read" : "no deterministic base save exists";
@@ -492,8 +491,7 @@ bool restore_career(const xs::LaunchMetadata& launch,
         return false;
     }
     const std::string path = game::current_save_path();
-    std::string err;
-    std::optional<game::GameState> base = game::read_save(path, &err);
+    std::optional<game::GameState> base = game::read_save(path);
     if (!base) {
         if (error) *error = "career save is missing or unreadable";
         return false;

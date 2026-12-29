@@ -157,23 +157,20 @@ F stage_boost(const Ctx& c, u32 E, s32 rpm, u32 st) {
     return c.p.f(E + 0xA4 + 4 * st) - c.p.f(E + 0xB4 + 4 * st) * d * d;
 }
 
-// 0x1E0E08: 1 + the two stages' boost (rpm per stage); each stage's share into out.
-F boost(const Ctx& c, u32 E, s32 rpm0, s32 rpm1, F* out) {
+// 0x1E0E08: 1 + the two stages' boost (rpm per stage).
+F boost(const Ctx& c, u32 E, s32 rpm0, s32 rpm1) {
     const s16 rpm[2] = {s16(rpm0), s16(rpm1)};
     F sum = k0;
-    out[0] = k0, out[1] = k0;
     for (u32 st = 0; st < 2; ++st) {
         if (c.p.f(E + 0xA4 + 4 * st) == k0) continue;
-        const F b = stage_boost(c, E, rpm[st], st);
-        sum = sum + b;
-        out[st] = b;
+        sum = sum + stage_boost(c, E, rpm[st], st);
     }
     return sum + k1;
 }
 
 // 0x1E0ED8: the boost, capped at 1 + E+0xBC.
-F boost_capped(const Ctx& c, u32 E, s32 rpm0, s32 rpm1, F* out) {
-    F b = boost(c, E, s16(rpm0), s16(rpm1), out);
+F boost_capped(const Ctx& c, u32 E, s32 rpm0, s32 rpm1) {
+    F b = boost(c, E, s16(rpm0), s16(rpm1));
     const F cap = c.p.f(E + 0xBC) + k1;
     if (cap < b) b = cap;
     return b;
@@ -258,9 +255,8 @@ void engine(Ctx& c, u32 E, s32 cap) {
     turbo(c, E);
     for (s32 i = 0; i < p.sh(E); ++i) {
         const s32 rpm = s32(s.b(0x72 + u32(i))) * 100;
-        F out[2];
-        F f = boost_capped(c, E, rpm, rpm, out);
-        f = f / boost(c, E, s16(rpm), s16(rpm), out);
+        F f = boost_capped(c, E, rpm, rpm);
+        f = f / boost(c, E, s16(rpm), s16(rpm));
         p.set(E + 0x4C + 4 * u32(i), p.f(E + 0x4C + 4 * u32(i)) * f);
     }
     p.set8(E + 0x9B, 0);

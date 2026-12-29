@@ -291,8 +291,7 @@ public:
             if (src.read(bytes->data(), bytes->size()) != bytes->size()) return false;
             data_ = std::move(bytes);
         }
-        int error = 0;
-        v_ = stb_vorbis_open_memory(data_->data(), int(data_->size()), &error, nullptr);
+        v_ = stb_vorbis_open_memory(data_->data(), int(data_->size()), nullptr, nullptr);
         if (!v_) return false;
         info_ = stb_vorbis_get_info(v_);
         if (info_.channels <= 0 || info_.sample_rate == 0) return false;

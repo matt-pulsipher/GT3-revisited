@@ -79,7 +79,7 @@ bool CameraEditor::rocking() const {
 void CameraEditor::build_rows() {
     rows_.clear();
     race::CustomCamera& c = cam_;
-    auto choice = [&](std::string label, std::vector<std::string> names, int idx, std::function<void(int)> set) -> Row& {
+    auto choice = [&](std::string label, std::vector<std::string> names, int idx, std::function<void(int)> set) {
         Row r;
         r.kind = Row::Kind::Choice;
         r.label = std::move(label);
@@ -88,7 +88,6 @@ void CameraEditor::build_rows() {
         r.change = [set, idx, n](int d) { set(std::clamp(idx + d, 0, n - 1)); };
         r.activate = [set, idx, n] { set((idx + 1) % n); };
         rows_.push_back(std::move(r));
-        return rows_.back();
     };
     auto slider = [&](std::string label, float v, float lo, float hi, float step, std::string text,
                       std::function<void(float)> set) -> Row& {
@@ -102,13 +101,12 @@ void CameraEditor::build_rows() {
         rows_.push_back(std::move(r));
         return rows_.back();
     };
-    auto action = [&](std::string label, std::function<void()> fn) -> Row& {
+    auto action = [&](std::string label, std::function<void()> fn) {
         Row r;
         r.kind = Row::Kind::Action;
         r.label = std::move(label);
         r.activate = std::move(fn);
         rows_.push_back(std::move(r));
-        return rows_.back();
     };
     if (page_ == Page::Camera) {
         // The anchor stays the first row: the rows below it change with it.

@@ -542,12 +542,12 @@ void MenuController::handle_input(MenuKeys pressed, MenuKeys fired) {
     else if (cancel && (lv.flags & page_flag::kCancel)) this->cancel(false);
 }
 
-bool MenuController::move_focus(int delta, int dir_code) {
+void MenuController::move_focus(int delta, int dir_code) {
     Level& lv = top();
     int n = int(lv.items.size());
     int f = lv.focus + delta;
     f = (lv.flags & page_flag::kWrap) ? (f + n) % n : std::clamp(f, 0, n - 1);
-    if (f == lv.focus) return false;
+    if (f == lv.focus) return;
     // Free buttons keep the column across rows (FreeButton, name entry): after a Left /
     // Right, or coming from a row with at least as many keys, the new row's key is the one
     // under the previous key's centre (keys 24 wide, 28 apart; a one-key row's button
@@ -567,7 +567,6 @@ bool MenuController::move_focus(int delta, int dir_code) {
     lv.pulse = 0.25f;
     sound("select");
     refresh_layers(lv, dir_code);
-    return true;
 }
 
 bool MenuController::item_enabled(int index) const {

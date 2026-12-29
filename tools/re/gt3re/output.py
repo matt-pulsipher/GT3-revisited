@@ -16,8 +16,6 @@ class Writer:
         self.A = A
         self.R = R
         self.X = X          # dict with vol index, magic sets, ...
-        self.sdk = sdk
-        self.log = log
         os.makedirs(outdir, exist_ok=True)
 
     def path(self, name):
@@ -121,7 +119,6 @@ class Writer:
                     for f, path in users[:40]:
                         o.write("    <- %s\n" % self._user_label(f, path))
                 o.write("\n")
-        self.string_rows = rows
 
     def _user_label(self, f, path):
         if path:

@@ -152,7 +152,6 @@ struct RtShadowUBO {
     float car_shade[6][4];
     float light_pos[kMaxLights][4];
     float light_dir[kMaxLights][4];
-    float light_col[kMaxLights][4];
     uint32_t tlas_roots[4]; // x: car_tlas_root, y: shadow_tlas_root (~0u if empty)
 };
 
@@ -500,7 +499,7 @@ void CinemaPipelines::release(SDL_GPUDevice* dev) {
 SDL_GPUComputePipeline* CinemaRtPipelines::make(SDL_GPUDevice* dev, int index) {
     switch (index) {
     case 0: return make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_shadow_comp), 4, 0, 4, 2, 0, 1, 8, 8, 1);
-    case 1: return make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_reflect_comp), 4, 0, 4, 1, 0, 1, 8, 8, 1);
+    case 1: return make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_reflect_comp), 3, 0, 4, 1, 0, 1, 8, 8, 1);
     case 2: return make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_gi_comp), 4, 0, 4, 2, 0, 1, 8, 8, 1);
     case 3: return make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_temporal_comp), 7, 0, 0, 2, 0, 1, 8, 8, 1);
     default: return nullptr;
@@ -1235,8 +1234,6 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
                 }
                 vu.params[0] = opt.far_clip;
                 vu.params[1] = is_own_car ? 0.85f : std::max(opt.guard_near, 0.0f);
-                vu.params[2] = is_car_vis ? 1.0f : 0.0f;
-                vu.params[3] = 0.0f;
                 SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof(vu));
                 pushed_vert = true;
             }
@@ -1884,12 +1881,8 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         BilatUBO u{};
         u.dir_step[0] = dx / float(bw);
         u.dir_step[1] = dy / float(bh);
-        u.dir_step[2] = 1.0f;
-        u.dir_step[3] = 1.0f;
         u.params[0] = depth_sigma;
         u.params[1] = norm_pow;
-        u.params[2] = 1.0f;
-        u.params[3] = 1.0f;
         SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
         SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
         SDL_EndGPURenderPass(p);
@@ -1920,7 +1913,6 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         lcu.tile_info[0] = float(cnt);
         lcu.tile_info[1] = float(pw);
         lcu.tile_info[2] = float(ph);
-        lcu.tile_info[3] = 0.0f;
         lcu.lens[0] = lens_x;
         lcu.lens[1] = lens_y;
         for (int i = 0; i < cnt; ++i) {
@@ -1947,7 +1939,8 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
             const CinemaLight& L = (*ci.lights)[size_t(i)];
             u.light_pos[i][0] = L.pos.x, u.light_pos[i][1] = L.pos.y, u.light_pos[i][2] = L.pos.z, u.light_pos[i][3] = L.range;
             u.light_dir[i][0] = L.dir.x, u.light_dir[i][1] = L.dir.y, u.light_dir[i][2] = L.dir.z, u.light_dir[i][3] = L.cos_outer;
-            u.light_col[i][0] = L.rgb[0], u.light_col[i][1] = L.rgb[1], u.light_col[i][2] = L.rgb[2], u.light_col[i][3] = L.cos_inner;
+            if constexpr (requires { u.light_col; }) // (the shadow pass's block has none)
+                u.light_col[i][0] = L.rgb[0], u.light_col[i][1] = L.rgb[1], u.light_col[i][2] = L.rgb[2], u.light_col[i][3] = L.cos_inner;
         }
         return cnt;
     };
@@ -1991,7 +1984,6 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         ru.rt_extra[0] = rt_scene_ ? rt_scene_->car_tlas_root() : ~0u;
         ru.rt_extra[1] = rt_frame_;
         ru.rt_extra[2] = do_shadows ? 1u : 0u;
-        ru.rt_extra[3] = 0u;
     };
 
     const int rt_read_idx = rt_hist_idx_ ^ 1;
@@ -2099,8 +2091,6 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
                 rsu.extra[3] = float(nl_sh);
                 rsu.tlas_roots[0] = rt_scene_->car_tlas_root();
                 rsu.tlas_roots[1] = rt_scene_->shadow_tlas_root();
-                rsu.tlas_roots[2] = 0u;
-                rsu.tlas_roots[3] = 0u;
                 SDL_PushGPUComputeUniformData(cmd, 0, &rsu, sizeof(rsu));
                 SDL_DispatchGPUCompute(cp, gx, gy, 1);
                 SDL_EndGPUComputePass(cp);
@@ -2118,11 +2108,10 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
                 const auto rw = targets.storage(rt_refl_raw_);
                 SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
                 SDL_BindGPUComputePipeline(cp, pipe_rt_reflect_);
-                SDL_GPUTextureSamplerBinding tbs[4]{
+                SDL_GPUTextureSamplerBinding tbs[3]{
                     {rt_dn, nearest_clamp_}, {rt_dp, nearest_clamp_},
-                    {aux_vm_ ? aux_vm_ : ctx_.white_texture(), nearest_clamp_},
-                    {aux_alb_ ? aux_alb_ : ctx_.white_texture(), nearest_clamp_}};
-                SDL_BindGPUComputeSamplers(cp, 0, tbs, 4);
+                    {aux_vm_ ? aux_vm_ : ctx_.white_texture(), nearest_clamp_}};
+                SDL_BindGPUComputeSamplers(cp, 0, tbs, 3);
                 SDL_BindGPUComputeStorageBuffers(cp, 0, rt_bufs, 4);
 
                 RtReflectUBO rru{};
@@ -2194,7 +2183,6 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         su.sun_dir_world[0] = sun_w.x;
         su.sun_dir_world[1] = sun_w.y;
         su.sun_dir_world[2] = sun_w.z;
-        su.sun_dir_world[3] = ci.wet_road ? 1.0f : 0.0f;
         for (int i = 0; i < std::clamp(ci.car_shade_count, 0, 6); ++i) {
             for (int k = 0; k < 4; ++k) su.car_shade[i][k] = ci.car_shade[i][k];
         }
@@ -2272,7 +2260,6 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         u.horizon_color[0] = s2l(opt.env_ground[0]);
         u.horizon_color[1] = s2l(opt.env_ground[1]);
         u.horizon_color[2] = s2l(opt.env_ground[2]);
-        u.horizon_color[3] = sun_softness;
         u.flags[0] = do_pbr ? 1.0f : 0.0f;
         u.flags[1] = sun_shadows ? 1.0f : 0.0f;
         u.flags[2] = do_dyn_lights ? 1.0f : 0.0f;
@@ -2402,9 +2389,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
                     const Mat4 mv = view * world;
                     AuxVertUBO vu{};
                     vu.cur_mvp = cur_vp * world;
-                    vu.prev_mvp = cur_vp * world;
                     vu.mv = mv;
-                    vu.normal_mv = Mat4::identity();
                     SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof(vu));
                     for (const scene::Primitive& prim : mesh.primitives) {
                         if (prim.index_count == 0) continue;
@@ -2547,7 +2532,6 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
 
         if (step_sim) {
             ++fluid_frame_;
-            spray_time_ += (sim_dt > 0.0f ? sim_dt : 0.016f);
 
             FluidSimUBO su{};
             su.org[0] = new_ox;
@@ -2594,7 +2578,6 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
                 su.car_meta[c][0] = fc.ground_y;
                 su.car_meta[c][1] = fc.surface_kind;
                 su.car_meta[c][2] = fc.load_bias;
-                su.car_meta[c][3] = 1.0f;
             }
             for (int w = 0; w < n_wheels; ++w) {
                 const CinemaFluidWheel& fw = ff.wheels[w];
@@ -2624,7 +2607,6 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
                 su.w_col_kind[w][3] = fw.surface_kind + 16.0f * float(std::clamp(fw.car_slot, 0, kMaxFluidCars - 1));
                 su.w_extra[w][0] = fw.side_sign;
                 su.w_extra[w][1] = fw.is_rear;
-                su.w_extra[w][2] = fw.road_light;
                 su.w_extra[w][3] = fw.slip_angle;
             }
 
@@ -2746,7 +2728,6 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         ru.sun_color[0] = std::max(s2l(opt.light_diffuse[0]), 0.14f) * sun_strength;
         ru.sun_color[1] = std::max(s2l(opt.light_diffuse[1]), 0.12f) * sun_strength;
         ru.sun_color[2] = std::max(s2l(opt.light_diffuse[2]), 0.10f) * sun_strength;
-        ru.sun_color[3] = spray_time_;
         ru.sky_color[0] = s2l(opt.env_sky[0]);
         ru.sky_color[1] = s2l(opt.env_sky[1]);
         ru.sky_color[2] = s2l(opt.env_sky[2]);
@@ -2780,7 +2761,6 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
             SprayFragUBO fu{};
             fu.inv_res[0] = 1.0f / float(spray_w_);
             fu.inv_res[1] = 1.0f / float(spray_h_);
-            fu.inv_res[2] = 0.1f;
             fu.proj_info[0] = p22;
             fu.proj_info[1] = p23;
             fu.proj_info[2] = 1.0f; // hdepth_b holds linear depth already
@@ -2821,7 +2801,6 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
             SprayFragUBO fu{};
             fu.inv_res[0] = 1.0f / float(pw);
             fu.inv_res[1] = 1.0f / float(ph);
-            fu.inv_res[2] = 0.1f;
             fu.proj_info[0] = p22;
             fu.proj_info[1] = p23;
             SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof(fu));
@@ -2850,10 +2829,6 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         u.lens[2] = opt.dof.on ? 0.017f : 0.013f;
         u.lens[3] = std::max(dof_far, 10.0f);
         u.size_info[0] = float(ph) / float(pw);
-        u.size_info[1] = 1.0f;
-        u.size_info[2] = 1.0f; // linear HDR input
-        u.texel[0] = 1.0f / float(pw);
-        u.texel[1] = 1.0f / float(ph);
         u.texel[2] = 1.0f / float(hw);
         u.texel[3] = 1.0f / float(hh);
         u.depth_proj[0] = p22;
@@ -2917,14 +2892,9 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
             SDL_GPUTextureSamplerBinding tb{src, nearest_clamp_};
             SDL_BindGPUFragmentSamplers(p, 0, &tb, 1);
             MblurTileUBO tu{};
-            tu.params[0] = shutter_scale;
-            tu.params[1] = max_blur_uv;
             tu.params[2] = mode;
-            tu.params[3] = car_cap_uv;
             tu.size_info[0] = float(sw);
             tu.size_info[1] = float(sh);
-            tu.size_info[2] = float(dw);
-            tu.size_info[3] = float(dh);
             SDL_PushGPUFragmentUniformData(cmd, 0, &tu, sizeof(tu));
             SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
             SDL_EndGPURenderPass(p);

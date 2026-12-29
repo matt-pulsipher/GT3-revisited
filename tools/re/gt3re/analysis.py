@@ -21,7 +21,7 @@ STR_RE = re.compile(rb"(?:[\x20-\x7e\t\n\r]|[\x81-\x9f\xe0-\xfc][\x40-\xfc]){4,}
 
 
 class Function:
-    __slots__ = ("start", "end", "name", "lib", "calls", "callers", "refs", "tags", "kind")
+    __slots__ = ("start", "end", "name", "lib", "calls", "callers", "refs", "tags")
 
     def __init__(self, start):
         self.start = start
@@ -32,20 +32,18 @@ class Function:
         self.callers = set()
         self.refs = set()    # data/string addresses referenced
         self.tags = set()
-        self.kind = None
 
     def label(self):
         return self.name or ("fn_%08X" % self.start)
 
 
 class Ref:
-    __slots__ = ("frm", "to", "kind", "size")
+    __slots__ = ("frm", "to", "kind")
 
-    def __init__(self, frm, to, kind, size=0):
+    def __init__(self, frm, to, kind):
         self.frm = frm
         self.to = to
         self.kind = kind  # 'addr' (address formed), 'load', 'store', 'data' (pointer in data)
-        self.size = size
 
 
 class Analysis:
@@ -65,7 +63,6 @@ class Analysis:
         self.functions = {}      # start -> Function
         self._starts = []
         self.strings = {}        # addr -> str
-        self.data_ptrs = {}      # data addr -> pointer value
 
     # ------------------------------------------------------------------ helpers
     def word(self, addr):
@@ -151,8 +148,8 @@ class Analysis:
             a = base + k * 4
             self.insns[a] = Insn(a, self.words[k])
 
-    def _add_ref(self, frm, to, kind, size=0):
-        r = Ref(frm, to, kind, size)
+    def _add_ref(self, frm, to, kind):
+        r = Ref(frm, to, kind)
         self.refs.append(r)
         self.refs_to.setdefault(to, []).append(r)
 
@@ -187,7 +184,7 @@ class Analysis:
                 if i.rs in val:
                     v = (val[i.rs] + i.simm) & 0xFFFFFFFF
                     if in_mem(v):
-                        self._add_ref(a, v, "load" if k == Insn.LOAD else "store", i.mem)
+                        self._add_ref(a, v, "load" if k == Insn.LOAD else "store")
                 if k == Insn.LOAD:
                     w = i.writes_reg()
                     if w is not None:
@@ -224,7 +221,6 @@ class Analysis:
             w = self.words[k]
             if lo <= w < hi:
                 a = base + k * 4
-                self.data_ptrs[a] = w
                 self._add_ref(a, w, "data")
 
     def _scan_eh_frame(self):
@@ -309,7 +305,6 @@ class Analysis:
             f.end = e
             self.functions[s] = f
         self._starts = sorted(self.functions)
-        self.jal_targets = jal_targets
         self.taken_code = taken
 
     def _attribute(self):

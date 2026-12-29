@@ -3,10 +3,7 @@
 // where such a puff lies in front of the scene, so the occlusion of walls and crowds hidden behind thick dust or
 // smoke does not show through it. Cars in front of the puff keep theirs.
 layout(location = 0) in vec3 v_view_pos;
-layout(location = 1) in vec3 v_view_normal;
 layout(location = 2) in vec2 v_uv;
-layout(location = 3) in vec4 v_prev_clip;
-layout(location = 4) in vec2 v_clip_info;
 layout(location = 5) in float v_color_a;
 
 layout(set = 2, binding = 0) uniform sampler2D u_tex; // the puff's texture
