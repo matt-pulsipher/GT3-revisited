@@ -353,6 +353,7 @@ private:
     void server_failed(const std::string& why);
     void bind(u64 key, u64 token, u8 a, u8 b);
     void send_join_punch(const Address& to, u64 nonce, bool from_host, bool heard);
+    void send_punch_packet(const Address& to, u64 key, u8 sender, u8 target, bool heard);
     bool unanswered(const Conn& c) const;
     void connect_host(const Address& addr, u64 relay_key);
     void handle_punch(const Address& from, ByteSpan data);
@@ -366,6 +367,10 @@ private:
     void flush(Conn& c, double now);
     bool send_datagram(Conn& c, const Writer& w); // false: the socket did not take it
     void drop(Conn& c, const std::string& reason);
+    void shut_down(); // stops receiving, closes the socket, forgets every connection and player (sends nothing)
+    void start_host(const std::string& name, const std::string& car, u8 paint); // host: id 0, a new token, us alone
+    void send_car(Conn& host, const std::string& car, u8 paint, bool ready); // client: our car to the host
+    void broadcast_finish(u8 id, double race_time, double best_lap);
     void push(Event e) { events_.push_back(std::move(e)); }
     void punch(double now);
     void send_punch(const Address& to, u8 target, bool heard);

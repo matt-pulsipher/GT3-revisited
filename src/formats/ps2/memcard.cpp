@@ -13,9 +13,6 @@ constexpr u16 kModeDir = 0x8427, kModeFile = 0x8497, kModeParent = 0xA426;
 constexpr u16 kExists = 0x8000, kIsDir = 0x0020, kIsFile = 0x0010;
 const char kMagic[] = "Sony PS2 Memory Card Format ";
 
-void wr16(Bytes& b, size_t o, u16 v) { std::memcpy(&b[o], &v, 2); }
-void wr32(Bytes& b, size_t o, u32 v) { std::memcpy(&b[o], &v, 4); }
-
 // Card times are Japan time (UTC+9).
 void put_time(Bytes& b, size_t o, s64 t) {
     if (t <= 0) t = s64(std::time(nullptr));

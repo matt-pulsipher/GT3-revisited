@@ -42,18 +42,13 @@ public:
     explicit Reader(ByteSpan d) : d_(d) {}
     template <class T>
     T get() {
-        if (pos_ + sizeof(T) > d_.size()) throw FormatError("replay truncated");
         T v;
-        std::memcpy(&v, d_.data() + pos_, sizeof(T));
-        pos_ += sizeof(T);
+        std::memcpy(&v, bytes(sizeof(T)).data(), sizeof(T));
         return v;
     }
     std::string str() {
-        u16 n = get<u16>();
-        if (pos_ + n > d_.size()) throw FormatError("replay truncated");
-        std::string s(reinterpret_cast<const char*>(d_.data() + pos_), n);
-        pos_ += n;
-        return s;
+        const ByteSpan s = bytes(get<u16>());
+        return std::string(reinterpret_cast<const char*>(s.data()), s.size());
     }
     TrackPose pose() {
         TrackPose p;

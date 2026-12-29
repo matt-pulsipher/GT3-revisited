@@ -5,6 +5,7 @@
 #include "formats/db/gt_db.h"
 #include "formats/text/charset.h"
 #include "game/data/mod_cars.h"
+#include "game/gt_parts.h"
 #include "race/paint.h"
 
 #include <algorithm>
@@ -154,11 +155,7 @@ const Car* shop_template(const CarDatabase& db, const Car& car, const ShopIndex&
 // One of the template's parts (`b`, a copy) fitted to the car (ExportOptions), from the two cars' stock records of
 // the table; left as it is when either car has none.
 void fit_part(int t, Bytes& b, const CarDatabase& db, const Car& car, const Car& tmpl) {
-    const int slot = [&] {
-        for (size_t i = 0; i < kCarPartTables.size(); ++i)
-            if (kCarPartTables[i] == t) return int(i);
-        return -1;
-    }();
+    const int slot = game::part_slot(t);
     if (slot < 0) return;
     const ByteSpan* cs = stock_part(db, car, size_t(slot));
     const ByteSpan* ts = stock_part(db, tmpl, size_t(slot));

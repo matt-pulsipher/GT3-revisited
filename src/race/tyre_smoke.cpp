@@ -14,12 +14,7 @@
 namespace gt3r::race {
 
 namespace {
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 constexpr float kT1[8] = {0.9953f, 0.0044f, 0.1186f, 0.5101f, 0.0353f, 0.7672f, 0.2763f, 0.9419f};
 constexpr float kT2[8] = {0.0066f, 1.0f, 0.7265f, 0.4041f, 0.9955f, 0.177f, 0.6997f, 0.0529f};
 } // namespace
