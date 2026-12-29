@@ -86,6 +86,22 @@ TEST(warm_keys_hold_the_cars_rims_and_the_overlays) {
     CHECK(keys.count(overlay.pack()) == 1);
 }
 
+// Passes Gran Turismo 4's races draw with (PipelineKey::pack(), on a stencil device): the blurred face of a turning wheel
+// and its full alpha, what is blended over a car without its depth, and the cars of the gap pop-ups.
+TEST(warm_keys_hold_gran_turismo_4s_cars) {
+    for (bool multisampled : {false, true}) {
+        const std::set<u64> keys = packed(warm_keys(device(multisampled)));
+        for (u64 k : {0x4008229ull, 0x8088008ull, 0x9004020209ull, 0x19004020209ull, 0x19004020211ull, 0x9040020000ull, 0x9040020008ull})
+            CHECK(keys.count(k) == 1);
+        // The same glint in a gap picture and on the track (Tsukuba, 32 cars): only the latter writes frame alpha.
+        for (AlphaWrite alpha : {AlphaWrite::Keep, AlphaWrite::Write}) {
+            PipelineKey glint = plain(BlendMode::DestAlphaAdd, CullMode::Back, false, alpha);
+            glint.stencil = 1, glint.no_discard = true;
+            CHECK(keys.count(glint.pack()) == 1);
+        }
+    }
+}
+
 // A GT Mode screen's car (a transmission picture on the frame alpha): its glass's coverage laid again, its reflections,
 // its glass's first pass and the alpha 0 where the cover bit is set.
 TEST(warm_keys_hold_a_transmission_pictures_car) {

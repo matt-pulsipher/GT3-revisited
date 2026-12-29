@@ -107,6 +107,8 @@ TEST(render_gpu_rt_pipelines_shared) {
     CHECK(RtTest::wait([&] { return ctx.cinema_ready(); }));
     const auto* passes = ctx.cinema_pipelines();
     CHECK(passes && !ctx.cinema_rt_pipelines());
+    CHECK(RtTest::wait([&] { return ctx.warm_progress().ready(); }));
+    CHECK(ctx.warm_progress().total == 1);
 
     const auto scene = make_test_model(0);
     const GpuModel model(ctx, scene);
@@ -122,8 +124,10 @@ TEST(render_gpu_rt_pipelines_shared) {
     for (int i = 0; i < 4; ++i) waiting = one.draw(1), two.draw(1);
     CHECK(!plain.empty() && waiting == plain && ctx.ray_traced_frames() == 0);
     CHECK(!ctx.cinema_rt_pipelines() && RtTest::made <= 1 && ctx.cinema_pipelines() == passes);
+    CHECK(!ctx.warm_progress().ready());
     RtTest::open = true;
-    CHECK(RtTest::wait([&] { return ctx.cinema_rt_pipelines() != nullptr; }));
+    CHECK(RtTest::wait([&] { return ctx.warm_progress().ready(); }));
+    CHECK(ctx.cinema_rt_pipelines() != nullptr);
     for (int i = 1; i <= 4; ++i) {
         one.draw(1), two.draw(1);
         CHECK(ctx.ray_traced_frames() == u64(2 * i)); // both, from the next frame on
@@ -146,7 +150,8 @@ TEST(render_gpu_rt_pipelines_failure) {
     RtTest::fail = 2;
     ctx.prepare_cinema();     // asked for while the passes' own are built: made after them
     ctx.prepare_cinema(true);
-    CHECK(RtTest::wait([&] { return ctx.cinema_rt_failed(); }));
+    CHECK(RtTest::wait([&] { return ctx.warm_progress().ready(); }));
+    CHECK(ctx.cinema_rt_failed());
     CHECK(ctx.cinema_ready() && !ctx.cinema_rt_pipelines() && RtTest::made == 3);
 
     const auto scene = make_test_model(0);
