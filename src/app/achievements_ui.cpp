@@ -140,7 +140,9 @@ bool Page::update(Client& client, SDL_Window* window, const MenuInput& m,
     error_.clear();
     if (!client.account().empty()) {
         if (row == 1) asking_ = true, yes_ = false;
-        else if (row == 0 && !active_) client.retry();
+        else if (row == 0 && !active_) {
+            if (!client.sync_pending()) client.retry();
+        }
         else if (row == 0) {
             filter_ = (filter_ + (m.horizontal() < 0 ? 2 : 1)) % 3;
             filter();
@@ -173,6 +175,8 @@ void Page::render(Client& client, Ui& ui) {
     if (width) ui.label({body.right() - width - 14, body.y, width, 36}, summary, 16, p.bright, 1);
     body.y += 36;
     body.h = std::max(0.0f, body.h - 36);
+    if (client.sync_pending() && active_)
+        body = menu_message(ui, body, "Some unlocks are waiting to sync. Keep the game open while it reconnects.");
     if (active_ && rows_.selected >= 2 && rows_.selected < count(client)) {
         const auto& a = items_[visible_[size_t(rows_.selected - 2)]];
         body = menu_message(ui, body, a.description, false, 5);
@@ -192,7 +196,8 @@ void Page::render(Client& client, Ui& ui) {
             if (i == 1) value = field_ == 1 ? mask(input_) + "_" : mask(password_);
             if (i == 2) value = remember_ ? "Yes" : "No";
         } else if (i == 0) {
-            name = active_ ? "Show achievements" : client.signed_in() ? "Retry" : "Retry sign-in";
+            name = active_ ? "Show achievements" : client.sync_pending() ? "Waiting for sync" :
+                   client.signed_in() ? "Retry" : "Retry sign-in";
             if (active_) value = kFilters[filter_];
         } else if (i == 1) {
             name = client.signed_in() ? "Sign out" : "Forget saved login";
@@ -200,14 +205,15 @@ void Page::render(Client& client, Ui& ui) {
         } else {
             const auto& a = items_[visible_[size_t(i - 2)]];
             name = a.title;
-            value = state(a) + "    " + std::to_string(a.points) + " pts";
+            value = (a.pending && !client.sync_pending() ? "Unlocked" : state(a)) + "    " + std::to_string(a.points) + " pts";
         }
         menu_row(ui, box, name, value, selected, false, !client.busy(), pressed);
     }, false, pitch);
     menu_footer(ui, field_ >= 0 ? "Enter to finish   Esc to cancel" : "{Up/Down} Select   {Cross} Choose   {Triangle} Back");
     if (keys_.is_open()) keys_.draw(ui, field_ == 1 ? mask(input_) : input_);
     if (asking_) {
-        const std::string lines[] = {"Remove the saved login for " + client.account() + " from this device?"};
+        const std::string lines[] = {client.sync_pending() ? "Unsynced unlocks may be lost. Sign out anyway?" :
+                                     "Remove the saved login for " + client.account() + " from this device?"};
         menu_dialog(ui, "Sign out?", lines, "Cancel", "Sign out", yes_, cancel_, confirm_);
     }
 }

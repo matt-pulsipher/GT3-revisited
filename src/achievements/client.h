@@ -47,6 +47,7 @@ public:
 
     bool busy() const;
     bool signed_in() const;
+    bool sync_pending() const;
     bool active() const;
     const std::string& account() const; // display name, including a saved login while offline
     const std::string& status() const;

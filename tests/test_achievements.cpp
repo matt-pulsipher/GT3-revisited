@@ -354,6 +354,51 @@ TEST(achievements_change_disc) {
     }) == 1);
 }
 
+TEST(achievements_swap_during_sync) {
+    TestDisc image;
+    Server server;
+    ra::Client c;
+    int attempts = 0;
+    c.start("", true, [&](const ra::Request& request) -> ra::Response {
+        if (!request.body.starts_with("r=awardachievement&")) return server(request);
+        server.requests.push_back(request);
+        // rcheevos retries once immediately and schedules a second retry.
+        if (++attempts < 3) return {};
+        return {200, R"({"Success":true,"Score":1,"SoftcoreScore":2,"AchievementID":2,"AchievementsRemaining":0})"};
+    });
+    c.open_disc(image, map);
+    c.sign_in("Player", "temporary", false);
+    settle(c);
+    CHECK(c.active());
+    if (!c.active()) return;
+    c.frame();
+    c.memory()->byte(0x1001, 3);
+    c.frame();
+    c.frame();
+    c.close_disc(); // last award is queued, original image can be released
+    CHECK(!c.active() && !c.memory() && c.sync_pending());
+    TestDisc next;
+    next.bytes[19 * kSectorSize] = 'z';
+    bool initialized = false;
+    c.open_disc(next, [&](ra::Memory& m) { initialized = true; map(m); });
+    CHECK(!initialized);
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!c.active() && std::chrono::steady_clock::now() < limit) {
+        c.idle(0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(c.active() && initialized && !c.sync_pending());
+    c.shutdown();
+    CHECK(attempts == 3);
+    CHECK(server.requests.size() == 8);
+    if (server.requests.size() == 8) {
+        for (size_t i = 3; i < 6; ++i) CHECK(server.requests[i].body.find("&a=2&h=0&") != std::string::npos);
+        CHECK(server.requests[6].body.starts_with("r=achievementsets&"));
+        CHECK(server.requests[6].body.find("&m=" + ra::disc_hash(next)) != std::string::npos);
+        CHECK(server.requests[7].body.starts_with("r=startsession&"));
+    }
+}
+
 TEST(achievements_offline) {
     ra::Client c;
     c.start("", true, [](const ra::Request&) { return ra::Response{}; });
