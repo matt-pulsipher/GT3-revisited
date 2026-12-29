@@ -274,6 +274,7 @@ void RaceScreen::open_prerace_menu(App& app) {
         return;
     }
     update_quick_menu_items();
+    achievement_frame(app, true);
     if (!license_event_.empty()) {
         fill_license_menu(app);
         return;

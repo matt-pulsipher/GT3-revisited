@@ -1,5 +1,6 @@
 #pragma once
 
+#include "achievements/client.h"
 #include "app/benchmark.h"
 #include "overlay/overlay.h"
 #include "app/screen_touch_overlay.h"
@@ -281,6 +282,7 @@ public:
 
     Disc* disc() { return disc_.get(); }
     overlay::Host overlays;
+    gt3r::ra::Client achievements;
     Vfs* vfs() { return vfs_.get(); }
     InputManager& input() { return *input_; }
     // A race calls this on each frame the players drive (not paused, not a replay): with mouse
@@ -573,6 +575,7 @@ std::unique_ptr<Screen> make_new_livery_screen(); // a livery template for a car
 // Settings; `tab` picks the first page shown (SettingsTab order: 0 General .. 7 Disc & saves).
 // `to_game`: opened from the game's menus, which it returns to ("Back to game"). `focus`: a row to open on
 // (kSettingsFocusExpert: General's Expert mode switch, with its game's rules under it).
+std::unique_ptr<Screen> make_achievements_screen();
 std::unique_ptr<Screen> make_settings_screen(int tab = 0, bool to_game = false, int focus = 0);
 constexpr int kSettingsFocusExpert = 1;
 constexpr int kSettingsTabControls = 3;

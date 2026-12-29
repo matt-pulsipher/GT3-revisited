@@ -189,6 +189,7 @@ private:
         add("online", MenuIcon::Network);
         add("eventcreator", MenuIcon::Edit);
         add("database", MenuIcon::Car);
+        add("achievements", MenuIcon::Trophy, 0, "Casual Mode");
         add("settings", MenuIcon::Settings, 1);
         home_.items.push_back({kControls, "Controls", {}, MenuIcon::Controls, 1});
         const auto& mods = app.vfs()->mods();

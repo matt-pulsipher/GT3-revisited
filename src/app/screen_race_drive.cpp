@@ -434,6 +434,7 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
     if (flying_runup_ && !runup && !replaying_ && !demo_ && !attract_ && !backdrop_) flying_start_signal(app);
     flying_runup_ = runup;
     if (!seeking_) ambience_.tick(app.audio().voices(), h.hit ? (h.surface >> 8) : 0);
+    achievement_frame(app);
     // (No respawns, as in GT3: a car stays where it is.)
 }
 

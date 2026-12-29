@@ -74,6 +74,7 @@ PS2.
 
 ### Smaller stuff
 
+- [RetroAchievements in Casual Mode](#retroachievements) for Gran Turismo 3
 - Extra views: bumper with no mirror, far chase, free look on the right stick,
   and the driver's view of any car in replays
 - mph or km/h on any disc
@@ -536,6 +537,35 @@ the main menu. The disc's Arcade shortcut opens the same lobby.
 
 How it works, and how to run your own relay: [ONLINE](docs/dev/ONLINE.md).
 
+### RetroAchievements
+
+Select **RetroAchievements** on the home menu and sign in. You can also
+open **Settings → General → RetroAchievements → Casual Mode**.
+Open the same page to see each achievement's description and progress.
+Use the first row to switch between **All**, **Locked** and **Unlocked**.
+Hardcore and leaderboard submissions are disabled.
+
+Use a US, European or Japanese Gran Turismo 3 disc. Gran Turismo Concept
+is not supported.
+RetroAchievements checks your [disc hash](https://retroachievements.org/game/2830/hashes)
+and supplies the current set and your previous unlocks. Wait for the unlocked
+count before starting a challenge. Live play counts once the set has loaded.
+Replays and demonstrations do not earn achievements. Loading a save does
+not replay past wins.
+
+Signing in shares game activity and unlocks with RetroAchievements.
+**Remember me** saves your username and a login token on this device.
+Your password is never saved. Use **Sign out** before sharing a desktop
+profile or portable installation. If the connection drops, keep the game
+open until pending unlocks sync. RetroAchievements may show an
+[Unknown Emulator warning](https://docs.retroachievements.org/general/recomps-and-decomps#registering-your-user-agent)
+until it recognizes this app's name.
+
+Report problems specific to GT3 Revisited on the
+[project issue tracker](https://github.com/matt-pulsipher/GT3-revisited/issues).
+Include your disc region, game version and the name of the achievement.
+Keep login files and account details private.
+
 ### Discord
 
 Your Discord profile can show that you're playing GT3 Revisited, with what
@@ -617,8 +647,8 @@ are in [CONTRIBUTING](CONTRIBUTING.md).
 ## Building
 
 Requirements: CMake 3.21 or later, a C++20 compiler, and SDL3 (3.4 or
-later). zlib is optional. If SDL3 or zlib is not installed, CMake fetches and
-builds it.
+later). Linux also needs the libcurl development package. CMake fetches
+rcheevos and any missing SDL3 or zlib sources.
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

@@ -1248,6 +1248,11 @@ int GtMode::license_index_of(const std::string& code) {
 
 static int test_number(const std::string& code) { return code.size() >= 7 ? code[6] - '0' : 0; }
 
+int GtMode::license_test_slot(const std::string& code) {
+    const int lic = license_index_of(code), t = test_number(code) - 1;
+    return lic < 0 || t < 0 || t >= kTestsPerLicense ? -1 : lic * kTestsPerLicense + t;
+}
+
 bool GtMode::license_held(int lic) const {
     if (lic < 0 || lic >= kLicenseCount) return false;
     for (int t = 0; t < kTestsPerLicense; ++t)
@@ -1302,11 +1307,12 @@ Award GtMode::record_license(const std::string& code, bool finished, double seco
 
 Award GtMode::record_license_medal(const std::string& code, Medal medal, double seconds) {
     Award a;
-    int lic = license_index_of(code), t = test_number(code) - 1;
-    if (lic < 0 || t < 0 || t >= 8) return a;
+    const int slot = license_test_slot(code);
+    if (slot < 0) return a;
+    const int lic = slot / kTestsPerLicense;
     bool held = license_held(lic), gold = license_all_gold(lic);
     a.medal = medal;
-    LicenseTestRecord& rec = state_.license_tests[size_t(lic * 8 + t)];
+    LicenseTestRecord& rec = state_.license_tests[size_t(slot)];
     if (a.medal != Medal::None) {
         // The medal jingle also sets an award bit: 0x20000 gold, 0x40000 silver, 0x80000 bronze.
         state_.arcade.awards |= 0x20000u << int(a.medal);

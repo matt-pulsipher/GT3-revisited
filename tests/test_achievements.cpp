@@ -5,6 +5,11 @@
 #include "achievements/disc_hash.h"
 #include "app/achievements_ui.h"
 #include "base/app_identity.h"
+#include "formats/db/gt_db.h"
+#include "game/gt3_achievements.h"
+#include "game/gt_mode.h"
+#include "game/gt_state.h"
+#include "sim/exact/race.h"
 
 #include <algorithm>
 #include <chrono>
@@ -406,4 +411,128 @@ TEST(achievements_offline) {
     settle(c);
     CHECK(!c.signed_in() && !c.active());
     CHECK(c.status().find("dummy") == std::string::npos);
+}
+
+TEST(achievements_gt3_layouts) {
+    DiscInfo disc;
+    disc.data.game = GameKind::Concept;
+    CHECK(!game::gt3_achievements(disc));
+    disc.data.game = GameKind::Gt3;
+    struct RegionTest { Region region; u32 id, main, event, save, tests, menu, label, result, state; };
+    for (const RegionTest& r : {
+        RegionTest{Region::America, 0x2a2160, 0x350b10, 0x351f50, 0x352a94, 0x978430, 0x1fcbf90, 0xa334, 0xa498, 0xa691},
+        RegionTest{Region::Europe, 0x2a3660, 0x352490, 0x3538e8, 0x35442c, 0x972f30, 0x1fcbf90, 0xa334, 0xa498, 0xa691},
+        RegionTest{Region::Japan, 0x29f828, 0x34ad10, 0x34c178, 0x34cc0c, 0x960330, 0x1fcef90, 0x7324, 0x7484, 0x767d}
+    }) {
+        disc.region = r.region;
+        ra::Memory m;
+        game::gt3_achievements(disc)(m);
+        auto read = [&](u32 p, u32 width = 4) {
+            u8 buf[4]{};
+            CHECK(m.read(p, buf, width) == width);
+            return rd32(buf, 0);
+        };
+        CHECK(read(r.id, 1) == 'B');
+        CHECK(read(r.tests) == 0xffffffff);
+        const u32 main = read(r.main), info = read(r.event), career = read(r.save);
+        CHECK(read(main + 8) == 0 && read(info + 0x18) == 0);
+        game::GameState save;
+        save.distance_m = 2468;
+        sim::exact::RaceSetup setup;
+        setup.entries.resize(2);
+        setup.entries[1].eq.car = 0x123456789abcdef0ULL;
+        sim::exact::RaceFlow flow;
+        std::array<sim::exact::Car, 2> cars{};
+        cars[0].w[3].surface = 3;
+        cars[0].hit_rumble = ee::F(0.75f);
+        cars[1].laps = 2;
+        game::AchievementRace frame{"test_event", "course", setup, cars, flow};
+        frame.grid = frame.championship = true;
+        game::gt3_race(m, r.region, &save, frame);
+        CHECK(read(read(r.menu) + 15) == 0x68635f74); // the championship quick menu
+        CHECK(read(career + 0x30890) == 2);
+        CHECK(read(career + 0x28) == 1234);
+        CHECK(read(info + 0x20) == u32(db::id_hash(frame.event)));
+        CHECK(read(info + 0x2a60) == 0x9abcdef0);
+        frame.grid = false;
+        frame.license = true;
+        game::gt3_race(m, r.region, &save, frame);
+        const u32 sim = read(main + 8), hud = read(main + 0xc888);
+        CHECK(read(sim + 0x12bc, 1) == 3);
+        CHECK(read(sim + 0x153c) == 0x3f400000);
+        CHECK(read(sim + 0x16dc + 0x1480, 2) == 2);
+        CHECK(read(hud + 0x208) == 0xffffffff);
+        CHECK(read(hud + r.state, 1) == 1);
+        frame.finished = true;
+        flow.result = 2;
+        flow.result_time = 9876;
+        frame.license_slot = game::GtMode::license_test_slot("L0B0008");
+        frame.best_medal = 0;
+        game::gt3_race(m, r.region, &save, frame);
+        CHECK(read(hud + r.state, 1) == 2 && read(hud + r.result) == 2);
+        CHECK(read(hud + r.result + 12) == 9876);
+        CHECK(read(r.tests + 7 * 0x154) == 0);
+        CHECK(save.license_tests[7].medal == game::Medal::None);
+        save.license_tests[7].medal = game::Medal::Gold;
+        frame.best_medal = 2;
+        game::gt3_race(m, r.region, &save, frame);
+        CHECK(read(r.tests + 7 * 0x154) == 0); // a slower retry cannot demote the record
+        frame.license = false;
+        frame.last_lap = 123.456;
+        game::gt3_race(m, r.region, &save, frame);
+        CHECK(read(hud + 0x208) == 123456);
+        CHECK(read(hud + r.label) == 0x6e696640); // @fin
+        game::gt3_menu(m, r.region, &save, {}, false, true);
+        CHECK(read(main + 8) == 0 && read(main + 0xc888) == 0 && read(info + 0x18) == 0);
+        CHECK(read(main + 0x6d) == 0x6d5f7467);
+        setup.entries.resize(1);
+        frame.cars = frame.cars.first(1);
+        game::gt3_race(m, r.region, &save, frame);
+        CHECK(read(info + 0x2a60) == 0 && read(sim + 0x16dc + 0x1480, 2) == 0);
+    }
+}
+
+TEST(achievements_gt3_award) {
+    TestDisc image;
+    Server server;
+    // Use an indirect HUD byte and a previous-frame medal. A menu, the
+    // initial race tick and an unsuccessful attempt cannot satisfy both.
+    const std::string pattern = "I:0xX0104_0xH0001=3.2.";
+    server.set.replace(server.set.find(pattern), pattern.size(),
+                       "I:0xX350b10_I:0xX00c888_0xH00a691=2_d0xX978430=4294967295_0xX978430=1");
+    ra::Client client;
+    client.start("", true, std::ref(server));
+    client.open_disc(image, game::gt3_achievements(DiscInfo{}));
+    client.sign_in("Player", "test", false);
+    settle(client);
+    CHECK(client.active());
+    if (!client.active()) return;
+    client.idle(5);
+    game::GameState save;
+    sim::exact::RaceSetup setup;
+    setup.entries.resize(1);
+    sim::exact::RaceFlow flow;
+    game::AchievementRace frame{"test", "course", setup, {}, flow};
+    frame.license = true;
+    auto tick = [&] {
+        game::gt3_race(*client.memory(), Region::America, &save, frame);
+        client.frame();
+    };
+    client.frame();
+    tick();
+    frame.finished = true;
+    flow.result = -1;
+    tick();
+    CHECK(!client.notice());
+    frame.finished = false;
+    tick();
+    frame.finished = true;
+    frame.license_slot = game::GtMode::license_test_slot("L0B0001");
+    frame.best_medal = 1;
+    flow.result = 3;
+    tick();
+    CHECK(client.notice() && client.notice()->detail == "Two hits");
+    tick();
+    client.shutdown();
+    CHECK(server.requests.size() == 4);
 }

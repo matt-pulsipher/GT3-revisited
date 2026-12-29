@@ -1,4 +1,7 @@
 #include "app/app.h"
+
+#include "app/achievements_ui.h"
+#include "game/gt3_achievements.h"
 #include "app/shot_frames.h"
 #include "net/join_link.h"
 #include "base/hitch.h"
@@ -223,6 +226,7 @@ bool App::init(int argc, char** argv) {
     // shared with the saves).
     data_dir_ = game::user_data_dir();
     SDL_CreateDirectory(data_dir_.c_str());
+    achievements.start(data_dir_, !scripted_ && !windowless_ && !device_test && !benchmark_);
     SDL_CreateDirectory(mods_dir().c_str());
     delete_removed_mods(mods_dir()); // (what a game closed meanwhile left)
     config_path_ = data_dir_ + "config.ini";
@@ -660,6 +664,7 @@ std::string App::open_disc(const std::string& path) {
         apply_language();
         measure_disc_music();
         const DiscInfo& info = disc_->info();
+        achievements.open_disc(disc_->iso().sectors(), game::gt3_achievements(info));
         flight_recorder::record("disc", "open %s (%s)", info.serial.c_str(), region_key(info.region));
         race::seed_replay_dir(save_folder(), info.key, info.region); // its saves: SaveLibrary, on GT Mode's first use
         config_.set("game", "disc", full);
@@ -1067,6 +1072,7 @@ void App::reset_dynamic_scale() {
 }
 
 void App::close_disc() {
+    achievements.close_disc();
     if (disc_) flight_recorder::record("disc", "close");
     if (audio_) {
         audio_->stop_music();
@@ -1221,6 +1227,7 @@ SDL_AppResult App::iterate() {
     music_.poll();
     apply_screen_changes();
     Screen* top = screens_.empty() ? nullptr : screens_.back().get();
+    achievements.idle(dt);
     discord_status().frame(*this, top && top->update_prompts());
     updates().frame(!shader_wait_.active() && top && top->update_prompts());
     const bool modal = updates().modal(); // the update dialog takes the input
@@ -1308,6 +1315,7 @@ SDL_AppResult App::iterate() {
     Uint64 h_r0 = SDL_GetTicksNS();
     if (held) shader_wait_.render(*ui_);
     else if (!screens_.empty()) screens_.back()->render(*this, *ui_);
+    gt3r::ra::draw_notifications(achievements, *ui_);
     updates().dialog_render(*ui_);
     Uint64 h_r1 = SDL_GetTicksNS();
     touch_.set_safe_area(safe_area_window());
@@ -2102,6 +2110,7 @@ void App::shutdown() {
     if (profile_report_on_exit_ && global_profiler().frame_count() > 0)
         LOG_INFO("\n%s", global_profiler().format_report().c_str());
     music_.cancel(); // a folder scan's thread reads files through SDL
+    achievements.shutdown();
     discord_status().shutdown(); // clears the Discord status
     remember_race_scale();
     // The device test's copy ended before its result (the player stopped it, the window closed): a stop, not a failure.

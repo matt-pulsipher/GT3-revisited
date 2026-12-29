@@ -24,6 +24,7 @@
 //   GT3R_GT3MENU_OPEN=gt_mode:cd/cd_usa_ford   open a page directly
 
 #include "game/gt_mode_menu.h"
+#include "game/gt3_achievements.h"
 #include "game/gt_save.h"
 #include "app/screen_gt3menu.h"
 #include "app/suspend_resume.h"
@@ -159,6 +160,7 @@ public:
             }
             attract_movie_ = false;
             flow_->game_finished();
+            achievement_menu(app, true);
             if (!script_.empty()) run_script(app);
         }
         if (frozen_) {
@@ -421,6 +423,7 @@ private:
     };
 
     void init(App& app) {
+        if (!language_page_) app.achievements.reset_progress();
         lang_ = app.language();
         languages_ = app.languages();
         // The language page shows before a language is chosen: in the region's own (British English).
@@ -572,11 +575,30 @@ private:
         transition_.stop();
     }
 
+    void achievement_menu(App& app, bool result) {
+        auto* m = app.achievements.memory();
+        if (!m || !app.disc() || language_page_ || flow_->attract()) return;
+        auto* session = game::gt_mode_session();
+        if (session && session->save_path() != achievement_save_) {
+            if (!achievement_save_.empty()) app.achievements.reset_progress();
+            achievement_save_ = session->save_path();
+        }
+        const auto* save = session ? &session->gt().state() : nullptr;
+        // The result (including a championship prize) is applied before
+        // returning to GT Mode. Between rounds the game goes straight on.
+        bool champ = save && save->championship.active();
+        bool gt_menu = !result && !champ && flow_->control() == "gt_mode" && !flow_->waiting_for_game();
+        game::gt3_menu(*m, app.disc()->info().region, save, session ? std::string_view(session->race_code) : "",
+                       champ, gt_menu);
+        app.achievements.frame();
+    }
+
     // One 60 Hz frame of the menu, including its picture (transitions accumulate on the previous
     // frame, so every frame counts). `draw` false: another tick follows at once, catching up on a
     // slow frame: only the last picture shows, and a page's 3D passes would slow the next frame.
     void step(App& app, MenuKeys keys, bool draw = true) {
         flow_->tick(keys);
+        achievement_menu(app, false);
         // A race chosen: its course is read and built on a thread while the transition runs (race/course_ahead.h).
         if (const std::optional<GameRequest>& r = flow_->pending_request(); !r) {
             course_ahead_ = false;
@@ -827,6 +849,7 @@ private:
     bool frozen_ = false;
     std::deque<std::pair<MenuKeys, MenuKeys>> script_; // GT3R_GT3MENU_SCRIPT: player 1's and player 2's keys a frame
     std::vector<Message> messages_;
+    std::string achievement_save_;
     std::string lang_ = "US";
     std::vector<std::string> languages_;
     bool language_page_ = false;

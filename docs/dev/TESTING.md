@@ -3,6 +3,8 @@
 What to run for a change, and about how long it takes on the development Mac. The rules for contributors are in
 [CONTRIBUTING.md](../../CONTRIBUTING.md#tests); the harness is [DIFF_HARNESS.md](DIFF_HARNESS.md).
 
+For achievement changes, see the [Casual Mode tests and session checks](RETROACHIEVEMENTS.md#verification).
+
 ## Tiers
 
 Run the tier that matches your change before merging. The whole suite runs on no disc and US 1.10 only;
