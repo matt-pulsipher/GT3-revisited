@@ -1,8 +1,8 @@
 // Track runtime diagnostics.
 //
 //   track-survey [prefix] [bench]   load every course as a track::Track and check
-//                                   grid poses, lap progress along AI line 0,
-//                                   probe vs Road::height_at, wall sidedness;
+//                                   grid poses, lap progress along the racing line,
+//                                   probe vs Road::height_at, wall hits within 1 m;
 //                                   `bench` adds probe timings.
 //   track-probe <vol-path> x z [y_max]   one probe, with the surface decode
 
@@ -30,8 +30,8 @@ struct LapCheck {
     size_t samples = 0;
 };
 
-// Drives the timer along AI line 0 (road-following samples), twice the line
-// so a full lap must be recorded once the start line is crossed.
+// Drives the timer along the racing line (Track::racing_line's first usable AI
+// line), 1.05 laps from the pole so a full lap must be recorded.
 LapCheck drive_ai_line(const track::Track& t) {
     LapCheck r;
     std::vector<sim::Vec3> pts = t.racing_line(-1, 2.0f);

@@ -1,7 +1,7 @@
 // gt3tool mod-car commands: check car definitions (mods/<id>/cars/*.ini, see
 // docs/MODDING.md "Adding cars") against the disc and test-drive them.
 //
-//   gt3tool <iso> modcar <file.ini | mod dir | mods dir> ...
+//   gt3tool modcar <iso> <file.ini | mod dir | mods dir> ...
 //
 // For each car: load errors and warnings, the resulting catalogue figures and
 // spec, then test drives on the game's own physics (the exact core) on the
@@ -165,7 +165,8 @@ double top_speed_kmh(const TestCourse& tc, const std::string& car, std::string& 
     return race->cars()[0].max_speed.host() * 3.6;
 }
 
-// Full throttle to 100 km/h down the straight, then `then` (the brake, or a lift-off) until the car stops or 25 s pass.
+// Full throttle to 100 km/h down the straight (at most 60 s), then `brake` (0: a lift-off) with `each` called every step
+// until it returns false or 25 s pass.
 template <class Each>
 void from_100(const TestCourse& tc, const std::string& car, float brake, Each&& each, std::string& err) {
     std::unique_ptr<race::RaceField> f = tc.run("M1000", car, false, err);

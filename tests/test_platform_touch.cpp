@@ -1403,9 +1403,6 @@ TEST(input_pedal_whole_travel) {
     CHECK(!find(p, "LX").options.pedal);
 }
 
-// A wheel's pedals captured in Settings and the steering curve, on SDL's virtual wheel: half a
-// pedal's travel is half pressure, and the race (not the menus) steers through the wheel's curve,
-// kept apart from other controllers' and saved per player.
 TEST(input_steering_curve_shape) {
     // Ends kept, sign kept, rising, and at most ~3.7 times linear at the centre (no power curve's infinite slope:
     // the force feedback oscillated around it, issue 134).
@@ -1652,6 +1649,9 @@ TEST(input_pedal_on_idle_centred_axis) {
     });
 }
 
+// A wheel's pedals captured in Settings and the steering curve, on SDL's virtual wheel: half a
+// pedal's travel is half pressure, and the race (not the menus) steers through the wheel's curve,
+// kept apart from other controllers' and saved per player.
 TEST(input_virtual_wheel_pedals_and_steering_curve) {
     with_test_wheel([](InputManager& in, SDL_Joystick* wheel, const std::function<void()>& frame) {
         auto axis = [&](int a, Sint16 v) { SDL_SetJoystickVirtualAxis(wheel, a, v); };
@@ -2366,7 +2366,7 @@ TEST(touch_placement_moves_and_resizes) {
     TouchConfig cfg;
     TouchControls def = driving(cfg);
     const TouchRect gas0 = def.group_bounds("drive.gas");
-    // The gas pedal 60 units in from the left edge, 80 up from the bottom, half again as big.
+    // The gas pedal 60 units in from the left edge, 120 up from the bottom, half again as big.
     cfg.set_placement("drive.gas", TouchPlacement::parse("left 60 bottom 120 size 1.5"));
     TouchControls t = driving(cfg);
     const TouchRect gas = t.group_bounds("drive.gas");

@@ -1,8 +1,8 @@
-// Replays of races on the exact core (replay format v11, sim/exact/race_record.h): a scripted race through the game's race
-// code (race::ExactField), its record through a replay file, and the replay's race (ExactFieldOptions::playback) stepped
-// beside the live one's recording: every car record, the race order, clock, collision bodies and random register equal after
-// every step (by race_hash; every record byte compared every 300 steps and at the end). They need the program's tables and
-// the courses from the disc (GT3R_DISC).
+// Replays of races on the exact core (the race block that replay format v11 added, sim/exact/race_record.h): a scripted
+// race through the game's race code (race::ExactField), its record through a replay file, and the replay's race
+// (ExactFieldOptions::playback) stepped beside the live one's recording: every car record, the race order, clock, collision
+// bodies and random register equal after every step (by race_hash; every record byte compared every 300 steps and at the
+// end). They need the program's tables and the courses from the disc (GT3R_DISC).
 
 #include "test_framework.h"
 #include "exact_drive.h"

@@ -380,7 +380,8 @@ TEST(gltf_road_reflection_from_roughness) {
         road.vertices.push_back(vertex(x, 2, z, 0xFF808080u));
     road.indices = {0, 2, 1, 0, 3, 2};
     road.primitives.push_back({0, 6, -1, scene::kUnlit});
-    road.primitives.push_back({0, 3, -1, scene::kUnlit}); // (rough: neither mask nor... mirrored)
+    // (rough: not in the mask, so mirrored; here a corner is a hair above the height field)
+    road.primitives.push_back({0, 3, -1, scene::kUnlit});
     m.meshes.push_back(road);
     scene::Mesh post;
     post.name = "post";

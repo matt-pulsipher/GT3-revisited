@@ -337,7 +337,7 @@ TEST(livery_overlay_coverage) {
 }
 
 // A livery's template, untouched, leaves every texture of the car as the disc draws it; a painted canvas changes the
-// full-detail body's textures, the showroom model's that share them, and not the lower-detail ones.
+// body's textures at levels of detail 0, 1 and 2, and the showroom model's that share them.
 TEST(livery_template_round_trip_disc) {
     Disc* disc = test::any_region_disc();
     if (!disc) SKIP("needs GT3R_DISC");

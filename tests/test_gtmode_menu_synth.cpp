@@ -1092,8 +1092,8 @@ TEST(gtmode_synth_garage_list_scroll) {
     for (int i = 0; i < 8; ++i) press(f, MenuKey::Down);
     settle_list();
     CHECK(at(19, -176) && near(cursor_y(), 100));
-    // A hovering pointer: over row 15 (its top at 400 + 176 - 360) the cursor moves there and the
-    // list holds still; a key lets it ease again.
+    // A hovering pointer: over another row the cursor moves there and the list holds still; a key
+    // lets it ease again.
     s->garage_cursor = 10;
     settle_list();
     CHECK(f.hover(100, 400 + 100 - 24 * 12 - 10)); // row 12, 10 units into it
@@ -2931,7 +2931,7 @@ TEST(gtmode_synth_hook_branches) {
         CHECK(pv.race_code == "Gsyn_e_0001" && pv.event == "Gsyn_e_0001");
     }
     // Results: a retirement (a race counted, nothing paid), a licence test judged by GT mode
-    // (31 s: silver), a top speed record, the dirt the race left.
+    // (31 s: silver), a top speed run that records nothing, the dirt the race left.
     GameResult res;
     res.mode = "go_race";
     res.race_code = res.event = "Gsyn_e_0001";
@@ -3059,12 +3059,6 @@ TEST(gtmode_synth_hook_branches) {
     CHECK(gt.state().rankings["at:AT010001"].size() == 1 && !h.presentation());
 }
 
-// The car wash and the oil change (gt_mode §13.2), and touch on the garage list (gt_mode §5; garage_tap /
-// garage_hover: a row moves the cursor, the cursor row opens the car). Each runs under a
-// progress popup that takes the controls away until it is over: no input and no "Complete"
-// button until then. The car is washed spinning (its turntable pushed round, car_wash_spin) and
-// shown as dirty as it came in until the wash is over; the oil gauge (drawn by code) drains and
-// refills.
 // GT3's result rules (gt_mode §3.4, §22.2, §10): a race left from its pre-race menu is not
 // one; a championship round that was run counts even when the player then retires; a round
 // left by pause EXIT scores the others by their places and the player nothing; a championship
@@ -3143,6 +3137,12 @@ TEST(gtmode_synth_result_rules) {
     CHECK(game::GtMode::code_league("D_tahiti_0001") == "dirt" && game::GtMode::code_league("L0B0001").empty());
 }
 
+// The car wash and the oil change (gt_mode §13.2), and touch on the garage list (gt_mode §5; garage_tap /
+// garage_hover: a row moves the cursor, the cursor row opens the car). Each runs under a
+// progress popup that takes the controls away until it is over: no input and no "Complete"
+// button until then. The car is washed spinning (its turntable pushed round, car_wash_spin) and
+// shown as dirty as it came in until the wash is over; the oil gauge (drawn by code) drains and
+// refills.
 TEST(gtmode_synth_car_wash_and_touch) {
     World world;
     GameFlow f(world.read, "US");
@@ -3286,7 +3286,7 @@ TEST(gtmode_synth_car_wash_and_touch) {
     choose(f, "hm_hm");
     choose(f, "hm_gr");
     CHECK(page(f) == "hm/hm_gr" && s->garage_cursor == 0);
-    // Rows: 378..398 (row 0), 356..376 (row 1) in the window 40..460.
+    // Rows: 380..400 (row 0), 356..376 (row 1) in the window 40..460.
     CHECK(!f.tap(500, 360)); // outside the window
     CHECK(f.tap(100, 360) && s->garage_cursor == 1 && page(f) == "hm/hm_gr");
     f.take_sounds();

@@ -191,10 +191,6 @@ TEST(race_inputs_program_behaviour) {
     CHECK(refused && refused_rate && d.behaviour() == (ex::Behaviour{ex::Program::NtscU, 60}));
 }
 
-// The ranking (virtual 3) and the gap matrices (0x1ED458) on hand-made races: more laps (less the lap base) ahead; at equal
-// laps a car not finished ahead of a finished one (the program's order), else the greater progress, two finished cars by the
-// earlier crossing; free practice by the smaller best lap. The matrices: car i behind car j, the lap taken over when laps
-// and metres disagree, the laps clamped to -127 .. 127.
 // An event's driver overrides, as a custom race's opponent takes them, and a race without its rubber band: the event's
 // slow-down and speed-up gone, as in the arcade's Professional races, and nothing else of the block changed.
 TEST(race_config_driver_overrides_and_rubber_band) {
@@ -212,6 +208,10 @@ TEST(race_config_driver_overrides_and_rubber_band) {
         CHECK(off[k] == ((k >= 0x24 && k <= 0x26) || (k >= 0x28 && k <= 0x2A) ? 0 : full[k]));
 }
 
+// The ranking (virtual 3) and the gap matrices (0x1ED458) on hand-made races: more laps (less the lap base) ahead; at equal
+// laps a car not finished ahead of a finished one (the program's order), else the greater progress, two finished cars by the
+// earlier crossing; free practice by the smaller best lap. The matrices: car i behind car j, the lap taken over when laps
+// and metres disagree, the laps clamped to -127 .. 127.
 TEST(race_flow_ranking_and_gaps) {
     std::vector<ex::Car> cars(4);
     auto set = [&](size_t i, s16 laps, u8 base, float progress, u8 finished, u32 crossed, u32 best) {

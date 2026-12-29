@@ -1031,7 +1031,7 @@ class Chain:
         return out
 
     def composed(self, k):
-        """({start in build 0: start in build k}, taken) through the steps."""
+        """{start in build 0: start in build k} through the steps."""
         m = {}
         for a in self.builds[0].funcs:
             b = self.follow(a, k)[-1]
@@ -1040,7 +1040,7 @@ class Chain:
         return m
 
     def how(self, a, k):
-        """How a was followed to build k (the weakest step) and the confidence (the product)."""
+        """How a was followed to build k (the first step not matched by code, else the first) and the confidence (the product)."""
         conf, hows = 1.0, []
         for st in self.steps[:k]:
             if a not in st.fmap:

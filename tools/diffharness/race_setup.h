@@ -1,6 +1,6 @@
 #pragma once
 
-// The original's race step set up from the user's disc (shared by diff_race_contacts.cpp and diff_race_walls.cpp).
+// The original's race step set up from the user's disc (shared by race_hits and the diff harness's race checks).
 //
 // setup_original_race() builds what the conductor step 0x1F39D8 needs, all with the original's own code: the course container
 // (course file blocks relocated by 0x1A8D18; RaceCourse points at it), the paramdb holder with the event record (0x2315D8), one race

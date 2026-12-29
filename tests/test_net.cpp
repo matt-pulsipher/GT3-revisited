@@ -2352,7 +2352,7 @@ TEST(net_car_rules_arcade_classes) {
     // its weight per power gives (the misses sit near a boundary).
     std::printf("  road class cars in their weight's class: %d of %d\n", same, listed);
     CHECK(listed >= 50 && same >= listed - 6);
-    // Every car of the disc has a class.
+    // Every car of the disc but at most two has a class.
     int classed = 0;
     for (const data::Car& c : db.cars())
         classed += game::car_class(game::online_car_facts(db, &gd, game::online_car_from_db(db, c.label, 0)), false) > 0;
@@ -3265,7 +3265,7 @@ TEST(net_relay_queue_cap_and_expiry) {
     CHECK(srv.stats().queued == 2);
     // Too large for the whole relay: refused outright, not queued.
     CHECK(d.reserve(2, t) && d.state == net::RvSlot::Refused && srv.stats().queued == 2);
-    // B keeps pinging, C stops: after the ping timeout C has lost its place, B moved up.
+    // B keeps pinging, C stops: after the ping timeout C has lost its place, B is still first.
     for (int i = 0; i < 3; ++i) {
         t += 6000;
         a.keepalive(t), b.keepalive(t), d.keepalive(t);

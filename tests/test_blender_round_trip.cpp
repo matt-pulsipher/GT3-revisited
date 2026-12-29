@@ -61,7 +61,7 @@ Bytes read_file(const std::string& path) {
 }
 
 // A model slot's triangles as the course file draws them, whatever their layout: per triangle its draw state, texture
-// (its texels), node and corners (world place to 1 mm, normal to 0.01, texture coordinates to 1e-4; colors apart, as GS bytes),
+// (its texels), node and corners (world place to 1 mm, normal to 0.001, texture coordinates to 1e-4; colors apart, as GS bytes),
 // started at its least corner. Counted, as two courses' multisets.
 using Corner = std::tuple<long, long, long, long, long>; // place, texture coordinates
 using Triangle = std::tuple<std::string, std::array<Corner, 3>>;

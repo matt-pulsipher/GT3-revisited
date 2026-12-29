@@ -524,7 +524,7 @@ TEST(course_layout_disc_round_trip) {
 
 namespace {
 
-// A disc course's file by name ("trialmt"), from the US folder (or the first region's).
+// A disc course's file by name ("trialmt"): the first region folder's copy in the volume's order.
 Bytes disc_course(Disc* disc, const std::string& name) {
     for (const Volume::Entry& e : disc->volume().entries())
         if (e.path.rfind("courses/", 0) == 0 && e.path.size() > name.size() + 1 &&
@@ -754,8 +754,8 @@ TEST(course_layout_disc_new_course) {
         CHECK(lined == 24);
     }
 
-    // The race as the app sets it up: the course file as served, its label, the event's laps (3), the race's AI
-    // driving the player's car.
+    // The race as the app sets it up: the course file as served, its label, the event's field, 30 laps so the race
+    // runs the whole two minutes, the race's AI driving the player's car.
     auto track = race::make_track(*vfs, course, "ring");
     CHECK(track != nullptr);
     if (!track) return;

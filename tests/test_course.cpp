@@ -166,7 +166,8 @@ TEST(course_scenery_list_slots) {
 // count, and so does ours (no mesh). Grand Valley's hairpin before the lake (public
 // issue 254): the main view's list leaves out the hillside about 450 m ahead (nodes 265 and 289, up
 // to 46 m high, with the tunnel and the bridge) that we drew over the backdrop, whose hills belong
-// there; every listed node is a mesh of the scenery model with its node number (DrawItem::nodes).
+// there; the scenery model's meshes carry their node numbers (DrawItem::nodes), and nine in ten
+// listed nodes have one (a node that draws nothing has none).
 TEST(course_visibility_lists_disc) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
@@ -617,7 +618,7 @@ TEST(course_models_load_every_file_disc) {
 
 // The licence course lines (slot 27, course.md "Course line") on every US course file: which files
 // carry one, and that each decodes to the dashed 0.4 m ribbon on the road from the start
-// line, coloured blue / white / red (and blends), with its node 0's state.
+// line, colored blue / grey / red (and blends), with its node 0's state.
 TEST(course_line_all_us) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
