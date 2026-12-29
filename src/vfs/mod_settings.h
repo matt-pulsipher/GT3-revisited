@@ -11,6 +11,7 @@ namespace gt3r {
 struct ModSetting {
     std::string name, value, note;
     bool valid(std::string_view text) const;
+    bool at_default() const;
     bool integer = false;
     std::string default_value{};
 };

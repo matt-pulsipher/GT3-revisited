@@ -106,6 +106,16 @@ struct ModSettingsEditor::State {
         message = t->error.empty() ? "Settings saved." : "Settings saved. Reopen Mods to refresh the list.";
         return Result::Saved;
     }
+    void restoreValue() {
+        const int i = list.selected;
+        if (i <= 0 || i >= count()) return;
+        auto& field = settings.fields[i - 1];
+        const auto label = setting_label(field.name);
+        restored = field.at_default() ? label + " is already at its default."
+                                      : label + " reset to " + field.default_value + ". Save changes to apply.";
+        field.value = field.default_value;
+        message.clear();
+    }
     Result update(const MenuInput& m, const std::vector<MenuAction>& actions, double dt) {
         if (keyboard.is_open()) {
             auto result = std::exchange(typed, TextKeyboard::Result::None);
@@ -113,6 +123,7 @@ struct ModSettingsEditor::State {
             if (result != TextKeyboard::Result::None) {
                 keyboard.close();
                 stop_text_input(window);
+                if (result == TextKeyboard::Result::Default) restoreValue();
                 if (result == TextKeyboard::Result::Done) {
                     auto& field = settings.fields[list.selected - 1];
                     if (field.valid(editing))
@@ -146,36 +157,20 @@ struct ModSettingsEditor::State {
         };
         if (m.pressed(PadButton::Start)) return apply();
         if (m.pressed(PadButton::Square)) return restore();
-        auto restoreValue = [&] {
-            const int i = list.selected;
-            if (i <= 0 || i >= count()) return;
-            auto& field = settings.fields[i - 1];
-            const auto label = setting_label(field.name);
-            if (field.value == field.default_value)
-                restored = label + " is already at its default.";
-            else {
-                field.value = field.default_value;
-                restored = label + " reset to " + field.value + ". Save changes to apply.";
-            }
-            message.clear();
-        };
         if (m.pressed(PadButton::L2)) return restoreValue();
         int step = m.horizontal();
-        int resetRow = -1;
         for (const auto& a : actions) {
             if (a.kind != MenuAction::Kind::Click) continue;
             if (save.contains(a.x, a.y)) return apply();
             if (reset.contains(a.x, a.y)) return restore();
             for (const auto& p : places) {
                 if (list.at(a.x, a.y) != p.row) continue;
-                if (p.more.contains(a.x, a.y)) resetRow = p.row;
                 if (p.back.contains(a.x, a.y)) step = -1;
                 if (p.forward.contains(a.x, a.y)) step = 1;
             }
         }
         const int previous = list.selected;
         int click = list.update(m, actions, dt, count() + 2);
-        if (click >= 0 && click == resetRow) return restoreValue();
         if (previous != list.selected) restored.clear();
         if (click < 0 && !m.horizontal()) return;
         message.clear();
@@ -196,7 +191,7 @@ struct ModSettingsEditor::State {
         auto& field = settings.fields[i - 1];
         if (!step) {
             editing = field.value;
-            keyboard.open(setting_label(field.name), "Set", false);
+            keyboard.open(setting_label(field.name), "Set", false, TextKeyboard::Layout::Setting);
             start_text_input(window, true);
             return;
         }
@@ -253,15 +248,10 @@ struct ModSettingsEditor::State {
                     auto label = setting_label(field.name);
                     MenuField item{Style::Choice, label, field.value};
                     item.steps = true;
-                    // Reserve a stable column so +/- never move as the value changes.
-                    const float width = ui.touch() ? 84 : 72;
-                    box.w -= width;
+                    const bool changed = !field.at_default();
+                    item.value_color = changed ? colors::kAccent : p.ink;
                     auto hit = item.draw(ui, box, selected, pressed, i, false);
-                    hit.more = {box.right(), box.y, width - 5, box.h};
-                    if (field.value != field.default_value)
-                        menu_button(ui, hit.more, "Reset", false);
-                    else
-                        ui.label(hit.more, "Reset", 16, p.muted, .5f);
+                    if (changed) ui.fill_circle(hit.value.x, box.y + box.h * .5f, 3, colors::kAccent);
                     places.push_back(hit);
                 }
             },

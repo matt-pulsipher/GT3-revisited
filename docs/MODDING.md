@@ -62,9 +62,11 @@ edits. **Cancel** discards them. Both return to where you opened the editor.
 Priority and shader changes are written to the selected folder’s `mod.ini`.
 An external installer may replace that file on update.
 
-Choose **Reset** beside a number or highlight it and press **L2** (keyboard
-**Z**) to restore just that value. Other edits stay in the draft. **Reset all
-to defaults** (Square, keyboard **S**) restores priority and all shader values.
+A gold number with a dot differs from its default, even after saving.
+Highlight a number and press **L2** (keyboard **Z**) to reset just that value.
+With a mouse or touchscreen, select the number and choose **Default** on the
+on-screen keyboard. Other edits stay in the draft. **Reset all to defaults**
+(Square, keyboard **S**) restores priority and all shader values.
 Both actions keep the selected status. Use **Save changes** to apply the draft
 or **Cancel** to discard it.
 GameBanana updates keep your adjustments and refresh the defaults from the new

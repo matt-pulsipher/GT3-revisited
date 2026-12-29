@@ -4,6 +4,7 @@
 #include <thread>
 #include "base/config.h"
 #include "base/file.h"
+#include "input/bindings.h"
 #include "vfs/gamebanana_install.h"
 #include "vfs/vfs.h"
 #include <fstream>
@@ -346,6 +347,14 @@ TEST(mod_settings_offline_editor_for_external_folders) {
         editor.update(m, {}, .016);
         settle();
     };
+    const auto keys = make_preset("keyboard");
+    auto key = [&](SDL_Scancode code) {
+        for (const auto& binding : keys.bindings)
+            if (binding.source.kind == InputSource::Kind::Key && binding.source.code == code &&
+                binding.target.kind == PadTarget::Kind::Button)
+                return press(binding.target.button);
+        CHECK(false);
+    };
     ModInfo incompatible = selected();
     incompatible.for_disc = false;
     open(incompatible);
@@ -359,9 +368,9 @@ TEST(mod_settings_offline_editor_for_external_folders) {
     open(selected());
     press(PadButton::Cross);
     press(PadButton::Down);
-    press(PadButton::Left);
+    key(SDL_SCANCODE_LEFT);
     press(PadButton::Down);
-    press(PadButton::Right);
+    key(SDL_SCANCODE_RIGHT);
     press(PadButton::Start);
     CHECK(!editor.active() && writes == 1 && scans == 1 && !selected().enabled);
     CHECK(cfg.get(vfs.mods_section(), folder) == "off");
@@ -375,7 +384,7 @@ TEST(mod_settings_offline_editor_for_external_folders) {
     open(selected());
     press(PadButton::L2); // Status has no numeric default.
     press(PadButton::Down);
-    press(PadButton::L2); // Reset priority only, then adjust another field.
+    key(SDL_SCANCODE_Z); // Reset priority only, then adjust another field.
     press(PadButton::Down);
     press(PadButton::Right);
     press(PadButton::Down);
@@ -414,6 +423,11 @@ TEST(mod_settings_defaults_follow_manifest_and_profile) {
     std::ofstream(file, std::ios::binary) << ini;
     auto open = [&] { return read_mod_settings(a.mods.string(), folder); };
     auto edit = open();
+    edit.fields[1].value = "1.00";
+    CHECK(edit.fields[1].at_default());
+    edit.fields[1].value = "1.05";
+    CHECK(!edit.fields[1].at_default());
+    edit.fields[1].value = "1";
     edit.fields[0].value = "8";
     save_mod_settings(a.mods.string(), folder, edit, a.job.cancel);
     edit = open();
@@ -624,18 +638,28 @@ TEST(gamebanana_menu_touch_pad_cancel_confirm_and_offline) {
     {
         Ui ui(renderer, MenuTitle::TT);
         ui.set_layout(1024, 768, {0, 0, 1024, 768}, true);
-        press(PadButton::Down);
-        press(PadButton::Right); // A second, unsaved priority change.
-        browser.draw(ui);
-        MenuAction tap{MenuAction::Kind::Click};
-        tap.finger = true;
-        tap.x = 545;
-        tap.y = 180; // Reset strength directly while priority is selected.
-        CHECK(browser.clickable(tap.x, tap.y));
-        browser.update({}, {tap}, .016);
-        CHECK(vfs.mods().front().shader_params.front().second == 1.05f);
+        auto tap = [&](float x, float y) {
+            browser.draw(ui);
+            MenuAction click{MenuAction::Kind::Click};
+            click.finger = true;
+            click.x = x;
+            click.y = y;
+            CHECK(browser.clickable(x, y));
+            browser.update({}, {click}, .016);
+        };
+        // The two rightmost touch targets are always minus and plus, even on changed rows.
+        tap(550, 125);
+        tap(510, 180);
+        tap(510, 180);
         press(PadButton::Start);
-        CHECK(vfs.mods().front().priority == 7 && vfs.mods().front().shader_params.front().second == 1);
+        CHECK(vfs.mods().front().priority == 7 && vfs.mods().front().shader_params.front().second == .95f);
+        press(PadButton::L2);
+        tap(550, 125);
+        tap(320, 180); // Exact entry for strength while priority is selected.
+        tap(550, 475); // Default on the setting keyboard.
+        CHECK(vfs.mods().front().shader_params.front().second == .95f);
+        press(PadButton::Start);
+        CHECK(vfs.mods().front().priority == 8 && vfs.mods().front().shader_params.front().second == 1);
         CHECK(!vfs.mods().front().enabled && toggles == 1);
     }
     press(PadButton::L2);

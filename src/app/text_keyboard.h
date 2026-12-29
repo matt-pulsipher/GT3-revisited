@@ -29,9 +29,10 @@ class App;
 
 class TextKeyboard {
 public:
-    enum class Result : u8 { None, Done, Cancel };
+    enum class Result : u8 { None, Done, Cancel, Default };
     // Text: letters, digits and a few signs. Number: a keypad of the digits alone (sums, counts).
-    enum class Layout : u8 { Text, Number };
+    // Setting keeps decimal and exponent entry, with a Default key in place of Space.
+    enum class Layout : u8 { Text, Number, Setting };
     static constexpr size_t kMaxLength = 63;
 
     // `done` names the finishing key ("OK", "Join"); `upper` starts the letters in upper case.
@@ -47,7 +48,7 @@ public:
     bool clickable(float x, float y) const;
 
 private:
-    enum Key : u8 { kChar, kShift, kSpace, kDelete, kPaste, kCancel, kDone };
+    enum Key : u8 { kChar, kShift, kSpace, kDelete, kPaste, kCancel, kDone, kDefault };
     struct Cap {
         Key key = kChar;
         char c = 0;         // kChar: its character (lower case for letters)

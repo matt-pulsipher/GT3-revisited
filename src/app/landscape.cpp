@@ -510,7 +510,8 @@ MenuField::Place MenuField::draw(Ui& ui, UiRect r, bool selected, bool pressed, 
     const float badge = tag.empty() ? 0 : std::min(space * 0.4f, Ui::measure(tag, 13) + 12);
     field_label(ui, {start, r.y, space - badge, r.h}, label, ink);
     if (badge > 0) ui.label({start + space - badge, r.y, badge, r.h}, tag, 13, accent, 1);
-    field_label(ui, hit.value, value, bad ? (on ? p.edge : p.danger) : style == Style::Action ? detail : accent, 1);
+    const Color normal = style == Style::Action ? detail : accent;
+    field_label(ui, hit.value, value, bad ? (on ? p.edge : p.danger) : value_color.value_or(normal), 1);
     return hit;
 }
 

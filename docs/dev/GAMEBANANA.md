@@ -33,8 +33,10 @@ The writer rejects linked folders and files, checks for concurrent changes and
 stages a replacement in a temporary subdirectory on the same filesystem.
 Cancel discards the draft.
 
-A row's Reset action or L2 copies only that field's default into the draft.
-Use the clicked row even if a different row has controller focus. Square resets
+Keep minus and plus in the two rightmost slots of each numeric row. L2 or the
+setting keyboard's Default key copies just that field's default into the draft.
+A gold value and dot mark a numeric difference from the default, including
+saved overrides. Compare at the game's precision so 1 and 1.0 match. Square resets
 priority (zero if absent) and all numeric shader parameters. Status is a
 per-disc preference and stays unchanged. The active
 profile keeps one small INI file per edited or downloaded folder under

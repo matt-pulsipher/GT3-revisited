@@ -13,6 +13,13 @@
 #include <set>
 
 namespace gt3r {
+bool ModSetting::at_default() const {
+    // Compare at the precision used by the game. Stepping back to 1.0 may produce "1".
+    if (value == default_value) return true;
+    if (integer) return std::strtoll(value.c_str(), nullptr, 10) == std::strtoll(default_value.c_str(), nullptr, 10);
+    return std::strtof(value.c_str(), nullptr) == std::strtof(default_value.c_str(), nullptr);
+}
+
 bool ModSetting::valid(std::string_view text) const {
     if (text.empty() || text.size() > 63 || text.find_first_not_of("0123456789+-.eE") != text.npos) return false;
     std::string token(text);
