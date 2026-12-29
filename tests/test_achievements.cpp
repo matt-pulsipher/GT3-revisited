@@ -57,10 +57,11 @@ constexpr auto kSet = R"({
 
 struct Server {
     std::vector<ra::Request> requests;
+    std::string set = kSet;
     ra::Response operator()(const ra::Request& r) {
         requests.push_back(r);
         if (r.body.starts_with("r=login2&")) return {200, R"({"Success":true,"User":"Player","Token":"sessiontoken","Score":0,"Messages":0})"};
-        if (r.body.starts_with("r=achievementsets&")) return {200, kSet};
+        if (r.body.starts_with("r=achievementsets&")) return {200, set};
         if (r.body.starts_with("r=startsession&"))
             return {200, R"({"Success":true,"HardcoreUnlocks":[{"ID":1,"When":1234567890}],"Unlocks":[]})"};
         if (r.body.starts_with("r=awardachievement&"))
@@ -94,6 +95,8 @@ TEST(achievements_memory) {
     CHECK(m.read(4093, bytes, 8) == 8);
     CHECK(rd64(bytes, 0) == 0x0123456789abcdefULL);
     CHECK(!m.read(4092, bytes, 4));
+    CHECK(!m.read(4099, bytes, 4));
+    CHECK(rd64(bytes, 0) == 0x0123456789abcdefULL); // no partial data on a failed read
     CHECK(!m.read(0xfffffffe, bytes, 4));
     m.wide(0xfffffffc, 0x12345678abcdef12ULL);
     CHECK(!m.read(0, bytes, 4));
@@ -195,6 +198,91 @@ TEST(achievements_casual) {
     c.sign_out();
     CHECK(!c.signed_in() && c.list().empty());
     CHECK(!host_path_exists(dir + "retroachievements.login"));
+}
+
+TEST(achievements_saved_login_recovery) {
+    const std::string dir = test::temp_dir("ra-login").string() + "/";
+    const std::string path = ra::Account::path_for(dir);
+    const ra::Account saved{"Player", "sessiontoken"};
+    CHECK(saved.save(path));
+    Server server;
+    bool online = false;
+    ra::Client c;
+    c.start(dir, true, [&](const ra::Request& r) {
+        return online ? server(r) : ra::Response{};
+    });
+    settle(c);
+    CHECK(!c.signed_in() && c.account() == "Player");
+    CHECK(ra::Account::read(path).token == saved.token);
+    online = true;
+    c.retry();
+    settle(c);
+    CHECK(c.signed_in());
+    CHECK(server.requests.size() == 1 && server.requests[0].body.find("&t=sessiontoken") != std::string::npos);
+    c.shutdown();
+    c.start(dir, true, [](const ra::Request&) {
+        return ra::Response{403, R"({"Success":false,"Error":"Expired","Status":401,"Code":"expired_token"})"};
+    });
+    settle(c);
+    CHECK(!c.signed_in() && c.account().empty());
+    CHECK(!host_path_exists(path));
+    CHECK(saved.save(path));
+    c.start(dir, true, [](const ra::Request&) { return ra::Response{}; });
+    settle(c);
+    c.sign_out();
+    CHECK(c.account().empty() && !host_path_exists(path));
+}
+
+TEST(achievements_previous_casual_unlock) {
+    TestDisc image;
+    Server server;
+    ra::Client c;
+    c.start("", true, [&](const ra::Request& request) {
+        if (request.body.starts_with("r=startsession&"))
+            return ra::Response{200, R"({"Success":true,"HardcoreUnlocks":[],"Unlocks":[{"ID":2,"When":1234567890}]})"};
+        return server(request);
+    });
+    c.open_disc(image, map);
+    c.sign_in("Player", "temporary", false);
+    settle(c);
+    CHECK(c.active());
+    if (!c.active()) return;
+    CHECK(std::ranges::any_of(c.list(), [](const auto& a) { return a.id == 2 && a.unlocked; }));
+    c.idle(5);
+    c.frame();
+    c.memory()->byte(0x1001, 3);
+    c.frame();
+    c.frame();
+    CHECK(!c.notice());
+    c.shutdown();
+    CHECK(std::ranges::none_of(server.requests, [](const auto& r) { return r.body.starts_with("r=awardachievement&"); }));
+}
+
+TEST(achievements_challenge) {
+    TestDisc image;
+    Server server;
+    const std::string old = "I:0xX0104_0xH0001=3.2.";
+    server.set.replace(server.set.find(old), old.size(), "0xH0100=1_T:0xH1001=3");
+    ra::Client c;
+    c.start("", true, std::ref(server));
+    c.open_disc(image, map);
+    c.sign_in("Player", "temporary", false);
+    settle(c);
+    CHECK(c.active());
+    if (!c.active()) return;
+    c.idle(5);
+    c.frame();
+    c.memory()->byte(0x100, 1);
+    c.frame();
+    CHECK(c.challenge() == "Two hits" && !c.notice());
+    c.memory()->byte(0x100, 0);
+    c.frame();
+    CHECK(c.challenge().empty());
+    c.memory()->byte(0x100, 1);
+    c.frame();
+    c.memory()->byte(0x1001, 3);
+    c.frame();
+    CHECK(c.challenge().empty() && c.notice() && c.notice()->detail == "Two hits");
 }
 
 TEST(achievements_password_input) {

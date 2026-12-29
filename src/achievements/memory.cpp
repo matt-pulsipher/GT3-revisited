@@ -17,7 +17,8 @@ void Memory::write(u32 address, ByteSpan data) {
         const u32 offset = address % page_size;
         const u32 count = std::min(u32(data.size()), page_size - offset);
         std::memcpy(page->data.data() + offset, data.data(), count);
-        for (u32 i = 0; i < count; ++i) page->mapped.set(offset + i);
+        if (count == page_size) page->mapped.set();
+        else for (u32 i = 0; i < count; ++i) page->mapped.set(offset + i);
         address += count;
         data = data.subspan(count);
     }
@@ -38,7 +39,10 @@ u32 Memory::read(u32 address, u8* out, u32 count) const {
         const auto& page = pages_[(address + i) / page_size];
         const u32 offset = (address + i) % page_size;
         if (!page || !page->mapped[offset]) return 0;
-        out[i] = page->data[offset];
+    }
+    for (u32 i = 0; i < count; ++i) {
+        const auto& page = pages_[(address + i) / page_size];
+        out[i] = page->data[(address + i) % page_size];
     }
     return count;
 }
