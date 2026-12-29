@@ -1,4 +1,4 @@
-# Builds GT3 Revisited natively with MSVC (Visual Studio 2022 Build Tools) and runs the tests.
+# Builds GT3 Revisited's selected targets natively with MSVC (Visual Studio 2022 Build Tools); test.ps1 runs the tests.
 #   powershell -ExecutionPolicy Bypass -File D:\gt3r\build.ps1 [-Clean]
 param([switch]$Clean, [string]$Targets = "gt3r gt3tool gt3r_tests gt3r-relay")
 $ErrorActionPreference = "Stop"

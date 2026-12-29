@@ -5,21 +5,66 @@
 #include "base/file.h"
 #include "overlay/overlay.h"
 #include "base/log.h"
+#include "base/texel_hash.h"
 #include "disc/disc.h"
 #include "formats/course/course_recipe.h"
 #include "platform/ios_files.h"
 #include "render/mod_shader_source.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <new>
 #include <set>
+#include <utility>
 
 namespace gt3r {
 
 namespace {
 constexpr const char* kCourseDirs[] = {"courses/", "courses/US/", "courses/UK/", "courses/EU/", "courses/JP/"};
+}
+
+namespace {
+thread_local HostSources* host_sources = nullptr; // this thread's innermost HostSources::Scope's
+
+thread_local int recipes_nested = 0; // the recipes this thread is building, each for the one before
+
+HostSources::Hash hash_of(const std::optional<Bytes>& file) {
+    return file ? HostSources::Hash(bytes_hash(*file)) : std::nullopt;
+}
+// Every mod file is read here: what is noted is the very bytes given.
+std::optional<Bytes> read_source(const std::string& host) {
+    std::optional<Bytes> file = read_host_file(host);
+    if (host_sources) host_sources->add(host, hash_of(file));
+    return file;
+}
+void add_host_sources(HostSources* to, const HostSources& from) {
+    if (!to) return;
+    for (const auto& [path, hash] : from.files) to->add(path, hash);
+}
+} // namespace
+
+// (Read twice with a change between: both stay, and never pass as unchanged.)
+void HostSources::add(const std::string& path, const Hash& hash) {
+    std::pair<std::string, Hash> file(path, hash);
+    if (std::find(files.begin(), files.end(), file) == files.end()) files.push_back(std::move(file));
+}
+
+bool HostSources::unchanged() const {
+    try {
+        return std::all_of(files.begin(), files.end(), [](const auto& f) { return hash_of(read_host_file(f.first)) == f.second; });
+    } catch (const std::bad_alloc&) { // (no memory to read one: not known to be unchanged)
+        return false;
+    }
+}
+
+HostSources::Scope::Scope(HostSources& into) : into_(into), outer_(std::exchange(host_sources, &into)) {}
+
+HostSources::Scope::~Scope() {
+    host_sources = outer_;
+    add_host_sources(outer_, into_);
 }
 
 std::string normalize_vfs_path(std::string_view path) {
@@ -33,7 +78,20 @@ std::string normalize_vfs_path(std::string_view path) {
     return out;
 }
 
-Vfs::Vfs(Volume* base) : base_(base) {}
+Vfs::Vfs(Volume* base) : base_(base) { new_state(); }
+
+void Vfs::new_state() {
+    static std::atomic<u64> last = 0;
+    std::lock_guard lock(recipe_mutex_);
+    recipes_built_.clear();
+    state_ = ++last;
+}
+
+void Vfs::set_language(Language l) {
+    if (language_ == l) return;
+    language_ = l;
+    new_state(); // (a recipe's base is the language's own file)
+}
 
 void Vfs::set_wheel_dirs(WheelDirs dirs) {
     wheel_dirs_ = std::move(dirs);
@@ -246,11 +304,6 @@ void Vfs::rebuild_index() {
     overrides_.clear();
     override_source_.clear();
     recipes_.clear();
-    {
-        std::lock_guard lock(recipe_mutex_);
-        recipe_cached_path_.clear();
-        recipe_cached_.reset();
-    }
     for (const ModInfo& m : mods_) { // ascending priority: later wins
         if (!m.active()) continue;
         for (const std::string& f : m.files) {
@@ -318,6 +371,7 @@ void Vfs::rebuild_index() {
         }
     }
     rebuild_textures();
+    new_state();
 }
 
 void Vfs::rebuild_textures() {
@@ -368,6 +422,11 @@ std::optional<Bytes> Vfs::read(const std::string& path) const {
         std::string key = base_->region_data().to_text();
         return Bytes(key.begin(), key.end());
     }
+    if (p == kStateFile) {
+        std::lock_guard lock(recipe_mutex_);
+        const std::string text = std::to_string(state_);
+        return Bytes(text.begin(), text.end());
+    }
     if (p == kDiscKeyFile) {
         if (!base_) return std::nullopt;
         std::string key = disc_key();
@@ -378,36 +437,106 @@ std::optional<Bytes> Vfs::read(const std::string& path) const {
         std::string code = text::language_code(language());
         return Bytes(code.begin(), code.end());
     }
-    if (auto it = recipes_.find(p); it != recipes_.end()) {
-        {
-            std::lock_guard lock(recipe_mutex_);
-            if (recipe_cached_ && recipe_cached_path_ == p) return *recipe_cached_;
-        }
-        try {
-            const std::optional<IniDocument> ini = course::load_course_ini(it->second.ini);
-            if (!ini) throw FormatError("cannot read it");
-            const auto reader = [this](const std::string& q) { return read(q); };
-            auto built = std::make_shared<const Bytes>(
-                course_recipes_.build ? course_recipes_.build(*ini, it->second.label, p, it->second.root, reader)
-                                      : build_mod_course_recipe(*ini, it->second.label, it->second.root, reader));
-            std::lock_guard lock(recipe_mutex_);
-            recipe_cached_path_ = p;
-            recipe_cached_ = built;
-            return *built;
-        } catch (const std::exception& e) {
-            LOG_WARN("Course recipe %s: %s", it->second.ini.c_str(), e.what());
-            return std::nullopt;
-        }
+    if (auto it = recipes_.find(p); it != recipes_.end()) return read_recipe(p, it->second);
+    if (auto it = overrides_.find(p); it != overrides_.end()) {
+        return read_source(it->second);
     }
-    if (auto it = overrides_.find(p); it != overrides_.end()) return read_host_file(it->second);
     if (auto it = rims_.find(p); it != rims_.end()) {
-        std::optional<Bytes> rim = it->second.vol.empty() ? read_host_file(it->second.host) : read(it->second.vol);
+        std::optional<Bytes> rim = it->second.vol.empty() ? read_source(it->second.host) : read(it->second.vol);
         if (rim && it->second.shape.any()) rim = wrap_shaped_rim(*rim, it->second.shape);
         return rim;
     }
     if (base_)
         if (const Volume::Entry* e = base_->find(p)) return base_->read(*e);
     return std::nullopt;
+}
+
+std::shared_ptr<const Bytes> Vfs::built_recipe(const std::string& path) const {
+    const auto it = std::find_if(recipes_built_.begin(), recipes_built_.end(), [&](const BuiltRecipe& b) { return b.path == path; });
+    if (it == recipes_built_.end()) return nullptr;
+    if (!it->sources->unchanged()) {
+        recipes_built_.erase(it);
+        return nullptr;
+    }
+    std::rotate(it, it + 1, recipes_built_.end());
+    add_host_sources(host_sources, *recipes_built_.back().sources);
+    return recipes_built_.back().bytes;
+}
+
+void Vfs::keep_recipe(std::string path, std::shared_ptr<const Bytes> bytes, const std::shared_ptr<const HostSources>& sources) const {
+    std::erase_if(recipes_built_, [&](const BuiltRecipe& b) { return b.path == path; });
+    recipes_built_.push_back({std::move(path), std::move(bytes), sources});
+    size_t total = 0;
+    for (const BuiltRecipe& b : recipes_built_) total += b.bytes->size();
+    for (auto it = recipes_built_.begin(); total > kRecipeBytes && it != recipes_built_.end();) {
+        if (it->sources == sources) { // (this build's own)
+            ++it;
+            continue;
+        }
+        total -= it->bytes->size();
+        it = recipes_built_.erase(it);
+    }
+}
+
+std::optional<Bytes> Vfs::read_recipe(const std::string& path, ModRecipe recipe) const {
+    u64 state = 0;
+    {
+        std::unique_lock lock(recipe_mutex_);
+        std::shared_ptr<const Bytes> built = built_recipe(path);
+        // Another thread building this recipe may give this file too. A thread building one itself does not wait: two
+        // recipes that name each other would wait for each other.
+        while (!built && !recipes_nested && std::find(recipes_building_.begin(), recipes_building_.end(), recipe.ini) != recipes_building_.end()) {
+            recipe_done_.wait(lock);
+            built = built_recipe(path);
+        }
+        if (built) {
+            lock.unlock();
+            return *built;
+        }
+        recipes_building_.push_back(recipe.ini);
+        state = state_;
+    }
+    // At the build's end, whatever comes of it, the reads waiting go on.
+    struct Building {
+        const Vfs& vfs;
+        const std::string& ini;
+        Building(const Vfs& v, const std::string& i) : vfs(v), ini(i) { ++recipes_nested; }
+        ~Building() {
+            --recipes_nested;
+            {
+                std::lock_guard lock(vfs.recipe_mutex_);
+                vfs.recipes_building_.erase(std::find(vfs.recipes_building_.begin(), vfs.recipes_building_.end(), ini));
+            }
+            vfs.recipe_done_.notify_all();
+        }
+    } building(*this, recipe.ini);
+    const auto sources = std::make_shared<HostSources>();
+    const HostSources::Scope scope(*sources);
+    try {
+        const std::optional<IniDocument> ini = load_recipe_ini(recipe.ini);
+        if (!ini) throw FormatError("cannot read it");
+        const auto reader = [this](const std::string& q) { return read(q); };
+        CourseRecipes::Files files;
+        if (course_recipes_.build_files) files = course_recipes_.build_files(*ini, recipe.label, path, recipe.root, reader);
+        else files.emplace_back(path, course_recipes_.build ? course_recipes_.build(*ini, recipe.label, path, recipe.root, reader)
+                                                            : build_mod_course_recipe(*ini, recipe.label, recipe.root, reader));
+        if (files.empty()) throw FormatError("nothing was built");
+        const auto built = std::make_shared<const Bytes>(std::move(files.front().second));
+        if (std::lock_guard lock(recipe_mutex_); state == state_) {
+            for (size_t i = 1; i < files.size(); ++i)
+                keep_recipe(std::move(files[i].first), std::make_shared<const Bytes>(std::move(files[i].second)), sources);
+            keep_recipe(path, built, sources);
+        }
+        return *built;
+    } catch (const std::exception& e) {
+        LOG_WARN("Course recipe %s: %s", recipe.ini.c_str(), e.what());
+        return std::nullopt;
+    }
+}
+
+void Vfs::race_loaded() const {
+    std::lock_guard lock(recipe_mutex_);
+    if (recipes_built_.size() > 1) recipes_built_.erase(recipes_built_.begin(), recipes_built_.end() - 1);
 }
 
 std::optional<Vfs::Stream> Vfs::open_stream(const std::string& path) const {
@@ -501,7 +630,13 @@ std::optional<Bytes> read_mod_folder_file(const std::string& root, std::string_v
     if (p.empty() || p[0] == '/' || p.find(':') != std::string::npos || p == ".." || p.rfind("../", 0) == 0 ||
         p.find("/../") != std::string::npos || (p.size() >= 3 && p.compare(p.size() - 3, 3, "/..") == 0))
         throw FormatError("a path in the mod's folder, not " + std::string(path));
-    return read_host_file(root + "/" + p);
+    return read_source(root + "/" + p);
+}
+
+std::optional<IniDocument> load_recipe_ini(const std::string& path) {
+    const std::optional<Bytes> text = read_source(path);
+    if (!text) return std::nullopt;
+    return course::parse_course_ini(std::string_view(reinterpret_cast<const char*>(text->data()), text->size()));
 }
 
 Bytes build_mod_course_recipe(const IniDocument& ini, const std::string& label, const std::string& root,

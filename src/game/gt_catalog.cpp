@@ -8,15 +8,9 @@ namespace gt3r::game {
 
 namespace {
 
-bool starts(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }
-bool ends(const std::string& s, const char* p) {
-    std::string_view v(p);
-    return s.size() >= v.size() && s.compare(s.size() - v.size(), v.size(), v) == 0;
-}
-
 // "r/<tier>/<series>": every r/ page that is neither the tier page nor an entry page.
 bool split_series(const std::string& page, std::string& tier) {
-    if (!starts(page, "r/") || ends(page, "_entry")) return false;
+    if (!page.starts_with("r/") || page.ends_with("_entry")) return false;
     size_t a = page.find('/', 2);
     if (a == std::string::npos) return false;
     tier = page.substr(2, a - 2);
@@ -38,12 +32,12 @@ Catalog Catalog::from_mbl(const menu::MblFile& mbl, const data::CarDatabase* db)
     // Tier page item naming each series page.
     std::map<std::string, std::string> series_id;
     for (const menu::MblPage& p : mbl.pages)
-        if (starts(p.name, "r/"))
+        if (p.name.starts_with("r/"))
             for (const menu::MblItem& it : p.items)
-                if (it.action.empty() && starts(it.link, "r/")) series_id[it.link] = it.name;
+                if (it.action.empty() && it.link.starts_with("r/")) series_id[it.link] = it.name;
 
     for (const menu::MblPage& p : mbl.pages) {
-        if (starts(p.name, "cd/")) {
+        if (p.name.starts_with("cd/")) {
             for (const menu::MblItem& it : p.items) {
                 if (it.action != "set_car_code") continue;
                 DealerCar d;
@@ -74,7 +68,7 @@ Catalog Catalog::from_mbl(const menu::MblFile& mbl, const data::CarDatabase* db)
             for (const std::string& r : s.races) c.series_of_race[r] = c.series.size();
             c.series.push_back(std::move(s));
         }
-        if (starts(p.name, "lc/lc_")) {
+        if (p.name.starts_with("lc/lc_")) {
             LicenseCourse l;
             l.license = p.name.substr(6);
             for (const menu::MblItem& it : p.items)

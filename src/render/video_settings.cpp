@@ -82,16 +82,12 @@ bool generate_mod_lods_setting(const IniDocument& config) {
 VideoSettings video_settings_snapshot(const IniDocument& config, bool mobile) {
     const auto raw = [&](const char* key, const char* fallback) { return config.get("video", key).value_or(fallback); };
     const auto low = [&](const char* key, const char* fallback) { return to_lower(raw(key, fallback)); };
-    const auto number = [&](const char* key, int fallback) {
-        const std::optional<std::string> v = config.get("video", key);
-        return v ? std::atoi(v->c_str()) : fallback;
-    };
     VideoSettings s;
     s.fullscreen = mobile || low("fullscreen", "off") == "on";
     s.vsync = raw("vsync", "1") != "0";
     s.frame_rate_target = frame_rate_target_setting(config, mobile);
     s.msaa = msaa_setting(config, mobile);
-    s.anisotropy = number("anisotropy", 4);
+    s.anisotropy = std::atoi(raw("anisotropy", "4").c_str());
     s.texture_compression = texture_compression_setting(config);
     if (const std::optional<float> scale = platform::parse_render_scale(raw("render_scale", "auto"))) {
         s.render_scale = *scale;

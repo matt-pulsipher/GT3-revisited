@@ -72,11 +72,11 @@ Loop whine(bool enabled, int clutch_state, float torque, float ratio, float firs
 class Turbo {
 public:
     // turbo: the car has a turbo model; throttle 0..1: the processed throttle
-    // (after TCS and the shift cut, so 0 through an upshift); prev_load / load:
-    // boost load before / after this step (physics §2.3);
+    // (after TCS and the shift cut, so 0 through an upshift); prev_load: the
+    // boost load before this step (physics §2.3);
     // torque: this step's engine torque (N m); lag0/lag1: stage lag states
     // (physics §2.3).
-    void step(bool turbo, float throttle, float prev_load, float load, float torque, int lag0, int lag1);
+    void step(bool turbo, float throttle, float prev_load, float torque, int lag0, int lag1);
     // The level's scale (once per 60 Hz step, whatever the display rate) and the step's blow-off.
     void tick();
     void reset() { *this = Turbo{}; }

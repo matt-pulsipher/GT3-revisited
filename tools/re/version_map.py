@@ -116,13 +116,11 @@ class Matcher:
 
     def _run(self):
         A, B, fmap = self.A, self.B, self.fmap
-        ha, hb = collections.defaultdict(list), collections.defaultdict(list)
-        for s, q in self.ka.items():
-            ha[q].append(s)
+        ha, hb = collections.Counter(self.ka.values()), collections.defaultdict(list)
         for s, q in self.kb.items():
             hb[q].append(s)
         for s, q in self.ka.items():
-            if len(ha[q]) == 1 and len(hb.get(q, [])) == 1:
+            if ha[q] == 1 and len(hb.get(q, [])) == 1:
                 fmap[s] = (hb[q][0], "exact")
         idx_b = {s: i for i, s in enumerate(B.starts)}
         for _ in range(40):
@@ -215,8 +213,6 @@ class Matcher:
         qa, qb = self.ra.get(s, ()), self.rb.get(t, ())
         m = {}
         for (a0, b0), (a1, b1) in zip(anchors, anchors[1:]):
-            if a1 < a0 or b1 < b0:
-                continue
             if a1 - a0 == b1 - b0:
                 for o in range(0, a1 - a0, 4):
                     m[a0 + o] = b0 + o

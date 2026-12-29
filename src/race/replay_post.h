@@ -35,8 +35,9 @@ struct HazeLens {
 
 // A lens's six vertices (the strip's order): positions and texels (frame pixels) about its centre
 // (fn_00245F30): positions (+-0.58 S, +-0.5 S), (+-1.16 S, 0), texels (+-0.58 S, +-0.45 S),
-// (+-0.928 S, 0); the left-hand vertices' x and the top one's y kept at or right of / below the
-// frame's left / top edge, their texels' at or above 0.
+// (+-0.928 S, 0), the vertical offsets in field lines (x 2 in frame pixels: +-1.0 S and +-0.9 S);
+// the left-hand vertices' x kept at or right of the frame's left edge, the top-left one's (v[5])
+// y at or below its top edge, and the top two's texel v (v[4], v[5]) at or above 0.
 struct HazeVertex {
     float x = 0, y = 0, u = 0, v = 0;
 };
@@ -56,7 +57,6 @@ public:
     // (fn_002461D8: box 32, cap 8, drift 0.5 / 0.01 / 0.5), then again with the course's Env0
     // values (fn_00246290). Nothing when the course's Env0 flag 0x20 is clear.
     void setup(const SunParams& p);
-    void clear() { particles_.clear(); }
     bool active() const { return !particles_.empty(); }
     // One 60 Hz frame (RacePS2Base::vf29 -> fn_00246320): every particle moves by its drift
     // (no time step; not reset at cuts).

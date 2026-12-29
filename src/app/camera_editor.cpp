@@ -23,11 +23,6 @@ constexpr float kScrollStart = 6;            // units a press on the panel moves
 
 using Mount = race::CustomCamera::Mount;
 
-float stick(const PadState& p, PadAxis a) {
-    const float v = p.axis_f(a);
-    return std::fabs(v) < kDeadZone ? 0.0f : (v - std::copysign(kDeadZone, v)) / (1 - kDeadZone);
-}
-
 std::string degrees(float v) { return std::to_string(int(std::lround(v))) + " deg"; }
 
 std::string metres(float v) {
@@ -50,6 +45,11 @@ void take_view(race::CustomCamera& to, const race::CustomCamera& from) {
 }
 
 } // namespace
+
+float camera_stick(const PadState& p, PadAxis a) {
+    const float v = p.axis_f(a);
+    return std::fabs(v) < kDeadZone ? 0.0f : (v - std::copysign(kDeadZone, v)) / (1 - kDeadZone);
+}
 
 CameraEditor::CameraEditor(race::CustomCamera cam, bool is_new, Defaults defaults)
     : cam_(std::move(cam)), start_(cam_), is_new_(is_new), defaults_(std::move(defaults)) {
@@ -79,7 +79,7 @@ bool CameraEditor::rocking() const {
 void CameraEditor::build_rows() {
     rows_.clear();
     race::CustomCamera& c = cam_;
-    auto choice = [&](std::string label, std::vector<std::string> names, int idx, std::function<void(int)> set) -> Row& {
+    auto choice = [&](std::string label, std::vector<std::string> names, int idx, std::function<void(int)> set) {
         Row r;
         r.kind = Row::Kind::Choice;
         r.label = std::move(label);
@@ -88,7 +88,6 @@ void CameraEditor::build_rows() {
         r.change = [set, idx, n](int d) { set(std::clamp(idx + d, 0, n - 1)); };
         r.activate = [set, idx, n] { set((idx + 1) % n); };
         rows_.push_back(std::move(r));
-        return rows_.back();
     };
     auto slider = [&](std::string label, float v, float lo, float hi, float step, std::string text,
                       std::function<void(float)> set) -> Row& {
@@ -102,13 +101,12 @@ void CameraEditor::build_rows() {
         rows_.push_back(std::move(r));
         return rows_.back();
     };
-    auto action = [&](std::string label, std::function<void()> fn) -> Row& {
+    auto action = [&](std::string label, std::function<void()> fn) {
         Row r;
         r.kind = Row::Kind::Action;
         r.label = std::move(label);
         r.activate = std::move(fn);
         rows_.push_back(std::move(r));
-        return rows_.back();
     };
     if (page_ == Page::Camera) {
         // The anchor stays the first row: the rows below it change with it.
@@ -513,8 +511,8 @@ void CameraEditor::event(const SDL_Event& e, const Scene& s) {
 
 void CameraEditor::pad_input(const PadState& pad, const Scene& s, double dt) {
     const float t = float(std::min(dt, 0.1));
-    const float lx = stick(pad, PadAxis::LX), ly = stick(pad, PadAxis::LY);
-    const float rx = stick(pad, PadAxis::RX), ry = stick(pad, PadAxis::RY);
+    const float lx = camera_stick(pad, PadAxis::LX), ly = camera_stick(pad, PadAxis::LY);
+    const float rx = camera_stick(pad, PadAxis::RX), ry = camera_stick(pad, PadAxis::RY);
     const float ud = (pad.down(PadButton::R2) ? 1.0f : 0.0f) - (pad.down(PadButton::L2) ? 1.0f : 0.0f);
     if (lx == 0 && ly == 0 && rx == 0 && ry == 0 && ud == 0) return;
     if (page_ == Page::Mirror) {
@@ -677,11 +675,10 @@ void CameraEditor::draw(Ui& ui, const Scene& s) {
     const int focused = bar_sel_ >= 0 && bar_sel_ < int(order.size()) ? order[size_t(bar_sel_)] : -1;
     for (int i = 0; i < int(buttons_.size()); ++i) {
         const Button& b = buttons_[size_t(i)];
-        const bool tab = b.id == kTabCamera || b.id == kTabMirror;
         const bool active = (b.id == kTabCamera && page_ == Page::Camera) || (b.id == kTabMirror && page_ == Page::Mirror);
         const bool down = pressing && press_hit_ == b.id && b.r.contains(ptrs_[0].x, ptrs_[0].y);
         menu_button(ui, b.r, b.label, i == focused || down, active);
-        if (tab && active) ui.fill(b.r.x + 4, b.r.bottom() - 3, b.r.w - 8, 2, p.edge);
+        if (active) ui.fill(b.r.x + 4, b.r.bottom() - 3, b.r.w - 8, 2, p.edge);
         if (i == focused) ui.frame(b.r.x, b.r.y, b.r.w, b.r.h, p.ink);
     }
     if (hidden_) return;

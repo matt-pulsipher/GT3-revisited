@@ -1,7 +1,7 @@
 // gt3tool database commands: dump the paramdb tables, print car specs.
 //
-//   gt3tool <iso> db <outdir> [suffix]   CSV per table + typed cars/engines/events CSVs + cars.json
-//   gt3tool <iso> car <label|model> [suffix]
+//   gt3tool db <iso> <outdir> [suffix]   CSV per table + typed cars/engines/events CSVs + cars.json
+//   gt3tool car <iso> <label|model> [suffix]
 //
 // Output is for study only; never commit it (it is game data).
 

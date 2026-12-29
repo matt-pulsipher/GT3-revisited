@@ -17,8 +17,7 @@ namespace {
 
 std::string popup_for(Check c, int license = -1) {
     if (c == Check::NoLicense && license >= 0) return std::string("lc/no_license_") + license_menu_id(License(license));
-    if (c == Check::AlreadyHave) return "ts/already_you_have";
-    return c == Check::Ok || c == Check::Unknown ? std::string() : std::string(check_name(c));
+    return c == Check::Unknown ? std::string() : std::string(check_name(c));
 }
 
 } // namespace
@@ -111,7 +110,6 @@ std::string intercept(const std::string& page, const MblItem& it) {
     // the purchase, so here: the new car (the head of the garage, index 0) is not the ride car.
     if (act == "check_ride_car" && gt.state().ride > 0 && page == "00cmn/cd_bought")
         return "00cmn/cd_ride_sure";
-    (void)page;
     return {};
 }
 
@@ -129,9 +127,9 @@ bool enabled(const std::string& page, const MblItem& it) {
     // Presentations: OK is accepted once the timeline is over.
     if (page == "license_get") return ms.show_frames >= kLicOk;
     if (page == "trophy_get") return trophy_ok();
-    if (page == "car_get") return car_get_ok();
+    if (page == "car_get") return !car_get_holding();
     if (page == "arcade_mini") return ms.show_frames >= kArcadeMiniOk;
-    if (page == "gtmode_mini" || page == "consolation_prize") return ms.show && counter_done(*ms.show);
+    if (page == "gtmode_mini" || page == "consolation_prize") return ms.show && ms.show->counter.done();
     if (starts(page, "ar/")) {
         // The long ending: a complete amateur / pro league or all courses won at
         // Normal, Hard or Professional.

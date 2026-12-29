@@ -3,7 +3,7 @@
 // Tiny encoded test files for the music decoders (tests/test_custom_music.cpp): a 440 Hz sine tone,
 // generated (ffmpeg's sine source; flac --no-padding), so no recorded audio.
 //   kTinyMp3   0.15 s, mono, 22050 Hz, MPEG-2 layer III 32 kbit/s with a Xing header, no ID3 tag
-//   kTinyFlac  0.10 s, mono, 8000 Hz, 16-bit, STREAMINFO only
+//   kTinyFlac  0.10 s, mono, 8000 Hz, 16-bit, STREAMINFO and a VORBIS_COMMENT block with no tags
 //   kTinyOgg   0.10 s, stereo, 8000 Hz, Ogg Vorbis (ffmpeg's own encoder, -strict -2, bitexact), tags
 //              TITLE=Tiny Tone, ARTIST=Test, LOOPSTART=300, LOOPLENGTH=200
 

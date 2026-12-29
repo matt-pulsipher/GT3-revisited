@@ -33,10 +33,8 @@ PadState neutral_pad() {
     p.connected = true;
     return p;
 }
-void hold(PadState& p, PadButton b, u8 pressure) {
-    p.buttons = u16(p.buttons | (1u << unsigned(b)));
-    p.pressure[size_t(b)] = pressure;
-}
+
+using test::hold;
 
 // The test's own driver for a car on the pad path: aim at its AI line ahead (the AI course's own evaluation), full throttle
 // below a speed that falls with the aim's angle, the brake above it; a frame in whole pad units.
@@ -319,7 +317,7 @@ TEST(exact_game_pad_replay) {
     int differing = 0, reverse_steps = 0, dpad_steps = 0;
     for (int k = 0; k < 4000; ++k) {
         // The pad: the stick toward the line, Cross pressed part of the way or fully, Square in the braking zones, the
-        // d-pad now and then, Triangle (back) for a moment, R2 / L2 taps.
+        // d-pad now and then, Triangle (back) for a moment, R2 taps.
         const ex::PadFrame want = line_driver(a.cars()[0], a.course());
         PadState pad = neutral_pad();
         pad.axes[size_t(PadAxis::LX)] = u8(std::clamp(128 - want.steer / 40, 0, 255));

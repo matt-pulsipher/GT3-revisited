@@ -188,7 +188,6 @@ TEST(video_export_plan_replay_end) {
 TEST(video_export_plan_gpu_and_reflections) {
     for (int batch : {1, 3, 5, 7}) CHECK(run_plan(30, 360, 64, 8, 12, batch).max_waiting <= VideoExportPlan::kQueued);
     const Plan p = run_plan(30, 360, 64, 8, 12);
-    CHECK(p.max_waiting <= VideoExportPlan::kQueued);
     int built = 0;
     for (size_t i = 0; i < 64; ++i) built += p.env[i] ? 1 : 0;
     CHECK(built == 8);

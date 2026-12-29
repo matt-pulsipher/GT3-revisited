@@ -105,7 +105,6 @@ const char* OpponentGrid::skill_name(int skill, bool concept_levels) {
 }
 
 void OpponentGrid::set_concept_levels(bool on) {
-    concept_ = on;
     names_.clear();
     for (int k = 0; k < (on ? kConceptSkills : kSkills); ++k) names_.push_back(skill_name(k, on));
     for (Car& c : cars_) c.skill = std::clamp(c.skill, 0, skills() - 1);
@@ -367,100 +366,6 @@ void OpponentGrid::choose(int row, int choice) {
             cars_[size_t(k)].skill = choice;
         }
     }
-}
-
-void OpponentGrid::render_tires(Ui& ui, int who, const UiRect& r, bool focused, const Hits& h) {
-    const float y = r.y + 1, bh = r.h - 4, x = r.x + 84;
-    const std::vector<int> ch = tire_choices(label_of(who));
-    ui.text(x, r.y + (r.h - 2 - Ui::kChar) / 2, "Tires", focused ? colors::kAccent : colors::kDim);
-    const float b1 = x + 44, w1 = 116, b2 = b1 + w1 + 6, w2 = r.right() - 4 - b2;
-    if (dirt_ || ch.empty()) { // (the course's, or none to choose: the car's own)
-        const std::vector<int> all = tire_stages_ ? tire_stages_(label_of(who)) : std::vector<int>{};
-        const bool dirt = dirt_ && std::find(all.begin(), all.end(), 12) != all.end();
-        ui.text(b1 + 30, r.y + (r.h - 2 - Ui::kChar) / 2, dirt ? "Dirt" : "Default", colors::kDim);
-        return;
-    }
-    const int t = tire_choice::valid(tires_of(who), ch), kind = tire_choice::kind(t);
-    if (read_only_) {
-        ui.text(b1, r.y + (r.h - 2 - Ui::kChar) / 2, tire_choice::text(t), colors::kText);
-        return;
-    }
-    value_arrows(ui, {b1, y, w1, bh}, tire_choice::kind_name(kind), colors::kText, h.hits, h.left, h.right, h.arg, h.pointer);
-    if (tire_choice::has_sets(kind) && h.left2 >= 0)
-        value_arrows(ui, {b2, y, w2, bh}, tire_choice::set_name(t), colors::kText, h.hits, h.left2, h.right2, h.arg, h.pointer);
-}
-
-void OpponentGrid::render_row(Ui& ui, int row, const UiRect& r, bool focused, const Hits& h,
-                              const RowTheme* theme) {
-    const int n = shown();
-    if (theme) {
-        ui.fill_round(r.x, r.y, r.w, r.h - 2, 4, focused ? theme->selection : theme->background);
-        if (focused) ui.frame_round(r.x, r.y, r.w, r.h - 2, 4, 1, theme->edge);
-    } else if (focused) {
-        ui.fill_round(r.x, r.y, r.w, r.h - 2, 4, colors::kHighlight);
-    }
-    auto arrows = [&](const UiRect& rect, std::string_view value) {
-        value_arrows(ui, rect, value, colors::kText, h.hits, h.left, h.right, h.arg, h.pointer,
-                     0, theme ? &theme->left : nullptr, theme ? &theme->right : nullptr);
-    };
-    h.hits.add({r.x, r.y, r.w, r.h - 2}, h.row, h.arg);
-    if (row < kLineup) {
-        std::string label = count_text_, value = n == 0 ? "None" : std::to_string(n);
-        if (row == kPlaceRow) {
-            label = place_text_, value = ordinal(player_place() + 1) + " of " + std::to_string(n + 1);
-            if (!players_text_.empty()) { // (a block of players: where it starts among the CPU cars)
-                const int ahead = player_place();
-                value = ahead == 0 ? "On pole" : "Behind " + std::to_string(ahead) + (ahead == 1 ? " car" : " cars");
-            }
-        }
-        if (row == kSkillRow) {
-            const int skill = cars_[0].skill;
-            const bool same = std::all_of(cars_.begin(), cars_.begin() + n, [&](const Car& c) { return c.skill == skill; });
-            label = "Skill for all", value = same ? skill_text(skill) : "Mixed";
-        }
-        ui.text(r.x + 6, r.y + (r.h - 2 - Ui::kChar) / 2, label, focused ? colors::kAccent : colors::kText);
-        if (read_only_) ui.text_right(r.right() - 10, r.y + (r.h - 2 - Ui::kChar) / 2, value, colors::kText);
-        else arrows({r.right() - 156, r.y + 1, 152, r.h - 4}, value);
-        return;
-    }
-    const int k = who(row);
-    const bool you = k == kPlayer;
-    if (tire_row(row)) {
-        render_tires(ui, k, r, focused, h);
-        return;
-    }
-    if (you && !players_text_.empty()) { // (the players' place: no car of its own)
-        if (!focused && !theme) ui.fill_round(r.x, r.y, r.w, r.h - 2, 4, colors::kPanel);
-        ui.text(r.x + 6, r.y + 12, std::to_string((row - kLineup) / (tire_stages_ ? 2 : 1) + 1), focused ? colors::kAccent : colors::kDim);
-        ui.text(r.x + 84, r.y + 12, Ui::clip(players_text_, r.right() - r.x - 90), colors::kAccent);
-        return;
-    }
-    const int car = you ? player_car_ : cars_[size_t(k)].car, paint = you ? player_paint_ : cars_[size_t(k)].paint;
-    auto skill_value = [&] {
-        if (you) return;
-        const std::string& v = skill_text(cars_[size_t(k)].skill);
-        if (read_only_) ui.text_right(r.right() - 10, r.y + 12, v, colors::kText);
-        else arrows({r.right() - 156, r.y + 4, 152, r.h - 10}, v);
-    };
-    if (car < 0 || size_t(car) >= list_->size()) { // (a car this machine's list lacks: its label)
-        ui.text(r.x + 6, r.y + 12, std::to_string((row - kLineup) / (tire_stages_ ? 2 : 1) + 1), focused ? colors::kAccent : colors::kDim);
-        ui.text(r.x + 84, r.y + 12, Ui::clip(you ? "You" : cars_[size_t(k)].label, r.right() - r.x - 250), colors::kDim);
-        skill_value();
-        return;
-    }
-    const PickerCar& c = (*list_)[size_t(car)];
-    if (you && !focused && !theme) ui.fill_round(r.x, r.y, r.w, r.h - 2, 4, colors::kPanel);
-    ui.text(r.x + 6, r.y + 12, std::to_string((row - kLineup) / (tire_stages_ ? 2 : 1) + 1), focused ? colors::kAccent : colors::kDim);
-    side_->car_icon(c, SDL_FRect{r.x + 20, r.y + 2, 58, 31});
-    const float tx = r.x + 84, room = (you ? r.right() - 6 : r.right() - 160) - tx;
-    ui.text(tx, r.y + 4, Ui::clip(you ? "You: " + c.name : c.name, room), focused || you ? colors::kAccent : colors::kText);
-    std::vector<PaintInfo> pal = side_->paints(c);
-    if (pal.size() > 1) { // (a race car has its one livery)
-        const PaintInfo& p = pal[size_t(std::clamp(paint, 0, int(pal.size()) - 1))];
-        draw_paint_chip(ui, tx, r.y + 18, 18, 9, p.rgb, false);
-        ui.text(tx + 23, r.y + 18, Ui::clip(p.name, room - 23), colors::kDim);
-    }
-    skill_value();
 }
 
 } // namespace gt3r

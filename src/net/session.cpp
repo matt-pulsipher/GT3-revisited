@@ -35,7 +35,7 @@ RvPlatform this_platform() {
 #elif defined(_WIN32)
     return RvPlatform::Windows;
 #elif defined(__APPLE__) && TARGET_OS_IPHONE
-    return RvPlatform::Other; // iOS: no value of its own in the protocol (as update_check.cpp has it)
+    return RvPlatform::Other; // iOS: no value of its own in the protocol, and no release package
 #elif defined(__APPLE__)
     return RvPlatform::MacOS;
 #elif defined(__linux__)
@@ -79,6 +79,7 @@ constexpr double kPunchEveryMs = 100;
 constexpr double kPunchRetryMs = 30000; // a relayed pair tries again this much later
 constexpr double kAskAgainMs = 1000;    // a joining player's open relay channel silent this long: the host may not know of us
 constexpr size_t kWindow = 32;          // reliable messages in flight per datagram train
+static_assert(kWindow < 256);           // (a datagram's reliable count is one byte)
 constexpr u16 kMaxEarly = 512;          // out-of-order reliable messages kept
 constexpr size_t kMaxUnacked = 2048;    // reliable messages kept for a peer that acknowledges none: then it is dropped
 constexpr size_t kMaxFetches = 256;     // packages a host fetches for its guests at once
@@ -212,6 +213,13 @@ bool Session::host(u16 port, const std::string& name, const std::string& car, u8
     close();
     update_required_.reset();
     if (!sock_.open(port, error)) return false;
+    start_host(name, car, paint);
+    start_rx();
+    LOG_INFO("Online: hosting on UDP port %u", unsigned(sock_.local_port()));
+    return true;
+}
+
+void Session::start_host(const std::string& name, const std::string& car, u8 paint) {
     host_ = true;
     my_id_ = 0;
     std::random_device rd;
@@ -223,10 +231,6 @@ bool Session::host(u16 port, const std::string& name, const std::string& car, u8
     me.paint = paint;
     me.caps = caps_;
     players_ = {me};
-    phase_ = Phase::Lobby;
-    start_rx();
-    LOG_INFO("Online: hosting on UDP port %u", unsigned(sock_.local_port()));
-    return true;
 }
 
 Writer Session::hello_msg(const std::string& name, const std::string& car, u8 paint) const {
@@ -237,8 +241,7 @@ Writer Session::hello_msg(const std::string& name, const std::string& car, u8 pa
     w.str(car);
     w.u8_(paint);
     w.str(version_.to_string());
-    w.u8_(u8(std::min<size_t>(local_eps_.size(), 4)));
-    for (size_t i = 0; i < local_eps_.size() && i < 4; ++i) w.str(local_eps_[i]);
+    put_endpoints(w, local_eps_, 4);
     w.u8_(caps_); // what this game supports (older hosts stop reading before it)
     w.str(disc_.id); // after it: hosts without the disc check stop reading before it
     w.str(disc_.name);
@@ -252,8 +255,6 @@ bool Session::join(const std::string& address, const std::string& name, const st
     Address a = at;
     if (!a.valid() && !resolve(address, kDefaultPort, a, error)) return false;
     if (!sock_.open_for(a, error)) return false;
-    host_ = false;
-    my_id_ = -1;
     collect_local_endpoints();
     auto c = std::make_unique<Conn>();
     c->addr = a;
@@ -261,7 +262,6 @@ bool Session::join(const std::string& address, const std::string& name, const st
     c->last_recv = now();
     send_reliable(*c, hello_msg(name, car, paint));
     conns_.push_back(std::move(c));
-    phase_ = Phase::Lobby;
     start_rx();
     LOG_INFO("Online: joining %s", a.to_string().c_str());
     return true;
@@ -276,20 +276,9 @@ bool Session::host_via(const std::string& server, const std::string& name, const
     if (!sock_.open_for(srv, error)) return false;
     server_ = srv;
     server_text_ = server;
-    host_ = true;
-    my_id_ = 0;
-    std::random_device rd;
-    token_ = (u64(rd()) << 32) ^ u64(rd()) ^ u64(now_ms());
+    start_host(name, car, paint);
     if (token_ == 0) token_ = 1;
-    Player me;
-    me.id = 0;
-    me.name = name;
-    me.car = car;
-    me.paint = paint;
-    me.caps = caps_;
-    players_ = {me};
     collect_local_endpoints();
-    phase_ = Phase::Lobby;
     server_started_ = now();
     server_sent_ = 0;
     start_rx();
@@ -313,11 +302,8 @@ bool Session::join_code(const std::string& server, const std::string& code, cons
     server_text_ = server;
     lookup_code_ = c;
     ask_again_ = true;
-    host_ = false;
-    my_id_ = -1;
     collect_local_endpoints();
     hello_ = hello_msg(name, car, paint).data;
-    phase_ = Phase::Lobby;
     server_started_ = now();
     server_sent_ = 0;
     start_rx();
@@ -341,10 +327,7 @@ void Session::close() {
                 flush(*c, now());
             }
     }
-    stop_rx();
-    sock_.close();
-    conns_.clear();
-    players_.clear();
+    shut_down();
     remotes_.clear();
     punches_.clear();
     links_.clear();
@@ -490,8 +473,7 @@ Writer Session::roster_msg() const {
         w.u8_(p.paint);
         w.u8_(u8((p.ready ? 1 : 0) | (p.loaded ? 2 : 0) | (p.relayed ? 4 : 0)));
         w.u16_(p.ping_ms);
-        w.u8_(u8(std::min<size_t>(p.endpoints.size(), 5)));
-        for (size_t i = 0; i < p.endpoints.size() && i < 5; ++i) w.str(p.endpoints[i]);
+        put_endpoints(w, p.endpoints, 5);
     }
     // Waiting for the relay's link slots (older games ignore these trailing bytes).
     w.u8_(wait_.waiting ? 1 : 0);
@@ -559,10 +541,7 @@ void Session::flush(Conn& c, double now) {
             w.u16_(u16(o.msg.size()));
             w.bytes(o.msg);
             o.sent = now;
-            if (++rel == 255) {
-                ++ri;
-                break;
-            }
+            ++rel;
         }
         w.data[count_at] = rel;
         count_at = w.data.size();
@@ -606,11 +585,15 @@ bool Session::send_datagram(Conn& c, const Writer& w) {
 
 void Session::send_punch(const Address& to, u8 target, bool heard) {
     if (block_direct_ || my_id_ < 0) return;
+    send_punch_packet(to, token_, u8(my_id_), target, heard);
+}
+
+void Session::send_punch_packet(const Address& to, u64 key, u8 sender, u8 target, bool heard) {
     Writer w;
     w.bytes(ByteSpan(reinterpret_cast<const u8*>(kPunchMagic), 4));
     w.u16_(kProtocolVersion);
-    w.u32_(u32(token_)), w.u32_(u32(token_ >> 32));
-    w.u8_(u8(my_id_));
+    put_u64(w, key);
+    w.u8_(sender);
     w.u8_(target);
     w.u8_(heard ? 1 : 0);
     send_to(to, w.data);
@@ -621,8 +604,7 @@ void Session::handle_punch(const Address& from, ByteSpan data) {
     Reader r(data);
     r.bytes(4);
     u16 version = r.u16_();
-    u64 token = r.u32_();
-    token |= u64(r.u32_()) << 32;
+    u64 token = get_u64(r);
     u8 sender = r.u8_(), target = r.u8_();
     bool heard = r.u8_() & 1;
     if (!r.ok() || version != kProtocolVersion) return;
@@ -723,13 +705,9 @@ void Session::punch(double t) {
                 s.confirmed_at = t - 10000; // no alias punching
                 report_link(p.id, true, true);
                 LOG_INFO("Online: no direct link to player %u; through the relay server", unsigned(p.id));
-                Event e;
-                e.kind = Event::Kind::Link;
-                e.player = p.id;
-                push(std::move(e));
-                continue;
+            } else {
+                LOG_INFO("Online: no direct link to player %u; relayed through the host", unsigned(p.id));
             }
-            LOG_INFO("Online: no direct link to player %u; relayed through the host", unsigned(p.id));
             Event e;
             e.kind = Event::Kind::Link;
             e.player = p.id;
@@ -879,14 +857,7 @@ void Session::bind(u64 key, u64 token, u8 a, u8 b) {
 
 void Session::send_join_punch(const Address& to, u64 nonce, bool from_host, bool heard) {
     if (block_direct_) return;
-    Writer w;
-    w.bytes(ByteSpan(reinterpret_cast<const u8*>(kPunchMagic), 4));
-    w.u16_(kProtocolVersion);
-    w.u32_(u32(nonce)), w.u32_(u32(nonce >> 32));
-    w.u8_(from_host ? 0 : 0xFF);
-    w.u8_(from_host ? 0xFF : 0);
-    w.u8_(heard ? 1 : 0);
-    send_to(to, w.data);
+    send_punch_packet(to, nonce, from_host ? 0 : 0xFF, from_host ? 0xFF : 0, heard);
 }
 
 // Client: is this our join through the relay, with no word from the host so far?
@@ -1040,10 +1011,7 @@ void Session::handle_server(Rv type, Reader& r) {
         Event e;
         e.kind = !host_ && code == u8(RvError::NotFound) ? Event::Kind::Rejected : Event::Kind::Disconnected;
         e.text = text;
-        stop_rx();
-        sock_.close();
-        conns_.clear();
-        players_.clear();
+        shut_down();
         push(std::move(e));
         return;
     }
@@ -1056,19 +1024,22 @@ void Session::server_failed(const std::string& why) {
     Event e;
     e.kind = Event::Kind::Disconnected;
     e.text = why;
+    shut_down();
+    push(std::move(e));
+}
+
+void Session::shut_down() {
     stop_rx();
     sock_.close();
     conns_.clear();
     players_.clear();
-    push(std::move(e));
 }
 
 void Session::server_tick(double t) {
     if (!server_.valid() || !sock_.is_open()) return;
-    auto fail = [&](const std::string& why) { server_failed(why); };
     if (host_) {
         if (!registered_) {
-            if (t - server_started_ > 10000) return fail("the relay server does not answer");
+            if (t - server_started_ > 10000) return server_failed("the relay server does not answer");
             if (t - server_sent_ > 500) {
                 Writer w = rv_request(Rv::Register, cookie_, relay_version());
                 put_u64(w, token_);
@@ -1110,10 +1081,7 @@ void Session::server_tick(double t) {
         // Punch towards joining clients (they punch towards us at the same time).
         for (auto it = joins_.begin(); it != joins_.end();) {
             Join& j = it->second;
-            if (t - j.started > 120000) {
-                bool used = false;
-                for (const auto& c : conns_) used = used || c->relay_key == it->first;
-                if (!used) binds_.erase(it->first);
+            if (t - j.started > 120000) { // (its channel goes in the sweep below unless a link uses it)
                 it = joins_.erase(it);
                 continue;
             }
@@ -1132,7 +1100,7 @@ void Session::server_tick(double t) {
         if (c && c->relay_key == join_nonce_) {
             if (ask_again_ && t - c->opened > kAskAgainMs) join_nonce_ = 0, server_sent_ = 0;
         } else if (!join_nonce_) {
-            if (!c && t - server_started_ > 10000) return fail("the relay server does not answer");
+            if (!c && t - server_started_ > 10000) return server_failed("the relay server does not answer");
             if (t - server_sent_ > 500) {
                 Writer w = rv_request(Rv::Lookup, cookie_, relay_version());
                 w.str(lookup_code_);
@@ -1204,10 +1172,7 @@ void Session::drop(Conn& c, const std::string& reason) {
         Event e;
         e.kind = Event::Kind::Disconnected;
         e.text = reason;
-        stop_rx();
-        sock_.close();
-        conns_.clear();
-        players_.clear();
+        shut_down();
         remotes_.clear();
         punches_.clear();
         my_id_ = -1;
@@ -1401,7 +1366,7 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
             Writer w;
             w.u8_(u8(Msg::Welcome));
             w.u8_(id);
-            w.u32_(u32(token_)), w.u32_(u32(token_ >> 32));
+            put_u64(w, token_);
             w.str(version_.to_string()); // older games ignore it
             send_reliable(c, w);
             send_reliable(c, settings_msg());
@@ -1533,10 +1498,7 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
         Event e;
         e.kind = Event::Kind::Rejected;
         e.text = why.empty() ? "removed by the host" : why;
-        stop_rx();
-        sock_.close();
-        conns_.clear();
-        players_.clear();
+        shut_down();
         push(std::move(e));
         break;
     }
@@ -1547,9 +1509,7 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
     }
     case Msg::Welcome: {
         my_id_ = r.u8_();
-        u64 tok = r.u32_();
-        tok |= u64(r.u32_()) << 32;
-        token_ = tok;
+        token_ = get_u64(r);
         // Direct-IP: the same release only (a host too old to check sends no version).
         GameVersion host_version = r.remaining() ? parse_game_version(r.str()).value_or(GameVersion{}) : GameVersion{};
         if (!server_.valid() && compare_core(host_version, version_) != 0) {
@@ -1578,10 +1538,7 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
         Event e;
         e.kind = Event::Kind::Rejected;
         e.text = why;
-        stop_rx();
-        sock_.close();
-        conns_.clear();
-        players_.clear();
+        shut_down();
         push(std::move(e));
         break;
     }
@@ -1754,11 +1711,11 @@ void Session::poll() {
     for (size_t i = 0; i < conns_.size();) {
         Conn& c = *conns_[i];
         if ((c.close_at > 0 && t > c.close_at) || t - c.last_recv > kTimeoutMs) {
-            size_t before = conns_.size();
             drop(c, c.close_at > 0 ? "rejected" : "connection timed out");
             if (!sock_.is_open()) return;
-            if (conns_.size() < before) continue;
-        } else if (c.out.size() > kMaxUnacked) {
+            continue;
+        }
+        if (c.out.size() > kMaxUnacked) {
             drop(c, "does not acknowledge messages");
             if (!sock_.is_open()) return;
             continue;
@@ -1857,14 +1814,16 @@ void Session::set_car(const std::string& car, u8 paint) {
     Player* me = my_id_ >= 0 ? player_mut(u8(my_id_)) : nullptr;
     bool ready = me && me->ready;
     if (me) me->car = car, me->paint = paint;
-    Conn* h = host_conn();
-    if (!h) return;
+    if (Conn* h = host_conn()) send_car(*h, car, paint, ready);
+}
+
+void Session::send_car(Conn& host, const std::string& car, u8 paint, bool ready) {
     Writer w;
     w.u8_(u8(Msg::Car));
     w.str(car);
     w.u8_(paint);
     w.u8_(ready ? 1 : 0);
-    send_reliable(*h, w);
+    send_reliable(host, w);
 }
 
 void Session::set_ready(bool ready) {
@@ -1877,12 +1836,7 @@ void Session::set_ready(bool ready) {
     if (!me || !h) return;
     if (ready && !course_ready()) return;
     me->ready = ready;
-    Writer w;
-    w.u8_(u8(Msg::Car));
-    w.str(me->car);
-    w.u8_(me->paint);
-    w.u8_(ready ? 1 : 0);
-    send_reliable(*h, w);
+    send_car(*h, me->car, me->paint, ready);
 }
 
 void Session::set_settings(const Settings& s) {
@@ -2103,12 +2057,7 @@ void Session::send_cpu_state(const CarSnapshot& s) {
 
 void Session::send_cpu_finish(u8 id, double race_time, double best_lap) {
     if (!host_ || !is_cpu_id(id)) return;
-    Writer w;
-    w.u8_(u8(Msg::Finish));
-    w.u8_(id);
-    w.f64_(race_time);
-    w.f64_(best_lap);
-    broadcast_reliable(w);
+    broadcast_finish(id, race_time, best_lap);
 }
 
 void Session::set_cpu_car_info(int k, const Bytes& info) {
@@ -2121,9 +2070,13 @@ void Session::set_cpu_car_info(int k, const Bytes& info) {
 
 void Session::send_finish(double race_time, double best_lap) {
     if (!joined()) return;
+    broadcast_finish(u8(my_id_), race_time, best_lap);
+}
+
+void Session::broadcast_finish(u8 id, double race_time, double best_lap) {
     Writer w;
     w.u8_(u8(Msg::Finish));
-    w.u8_(u8(my_id_));
+    w.u8_(id);
     w.f64_(race_time);
     w.f64_(best_lap);
     broadcast_reliable(w);

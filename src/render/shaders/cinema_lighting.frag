@@ -29,7 +29,7 @@ layout(set = 3, binding = 0) uniform LightingUBO {
     vec4 sun_dir_view;  // xyz: normalized toward sun (view), w: wet_road (0 or 1)
     vec4 sun_color;     // rgb: linear sun radiance, w: has_env_cube (0 or 1)
     vec4 sky_color;     // rgb: linear sky dome zenith color, w: light_count
-    vec4 horizon_color; // rgb: linear ground bounce color, w: sun_softness
+    vec4 horizon_color; // rgb: linear ground bounce color, w: unused
     vec4 flags;         // x: enable_pbr, y: enable_shadows, z: enable_dyn_lights, w: enable_atmo
     vec4 light_pos[kMaxLights]; // xyz: world pos, w: range (m)
     vec4 light_dir[kMaxLights]; // xyz: world spot aim dir, w: cos_outer (<= -1.5 = point light)
@@ -57,15 +57,6 @@ float linearize_depth(vec2 uv) {
     float z = texture(u_depth, uv).r;
     if (z <= 1e-7) return 10000.0;
     return u.proj[3][2] / max(z + u.proj[2][2], 1e-7);
-}
-
-// An integer (PCG) hash of the pixel: no diagonal stripes.
-float hash21_pcg(vec2 p) {
-    uvec2 q = uvec2(ivec2(p)) * uvec2(1597334673u, 3812015801u);
-    uint n = (q.x ^ q.y) * 1597334673u;
-    n = (n ^ (n >> 16u)) * 2246822519u;
-    n = n ^ (n >> 13u);
-    return float(n & 0x00FFFFFFu) * (1.0 / 16777216.0);
 }
 
 // Hash and value noise for the road's grain normals and roughness, in world space.
@@ -105,10 +96,6 @@ float d_ggx_alpha(float ndh, float a) {
     float a2 = max(a * a, 1e-5);
     float d = (ndh * ndh) * (a2 - 1.0) + 1.0;
     return a2 / (kPi * d * d + 1e-6);
-}
-
-float d_ggx(float ndh, float rough) {
-    return d_ggx_alpha(ndh, rough * rough);
 }
 
 float g_smith_ggx(float ndv, float ndl, float rough) {
@@ -199,7 +186,8 @@ float eval_headlight_cookie(vec3 neg_L, vec3 bdir) {
 
 // Adaptive depth/normal-weighted bilateral gather for RT per-light visibility bitmasks:
 // - Fast path (~90% of pixels away from shadow edges): when all 2x2 neighbor masks match, skip all
-//   depth/normal fetches and per-light weight loops (the result is the same as the full filter's).
+//   depth/normal fetches and per-light weight loops (the 2x2 filter's result; on cars the 3x3 one's outer
+//   taps are not looked at).
 // - Shadow edges: 9-tap (3x3) Gaussian bilateral on cars (keeps thin wings alias-free), 4-tap (2x2) elsewhere.
 bool gather_rt_light_vis(vec2 uv, float cd, vec3 cn, bool is_car,
                          out uvec2 uniform_mask, out uvec2 masks[9], out float weights[9],
@@ -355,7 +343,6 @@ void main() {
     bool rt_on = RT_MODE >= 0.5;
     vec3 albedo = max(srgb_to_lin(alb_tex.rgb), vec3(rt_on ? 0.008 : 0.03));
     bool is_road      = (mat_class > 0.25 && mat_class < 0.65);
-    bool is_car_matte = (mat_class >= 0.65 && mat_class < 0.95);
     bool is_car_paint = (mat_class >= 0.95 && mat_class < 1.5);
     bool is_car_glass = (mat_class >= 1.5);
     bool is_car       = (mat_class >= 0.65);
@@ -617,7 +604,6 @@ void main() {
                 if (rt_vis_fast) {
                     uint wv = (word == 0) ? rt_vis_uniform.x : rt_vis_uniform.y;
                     if ((wv & bmask) == 0u) continue;
-                    occ = 1.0;
                 } else {
                     float vis_acc = 0.0;
                     for (int k = 0; k < 9; ++k) {

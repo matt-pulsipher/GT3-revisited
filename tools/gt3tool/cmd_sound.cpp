@@ -106,14 +106,13 @@ int cmd_se_wav(Disc& disc, const Args& a) {
         InstBank b = InstBank::parse(read_vol(disc, se_bank_path(e.bank)));
         VoiceMixer mixer;
         mixer.set_reverb(SpuReverb::StudioC, 0x0FFF, 0x0FFF); // the game's menu setting
-        std::vector<VoiceId> ids;
         for (u32 r = e.first; r <= e.last && r < b.regions.size(); ++r) {
             const InstRegion& reg = b.regions[r];
             int l, rr;
             pan_gains(reg.pan, l, rr);
             VoiceParams p{b.adpcm, reg.address, reg.pitch(), s16((reg.volume * l) >> 14), s16((reg.volume * rr) >> 14),
                           reg.adsr1, reg.adsr2, reg.reverb(), reg.priority};
-            ids.push_back(mixer.key_on(p));
+            mixer.key_on(p);
         }
         double seconds = a.size() > 2 ? std::atof(a[2].c_str()) : 4.0;
         std::vector<s16> out(size_t(seconds * VoiceMixer::kRate) * 2);

@@ -19,7 +19,7 @@
 // delivers T - 1 frames, one per simulation step from the first step of the race
 // (countdown and run-up included). Pad record: flags, kind (2 analog, 3 digital
 // steering rate), s8 shift (+1 up / -1 down), s16 steer (+-4096), |steer|, throttle
-// and brake 0..4096, two spare axes.
+// and brake 0..4096, the back (reverse) and third (handbrake) axes.
 
 #include "base/bytes.h"
 #include "sim/exact/tick.h"

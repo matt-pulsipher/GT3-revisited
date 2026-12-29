@@ -33,16 +33,6 @@ using namespace gt3r::menu::flow;
 
 constexpr double kFrame = 1.0 / 60.0;
 
-// GameFlow::measure_text with the game fonts (menu units at the font's own size).
-std::function<float(const std::string&, const std::string&)> font_measure(text::GameFonts& fonts) {
-    return [&fonts](const std::string& font, const std::string& s) -> float {
-        text::TextStyle st;
-        text::GameFont* f = fonts.loaded() ? fonts.resolve(font, st) : nullptr;
-        if (!f || s.empty()) return 0.0f;
-        return f->measure_game(ByteSpan(reinterpret_cast<const u8*>(s.data()), s.size()), st).x;
-    };
-}
-
 MenuKeys script_key(const std::string& s) {
     if (s == "up") return key_bit(MenuKey::Up);
     if (s == "down") return key_bit(MenuKey::Down);
@@ -169,7 +159,7 @@ private:
         sounds_.load(*app.vfs());
         try {
             flow_ = std::make_unique<GameFlow>(read, app.language());
-            flow_->measure_text = font_measure(fonts_);
+            flow_->measure_text = make_game_font_measure(fonts_);
             if (shows) flow_->start_presentations();
             else if (round_) flow_->start_save_game();
             else flow_->start(set_, set_ == "setting" ? game::setting_start_page() : page_);

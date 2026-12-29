@@ -123,7 +123,6 @@ bool rising(ByteSpan b, size_t o, size_t n, bool strict) {
         if (strict ? b[o + k] <= b[o + k - 1] : b[o + k] < b[o + k - 1]) return false;
     return true;
 }
-u32 word_at(ByteSpan b, size_t o) { return rd32(b, o); }
 float float_at(ByteSpan b, size_t o) {
     const u32 w = rd32(b, o);
     float f;
@@ -160,7 +159,7 @@ bool check_classes(ByteSpan b) {                                            // a
 }
 bool check_soft(ByteSpan b) { // a word 0 / 1 per material
     for (size_t o = 0; o < b.size(); o += 4)
-        if (word_at(b, o) > 1) return false;
+        if (rd32(b, o) > 1) return false;
     return any_set(b);
 }
 bool check_driver_sets(ByteSpan b) { // three 32-byte sets: their first three percentages 1 .. 100, their last 12 bytes clear
@@ -184,7 +183,7 @@ bool check_line_fallback(ByteSpan b) { // a row of 6 lines (0 .. 7, -1 ending it
     return true;
 }
 bool check_initial_lines(ByteSpan b) { // three different lines 0 .. 7
-    const u32 a = word_at(b, 0), c = word_at(b, 4), d = word_at(b, 8);
+    const u32 a = rd32(b, 0), c = rd32(b, 4), d = rd32(b, 8);
     return a <= 7 && c <= 7 && d <= 7 && a != c && a != d && c != d;
 }
 bool check_line_order(ByteSpan b) { // the lines 0 .. 7 once each
@@ -195,7 +194,7 @@ bool check_line_order(ByteSpan b) { // the lines 0 .. 7 once each
 }
 bool check_gear_kinds(ByteSpan b) { // a byte-sized kind per gear record
     for (size_t o = 0; o < b.size(); o += 4)
-        if (word_at(b, o) > 0xFF) return false;
+        if (rd32(b, o) > 0xFF) return false;
     return any_set(b);
 }
 bool check_spec_curves(ByteSpan b) { return byte_curve(b, 0) && byte_curve(b, 0x10); }
@@ -210,7 +209,7 @@ bool check_lsd_types(ByteSpan b) { // 8 different lower-case letters
 }
 bool check_messages(ByteSpan b) { // 16 records: the message's number, its display steps
     for (u32 k = 0; k < 16; ++k)
-        if (word_at(b, 8 * k) != k || word_at(b, 8 * k + 4) > 0xFFFF) return false;
+        if (rd32(b, 8 * k) != k || rd32(b, 8 * k + 4) > 0xFFFF) return false;
     return true;
 }
 bool check_machine_sectors(ByteSpan b) { // three rising distances, then a negative end
@@ -226,7 +225,7 @@ bool check_stick_curve(ByteSpan b) { // 256 bytes not falling from 0 to 255, sym
 // A surface's effect kind: one of the 16 effect records of the course (ExactRace::emit); also its table's limit.
 bool limit_effect_kinds(ByteSpan b) {
     for (size_t o = 0; o < b.size(); o += 4)
-        if (word_at(b, o) > 15) return false;
+        if (rd32(b, o) > 15) return false;
     return true;
 }
 bool check_effect_kinds(ByteSpan b) { return limit_effect_kinds(b) && any_set(b); } // a kind 0 .. 15 per surface
@@ -240,7 +239,7 @@ bool check_effect_scales(ByteSpan b) { // 8 scales 0 .. 4
 bool check_none(ByteSpan) { return true; } // no shape to tell it by (found only through its routine)
 bool check_pod_messages(ByteSpan b) { // the HUD messages 0x10 and 0x11: their numbers, their display steps
     for (u32 k = 0; k < 2; ++k)
-        if (word_at(b, 8 * k) != 0x10 + k || word_at(b, 8 * k + 4) > 0xFFFF) return false;
+        if (rd32(b, 8 * k) != 0x10 + k || rd32(b, 8 * k + 4) > 0xFFFF) return false;
     return true;
 }
 

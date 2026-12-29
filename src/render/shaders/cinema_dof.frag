@@ -10,15 +10,15 @@
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_color;
 
-layout(set = 2, binding = 0) uniform sampler2D u_color; // full-res linear HDR scene color (RGBA16F)
+layout(set = 2, binding = 0) uniform sampler2D u_color; // full-res linear HDR scene color (RGB)
 layout(set = 2, binding = 1) uniform sampler2D u_depth; // full-res reversed-Z depth (D32_FLOAT, nearest)
 layout(set = 2, binding = 2) uniform sampler2D u_dof;   // half-res prefiltered (pass 1/3) or gathered bokeh (pass 2)
 layout(set = 2, binding = 3) uniform sampler2D u_coc;   // half-res dilated near-field CoC (pass 4/1/2, R16F)
 
 layout(set = 3, binding = 0) uniform DofUniforms {
     vec4 lens;       // x: focus_m, y: coc_scale, z: max_radius_uv_y, w: far_m
-    vec4 size_info;  // x: inv_aspect (h/w), y: active (1=on), z: is_hdr (1=linear HDR input), w: pass_mode (0..4)
-    vec4 texel;      // x: 1/pw, y: 1/ph, z: 1/hw, w: 1/hh
+    vec4 size_info;  // x: inv_aspect (h/w), yz: unused, w: pass_mode (0..4)
+    vec4 texel;      // xy: unused, z: 1/hw, w: 1/hh
     vec4 depth_proj; // x: proj[2][2], y: proj[2][3], z: 0, w: 0
 } u;
 
@@ -115,7 +115,6 @@ void main() {
 
     // Pass 2: blended straight onto the full-size HDR scene (no copy of it).
     if (mode > 1.5) {
-        if (u.size_info.y < 0.5) discard;
         // In focus (the full-size CoC and the dilated near CoC both small): nothing to blend.
         float full_coc = abs(signed_coc(linearize_depth(v_uv)));
         float near_dil = texture(u_coc, v_uv).r;
@@ -182,9 +181,7 @@ void main() {
             sc = vec3(mix(sc.r, cr, 0.55), sc.g, mix(sc.b, cb, 0.55));
         }
 
-        float bokeh_boost = u.size_info.z > 0.5
-            ? (1.0 + smoothstep(1.0, 4.0, lum) * 2.0)
-            : (1.0 + smoothstep(0.75, 1.0, lum) * 1.5);
+        float bokeh_boost = 1.0 + smoothstep(1.0, 4.0, lum) * 2.0;
 
         if (c_scoc >= 0.0 && c_abs > 0.0007) {
             float soft_edge = max(c_abs * 0.35, 0.003);

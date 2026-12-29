@@ -4,7 +4,7 @@
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_gi;
 
-layout(set = 2, binding = 0) uniform sampler2D u_hdr;   // the lit linear HDR scene at half resolution (RGBA16F)
+layout(set = 2, binding = 0) uniform sampler2D u_hdr;   // the lit linear HDR scene at half resolution (hdr_rgb_fmt_)
 layout(set = 2, binding = 1) uniform sampler2D u_dn;    // view normal (xyz)
 layout(set = 2, binding = 2) uniform sampler2D u_alb;   // surface albedo (rgb)
 layout(set = 2, binding = 3) uniform sampler2D u_depth; // half-res linear depth (R32F, nearest)
@@ -13,10 +13,6 @@ layout(set = 3, binding = 0) uniform SsgiUBO {
     vec4 proj_info; // x: tan_x, y: tan_y, z: radius_m (5.0), w: strength (0.45)
     vec4 size_info; // x: inv_w, y: inv_h, zw: the lens's offset (proj[2].xy: 0 but in a VR eye)
 } u;
-
-float linearize_depth(vec2 uv) {
-    return texture(u_depth, uv).r;
-}
 
 vec3 reconstruct_view_pos(vec2 uv, float depth) {
     vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0) + u.size_info.zw;
@@ -32,7 +28,7 @@ float hash21(vec2 p) {
 }
 
 void main() {
-    float depth = linearize_depth(v_uv);
+    float depth = texture(u_depth, v_uv).r;
     if (depth <= 0.1 || depth > 180.0) {
         o_gi = vec4(0.0);
         return;
@@ -68,7 +64,7 @@ void main() {
             vec2 suv = v_uv + dir * rad_uv * frac;
             if (suv.x < 0.005 || suv.x > 0.995 || suv.y < 0.005 || suv.y > 0.995) continue;
 
-            float sd = linearize_depth(suv);
+            float sd = texture(u_depth, suv).r;
             if (sd <= 0.1 || sd > 260.0) continue;
 
             vec3 S = reconstruct_view_pos(suv, sd);

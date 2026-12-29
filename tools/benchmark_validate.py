@@ -9,8 +9,7 @@ import argparse, hashlib, json, os, shutil, struct, subprocess, sys, tempfile
 from pathlib import Path
 
 
-def u32(d, p, v=None):
-    if v is None: return struct.unpack_from('<I', d, p)[0]
+def u32(d, p, v):
     struct.pack_into('<I', d, p, v)
 
 
@@ -92,8 +91,9 @@ def main():
         tmp = tempfile.TemporaryDirectory(prefix='gt3r-benchmark-validate-')
         root = Path(tmp.name)
     root.mkdir(parents=True, exist_ok=True)
-    data, out = root / 'data', root / 'results'
-    data.mkdir(exist_ok=True); out.mkdir(exist_ok=True)
+    # The results in a new folder each time: a run that writes no report never finds an earlier run's.
+    data, out = root / 'data', Path(tempfile.mkdtemp(prefix='results-', dir=root))
+    data.mkdir(exist_ok=True)
 
     # A hostile inherited profile proves canonical pinning and profile neutrality.
     config = data / 'config.ini'
@@ -145,20 +145,26 @@ def main():
     rc, r2, _ = run('positive_repeat', a.replay)
     if rc != 0 or not r2.get('valid'): raise AssertionError('repeat positive run failed')
     same = ['file', 'id', 'source']
-    if [cfg['music'].get(k) for k in same] != [r2['configuration']['music'].get(k) for k in same]:
-        raise AssertionError('fixed music selection changed between runs')
-    if rep.get('final_hash_at_record_end') != r2['replay'].get('final_hash_at_record_end'):
+    picks = [[m.get(k) for k in same] for m in (cfg['music'], r2['configuration']['music'])]
+    if not all(isinstance(v, str) for v in picks[0]) or picks[0] != picks[1]:
+        raise AssertionError('fixed music selection missing or changed between runs')
+    for x in (rep, r2['replay']):
+        h = x.get('final_hash_at_record_end')
+        if not isinstance(h, str) or len(h) != 16 or h != x.get('final_hash_expected'):
+            raise AssertionError(f'record-end hash {h!r} is not the expected {x.get("final_hash_expected")!r}')
+    if rep['final_hash_at_record_end'] != r2['replay']['final_hash_at_record_end']:
         raise AssertionError('exact final hash changed between runs')
     for key in ['measured_frames', 'measured_sim_ticks', 'rendered_frames']:
-        if b.get(key) != r2['benchmark'].get(key):
-            raise AssertionError(f'{key} changed between repeat runs')
+        v = b.get(key)
+        if not isinstance(v, (int, float)) or isinstance(v, bool) or v != r2['benchmark'].get(key):
+            raise AssertionError(f'{key} missing or changed between repeat runs')
     writes = b.get('profile_writes', {})
     if not isinstance(writes, dict) or writes.get('config') != 'blocked' or writes.get('song_list') != 'blocked':
         raise AssertionError('profile write guards are not reported in structured form')
     if not isinstance(r['mods'].get('active'), list):
         raise AssertionError('mods.active is not an array')
-    observed = cfg['music'].get('observed_songs')
-    if not isinstance(observed, list) or not observed or observed[0].get('song') != cfg['music'].get('observed_song'):
+    observed, first = cfg['music'].get('observed_songs'), cfg['music'].get('observed_song')
+    if not isinstance(observed, list) or not observed or not isinstance(first, str) or not first or observed[0].get('song') != first:
         raise AssertionError('observed music sequence does not begin with observed_song')
     env = cfg.get('environment', {})
     if 'GT3R_RACE' not in env.get('ignored_in_benchmark', []):

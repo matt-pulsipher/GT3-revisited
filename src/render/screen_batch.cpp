@@ -72,9 +72,8 @@ void submit_2d(SDL_Renderer* r, const ScreenBatch& b) {
     SDL_BlendMode prev = SDL_BLENDMODE_NONE;
     SDL_GetRenderDrawBlendMode(r, &prev);
     std::vector<SDL_Vertex> sv;
-    std::vector<int> si;
     for (const ScreenBatch::Draw& d : b.draws) {
-        sv.clear(), si.clear();
+        sv.clear();
         for (u32 i = d.first; i < d.first + d.count && i < b.idx.size(); ++i) {
             const ScreenBatch::Vertex& v = b.verts[b.idx[i]];
             SDL_Vertex o{};
@@ -82,13 +81,12 @@ void submit_2d(SDL_Renderer* r, const ScreenBatch& b) {
             o.color = {v.rgba[0], v.rgba[1], v.rgba[2], v.rgba[3]};
             o.tex_coord = {v.u, v.v};
             sv.push_back(o);
-            si.push_back(int(si.size()));
         }
         SDL_Texture* t = d.texture ? d.texture->sdl() : nullptr;
         const SDL_BlendMode mode = d.blend == BlendMode::Alpha ? SDL_BLENDMODE_BLEND : SDL_BLENDMODE_ADD;
         if (t) SDL_SetTextureBlendMode(t, mode);
         SDL_SetRenderDrawBlendMode(r, mode);
-        for (int p = 0; p < d.passes; ++p) SDL_RenderGeometry(r, t, sv.data(), int(sv.size()), si.data(), int(si.size()));
+        for (int p = 0; p < d.passes; ++p) SDL_RenderGeometry(r, t, sv.data(), int(sv.size()), nullptr, 0);
         if (t) SDL_SetTextureBlendMode(t, SDL_BLENDMODE_ADD);
     }
     SDL_SetRenderDrawBlendMode(r, prev);

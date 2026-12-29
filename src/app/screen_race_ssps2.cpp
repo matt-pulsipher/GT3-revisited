@@ -62,8 +62,6 @@ std::string RaceScreen::ss_item() const {
 // Select's choice (in replays): Standard (off) or a size, kept as [video] super_sampled_ps2 for
 // the next replay. Another size: the targets made again at it (the old ones freed).
 void RaceScreen::set_super_sampled(App& app, int size) {
-    if (size >= kSsSizeCount) size = -1;
-    if (size == ss_size()) return;
     app.config().set("video", "super_sampled_ps2", size < 0 ? "off" : kSsSizes[size].name);
     app.save_config();
     if (size < 0) {
@@ -135,7 +133,6 @@ RaceScreen::PhotoRender RaceScreen::ss_render() {
     using A = render::DrawOptions::Accumulate;
     SuperSampled& s = *ss_;
     const int j = s.index++;
-    if (j >= kSsMaxSamples) return {A::Show, {}};
     const double now = double(SDL_GetTicksNS());
     const double left_ms = (double(s.deadline_ns) - now) / 1e6;
     const bool another = left_ms > 2 * s.render_ms;
@@ -170,14 +167,6 @@ void RaceScreen::begin_ss_render(const race::PhotoSample& sample) {
         camera_.set_pose({v.eye, v.view, s.prev.fovy + (s.pose.fovy - s.prev.fovy) * f});
     }
     apply_replay_lens(sample);
-}
-
-void RaceScreen::end_ss_render() {
-    SuperSampled& s = *ss_;
-    camera_.set_pose(s.pose);
-    render_state_ = s.state;
-    photo_time_.reset(), alpha_at_.reset();
-    photo_shear_ = {};
 }
 
 bool RaceScreen::ss_env_cube() {

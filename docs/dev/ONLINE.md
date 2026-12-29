@@ -593,11 +593,10 @@ Triangle cancels the course or goes back one level in **Change car**.
   The header, right-click, Escape and Triangle use the same Back action.
 - The car picker can group by maker or class. Switch with L1 or R1, or choose
   **Makers** or **Classes** in the header.
-- Makers: GT Mode's dealers (`cd/cd` -> `cd/cd_<region>` in gt_mode.mbl; each `dealer<n>`
-  item links `cd/cd_<region>_<maker>`, its layer holds the maker's `logo<n>`, the region
-  page its `flag`), in the dealers' region order; the garage first. Makers without a
-  dealer use the tune shop's logo of the same name (ts/ts), else their name. Groups are
-  keyed by the maker name without spaces (the database has "CHEVROLET" two ways).
+- Makers: each maker under its name, in the order of GT Mode's dealer regions (`cd/cd` ->
+  `cd/cd_<region>` in gt_mode.mbl; each `dealer<n>` item links `cd/cd_<region>_<maker>`, its
+  layer holds the maker's `logo<n>`); the garage first, makers without a dealer last. Groups
+  are keyed by the maker name without spaces (the database has "CHEVROLET" two ways).
   Every disc and mod car, as the database builds it.
 - Classes: the arcade's class page (`ar/select_class`): Class C, B, A, S and rally cars
   with its `class_<x>_logo` art, then the garage (the page's `home_garage`). Every car is

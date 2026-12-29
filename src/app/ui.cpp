@@ -391,30 +391,6 @@ void Ui::footer(std::string_view hint) {
     text(safe_.x + 8, y + 4, hint, colors::kDim);
 }
 
-float Ui::tab(float x, float y, float h, std::string_view label, bool active, bool focused) {
-    const float w = tab_width(label), rad = touch_ ? 6.0f : 4.0f;
-    focused = focused || (pointer_on_ && UiRect{x, y, w, h}.contains(pointer_x_, pointer_y_));
-    if (active) {
-        fill_round(x, y, w, h, rad, colors::kHighlight);
-        fill_round(x + 6, y + h - 3, w - 12, 2, 1, colors::kAccent);
-    }
-    if (focused) frame_round(x, y, w, h, rad, 1, colors::kAccent);
-    text_center_in(x, w, std::floor(y + (h - kChar) / 2), label, active ? colors::kAccent : colors::kDim);
-    return w;
-}
-
-void Ui::toggle_pill(float x, float cy, bool on, bool enabled) {
-    const float w = toggle_width(), h = touch_ ? 22.0f : 14.0f, y = std::floor(cy - h / 2), kr = h / 2 - 2;
-    Color track = on ? (enabled ? Color{46, 140, 78} : Color{50, 80, 60}) : Color{40, 43, 54};
-    fill_round(x, y, w, h, h / 2, track);
-    frame_round(x, y, w, h, h / 2, 1, on ? (enabled ? colors::kGood : colors::kDim) : colors::kOutline);
-    // Knob on the active side, label on the other.
-    fill_circle(on ? x + w - h / 2 : x + h / 2, y + h / 2, kr, enabled ? colors::kText : colors::kDim);
-    const char* lbl = on ? "ON" : "OFF";
-    float lx = on ? x + (w - h - text_width(lbl)) / 2 + 1 : x + h + (w - h - text_width(lbl)) / 2 - 1;
-    text(std::floor(lx), std::floor(y + (h - kChar) / 2), lbl, enabled ? (on ? colors::kText : colors::kDim) : colors::kDim);
-}
-
 void Ui::slider(float x, float cy, float w, float v, bool focused, bool enabled) {
     v = std::clamp(v, 0.0f, 1.0f);
     const float th = touch_ ? 6.0f : 4.0f, kr = touch_ ? 9.0f : 5.0f;
@@ -426,45 +402,10 @@ void Ui::slider(float x, float cy, float w, float v, bool focused, bool enabled)
     fill_circle(kx, cy, kr, enabled ? colors::kText : colors::kDim);
 }
 
-float Ui::tag(float x, float y, std::string_view label, Color c) {
-    float w = std::ceil(text_width(label)) + 6;
-    frame(x, y - 2, w, 12, c);
-    text(x + 3, y, label, c);
-    return w;
-}
-
 int Ui::list_window(int count, int selected, int rows) {
     if (count <= rows) return 0;
     int first = std::clamp(selected - rows / 2, 0, count - rows);
     return first;
-}
-
-std::vector<std::string> wrap_text(std::string_view s, size_t max_chars) {
-    std::vector<std::string> out;
-    max_chars = std::max<size_t>(max_chars, 1);
-    std::string line;
-    size_t i = 0;
-    while (i < s.size()) {
-        while (i < s.size() && s[i] == ' ') ++i;
-        size_t j = s.find(' ', i);
-        if (j == std::string_view::npos) j = s.size();
-        std::string_view word = s.substr(i, j - i);
-        i = j;
-        if (word.empty()) break;
-        if (!line.empty() && line.size() + 1 + word.size() > max_chars) {
-            out.push_back(std::move(line));
-            line.clear();
-        }
-        while (word.size() > max_chars) { // a word longer than a line
-            if (!line.empty()) out.push_back(std::move(line)), line.clear();
-            out.emplace_back(word.substr(0, max_chars));
-            word.remove_prefix(max_chars);
-        }
-        if (!line.empty()) line += ' ';
-        line += word;
-    }
-    if (!line.empty()) out.push_back(std::move(line));
-    return out;
 }
 
 PointerEvent pointer_event(const SDL_Event& e) {
@@ -607,17 +548,10 @@ void PointerInput::event(const SDL_Event& e, bool presses) {
 }
 
 bool pointer_down(const SDL_Event& e, float& x, float& y) {
-    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT && e.button.which != SDL_TOUCH_MOUSEID) {
-        x = e.button.x;
-        y = e.button.y;
-        return true;
-    }
-    if (e.type == SDL_EVENT_FINGER_DOWN && e.tfinger.touchID != SDL_MOUSE_TOUCHID) {
-        x = e.tfinger.x;
-        y = e.tfinger.y;
-        return true;
-    }
-    return false;
+    const PointerEvent p = pointer_event(e);
+    if (p.kind != PointerEvent::Kind::Down) return false;
+    x = p.x, y = p.y;
+    return true;
 }
 
 bool ui_to_menu(const Ui& ui, SDL_FPoint p, float& x, float& y) {

@@ -13,12 +13,7 @@ namespace gt3r::race {
 
 namespace {
 
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
 GtrcCurve read_curve(ByteSpan d, u32 off) {
     GtrcCurve c;
@@ -140,7 +135,6 @@ void ReplayDirector::setup() {
     cur_ = s_ && !s_->records.empty() ? int(s_->records.size()) - 1 : -1;
     variant_ = -1, k0_ = 1;
     onboard_ = on_partner_ = turned_ = false;
-    onboard_time_ = 0;
     run_out_ = false, last_t_ = 0, last_D_ = 0, backwards_ = false;
     hold_on_ = false, hold_ = 0, manual_ = 0;
     target_set_ = attract_change_ = switched_ = false;
@@ -214,12 +208,9 @@ bool ReplayDirector::runs_out(float D, int k, float s, double seconds) const {
 }
 
 void ReplayDirector::cut_to(int record, int variant, int k) {
-    cur_ = record, variant_ = variant, k0_ = k;
-    onboard_ = on_partner_ = false;
-    hold_on_ = false;
-    aim_restart_ = true, yaw_seeded_ = false;
-    shot_time_ = armed_time_ = 0;
-    ++serial_;
+    cur_ = record, variant_ = variant;
+    if (!onboard_) ++serial_; // (rearm counts the cut from on board)
+    rearm(k);
 }
 
 void ReplayDirector::rearm(int k) {
@@ -234,7 +225,7 @@ void ReplayDirector::rearm(int k) {
 void ReplayDirector::turn_on_board(bool partner) {
     onboard_ = true, on_partner_ = partner;
     turned_ = true;
-    onboard_time_ = armed_time_ = 0;
+    armed_time_ = 0;
     ++serial_;
 }
 
@@ -285,17 +276,14 @@ bool ReplayDirector::pick(int k, float s, float D, const render::Vec3& aim_at) {
             // whatever its progress, else on board.
             rearm(k);
             run_out_ = runs_out(D, k, s, 1.0 / 60.0);
-            const GtrcRecord& a = s_->records[size_t(cur_)];
-            last_t_ = shot_t(a, (shot_distance(D, k, s) - a.start) / std::max(a.end - a.start, 1e-3f), 1.0 / 60.0);
+            last_t_ = shot_t(r, (shot_distance(D, k, s) - r.start) / std::max(r.end - r.start, 1e-3f), 1.0 / 60.0);
             if (run_out_) {
                 if (const int n = s_->record_at(D, 1.0f); n >= 0) cut_to(n, -1, k);
                 else turn_on_board(false);
                 return true;
             }
-            if (!gate_open(state(), gate_x_, gate_request_)) return true;
-        } else if (!gate_open(state(), gate_x_, gate_request_)) {
-            return false;
         }
+        if (!shot_gate()) return forced || ended;
     }
     // The search: the record at D (unless the current one, outside a manual or attract change),
     // another lap variant's, else on board.
@@ -393,15 +381,13 @@ ReplayDirector::Shot ReplayDirector::update(float s, int lap, const render::Vec3
                                             const Pair* pair) {
     lap = seam_lap(s, lap); // (issue 402: a frame's flicker as the followed car crossed the line)
     render::Vec3 at = car;
-    Shot shot = update_shot(s, lap, at, dt, aspect, pair);
+    Shot shot = update_shot(s, lap, at, dt, pair);
     aim_.remember(at); // the target state's aim point, after the cameras (fn_001FF380)
     settled_aim_.reset();
     return shot;
 }
 
-ReplayDirector::Shot ReplayDirector::update_shot(float s, int lap, render::Vec3& car, double dt, float aspect,
-                                                 const Pair* pair) {
-    (void)aspect;
+ReplayDirector::Shot ReplayDirector::update_shot(float s, int lap, render::Vec3& car, double dt, const Pair* pair) {
     Shot shot;
     if (!s_ || s_->records.empty() || s_->lap_length <= 0) return shot;
     const float L = s_->lap_length;
@@ -465,7 +451,6 @@ ReplayDirector::Shot ReplayDirector::update_shot(float s, int lap, render::Vec3&
     }
     run_out_ = runs_out(D, k, s, shot_time_ + 1.0 / 60.0);
     shot_time_ += dt;
-    onboard_time_ += dt;
     armed_time_ += dt;
     hold_ = std::max(0.0, hold_ - dt);
     manual_ = std::max(0.0, manual_ - dt);
@@ -513,9 +498,7 @@ void CutClock::update_request(const MusicMarkers* m, int mode, bool hold, GameRa
     };
     request_ = 0;
     if (hold) countdown_ = 120;
-    bool found = false;
-    for (int i = 1; i <= 6; ++i)
-        if ((on ? i == 4 : (i == 2 || i == 3)) && interval(m, i) < 80.0f) found = true;
+    const bool found = on ? interval(m, 4) < 80.0f : interval(m, 2) < 80.0f || interval(m, 3) < 80.0f;
     if (!found && --countdown_ < 0) request_ = 1, countdown_ = 120;
     // The music's tracks 4..9 (on the disc only track 4 has markers).
     if (event(m, 4)) phrase_skip_ = false, beat_cuts_ = false;

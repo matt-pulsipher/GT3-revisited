@@ -79,7 +79,6 @@ template <class V> void visit(V& v, const ex::EffectTables& t) {
     for (size_t ch = 0; ch < 3; ++ch)
         for (size_t cl = 0; cl < 3; ++cl) {
             const ex::EffectCurves& e = t.set[ch][cl];
-            put(v, "channel", int(ch), u32(cl)); // (a marker: never differs)
             put_table(v, "a", e.a), put_table(v, "b", e.b), put(v, "base", -1, e.base), put(v, "r0", -1, e.r0), put(v, "g", -1, e.g);
             put(v, "by_lat", -1, u32(t.by_lat[ch][cl])), put(v, "by_slip", -1, u32(t.by_slip[ch][cl]));
         }

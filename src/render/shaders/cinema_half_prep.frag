@@ -4,12 +4,11 @@
 //   o_depth (R32F):    the linear depth, 32-bit (FP16 would show moire)
 //   o_vel   (RG16F):   the largest velocity of the 2x2 pixels, scaled by the shutter and capped (lower on cars),
 //                      for motion blur
-layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_dn;
 layout(location = 1) out float o_depth;
 layout(location = 2) out vec2 o_vel;
 
-layout(set = 2, binding = 0) uniform sampler2D u_dn;    // full-res aux_dn_ (RGBA16F)
+layout(set = 2, binding = 0) uniform sampler2D u_dn;    // full-res aux_dn_ (dn_fmt_: the packed view normal)
 layout(set = 2, binding = 1) uniform sampler2D u_vm;    // full-res aux_vm_ (RGBA16F)
 layout(set = 2, binding = 2) uniform sampler2D u_depth; // full-res aux_depth_ (D32F, nearest)
 

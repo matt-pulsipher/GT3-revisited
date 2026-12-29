@@ -88,8 +88,6 @@ DebugPreset read_preset() {
     return p;
 }
 
-std::string course_path(const Vfs& vfs, const std::string& label) { return course_file_path(vfs, label); }
-
 // Online: our car from its descriptor (a garage car runs with its parts and settings, an
 // arcade car with its own parts and arcade tyres for the course).
 void RaceScreen::resolve_online() {
@@ -108,6 +106,11 @@ void RaceScreen::resolve_online() {
     }
 }
 
+void RaceScreen::list_course(const std::string& label) {
+    for (const CourseEntry& c : courses_)
+        if (c.label == label) return;
+    courses_.push_back({label, label});
+}
 
 // A suspended race resumed: the launch it was asked for with (resolve_launch: the car with its parts and tires, its
 // condition, the event, the options that apply), then what the race itself decides (its course, car and field) and what the
@@ -120,9 +123,7 @@ void RaceScreen::resolve_suspended_launch() {
     const race::suspend::ShellState shell = race::suspend::shell_from_launch_metadata(*box.launch);
     const size_t player = std::min<size_t>(box.context.player_entry_index, rec.entries.size() - 1);
     preset_.course = rec.course;
-    bool listed = false;
-    for (const CourseEntry& c : courses_) listed = listed || c.label == preset_.course;
-    if (!listed) courses_.push_back({preset_.course, preset_.course});
+    list_course(preset_.course);
     const std::string exact_car = db_.label(rec.entries[player].eq.car);
     if (const std::string base = race::exact_base_car(db_, exact_car); !base.empty()) preset_.car = base;
     race_opponents_ = shell.field_opponents;
@@ -190,7 +191,7 @@ void RaceScreen::restore_suspended_shell(const race::suspend::RestoredCheckpoint
     } catch (const std::exception& e) {
         LOG_WARN("Suspend: the visit's ghost cannot be read: %s", e.what());
     }
-    update_dirt(0); // (the car as the race has it, also when the player leaves before another step)
+    update_dirt(); // (the car as the race has it, also when the player leaves before another step)
 }
 
 // Maps the menu's identifiers to a course label and a database car label:
@@ -213,18 +214,11 @@ void RaceScreen::resolve_launch() {
     if (rq.course.size() == 4 && rq.course.rfind("tt", 0) == 0) code = "AT" + rq.course.substr(2) + "0001";
     const data::Event* ev = db_.event(code);
     std::string course = launch_.request.course;
-    if ((course.empty() || course_path(*app_->vfs(), course).empty()) && ev) course = ev->course;
-    if (course.empty() || course_path(*app_->vfs(), course).empty()) course = "trialmt";
-    // Menu car ids are database labels without their leading '_'; variants map to their base car.
-    auto base_car = [&](const std::string& id) -> std::string {
-        for (const std::string& l : {id, "_" + id}) {
-            if (db_.car(l)) return l;
-            if (const data::CarVariant* v = db_.variant(l)) return v->car;
-            for (const data::CarVariant& v : db_.arcade_cars())
-                if (v.label == l && db_.car(v.car)) return v.car;
-        }
-        return {};
-    };
+    if (course.empty() || course_file_path(*app_->vfs(), course).empty()) {
+        if (ev) course = ev->course;
+        if (course.empty() || course_file_path(*app_->vfs(), course).empty()) course = "trialmt";
+    }
+    auto base_car = [&](const std::string& id) { return race::menu_base_car(db_, id); };
     // A licence test's car and colour in the game's language (gt_mode §21, docs/dev/GT_MODE.md "Language"): entry 0, or
     // entry 1.
     const game::LicenseCar license = ev ? game::license_car(db_, *ev, db_.language()) : game::LicenseCar{};
@@ -234,10 +228,7 @@ void RaceScreen::resolve_launch() {
     if (car.empty()) car = "r34_gtr_v_99";
     preset_.course = course;
     preset_.car = car;
-    // Courses the menu offers that are not in the database course list (e.g. licence layouts).
-    bool listed = false;
-    for (const CourseEntry& c : courses_) listed = listed || c.label == course;
-    if (!listed) courses_.push_back({course, course});
+    list_course(course); // (courses the menu offers that are not in the database course list, e.g. licence layouts)
     // Races with opponents: the event gives the field, laps and AI parameters.
     if ((rq.mode == "single_race" || rq.mode == "go_race") && db_.event(code)) race_event_ = code;
     // Ours: a mod event race's point-to-point section (issue 707): GT mode's and the arcade's single races, not online.
@@ -384,10 +375,8 @@ void RaceScreen::resolve_launch() {
     // RACING / DRIFT choice: GT3 switches both to the car's stage-10 (racing, "_k") or stage-11
     // (drift, "_l") records; dirt courses force stage 12 ("_m"), the wet Route 5 stage + 13.
     if (!rq.car_parts && theater_demo_.empty()) {
-        int tire_mode = 0;
-        if constexpr (requires { rq.tire_mode; }) tire_mode = std::max(0, rq.tire_mode);
-        std::string err;
-        if (std::optional<ArcadeCar> ac = arcade_car(db_, launch_.request.car, tire_mode, preset_.course, &err)) {
+        const int tire_mode = std::max(0, rq.tire_mode);
+        if (std::optional<ArcadeCar> ac = arcade_car(db_, launch_.request.car, tire_mode, preset_.course)) {
             launch_source_ = ExactCarSource{ac->label, std::nullopt, std::nullopt, ac->stage};
             LOG_INFO("Race: arcade car %s, tyres stage %d (%s)", ac->label.c_str(), ac->stage,
                      tire_mode == 1 ? "drift" : "racing");
@@ -407,29 +396,24 @@ void RaceScreen::resolve_launch() {
     if (rq.assist >= 0) asm_on_ = rq.assist == 0, tcs_on_ = rq.assist <= 1;
     assist2_ = rq.assist2; // (player 2's own choice on Concept's 2 player car page)
     // Arcade car page: AUTOMATIC / MANUAL (-1 = not chosen: keep the setting).
-    if constexpr (requires { rq.transmission; })
-        if (rq.transmission >= 0) preset_.manual = rq.transmission == 1;
+    if (rq.transmission >= 0) preset_.manual = rq.transmission == 1;
     if (launch_.request.mode == "two_player_battle") {
         two_player_ = true;
         if (db_.event(code)) race_event_ = code; // A2P0001: laps
         // Player 2's car page: car, paint, AT/MT and RACING/DRIFT (own pad).
-        car2_paint_ = -1, manual2_ = -1;
-        if constexpr (requires { rq.car2; }) {
-            if (!rq.car2.empty()) {
-                std::string c2 = base_car(rq.car2);
-                if (!c2.empty()) preset_.car2 = c2;
-                std::string err2;
-                if (rq.car2_parts) { // a garage car: its fitted parts and settings
-                    launch_source2_ = ExactCarSource{rq.car2, rq.car2_parts, rq.car2_settings};
-                    LOG_INFO("Race: player 2 garage car %s", rq.car2.c_str());
-                } else if (std::optional<ArcadeCar> ac = arcade_car(db_, rq.car2, std::max(0, rq.tire_mode2), course, &err2)) {
-                    launch_source2_ = ExactCarSource{ac->label, std::nullopt, std::nullopt, ac->stage};
-                    LOG_INFO("Race: player 2 arcade car %s, tyres stage %d", ac->label.c_str(), ac->stage);
-                }
+        if (!rq.car2.empty()) {
+            std::string c2 = base_car(rq.car2);
+            if (!c2.empty()) preset_.car2 = c2;
+            if (rq.car2_parts) { // a garage car: its fitted parts and settings
+                launch_source2_ = ExactCarSource{rq.car2, rq.car2_parts, rq.car2_settings};
+                LOG_INFO("Race: player 2 garage car %s", rq.car2.c_str());
+            } else if (std::optional<ArcadeCar> ac = arcade_car(db_, rq.car2, std::max(0, rq.tire_mode2), course)) {
+                launch_source2_ = ExactCarSource{ac->label, std::nullopt, std::nullopt, ac->stage};
+                LOG_INFO("Race: player 2 arcade car %s, tyres stage %d", ac->label.c_str(), ac->stage);
             }
-            car2_paint_ = rq.car2_color;
-            if (rq.transmission2 >= 0) manual2_ = rq.transmission2 == 1 ? 1 : 0;
         }
+        car2_paint_ = rq.car2_color;
+        if (rq.transmission2 >= 0) manual2_ = rq.transmission2 == 1 ? 1 : 0;
     }
     LOG_INFO("Race: menu request %s (code %s, course '%s', car '%s') -> %s / %s", launch_.request.mode.c_str(),
              launch_.request.race_code.c_str(), launch_.request.course.c_str(), launch_.request.car.c_str(), course.c_str(), car.c_str());

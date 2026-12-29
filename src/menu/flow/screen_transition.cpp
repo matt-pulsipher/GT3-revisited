@@ -42,10 +42,10 @@ void ScreenTransition::start(TransitionType type) {
     lines_ = 0;
     // Random start positions in [-320, 0): each row pair starts sweeping at a
     // different time. (The original uses its own generator, seeded with 100.)
-    rng_ = 100;
+    u32 rng = 100;
     for (float& r : rows_) {
-        rng_ = rng_ * 1103515245u + 12345u;
-        r = kRowStartMin + (float((rng_ >> 8) & 0xFFFF) / 65536.0f) * -kRowStartMin;
+        rng = rng * 1103515245u + 12345u;
+        r = kRowStartMin + (float((rng >> 8) & 0xFFFF) / 65536.0f) * -kRowStartMin;
     }
 }
 

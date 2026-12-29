@@ -6,8 +6,8 @@
 //   0x00 "GTTW"   0x0C u32 size   0x10 u32 flags (0 or 8)   0x1C u32 GTM1 offset (0x20)
 //
 // The embedded GTM1 holds only the rim face, modelled at unit scale (radius
-// about 1.08, outer face towards -X, i.e. a right-hand wheel); the game scales it to the car's wheel size and the
-// tyre is not part of it. See docs/formats/car_model.md.
+// about 1.08, outer face towards -X, i.e. a left-hand wheel; the right ones are turned 180 degrees); the
+// game scales it to the car's wheel size and the tyre is not part of it. See docs/formats/car_model.md.
 //
 // A mod wheel's rim (vfs/mod_wheels.h) is a binary glTF model in the same frame, as
 // `gt3tool model <iso> wheel/<id> <dir> --gltf` exports a disc rim: unit scale, the outer face

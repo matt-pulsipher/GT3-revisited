@@ -541,8 +541,7 @@ struct ReplayState {
     int mask = -1;
     GLuint vb = ~0u;
     Uint64 vb_base = ~Uint64(0);
-    const std::vector<VertexAttr>* attrs = nullptr;
-    Uint32 pitch = 0;
+    const std::vector<VertexAttr>* attrs = nullptr; // (its pipeline's: the pitch with it)
     Uint32 enabled_attribs = 0;
     GLuint ib = ~0u;
     GLuint tex[kSlots] = {~0u, ~0u, ~0u, ~0u};
@@ -602,7 +601,7 @@ void replay(SDL_GPUDevice* dev, const std::vector<DrawRec>& draws, GLsizei w, GL
         // Vertex attributes (moved by the draw's vertex offset without base vertex draws).
         const Sint64 moved = dev->draw_base_vertex ? 0 : Sint64(d.base_vertex) * Sint64(p->pitch);
         const Uint64 base = Uint64(d.vb_offset) + Uint64(moved);
-        if (s.vb != d.vb || s.vb_base != base || s.attrs != &p->attrs || s.pitch != p->pitch) {
+        if (s.vb != d.vb || s.vb_base != base || s.attrs != &p->attrs) {
             if (s.vb != d.vb) glBindBuffer(GL_ARRAY_BUFFER, d.vb);
             Uint32 want = 0;
             for (const VertexAttr& a : p->attrs) {
@@ -616,7 +615,7 @@ void replay(SDL_GPUDevice* dev, const std::vector<DrawRec>& draws, GLsizei w, GL
                 if (!(want & bit) && (s.enabled_attribs & bit)) glDisableVertexAttribArray(i);
             }
             s.enabled_attribs = want;
-            s.vb = d.vb, s.vb_base = base, s.attrs = &p->attrs, s.pitch = p->pitch;
+            s.vb = d.vb, s.vb_base = base, s.attrs = &p->attrs;
         }
         if (s.ib != d.ib) glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s.ib = d.ib);
 
@@ -1384,18 +1383,12 @@ void gt3r_gl_CopyGPUTextureToTexture(SDL_GPUCopyPass* copy, const SDL_GPUTexture
                                      const SDL_GPUTextureLocation* dst, Uint32 w, Uint32 h, Uint32 d, bool cycle) {
     if (!g_device) return SDL_CopyGPUTextureToTexture(copy, src, dst, w, h, d, cycle);
     if (!copy || !src || !dst || !src->texture || !dst->texture) return;
-    SDL_GPUDevice* dev = copy->cmd->dev;
-    begin_gl(dev);
-    const GLint saved = current_framebuffer();
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, dev->scratch_read);
-    attach(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, src->texture, src->layer, src->mip_level);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, dev->scratch_draw);
-    attach(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, dst->texture, dst->layer, dst->mip_level);
-    glBlitFramebuffer(GLint(src->x), GLint(src->y), GLint(src->x + w), GLint(src->y + h), GLint(dst->x),
-                      GLint(dst->y), GLint(dst->x + w), GLint(dst->y + h), GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    attach(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, nullptr, 0, 0);
-    attach(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, nullptr, 0, 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, GLuint(saved));
+    // A same-size nearest blit of one layer (d and cycle change nothing here).
+    SDL_GPUBlitInfo info{};
+    info.source = {src->texture, src->mip_level, src->layer, src->x, src->y, w, h};
+    info.destination = {dst->texture, dst->mip_level, dst->layer, dst->x, dst->y, w, h};
+    info.filter = SDL_GPU_FILTER_NEAREST;
+    gt3r_gl_BlitGPUTexture(copy->cmd, &info);
 }
 
 // Region to region, scaled with `filter` (no flips; the load op is the blit's own: every texel of

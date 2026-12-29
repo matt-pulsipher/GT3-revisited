@@ -293,16 +293,14 @@ bool CheckpointStore::write(ByteSpan checkpoint, std::string* error) const {
         return false;
     };
 
-    if (before.scan.main.state == CheckpointFileState::Invalid &&
-        !quarantine_invalid(ops_, before.scan.main, paths_.main, error)) {
+    if (!quarantine_invalid(ops_, before.scan.main, paths_.main, error)) {
         remove_temp(ops_, paths_);
         return false;
     }
 
     const std::optional<SlotSource> best = before.scan.best();
     if (best == SlotSource::Main) {
-        if (before.scan.backup.state == CheckpointFileState::Invalid &&
-            !quarantine_invalid(ops_, before.scan.backup, paths_.backup, error)) {
+        if (!quarantine_invalid(ops_, before.scan.backup, paths_.backup, error)) {
             remove_temp(ops_, paths_);
             return false;
         }

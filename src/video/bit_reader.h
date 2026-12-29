@@ -27,8 +27,6 @@ public:
     }
     bool get1() { return get(1) != 0; }
 
-    u64 position() const { return pos_; }
-    u64 size_bits() const { return bits_; }
     bool exhausted() const { return pos_ >= bits_; }
     s64 bits_left() const { return s64(bits_) - s64(pos_); }
 

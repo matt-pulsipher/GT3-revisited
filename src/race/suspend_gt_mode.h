@@ -49,8 +49,9 @@ bool career_launch(const menu::flow::GameRequest& r);
 // belongs to no saved game.
 bool career_unchanged(const sim::exact::suspend::LaunchMetadata& launch, const game::GameState& saved);
 
-// Whether running this request would move the game on past the suspended race: anything of GT Mode's, and an arcade race in
-// the garage car it is driven with.
+// Whether running this request would move the game on past the suspended race (never for a practice launch): anything of
+// GT Mode's, an arcade race in the garage car it is driven with or the car GT Mode rode at the suspend, and an arcade free
+// run on the course of a suspended GT Mode free run (one ranking for both).
 bool moves_career_on(const sim::exact::suspend::LaunchMetadata& launch, const menu::flow::GameRequest& r);
 
 sim::exact::suspend::LaunchMetadata launch_metadata_from_request(const menu::flow::GameRequest& r, const ShellState& shell);
@@ -59,7 +60,7 @@ menu::flow::GameRequest request_from_launch_metadata(const sim::exact::suspend::
 
 // Fills the career hashes/delta of `launch` from the running session and its save file. Returns false with `error`
 // when the delta cannot reconstruct the live state exactly (including the nondeterministic no-save new-game case);
-// capture must then be skipped. `read_save_file` reads the current save bytes through the ordinary save helpers.
+// capture must then be skipped. The current save is read with game::read_save.
 bool fill_career_capture(sim::exact::suspend::LaunchMetadata& launch, const menu::flow::GameRequest& request,
                          std::string* error);
 

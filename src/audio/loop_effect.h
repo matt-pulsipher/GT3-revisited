@@ -42,8 +42,7 @@ public:
 
 private:
     void send(VoiceMixer& mixer, float l, float r, float pitch, int priority, bool key);
-    static VoiceParams params(const sound::InstBank& b, int region, s16 l, s16 r, float pitch, int priority,
-                              std::shared_ptr<const Bytes> data);
+    static VoiceParams params(const sound::InstBank& b, int region, s16 l, s16 r, float pitch, int priority);
     std::shared_ptr<const sound::InstBank> bank_;
     int region_ = -1;
     VoiceId voice_;

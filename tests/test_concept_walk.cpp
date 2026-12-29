@@ -194,7 +194,7 @@ TEST(concept_disc_walk) {
                 // i.LINK Battle: handed to the game (our online lobby), then the main menu again.
                 const std::optional<GameRequest> rq = f.take_request();
                 std::printf("    main  %-16s -> the game (%s)\n", name.c_str(), rq ? rq->mode.c_str() : "nothing");
-                CHECK(rq.has_value());
+                CHECK(rq && rq->kind == GameRequest::Kind::StartRace && rq->mode == "online_battle");
                 if (rq) f.game_finished();
                 settle(f);
                 bad += complaints(f, "main " + name);

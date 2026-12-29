@@ -1,5 +1,5 @@
 // GT Mode through the interactive menus (menu::flow::GameFlow + the GT-mode
-// hooks of game/gt_mode_menu.cpp), on the real menus. Never writes a save.
+// hooks of game/gt_mode_menu/), on the real menus. Saves go only to temporary files.
 
 #include "test_framework.h"
 #include "menu_steps.h"
@@ -60,27 +60,68 @@ void choose(GameFlow& f, const char* item) {
     press(f, MenuKey::Confirm);
 }
 
+// The request the menus hand the game within 80 frames, taken (none when they asked for nothing).
+std::optional<GameRequest> game_request(GameFlow& f) {
+    for (int i = 0; i < 80 && !f.waiting_for_game(); ++i) f.tick(0);
+    return f.take_request();
+}
+
+// A key pressed on a save page: down for one tick, then up unless that tick answered; the page's sounds go to `snd`.
+auto save_page_press(std::vector<std::string>& snd) {
+    return [&snd](SavePage& p, MenuKey k) {
+        int r = p.tick(key_bit(k), snd);
+        return r ? r : p.tick(0, snd);
+    };
+}
+
 std::string widget_text(const GameFlow& f, const char* cls) {
     for (const menu::ElementDraw& d : f.draw_list())
         if (d.element && d.element->widget_class && *d.element->widget_class == cls && d.text) return *d.text;
     return "<none>";
 }
 
+// GT mode's menus from the title on, with no save read or written (a new game), and its session (`s`, null when it did not
+// start: checked). US text on the NTSC-U disc, or with `any_region` the disc's own language (`lang`), the GT-mode module
+// reset first.
+struct GtModeMenus {
+    struct NoSave {
+        explicit NoSave(bool reset) {
+            set_env("GT3R_GTMODE_SAVE", "/nonexistent-gt3r-test/gtmode.sav");
+            set_env("GT3R_GTMODE_NOSAVE", "1");
+            if (reset) game::reset_gt_mode_menu_for_tests();
+            game::install_gt_mode_menu();
+        }
+    } no_save;
+    Vfs vfs;
+    Language lang;
+    GameFlow f;
+    game::GtModeSession* s = nullptr;
+
+    explicit GtModeMenus(Disc& disc, bool any_region = false)
+        : no_save(any_region), vfs(&disc.volume()), lang(any_region ? own_language(vfs) : Language::US),
+          f(vfs_reader(vfs), any_region ? text::language_code(lang) : "US") {
+        f.start();
+        settle(f);
+        s = game::gt_mode_session();
+        CHECK(s != nullptr);
+    }
+    // The disc's default language, set on `vfs`.
+    static Language own_language(Vfs& vfs) {
+        const Language l = vfs.region().default_language();
+        vfs.set_language(l);
+        return l;
+    }
+};
+
 } // namespace
 
 TEST(gtmode_menu_disc_buy_and_race) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    set_env("GT3R_GTMODE_SAVE", "/nonexistent-gt3r-test/gtmode.sav");
-    set_env("GT3R_GTMODE_NOSAVE", "1");
-    game::install_gt_mode_menu();
-    Vfs vfs(&disc->volume());
-    GameFlow f(vfs_reader(vfs), "US");
-    f.start();
-    settle(f);
-    game::GtModeSession* s = game::gt_mode_session();
-    CHECK(s != nullptr);
-    if (!s) return;
+    GtModeMenus gm(*disc);
+    if (!gm.s) return;
+    GameFlow& f = gm.f;
+    game::GtModeSession* s = gm.s;
     CHECK(s->gt().state().credits == 18000); // no save: a new game
 
     // Title -> GT mode map: the status bar shows the credits.
@@ -99,7 +140,6 @@ TEST(gtmode_menu_disc_buy_and_race) {
     CHECK(f.controller()->page_name() == "cd/cd");
     choose(f, "jp");
     choose(f, f.controller()->items()[0].flow->name.c_str()); // first maker
-    std::string maker = f.controller()->page_name();
     choose(f, f.controller()->items()[0].flow->name.c_str()); // first car (set_car_code)
     const std::string car = s->focus_car;
     CHECK(!car.empty());
@@ -144,8 +184,7 @@ TEST(gtmode_menu_disc_buy_and_race) {
     choose(f, "Gsunday_e_0001");
     CHECK(f.controller()->page_name() == "r/beginner/gsunday_e_entry");
     choose(f, "menu1");
-    for (int i = 0; i < 80 && !f.waiting_for_game(); ++i) f.tick(0);
-    std::optional<GameRequest> r = f.take_request();
+    std::optional<GameRequest> r = game_request(f);
     CHECK(r.has_value());
     if (!r) return;
     CHECK(r->mode == "go_race" && r->race_code == "Gsunday_e_0001" && r->event == "Gsunday_e_0001");
@@ -192,8 +231,7 @@ TEST(gtmode_menu_disc_buy_and_race) {
     s->gt().state().race_best["Gsunday_e_0003"] = 0;
     choose(f, "Gsunday_e_0001");
     choose(f, "menu1");
-    for (int i = 0; i < 80 && !f.waiting_for_game(); ++i) f.tick(0);
-    r = f.take_request();
+    r = game_request(f);
     CHECK(r.has_value());
     size_t cars = s->gt().state().garage.size();
     post_game_result(res);
@@ -212,22 +250,15 @@ TEST(gtmode_menu_disc_buy_and_race) {
     press(f, MenuKey::Confirm);
     settle(f);
     CHECK(f.control() == "gt_mode" && f.controller()->page_name() == "r/beginner/gsunday_e");
-    (void)maker;
 }
 
 TEST(gtmode_menu_disc_championship_resume) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    set_env("GT3R_GTMODE_SAVE", "/nonexistent-gt3r-test/gtmode.sav");
-    set_env("GT3R_GTMODE_NOSAVE", "1");
-    game::install_gt_mode_menu();
-    Vfs vfs(&disc->volume());
-    GameFlow f(vfs_reader(vfs), "US");
-    f.start();
-    settle(f);
-    game::GtModeSession* s = game::gt_mode_session();
-    CHECK(s != nullptr);
-    if (!s) return;
+    GtModeMenus gm(*disc);
+    if (!gm.s) return;
+    GameFlow& f = gm.f;
+    game::GtModeSession* s = gm.s;
     // A save with a championship suspended after round 2.
     s->gt().state().credits = 1000000;
     CHECK(s->gt().buy_car("altezza_rs200_98") == 0);
@@ -236,8 +267,7 @@ TEST(gtmode_menu_disc_championship_resume) {
     s->gt().record_round(1);
     // Entering GT mode resumes it with round 3.
     choose(f, "gt_mode");
-    for (int i = 0; i < 80 && !f.waiting_for_game(); ++i) f.tick(0);
-    std::optional<GameRequest> r = f.take_request();
+    std::optional<GameRequest> r = game_request(f);
     CHECK(r.has_value());
     if (!r) return;
     CHECK(r->mode == "go_race" && r->race_code == "Galtezza_e_0503");
@@ -252,16 +282,10 @@ TEST(gtmode_menu_disc_championship_resume) {
 TEST(gtmode_menu_disc_tune_shop_flow) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    set_env("GT3R_GTMODE_SAVE", "/nonexistent-gt3r-test/gtmode.sav");
-    set_env("GT3R_GTMODE_NOSAVE", "1");
-    game::install_gt_mode_menu();
-    Vfs vfs(&disc->volume());
-    GameFlow f(vfs_reader(vfs), "US");
-    f.start();
-    settle(f);
-    game::GtModeSession* s = game::gt_mode_session();
-    CHECK(s != nullptr);
-    if (!s) return;
+    GtModeMenus gm(*disc);
+    if (!gm.s) return;
+    GameFlow& f = gm.f;
+    game::GtModeSession* s = gm.s;
     game::GtMode& gt = s->gt();
     gt.state().credits = 1000000;
     CHECK(gt.buy_car("altezza_rs200_98") == 0);
@@ -319,19 +343,11 @@ TEST(gtmode_menu_disc_tune_shop_flow) {
 TEST(gtmode_menu_disc_weight_reduction_order) {
     Disc* disc = test::any_region_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    set_env("GT3R_GTMODE_SAVE", "/nonexistent-gt3r-test/gtmode.sav");
-    set_env("GT3R_GTMODE_NOSAVE", "1");
-    game::reset_gt_mode_menu_for_tests();
-    game::install_gt_mode_menu();
-    Vfs vfs(&disc->volume());
-    const Language lang = vfs.region().default_language();
-    vfs.set_language(lang);
-    GameFlow f(vfs_reader(vfs), text::language_code(lang));
-    f.start();
-    settle(f);
-    game::GtModeSession* s = game::gt_mode_session();
-    CHECK(s != nullptr);
-    if (!s) return;
+    GtModeMenus gm(*disc, true);
+    if (!gm.s) return;
+    const Language lang = gm.lang;
+    GameFlow& f = gm.f;
+    game::GtModeSession* s = gm.s;
     game::GtMode& gt = s->gt();
     gt.state().credits = 1000000 * (lang == Language::JP ? 100 : 1);
     CHECK(gt.buy_car("r34_gtr_v_99") == 0);
@@ -379,19 +395,11 @@ TEST(gtmode_menu_disc_weight_reduction_order) {
 TEST(gtmode_menu_disc_car_specs) {
     Disc* disc = test::any_region_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    set_env("GT3R_GTMODE_SAVE", "/nonexistent-gt3r-test/gtmode.sav");
-    set_env("GT3R_GTMODE_NOSAVE", "1");
-    game::reset_gt_mode_menu_for_tests();
-    game::install_gt_mode_menu();
-    Vfs vfs(&disc->volume());
-    const Language lang = vfs.region().default_language();
-    vfs.set_language(lang);
-    GameFlow f(vfs_reader(vfs), text::language_code(lang));
-    f.start();
-    settle(f);
-    game::GtModeSession* s = game::gt_mode_session();
-    CHECK(s != nullptr);
-    if (!s) return;
+    GtModeMenus gm(*disc, true);
+    if (!gm.s) return;
+    const Language lang = gm.lang;
+    GameFlow& f = gm.f;
+    game::GtModeSession* s = gm.s;
     game::GtMode& gt = s->gt();
     gt.state().credits = 1000000 * (lang == Language::JP ? 100 : 1);
     CHECK(gt.buy_car("r34_gtr_v_99") == 0);
@@ -470,16 +478,10 @@ TEST(gtmode_menu_disc_car_specs) {
 TEST(gtmode_menu_disc_permitted_cars) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    set_env("GT3R_GTMODE_SAVE", "/nonexistent-gt3r-test/gtmode.sav");
-    set_env("GT3R_GTMODE_NOSAVE", "1");
-    game::install_gt_mode_menu();
-    Vfs vfs(&disc->volume());
-    GameFlow f(vfs_reader(vfs), "US");
-    f.start();
-    settle(f);
-    game::GtModeSession* s = game::gt_mode_session();
-    CHECK(s != nullptr);
-    if (!s) return;
+    GtModeMenus gm(*disc);
+    if (!gm.s) return;
+    GameFlow& f = gm.f;
+    game::GtModeSession* s = gm.s;
     game::GtMode& gt = s->gt();
     std::vector<std::string> names = game::permitted_car_names(gt, "G_80sports_e_0001");
     CHECK(names.size() >= 10);
@@ -598,16 +600,10 @@ TEST(gtmode_menu_disc_touch_taps) {
 TEST(gtmode_menu_disc_pointer_shops) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    set_env("GT3R_GTMODE_SAVE", "/nonexistent-gt3r-test/gtmode.sav");
-    set_env("GT3R_GTMODE_NOSAVE", "1");
-    game::install_gt_mode_menu();
-    Vfs vfs(&disc->volume());
-    GameFlow f(vfs_reader(vfs), "US");
-    f.start();
-    settle(f);
-    game::GtModeSession* s = game::gt_mode_session();
-    CHECK(s != nullptr);
-    if (!s) return;
+    GtModeMenus gm(*disc);
+    if (!gm.s) return;
+    GameFlow& f = gm.f;
+    game::GtModeSession* s = gm.s;
     s->gt().state().credits = 1000000;
     CHECK(s->gt().buy_car("altezza_rs200_98") == 0);
     choose(f, "gt_mode");
@@ -683,16 +679,10 @@ TEST(gtmode_menu_disc_pointer_shops) {
 TEST(gtmode_menu_disc_wheel_shop_highlights) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    set_env("GT3R_GTMODE_SAVE", "/nonexistent-gt3r-test/gtmode.sav");
-    set_env("GT3R_GTMODE_NOSAVE", "1");
-    game::install_gt_mode_menu();
-    Vfs vfs(&disc->volume());
-    GameFlow f(vfs_reader(vfs), "US");
-    f.start();
-    settle(f);
-    game::GtModeSession* s = game::gt_mode_session();
-    CHECK(s != nullptr);
-    if (!s) return;
+    GtModeMenus gm(*disc);
+    if (!gm.s) return;
+    GameFlow& f = gm.f;
+    game::GtModeSession* s = gm.s;
     s->gt().state().credits = 1000000;
     CHECK(s->gt().buy_car("altezza_rs200_98") == 0);
     choose(f, "gt_mode");
@@ -879,19 +869,11 @@ TEST(gtmode_menu_disc_dealer_list_not_for_sale) {
 TEST(gtmode_menu_disc_wheel_inventory_full) {
     Disc* disc = test::any_region_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    set_env("GT3R_GTMODE_SAVE", "/nonexistent-gt3r-test/gtmode.sav");
-    set_env("GT3R_GTMODE_NOSAVE", "1");
-    game::reset_gt_mode_menu_for_tests();
-    game::install_gt_mode_menu();
-    Vfs vfs(&disc->volume());
-    const Language lang = vfs.region().default_language();
-    vfs.set_language(lang);
-    GameFlow f(vfs_reader(vfs), text::language_code(lang));
-    f.start();
-    settle(f);
-    game::GtModeSession* s = game::gt_mode_session();
-    CHECK(s != nullptr);
-    if (!s) return;
+    GtModeMenus gm(*disc, true);
+    if (!gm.s) return;
+    const Language lang = gm.lang;
+    GameFlow& f = gm.f;
+    game::GtModeSession* s = gm.s;
     game::GtMode& gt = s->gt();
     const s64 k = lang == Language::JP ? 100 : 1;
     const s64 price = gt.data().wheel_price();
@@ -995,19 +977,10 @@ TEST(gtmode_menu_disc_wheel_inventory_full) {
 TEST(gtmode_menu_disc_garage_wheel_list) {
     Disc* disc = test::any_region_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    set_env("GT3R_GTMODE_SAVE", "/nonexistent-gt3r-test/gtmode.sav");
-    set_env("GT3R_GTMODE_NOSAVE", "1");
-    game::reset_gt_mode_menu_for_tests();
-    game::install_gt_mode_menu();
-    Vfs vfs(&disc->volume());
-    const Language lang = vfs.region().default_language();
-    vfs.set_language(lang);
-    GameFlow f(vfs_reader(vfs), text::language_code(lang));
-    f.start();
-    settle(f);
-    game::GtModeSession* s = game::gt_mode_session();
-    CHECK(s != nullptr);
-    if (!s) return;
+    GtModeMenus gm(*disc, true);
+    if (!gm.s) return;
+    GameFlow& f = gm.f;
+    game::GtModeSession* s = gm.s;
     game::GtMode& gt = s->gt();
     gt.state().credits = 100000000;
     CHECK(gt.buy_car("r34_gtr_v_99") == 0);
@@ -1215,19 +1188,12 @@ TEST(gtmode_menu_disc_garage_wheel_list) {
 TEST(gtmode_menu_disc_vertical_lists) {
     Disc* disc = test::any_region_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    set_env("GT3R_GTMODE_SAVE", "/nonexistent-gt3r-test/gtmode.sav");
-    set_env("GT3R_GTMODE_NOSAVE", "1");
-    game::reset_gt_mode_menu_for_tests();
-    game::install_gt_mode_menu();
-    Vfs vfs(&disc->volume());
-    const Language lang = vfs.region().default_language();
-    vfs.set_language(lang);
-    GameFlow f(vfs_reader(vfs), text::language_code(lang));
-    f.start();
-    settle(f);
-    game::GtModeSession* s = game::gt_mode_session();
-    CHECK(s != nullptr);
-    if (!s) return;
+    GtModeMenus gm(*disc, true);
+    if (!gm.s) return;
+    Vfs& vfs = gm.vfs;
+    const Language lang = gm.lang;
+    GameFlow& f = gm.f;
+    game::GtModeSession* s = gm.s;
     game::GtMode& gt = s->gt();
     gt.state().credits = 1000000000;
     for (int i = 0; i < 3; ++i) CHECK(gt.buy_car("r34_gtr_v_99") == 0);
@@ -1395,16 +1361,10 @@ TEST(gtmode_menu_disc_vertical_lists) {
 TEST(gtmode_menu_disc_wash_and_oil) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    set_env("GT3R_GTMODE_SAVE", "/nonexistent-gt3r-test/gtmode.sav");
-    set_env("GT3R_GTMODE_NOSAVE", "1");
-    game::install_gt_mode_menu();
-    Vfs vfs(&disc->volume());
-    GameFlow f(vfs_reader(vfs), "US");
-    f.start();
-    settle(f);
-    game::GtModeSession* s = game::gt_mode_session();
-    CHECK(s != nullptr);
-    if (!s) return;
+    GtModeMenus gm(*disc);
+    if (!gm.s) return;
+    GameFlow& f = gm.f;
+    game::GtModeSession* s = gm.s;
     s->gt().state().credits = 1000000;
     CHECK(s->gt().buy_car("altezza_rs200_98") == 0);
     game::GarageCar* ride = s->gt().state().ride_car();
@@ -1468,16 +1428,10 @@ TEST(gtmode_menu_disc_wash_and_oil) {
 TEST(gtmode_menu_disc_settings_sliders) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    set_env("GT3R_GTMODE_SAVE", "/nonexistent-gt3r-test/gtmode.sav");
-    set_env("GT3R_GTMODE_NOSAVE", "1");
-    game::install_gt_mode_menu();
-    Vfs vfs(&disc->volume());
-    GameFlow title(vfs_reader(vfs), "US");
-    title.start(); // creates the GT-mode session
-    settle(title);
-    game::GtModeSession* s = game::gt_mode_session();
-    CHECK(s != nullptr);
-    if (!s) return;
+    GtModeMenus gm(*disc);
+    if (!gm.s) return;
+    Vfs& vfs = gm.vfs;
+    game::GtModeSession* s = gm.s;
     game::GtMode& gt = s->gt();
     gt.state().credits = 5000000;
     CHECK(gt.buy_car("r34_gtr_v_99") == 0);
@@ -1524,16 +1478,10 @@ TEST(gtmode_menu_disc_settings_sliders) {
 TEST(gtmode_menu_disc_change_parts_rows) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    set_env("GT3R_GTMODE_SAVE", "/nonexistent-gt3r-test/gtmode.sav");
-    set_env("GT3R_GTMODE_NOSAVE", "1");
-    game::install_gt_mode_menu();
-    Vfs vfs(&disc->volume());
-    GameFlow title(vfs_reader(vfs), "US");
-    title.start();
-    settle(title);
-    game::GtModeSession* s = game::gt_mode_session();
-    CHECK(s != nullptr);
-    if (!s) return;
+    GtModeMenus gm(*disc);
+    if (!gm.s) return;
+    Vfs& vfs = gm.vfs;
+    game::GtModeSession* s = gm.s;
     game::GtMode& gt = s->gt();
     gt.state().credits = 5000000;
     CHECK(gt.buy_car("lancer_evo6_tommi_gsr_opt_00") == 0);
@@ -1626,7 +1574,6 @@ TEST(gtmode_menu_disc_attract_mode) {
     settle(f);
     CHECK(!f.attract() && f.controller() && f.controller()->page_name() == "root");
     // A button during a demo ends attract mode at once.
-    for (int i = 0; i < 20 * 60 + 120 && !r; ++i) f.tick(0);
     r.reset();
     for (int i = 0; i < 20 * 60 + 200 && !r; ++i) {
         f.tick(0);
@@ -1646,16 +1593,10 @@ TEST(gtmode_menu_disc_attract_mode) {
 TEST(gtmode_menu_disc_race_prize_page) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    set_env("GT3R_GTMODE_SAVE", "/nonexistent-gt3r-test/gtmode.sav");
-    set_env("GT3R_GTMODE_NOSAVE", "1");
-    game::install_gt_mode_menu();
-    Vfs vfs(&disc->volume());
-    GameFlow menus(vfs_reader(vfs), "US");
-    menus.start();
-    settle(menus);
-    game::GtModeSession* s = game::gt_mode_session();
-    CHECK(s != nullptr);
-    if (!s) return;
+    GtModeMenus gm(*disc);
+    if (!gm.s) return;
+    Vfs& vfs = gm.vfs;
+    game::GtModeSession* s = gm.s;
     s64 credits = s->gt().state().credits;
     CHECK(game::queue_race_prize("Gsunday_e_0001", 0));
     GameFlow f(vfs_reader(vfs), "US");
@@ -1681,16 +1622,10 @@ TEST(gtmode_menu_disc_race_prize_page) {
 TEST(gtmode_menu_disc_license_run_name_entry) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    set_env("GT3R_GTMODE_SAVE", "/nonexistent-gt3r-test/gtmode.sav");
-    set_env("GT3R_GTMODE_NOSAVE", "1");
-    game::install_gt_mode_menu();
-    Vfs vfs(&disc->volume());
-    GameFlow menus(vfs_reader(vfs), "US");
-    menus.start();
-    settle(menus);
-    game::GtModeSession* s = game::gt_mode_session();
-    CHECK(s != nullptr);
-    if (!s) return;
+    GtModeMenus gm(*disc);
+    if (!gm.s) return;
+    Vfs& vfs = gm.vfs;
+    game::GtModeSession* s = gm.s;
     s->gt().state().rankings.erase("lic:L0B0001");
     CHECK(game::add_license_record("L0B0001", 35.2) == 0);
     GameFlow f(vfs_reader(vfs), "US");
@@ -1725,7 +1660,6 @@ TEST(gtmode_menu_disc_record_name_entry) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
     const std::string path = test::temp_path("record_name.sav").string();
-    std::remove(path.c_str());
     set_env("GT3R_GTMODE_SAVE", path.c_str());
     set_env("GT3R_GTMODE_NOSAVE", "0");
     game::install_gt_mode_menu();
@@ -1743,8 +1677,7 @@ TEST(gtmode_menu_disc_record_name_entry) {
     choose(f, "mt_mt");
     CHECK(f.controller()->page_name() == "mt/mt");
     choose(f, "M400");
-    for (int i = 0; i < 80 && !f.waiting_for_game(); ++i) f.tick(0);
-    std::optional<GameRequest> r = f.take_request();
+    std::optional<GameRequest> r = game_request(f);
     CHECK(r.has_value() && r->race_code == "M400");
     // The race records the run as it ends (gt_mode §17); here its name entry is still queued
     // when the menus resume.
@@ -1859,16 +1792,10 @@ TEST(gtmode_menu_disc_record_name_entry) {
 TEST(gtmode_menu_disc_arcade_progression) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    set_env("GT3R_GTMODE_SAVE", "/nonexistent-gt3r-test/gtmode.sav");
-    set_env("GT3R_GTMODE_NOSAVE", "1");
-    game::install_gt_mode_menu();
-    Vfs vfs(&disc->volume());
-    GameFlow f(vfs_reader(vfs), "US");
-    f.start();
-    settle(f);
-    game::GtModeSession* s = game::gt_mode_session();
-    CHECK(s != nullptr);
-    if (!s) return;
+    GtModeMenus gm(*disc);
+    if (!gm.s) return;
+    GameFlow& f = gm.f;
+    game::GtModeSession* s = gm.s;
     press(f, MenuKey::Confirm); // title: Arcade
     settle(f);
     CHECK(f.control() == "arcade" && f.controller()->page_name() == "ar/top");
@@ -1957,8 +1884,7 @@ TEST(gtmode_menu_disc_arcade_progression) {
     press(f, MenuKey::Confirm);
     CHECK(f.carousel() && f.carousel()->step == 3);
     press(f, MenuKey::Confirm);
-    for (int i = 0; i < 80 && !f.waiting_for_game(); ++i) f.tick(0);
-    std::optional<GameRequest> r = f.take_request();
+    std::optional<GameRequest> r = game_request(f);
     CHECK(r && r->transmission == 1 && r->tire_mode == 0);
     CHECK(r && r->mode == "single_race" && r->difficulty == 3 && r->race_code == "APBT0001" && r->course == "super");
     GameResult res;
@@ -1981,12 +1907,7 @@ TEST(gtmode_menu_disc_arcade_progression) {
     s->gt().arcade_single_race("AECT0001", "super", 0);
     choose(f, "item5");
     CHECK(f.controller()->page_name() == "ar/goodies");
-    auto drawn = [&](const char* n) {
-        for (const menu::ElementDraw& d : f.draw_list())
-            if (d.element && d.element->name == n) return true;
-        return false;
-    };
-    CHECK(drawn("super_mini") && drawn("clear_easy") && !drawn("clear_normal") && !drawn("akasaka_mini"));
+    CHECK(drawn_now("super_mini") && drawn_now("clear_easy") && !drawn_now("clear_normal") && !drawn_now("akasaka_mini"));
     // No ending yet: "Goal" shows the refusal.
     choose(f, "Goal");
     CHECK(f.controller()->page_name() == "ar/cannot_ending");
@@ -1996,16 +1917,11 @@ TEST(gtmode_menu_disc_arcade_progression) {
 TEST(gtmode_menu_disc_arcade_class_and_time_trial) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    set_env("GT3R_GTMODE_SAVE", "/nonexistent-gt3r-test/gtmode.sav");
-    set_env("GT3R_GTMODE_NOSAVE", "1");
-    game::install_gt_mode_menu();
-    Vfs vfs(&disc->volume());
-    GameFlow f(vfs_reader(vfs), "US");
-    f.start();
-    settle(f);
-    game::GtModeSession* s = game::gt_mode_session();
-    CHECK(s != nullptr);
-    if (!s) return;
+    GtModeMenus gm(*disc);
+    if (!gm.s) return;
+    Vfs& vfs = gm.vfs;
+    GameFlow& f = gm.f;
+    game::GtModeSession* s = gm.s;
     CHECK(s->gt().arcade_course_dirt("tahitidirt") && !s->gt().arcade_course_dirt("super"));
     auto drawn = [&](const char* n) {
         for (const menu::ElementDraw& d : f.draw_list())
@@ -2039,8 +1955,7 @@ TEST(gtmode_menu_disc_arcade_class_and_time_trial) {
         choose(f, "item2");
         CHECK(f.controller()->page_name() == "ar/select_compulsory");
         press(f, MenuKey::Confirm);
-        for (int i = 0; i < 80 && !f.waiting_for_game(); ++i) f.tick(0);
-        std::optional<GameRequest> r = f.take_request();
+        std::optional<GameRequest> r = game_request(f);
         CHECK(r && r->mode == "time_trial" && r->course == "tt01");
     };
     auto leave = [&](bool records_done) {
@@ -2104,8 +2019,7 @@ TEST(gtmode_menu_disc_championship_trophy) {
     CHECK(s->gt().start_championship("Galtezza_e_0501"));
     for (int i = 0; i < 4; ++i) s->gt().record_round(0);
     choose(f, "gt_mode"); // resumes with the last round
-    for (int i = 0; i < 80 && !f.waiting_for_game(); ++i) f.tick(0);
-    std::optional<GameRequest> r = f.take_request();
+    std::optional<GameRequest> r = game_request(f);
     CHECK(r && r->champ_last);
     s64 before = s->gt().state().credits;
     GameResult res;
@@ -2261,8 +2175,7 @@ TEST(gtmode_menu_disc_arcade_two_player) {
     both(OK, 0);
     CHECK(f.two_player(0)->state == 9 && !f.waiting_for_game());
     both(0, OK);
-    for (int i = 0; i < 80 && !f.waiting_for_game(); ++i) f.tick(0);
-    std::optional<GameRequest> r = f.take_request();
+    std::optional<GameRequest> r = game_request(f);
     CHECK(r && r->mode == "two_player_battle" && r->car_class == "class_a" && r->car2_class == "class_c");
     CHECK(r && !r->car.empty() && !r->car2.empty() && r->transmission == 0 && r->transmission2 == 1 && r->car2_color == 1);
 }
@@ -2317,10 +2230,7 @@ TEST(save_page_flow) {
     d.poll = [&]() { return std::exchange(dialog_answer, std::nullopt); };
     set_file_dialogs(d);
     std::vector<std::string> snd;
-    auto press = [&](SavePage& p, MenuKey k) {
-        int r = p.tick(key_bit(k), snd);
-        return r ? r : p.tick(0, snd);
-    };
+    auto press = save_page_press(snd);
     // Load: the cursor starts on the save being played; its menu has no Delete.
     SavePage p;
     p.open(SavePage::Mode::LoadGame, b);
@@ -2498,10 +2408,7 @@ TEST(save_page_dialog_cancel) {
     };
     set_file_dialogs(d);
     std::vector<std::string> snd;
-    auto press = [&](SavePage& p, MenuKey k) {
-        int r = p.tick(key_bit(k), snd);
-        return r ? r : p.tick(0, snd);
-    };
+    auto press = save_page_press(snd);
     SavePage p;
     p.open(SavePage::Mode::Files, b);
     p.tick(0, snd);
@@ -2585,10 +2492,7 @@ TEST(save_page_settings) {
         return 0;
     };
     std::vector<std::string> snd;
-    auto press = [&](SavePage& p, MenuKey k) {
-        int r = p.tick(key_bit(k), snd);
-        return r ? r : p.tick(0, snd);
-    };
+    auto press = save_page_press(snd);
     SavePage p;
     p.open(SavePage::Mode::LoadSettings, b);
     p.tick(0, snd);
@@ -2777,7 +2681,6 @@ TEST(gtmode_menu_disc_license_b_progress) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
     const std::string path = test::temp_path("license_b.sav").string();
-    std::remove(path.c_str());
     set_env("GT3R_GTMODE_SAVE", path.c_str());
     set_env("GT3R_GTMODE_NOSAVE", "0");
     game::install_gt_mode_menu();
@@ -2855,16 +2758,10 @@ TEST(gtmode_menu_disc_license_b_progress) {
 TEST(gtmode_menu_disc_arcade_garage_cars) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    set_env("GT3R_GTMODE_SAVE", "/nonexistent-gt3r-test/gtmode.sav");
-    set_env("GT3R_GTMODE_NOSAVE", "1");
-    game::install_gt_mode_menu();
-    Vfs vfs(&disc->volume());
-    GameFlow f(vfs_reader(vfs), "US");
-    f.start();
-    settle(f);
-    game::GtModeSession* s = game::gt_mode_session();
-    CHECK(s != nullptr);
-    if (!s) return;
+    GtModeMenus gm(*disc);
+    if (!gm.s) return;
+    Vfs& vfs = gm.vfs;
+    game::GtModeSession* s = gm.s;
     s->gt().state().credits = 1000000;
     CHECK(s->gt().buy_car("r34_gtr_v_99") == 0);
     CHECK(s->gt().buy_car("altezza_rs200_98") == 0);

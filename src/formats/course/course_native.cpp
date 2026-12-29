@@ -44,7 +44,7 @@ Value boolean(bool b) {
 // The set table texture LOD 0 runs with (gtm1::Gtm1::texset_tables[0]).
 const std::vector<u32>& lod0_table(const gtm1::Source& s) { return s.lod_tables.empty() ? s.texset_table : s.lod_tables[0]; }
 
-// The render state a node is entered with (gtm1::Gtm1::run_at).
+// The render state a node is entered with (gtm1::Gtm1::run_at): texture set 0, the set table's first.
 gtm1::Draw entry_state() { return gtm1::Draw{}; }
 
 } // namespace
@@ -356,7 +356,7 @@ std::vector<gtm1::SourcePacket> packets_of(const std::vector<scene::Vertex>& key
             }
         }
     }
-    if (!pk.pos.empty()) out.push_back(std::move(pk));
+    out.push_back(std::move(pk));
     return out;
 }
 
@@ -380,6 +380,24 @@ const Value& recipe_of(const scene::Primitive& p, const std::vector<Value>& reci
 void push_draw(std::vector<gtm1::SourceOp>& prog, u32 c) {
     if (c < 0x100) prog.push_back({0x04, {u8(c)}, 0});
     else prog.push_back({0x05, {u8(c), u8(c >> 8)}, 0});
+}
+
+// A node's program `prog` (its first op the 0x0A box cull) finished: the box's corners, skipping to the op after the
+// box's end (0x0B), then back to `back` for the next node, and the end; with the box's sphere.
+void close_node(gtm1::SourceNode& node, std::vector<gtm1::SourceOp> prog, const Box& box, gtm1::Draw& state,
+                const gtm1::Draw& back) {
+    Bytes pts(1, 8); // eight points
+    for (int k = 0; k < 8; ++k)
+        for (int j = 0; j < 3; ++j) put_float(pts, (k >> j & 1) ? box.hi[j] : box.lo[j]);
+    prog[0].operands = pts;
+    prog.push_back({0x0B, {}, 0});
+    prog[0].skip_to = prog.size();
+    state_ops(prog, state, back);
+    prog.push_back({0x00, {}, 0});
+    node.program = std::move(prog);
+    float r = 0;
+    for (int j = 0; j < 3; ++j) r += (box.hi[j] - box.lo[j]) * (box.hi[j] - box.lo[j]);
+    node.sphere = {(box.lo[0] + box.hi[0]) / 2, (box.lo[1] + box.hi[1]) / 2, (box.lo[2] + box.hi[2]) / 2, std::sqrt(r) / 2};
 }
 
 } // namespace
@@ -421,7 +439,6 @@ gtm1::Source native_source(const scene::Model& model, const std::vector<Value>& 
         std::vector<gtm1::SourceOp> prog;
         prog.push_back(gtm1::SourceOp{0x0A, {}, 0}); // its points and skip below
         gtm1::Draw state = entry_state();
-        state.texset = 0; // the set number in force: the table's first
         Box box;
         for (const scene::Primitive& p : mesh.primitives) {
             if (p.index_count < 3) continue;
@@ -442,27 +459,13 @@ gtm1::Source native_source(const scene::Model& model, const std::vector<Value>& 
             gtm1::SourceChunk chunk;
             chunk.flags = u16(r["chunk"].integer(0));
             chunk.packets = packets_of(mesh.vertices, nullptr, mesh.indices, p, r, mat, box);
-            if (chunk.packets.empty()) continue;
             push_draw(prog, u32(s.chunks.size()));
             s.chunks.push_back(std::move(chunk));
         }
-        // The box cull: the mesh's box corners, skipping to the op after the box's end (0x0B).
         if (box.empty()) continue;
-        Bytes pts(1, 8); // eight points
-        for (int k = 0; k < 8; ++k)
-            for (int j = 0; j < 3; ++j) put_float(pts, (k >> j & 1) ? box.hi[j] : box.lo[j]);
-        prog[0].operands = pts;
-        prog.push_back({0x0B, {}, 0});
-        prog[0].skip_to = prog.size();
-        // Back to the entry state for the next node.
         gtm1::Draw back = entry_state();
         back.pano_set = state.pano_set, back.pano = state.pano;
-        state_ops(prog, state, back);
-        prog.push_back({0x00, {}, 0});
-        node.program = std::move(prog);
-        float r = 0;
-        for (int j = 0; j < 3; ++j) r += (box.hi[j] - box.lo[j]) * (box.hi[j] - box.lo[j]);
-        node.sphere = {(box.lo[0] + box.hi[0]) / 2, (box.lo[1] + box.hi[1]) / 2, (box.lo[2] + box.hi[2]) / 2, std::sqrt(r) / 2};
+        close_node(node, std::move(prog), box, state, back);
     }
 
     // The moving parts: their nodes' programs as they were, each chunk they draw made from its part.
@@ -470,10 +473,6 @@ gtm1::Source native_source(const scene::Model& model, const std::vector<Value>& 
     if (!mv.is_object()) return s;
     if (!moving) throw FormatError("course layer: its moving parts are missing");
     if (moving->animators.size() != mv["animators"].size()) throw FormatError("course moving parts: the animators do not match");
-    struct Use {
-        size_t node, op; // the draw op
-        u32 chunk;       // the chunk number it draws (a range's first)
-    };
     std::map<u32, const gtm1::MovingParts::Piece*> piece_of; // chunk number -> its part
     std::vector<std::pair<u32, std::vector<gtm1::SourceOp>>> programs;
     for (const Value& n : mv["nodes"].items()) {
@@ -701,7 +700,6 @@ gtm1::Source plain_source(const scene::Model& model, ByteSpan like, std::vector<
         std::vector<gtm1::SourceOp> prog;
         prog.push_back(gtm1::SourceOp{0x0A, {}, 0}); // its points and skip below
         gtm1::Draw state = entry_state();
-        state.texset = 0; // the set number in force: the table's first
         for (const scene::Primitive& p : mesh.primitives) {
             const PlainLook look = look_of(p);
             if (p.index_count < 3 || pass_over_another(p) || (look == PlainLook::Blended) != blended) continue;
@@ -749,8 +747,7 @@ gtm1::Source plain_source(const scene::Model& model, ByteSpan like, std::vector<
                     pk.uv.push_back({v.uv[0], v.uv[1]});
                 }
             }
-            if (!pk.pos.empty()) c.packets.push_back(std::move(pk));
-            if (c.packets.empty()) continue;
+            c.packets.push_back(std::move(pk));
             state_ops(prog, state, want);
             if (textured && tex->second[0] != state.texset) {
                 const u32 set = tex->second[0];
@@ -761,22 +758,8 @@ gtm1::Source plain_source(const scene::Model& model, ByteSpan like, std::vector<
             push_draw(prog, u32(s.chunks.size()));
             s.chunks.push_back(std::move(c));
         }
-        if (box.empty()) {
-            node.program = {gtm1::SourceOp{0x00, {}, 0}};
-        } else {
-            Bytes pts(1, 8); // eight points
-            for (int k = 0; k < 8; ++k)
-                for (int j = 0; j < 3; ++j) put_float(pts, (k >> j & 1) ? box.hi[j] : box.lo[j]);
-            prog[0].operands = pts;
-            prog.push_back({0x0B, {}, 0});
-            prog[0].skip_to = prog.size();
-            state_ops(prog, state, entry_state()); // (back to the entry state for the next node)
-            prog.push_back({0x00, {}, 0});
-            node.program = std::move(prog);
-            float r = 0;
-            for (int j = 0; j < 3; ++j) r += (box.hi[j] - box.lo[j]) * (box.hi[j] - box.lo[j]);
-            node.sphere = {(box.lo[0] + box.hi[0]) / 2, (box.lo[1] + box.hi[1]) / 2, (box.lo[2] + box.hi[2]) / 2, std::sqrt(r) / 2};
-        }
+        if (box.empty()) node.program = {gtm1::SourceOp{0x00, {}, 0}};
+        else close_node(node, std::move(prog), box, state, entry_state());
         return node;
     };
     for (const scene::Mesh& mesh : model.meshes) s.nodes.push_back(node_of(mesh, false));

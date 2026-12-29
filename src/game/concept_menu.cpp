@@ -24,9 +24,6 @@ using namespace gt_menu;
 
 namespace {
 
-// The rules' lists of a disc (read with its data).
-const ConceptRules& rules_of(const GtData& d) { return d.concept_lists; }
-
 ConceptState& state() { return S()->gt().state().concept_game; }
 
 // The class entry whose picture an entry of the car page is, in `car_class` (or any class: the 3D car).
@@ -53,7 +50,7 @@ std::string medal_time(u32 ms) { return ms ? format_time_ms(ms) : std::string("-
 
 // The presentations of a prize pass's grants, in the milestone sequence's order (concept §8 step 3): the cars one
 // after another, then the pages of MOVIE0, MOVIE1 (and its movie), the pod race and the credit transfer.
-void queue_grants(const GtData& d, const ConceptRules& rules, const ConceptRun& run, const std::vector<ConceptGrant>& grants) {
+void queue_grants(const GtData& d, const ConceptRules& rules, const std::vector<ConceptGrant>& grants) {
     MenuState& ms = menu_state();
     auto simple = [&](const char* page) {
         Show sh{};
@@ -84,7 +81,6 @@ void queue_grants(const GtData& d, const ConceptRules& rules, const ConceptRun& 
         ms.shows.push_back(std::move(sh));
         ++cars;
     }
-    (void)run;
     auto has = [&](int kind) { return std::any_of(grants.begin(), grants.end(), [&](const ConceptGrant& g) { return g.kind == kind; }); };
     if (has(3)) simple("concept_moviea");
     if (has(4)) {
@@ -102,7 +98,7 @@ bool concept_active() {
     return s && s->gt().data().game == GameKind::Concept;
 }
 
-const ConceptRules* concept_rules_now() { return concept_active() ? &rules_of(S()->gt().data()) : nullptr; }
+const ConceptRules* concept_rules_now() { return concept_active() ? &S()->gt().data().concept_lists : nullptr; }
 
 std::string concept_entry_car(const std::string& entry) {
     const GtData& d = S()->gt().data();
@@ -114,18 +110,10 @@ std::string concept_entry_car(const std::string& entry) {
     return d.db.car(entry) ? entry : std::string();
 }
 
-void concept_arcade_entries(const std::string& page, const std::string& game, const std::string& car_class,
-                            std::vector<std::string>& entries) {
+void concept_arcade_entries(const std::string& page, const std::string& game, std::vector<std::string>& entries) {
     const GtMode& gt = S()->gt();
     const GtData& d = gt.data();
-    const ConceptRules& rules = rules_of(d);
-    auto keep_in_order = [&](const std::vector<std::string>& wanted) {
-        std::vector<std::string> out;
-        for (const std::string& w : wanted)
-            if (std::find(entries.begin(), entries.end(), w) != entries.end() && std::find(out.begin(), out.end(), w) == out.end())
-                out.push_back(w);
-        entries = std::move(out);
-    };
+    const ConceptRules& rules = d.concept_lists;
     if (page == "ar/select_course") {
         // The game's course list; Single Race offers a course once its license has a medal (0x103FC0), the other
         // games all of them.
@@ -134,25 +122,8 @@ void concept_arcade_entries(const std::string& page, const std::string& game, co
         if (auto it = d.arcade_courses.find(list); it != d.arcade_courses.end())
             for (const GtData::ArcadeCourse& c : it->second)
                 if (game != "single_race" || concept_course_open(state(), rules.course_index(c.course))) wanted.push_back(c.course);
-        keep_in_order(wanted);
+        keep_in_order(entries, wanted, false);
     }
-    (void)car_class; // (the car page's entries: ConceptHooks::cars, which knows the course)
-}
-
-std::vector<std::pair<std::string, std::string>> concept_course_parts(const std::string& entry) {
-    std::vector<std::pair<std::string, std::string>> out;
-    const GtData& d = S()->gt().data();
-    u32 len = 0;
-    for (const auto& [list, courses] : d.arcade_courses)
-        for (const GtData::ArcadeCourse& c : courses)
-            if (c.course == entry) len = c.length_m;
-    out.push_back({"total_length", ""});
-    char b[32];
-    if (!len) std::snprintf(b, sizeof b, "----");
-    else if (d.imperial()) std::snprintf(b, sizeof b, "%.3fmiles", double(len) / 1609.344);
-    else std::snprintf(b, sizeof b, "%4um", len);
-    out.push_back({"length", b});
-    return out;
 }
 
 namespace {
@@ -240,7 +211,7 @@ std::set<std::string>& noticed() {
 
 bool queue_concept_notice(const GameResult& r) {
     if (!concept_active()) return false;
-    const ConceptRules& rules = rules_of(S()->gt().data());
+    const ConceptRules& rules = S()->gt().data().concept_lists;
     const ConceptRun run = concept_run(rules, r.race_code, r.course);
     if (run.mode < 0 || (!run.license() && r.mode != "single_race")) return false;
     ConceptState after = state();
@@ -277,10 +248,10 @@ void concept_on_result(const GameResult& r) {
     GtModeSession* s = S();
     GtMode& gt = s->gt();
     const GtData& d = gt.data();
-    const ConceptRules& rules = rules_of(d);
+    const ConceptRules& rules = d.concept_lists;
     ConceptState& st = state();
     const ConceptRun run = concept_run(rules, r.race_code, r.course);
-    if (run.mode < 0 || (!run.license() && r.mode != "single_race")) noticed().clear();
+    noticed().clear();
     // The pod races, 2 player races and free runs record nothing and grant nothing (concept §8, §9.4).
     if (run.mode < 0 || (!run.license() && r.mode != "single_race")) {
         if (r.records_done && saving_enabled()) save_progress(s);
@@ -288,12 +259,11 @@ void concept_on_result(const GameResult& r) {
     }
     LOG_INFO("concept: %s on course %d: place %d, medal %d", r.race_code.c_str(), run.course, r.position, r.license_medal);
     record_result(st, run, r);
-    noticed().clear();
     // The prize pass (§8 steps 2 to 4): its grants are queued for presentation, then flagged and saved at once.
     const std::vector<ConceptGrant> grants = concept_prize_pass(rules, st, run);
     for (const ConceptGrant& g : grants) LOG_INFO("concept: %s granted", g.name.c_str());
     if (!grants.empty()) last_grant() = grants.back().name;
-    queue_grants(d, rules, run, grants);
+    queue_grants(d, rules, grants);
     concept_set_presents(st, grants);
     if (saving_enabled()) save_progress(s);
 }
@@ -301,7 +271,7 @@ void concept_on_result(const GameResult& r) {
 bool concept_save_license_run(const std::string& code, int medal, double seconds) {
     if (!concept_active()) return false;
     GtModeSession* s = S();
-    const ConceptRun run = concept_run(rules_of(s->gt().data()), code, {});
+    const ConceptRun run = concept_run(s->gt().data().concept_lists, code, {});
     if (!run.license() || medal < 0 || !saving_enabled()) return true;
     // A copy: the live state is recorded when the result reaches the menus (with the prize pass).
     GameState copy = s->gt().state();
@@ -335,7 +305,7 @@ void install_concept_menu() {
     h.category_cars = [](int category, const std::string& course) {
         if (!concept_active()) return 0;
         const GtMode& gt = S()->gt();
-        return int(concept_open_cars(gt.data(), rules_of(gt.data()), state(), concept_category_class(gt.data(), category),
+        return int(concept_open_cars(gt.data(), gt.data().concept_lists, state(), concept_category_class(gt.data(), category),
                                      gt.arcade_course_dirt(course))
                        .size());
     };
@@ -344,7 +314,7 @@ void install_concept_menu() {
         std::vector<std::string> out;
         if (!concept_active()) return out;
         const GtMode& gt = S()->gt();
-        for (const ConceptEntry& e : concept_open_cars(gt.data(), rules_of(gt.data()), state(), car_class, gt.arcade_course_dirt(course)))
+        for (const ConceptEntry& e : concept_open_cars(gt.data(), gt.data().concept_lists, state(), car_class, gt.arcade_course_dirt(course)))
             out.push_back(e.car->image());
         return out;
     };
@@ -352,7 +322,7 @@ void install_concept_menu() {
     h.course_dirt = [](const std::string& course) { return concept_active() && S()->gt().arcade_course_dirt(course); };
     h.course_place = [](int level, const std::string& course) {
         if (!concept_active()) return kConceptNoPlace;
-        return state().place(level, rules_of(S()->gt().data()).course_index(course));
+        return state().place(level, S()->gt().data().concept_lists.course_index(course));
     };
     h.license_tests = [] {
         std::vector<menu::flow::ConceptHooks::Test> out;
@@ -381,12 +351,12 @@ void install_concept_menu() {
         return out;
     };
     h.status_reached = [](const std::string& item) {
-        return concept_active() && concept_status_reached(rules_of(S()->gt().data()), state(), item);
+        return concept_active() && concept_status_reached(S()->gt().data().concept_lists, state(), item);
     };
     h.completion_text = [] {
         if (!concept_active()) return std::string();
         char b[16];
-        std::snprintf(b, sizeof b, "%d%%", int(concept_completion(rules_of(S()->gt().data()), state()) * 100.0f));
+        std::snprintf(b, sizeof b, "%d%%", int(concept_completion(S()->gt().data().concept_lists, state()) * 100.0f));
         return std::string(b);
     };
     h.license_medal = [](int course) { return concept_active() ? state().medal(course) : kConceptNoMedal; };
@@ -409,19 +379,19 @@ void install_concept_menu() {
     h.key_image = [](const std::string& key) {
         if (!concept_active()) return std::string();
         const GtData& d = S()->gt().data();
-        const ConceptRules::Key* k = rules_of(d).key(key);
+        const ConceptRules::Key* k = d.concept_lists.key(key);
         const GtData::ArcadeCar* ac = k ? concept_key_car(d, *k) : nullptr;
         return ac ? ac->image() : std::string();
     };
     h.present_movie = [](const std::string& item) {
-        if (!concept_active() || !concept_status_reached(rules_of(S()->gt().data()), state(), item)) return std::string();
+        if (!concept_active() || !concept_status_reached(S()->gt().data().concept_lists, state(), item)) return std::string();
         return item == kConceptMovie0 ? movie_row(1) : item == kConceptMovie1 ? movie_row(2) : std::string();
     };
     h.set_car = [](const std::string& key) {
         if (!concept_active()) return;
         GtModeSession* s = S();
         const GtData& d = s->gt().data();
-        const ConceptRules::Key* k = rules_of(d).key(key);
+        const ConceptRules::Key* k = d.concept_lists.key(key);
         const GtData::ArcadeCar* ac = k ? concept_key_car(d, *k) : nullptr;
         s->focus_car.clear();
         if (ac)

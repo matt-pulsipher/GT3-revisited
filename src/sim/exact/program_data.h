@@ -138,8 +138,8 @@ public:
     // disc's own release's rules at 60 steps a second (with the routines it has of another release's: Behaviour::variant);
     // online races NTSC-U's rules; a release's own demo streams its whole behaviour (release_behaviour: PAL at 50 steps a
     // second). At 60 steps a second the tables whose values follow the rate read at that rate (PAL's HUD message times, 100
-    // steps, as 120). Allowed: the rules of NTSC-U or of the disc's own release, the rate 50 only with PAL's rules (else
-    // std::invalid_argument).
+    // steps, as 120). Allowed: the rules of NTSC-U or of the disc's own release, the rate 50 only with a 50 Hz release's
+    // rules (PAL, the European Tokyo-Geneva: release_rate; else std::invalid_argument).
     Behaviour behaviour() const { return behaviour_; }
     bool can_behave(const Behaviour& b) const;
     void set_behaviour(const Behaviour& b);
@@ -152,7 +152,7 @@ public:
     void poke(Table t, u32 off, u8 v);
     // Where a table byte is in this program.
     u32 address(Table t, u32 off) const;
-    // A hash of every copied table (their addresses and bytes) and of the routines' variants: two programs with the same
+    // A hash of the program, the routines' variants and every copied table (its bytes): two programs with the same
     // fingerprint build and run every race the same (a replay keeps it and refuses another program's).
     u64 fingerprint() const;
 

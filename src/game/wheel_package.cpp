@@ -2,43 +2,23 @@
 
 #include "base/sha256.h"
 #include "base/log.h"
+#include "game/package_file.h"
 #include "net/session.h"
 #include "net/protocol.h"
 #include "vfs/mod_wheels.h"
 #include "vfs/vfs.h"
 
-#include <algorithm>
 #include <cstdio>
-#include <cstring>
 #include <set>
 
 namespace gt3r::game {
+
+using namespace package_file;
 
 namespace {
 
 constexpr char kMagic[8] = {'G', 'T', '3', 'P', 'K', 'W', '1', 0};
 constexpr size_t kMaxIni = 16u << 10;
-constexpr size_t kMaxPng = 4u << 20;
-
-std::string ext_of(const std::string& p) {
-    const size_t d = p.rfind('.');
-    std::string e = d == std::string::npos ? "" : p.substr(d + 1);
-    for (char& c : e) c = char(std::tolower(u8(c)));
-    return e;
-}
-
-bool fail(std::string* error, const std::string& m) {
-    if (error) *error = m;
-    return false;
-}
-
-// Host path -> path relative to `root` ('/' separated), empty when outside it.
-std::string relative_to(std::string root, std::string path) {
-    std::replace(root.begin(), root.end(), '\\', '/');
-    std::replace(path.begin(), path.end(), '\\', '/');
-    if (!root.empty() && root.back() != '/') root += '/';
-    return path.compare(0, root.size(), root) == 0 ? path.substr(root.size()) : std::string();
-}
 
 // A value as an .ini line keeps it (no line breaks, brackets or comment marks).
 std::string clean(std::string s) {
@@ -50,23 +30,7 @@ std::string clean(std::string s) {
 } // namespace
 
 Bytes serialize_wheel_package(ModPackage p) {
-    // Canonical order (the definition first, then by path) so the same wheel always hashes the same.
-    std::stable_sort(p.files.begin(), p.files.end(), [](const ModPackage::File& a, const ModPackage::File& b) {
-        const bool ai = ext_of(a.path) == "ini", bi = ext_of(b.path) == "ini";
-        if (ai != bi) return ai;
-        return a.path < b.path;
-    });
-    net::Writer w;
-    w.data.reserve(p.serialized_size());
-    w.bytes(ByteSpan(reinterpret_cast<const u8*>(kMagic), 8));
-    w.str(p.label);
-    w.u8_(u8(p.files.size()));
-    for (const ModPackage::File& f : p.files) {
-        w.str(f.path);
-        w.u32_(u32(f.data.size()));
-        w.bytes(f.data);
-    }
-    return std::move(w.data);
+    return serialize(std::move(p), kMagic, [](const std::string& path) { return ext_of(path) == "ini"; });
 }
 
 std::vector<std::string> wheels_to_share(const Vfs& vfs, const std::string& fitted, const std::string& front, const std::string& rear) {
@@ -158,7 +122,6 @@ std::optional<Bytes> build_wheel_package(const Vfs& vfs, const std::string& labe
     p.label = label;
     // Each file once, at its path in the mod; "" when there is none.
     auto add = [&](const std::string& host_path, std::string& rel) -> bool {
-        rel.clear();
         if (host_path.empty()) return true;
         if (!disc_rim(host_path).empty()) { // (the disc's own rim: every player's disc has it)
             rel = host_path;
@@ -200,46 +163,7 @@ std::optional<Bytes> build_wheel_package(const Vfs& vfs, const std::string& labe
 }
 
 std::optional<ModPackage> parse_wheel_package(ByteSpan blob, std::string* error) {
-    auto bad = [&](const std::string& m) -> std::optional<ModPackage> {
-        fail(error, "package: " + m);
-        return std::nullopt;
-    };
-    if (blob.size() > kMaxPackageBytes) return bad("too large");
-    if (blob.size() < 10 || std::memcmp(blob.data(), kMagic, 8) != 0) return bad("not a wheel package");
-    net::Reader r(blob.subspan(8));
-    ModPackage p;
-    p.label = r.str();
-    const size_t n = r.u8_();
-    if (!r.ok() || !valid_wheel_label(p.label)) return bad("bad label");
-    if (n == 0 || n > kMaxWheelPackageFiles) return bad("bad file count");
-    std::set<std::string> seen;
-    int inis = 0;
-    for (size_t i = 0; i < n; ++i) {
-        ModPackage::File f;
-        f.path = r.str();
-        const u32 size = r.u32_();
-        if (!r.ok() || size > r.remaining()) return bad("truncated");
-        if (!safe_package_path(f.path)) return bad("unsafe path '" + f.path + "'");
-        std::string lower = f.path;
-        for (char& c : lower) c = char(std::tolower(u8(c)));
-        if (!seen.insert(lower).second) return bad("duplicate path '" + f.path + "'");
-        const std::string e = ext_of(f.path);
-        if (e == "ini") {
-            if (f.path != "wheels/" + p.label + ".ini") return bad("the definition must be wheels/" + p.label + ".ini");
-            if (size > kMaxIni) return bad("definition too large");
-            ++inis;
-        } else if (e == "png") {
-            if (size > kMaxPng) return bad(f.path + " is larger than 4 MB");
-        } else if (e != "glb") {
-            return bad("file type not allowed: " + f.path);
-        }
-        const ByteSpan d = r.bytes(size);
-        f.data.assign(d.begin(), d.end());
-        p.files.push_back(std::move(f));
-    }
-    if (!r.at_end()) return bad("trailing data");
-    if (inis != 1) return bad("exactly one wheel definition expected");
-    return p;
+    return parse(blob, {kMagic, "wheel", "wheels", kMaxWheelPackageFiles, kMaxIni, valid_wheel_label}, error);
 }
 
 bool validate_wheel_package(const ModPackage& p, const Vfs& vfs, const std::string& expected_label, std::string* error) {

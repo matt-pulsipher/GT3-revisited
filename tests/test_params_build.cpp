@@ -15,12 +15,10 @@ using namespace gt3r;
 
 namespace {
 
-sim::exact::ProgramData program() { return test::synthetic_program(); }
-
 // The converter's P over a cleared record for synthetic specs (all zero, then bytes 0..7: counts and selectors stay in their
 // tables), with the race's physics globals and each control source, rule block and condition block in turn.
 u64 params_build_hash() {
-    const sim::exact::ProgramData d = program();
+    const sim::exact::ProgramData d = test::synthetic_program();
     std::mt19937 rng(3);
     u64 h = 1469598103934665603ull;
     for (int run = 0; run < 64; ++run) {

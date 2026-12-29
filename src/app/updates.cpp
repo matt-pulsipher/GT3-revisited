@@ -185,12 +185,11 @@ void Updates::open_dialog(net::UpdatePrompt kind) {
     startup_due_ = false;
 }
 
-void Updates::frame(App& app, bool screen_allows) {
+void Updates::frame(bool screen_allows) {
     if (startup_due_ && screen_allows && !modal()) {
         LOG_INFO("Update dialog: %s", prompt() == net::UpdatePrompt::Required ? "update required" : "update available");
         open_dialog();
     }
-    (void)app;
 }
 
 void Updates::close_dialog(App& app, bool later) {
@@ -235,19 +234,16 @@ void Updates::dialog_update(App& app) {
     else if (m.pressed(PadButton::Circle) || m.pressed(PadButton::Triangle)) activate(app, 1);
 }
 
-bool Updates::dialog_clickable(float x, float y) const {
-    for (const UiRect& r : dialog_.items)
-        if (r.w > 0 && r.contains(x, y)) return true;
-    return false;
+int Updates::hit(float x, float y) const {
+    for (int i = 0; i < 3; ++i)
+        if (dialog_.items[i].w > 0 && dialog_.items[i].contains(x, y)) return i;
+    return -1;
 }
+
+bool Updates::dialog_clickable(float x, float y) const { return hit(x, y) >= 0; }
 
 void Updates::dialog_event(App& app, const SDL_Event& e) {
     if (!dialog_.open || !dialog_.ready) return;
-    auto hit = [&](float x, float y) {
-        for (int i = 0; i < 3; ++i)
-            if (dialog_.items[i].w > 0 && dialog_.items[i].contains(x, y)) return i;
-        return -1;
-    };
     switch (dialog_.gesture.feed(e)) {
     case Gesture::Result::Down: dialog_.pressed = hit(dialog_.gesture.x(), dialog_.gesture.y()); break;
     case Gesture::Result::Tap: {

@@ -142,7 +142,9 @@ TEST(button_prompts_glyph_text) {
     CHECK(Ui::clip(hint, Ui::text_width(hint)) == g(0x21E1) + ": back to the lobby");
     const std::string cut = Ui::clip(hint, Ui::text_width("{Triangle}: back"));
     CHECK(cut.rfind(g(0x21E1), 0) == 0 && cut.size() > 3 && cut.substr(cut.size() - 3) == "...");
-    for (const std::string& line : Ui::wrap(hint, Ui::text_width("{Triangle}: back")))
+    const std::vector<std::string> lines = Ui::wrap(hint, Ui::text_width("{Triangle}: back"));
+    CHECK(lines.size() > 1 && lines[0].rfind(g(0x21E1), 0) == 0);
+    for (const std::string& line : lines)
         CHECK(line.find('{') == std::string::npos);
     Ui::set_prompts(names());
 }

@@ -22,9 +22,8 @@ Gcf Gcf::parse(Bytes data) {
     ByteSpan d(g.data_);
     u32 n = rd32(d, 0), table = rd32(d, 4);
     if (n > 256 || size_t(table) + 8ull * n > d.size()) throw FormatError("gcf: bad section table");
-    std::vector<std::pair<u32, u32>> secs;
+    std::vector<std::pair<u32, u32>>& secs = g.offsets_;
     for (u32 i = 0; i < n; ++i) secs.push_back({rd32(d, table + 8 * i), rd32(d, table + 8 * i + 4)});
-    g.offsets_ = secs;
     std::vector<u32> starts;
     for (auto& s : secs) starts.push_back(s.second);
     starts.push_back(u32(d.size()));

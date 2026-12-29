@@ -15,12 +15,7 @@
 namespace gt3r::race {
 
 namespace {
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 } // namespace
 
 void sprite_corners(const float (&s)[4], const float (&t)[4], float (&cx)[4], float (&cy)[4]) {
@@ -52,8 +47,7 @@ scene::Model Billboards::build(ByteSpan b, const std::string& name, std::vector<
     try {
         if (tex_off < b.size() && Tex1::is_tex1(b.subspan(tex_off))) {
             ByteSpan td = b.subspan(tex_off);
-            Tex1 tex = Tex1::parse(td);
-            set = tex;
+            const Tex1& tex = set.emplace(Tex1::parse(td));
             GsMemory gs;
             tex.upload(td, gs);
             // (Textures fed by CLUT animations: in the animations' state.)
@@ -99,17 +93,15 @@ scene::Model Billboards::build(ByteSpan b, const std::string& name, std::vector<
             // spectators; by row: most of Tahiti's): the corners on corner 0's side of the UV
             // rectangle are on the left (a type that lists the right side first is mirrored), the
             // smaller t on top.
-            {
-                float su[4], tv[4];
-                for (int c = 0; c < 4; ++c) su[c] = rdf(b, uvp + 8 * c), tv[c] = rdf(b, uvp + 8 * c + 4);
-                sprite_corners(su, tv, s.cx, s.cy);
-            }
+            float su[4], tv[4];
+            for (int c = 0; c < 4; ++c) su[c] = rdf(b, uvp + 8 * c), tv[c] = rdf(b, uvp + 8 * c + 4);
+            sprite_corners(su, tv, s.cx, s.cy);
             int tex = int(param) - 1;
             if (tex < 0 || tex >= int(model.textures.size())) tex = model.textures.empty() ? -1 : 0;
             u32 base = u32(mesh.vertices.size());
             for (int c = 0; c < 4; ++c) {
                 scene::Vertex v;
-                v.uv[0] = rdf(b, uvp + 8 * c), v.uv[1] = rdf(b, uvp + 8 * c + 4);
+                v.uv[0] = su[c], v.uv[1] = tv[c];
                 if (set && tex >= 0 && size_t(tex) < set->textures.size()) {
                     const std::array<float, 2> uv = set->region_uv(size_t(tex), v.uv[0], v.uv[1]);
                     v.uv[0] = uv[0], v.uv[1] = uv[1];

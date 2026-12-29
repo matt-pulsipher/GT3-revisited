@@ -28,6 +28,23 @@ LampDef lamp(render::Vec3 pos, render::Vec3 view, std::array<float, 3> rgb, int 
     return d;
 }
 
+// format_lamps' text read back key by key; a key that does not read prints `label` and the error.
+ModLamps read_lamps(const std::string& text, const std::string& label) {
+    ModLamps m;
+    size_t at = text.find('\n') + 1; // (past "[lamps]")
+    while (at < text.size()) {
+        const size_t end = text.find('\n', at), eq = text.find('=', at);
+        CHECK(eq < end && end != std::string::npos);
+        if (eq >= end || end == std::string::npos) break;
+        std::string err;
+        const bool read = parse_lamps_key(m, text.substr(at, eq - 1 - at), text.substr(eq + 1, end - eq - 1), &err) == 1;
+        if (!read) std::printf("  %s: %s\n", label.c_str(), err.c_str());
+        CHECK(read);
+        at = end + 1;
+    }
+    return m;
+}
+
 LampDefs donor() {
     LampDefs d;
     // headlamps toed out (the viewing axis's x away from the middle), and a blue marker further out
@@ -71,7 +88,7 @@ TEST(car_lamp_list_parse) {
 TEST(car_lamp_list_ring) {
     ModLamps m;
     std::string e;
-    // a ring of 8 facing forward (+Z), 0.1 m across, about a headlamp at (0.6, 0.6, 2); a second lamp after it
+    // a ring of 8 facing forward (+Z), 0.1 m in radius, about a headlamp at (0.6, 0.6, 2); a second lamp after it
     CHECK(parse_lamps_key(m, "head", "0.6 0.6 2 faces 0 0 1 ring 0.1 8 scale 0.4 0.1 test 0.6 0.6 2.05 color 1 1 1 power 8, -0.6 0.6 2", &e) == 1);
     CHECK(m.lists[0]->size() == 9);
     float far = 0;
@@ -140,14 +157,7 @@ TEST(car_lamp_list_round_trip) {
     d[1][0].rec.glow = true;
     for (float ground : {0.0f, 0.13f}) {
         const std::string text = format_lamps(d, ground);
-        ModLamps m;
-        size_t at = text.find('\n') + 1; // (past "[lamps]")
-        while (at < text.size()) {
-            const size_t end = text.find('\n', at), eq = text.find('=', at);
-            std::string e;
-            CHECK(parse_lamps_key(m, text.substr(at, eq - 1 - at), text.substr(eq + 1, end - eq - 1), &e) == 1);
-            at = end + 1;
-        }
+        const ModLamps m = read_lamps(text, "round trip");
         // read back against a body car with other lamps: the same lamps
         const LampDefs r = resolve_lamps(m, donor(), ground);
         for (size_t l = 0; l < 3; ++l) {
@@ -175,16 +185,7 @@ TEST(car_lamp_list_disc_round_trip) {
         if (!CarFile::is_car(file)) continue;
         const LampDefs d = lamp_defs(CarLampSet::parse(CarFile::parse(file).info));
         const std::string text = format_lamps(d, 0.12f);
-        ModLamps m;
-        size_t at = text.find('\n') + 1;
-        while (at < text.size()) {
-            const size_t end = text.find('\n', at), eq = text.find('=', at);
-            std::string err;
-            const bool read = parse_lamps_key(m, text.substr(at, eq - 1 - at), text.substr(eq + 1, end - eq - 1), &err) == 1;
-            if (!read) std::printf("  cars/day/%s: %s\n", name.c_str(), err.c_str());
-            CHECK(read);
-            at = end + 1;
-        }
+        const ModLamps m = read_lamps(text, "cars/day/" + name);
         const LampDefs r = resolve_lamps(m, {}, 0.12f);
         ++cars;
         for (size_t l = 0; l < 3; ++l) {

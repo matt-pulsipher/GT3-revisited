@@ -81,6 +81,32 @@ float column_layout(const std::vector<float>& heights, float focus, float window
 // row its offset (row_layout's result for the focused button) this way.
 float ease_scroll(float value, float target);
 
+// A file grid's keys of a frame (the save and replay pages): the presses, and the held directions again 31 frames after
+// their press and then every 4 frames, as the menus repeat them. `prev` (the keys held the frame before) and `repeat`
+// (the frames the directions were held) are the grid's.
+inline MenuKeys grid_keys(MenuKeys held, MenuKeys& prev, int& repeat) {
+    const MenuKeys pressed = held & MenuKeys(~prev);
+    const MenuKeys dirs = key_bit(MenuKey::Up) | key_bit(MenuKey::Down) | key_bit(MenuKey::Left) | key_bit(MenuKey::Right);
+    MenuKeys fired = pressed;
+    if (held & dirs) {
+        if (pressed & dirs) repeat = 0;
+        else if (++repeat >= 31 && (repeat - 31) % 4 == 0) fired |= held & dirs;
+    }
+    prev = held;
+    return fired;
+}
+// A grid's first shown row (from `top`, `rows` rows of `cols` shown) moved as little as keeps the cursor's row shown.
+inline int grid_top(int cursor, int cols, int rows, int top) {
+    const int r = cursor / cols;
+    return r < top ? r : r >= top + rows ? r - rows + 1 : top;
+}
+
+class MenuController;
+// A map list's next building (MapButtonList, spec menus): the item with an element whose center lies best in direction
+// (dx, dy) from the point (cx, cy), the greatest cos^2 / distance among those ahead (the first of equals); -1 when none
+// is ahead. Item `from` is not a candidate.
+int map_pick(const MenuController& ctl, int from, float cx, float cy, float dx, float dy);
+
 class MenuController {
 public:
     explicit MenuController(const MenuSet& set);
@@ -110,7 +136,8 @@ public:
     // The item a page opens on when initial_focus has none (by name; "" or an item the page does
     // not list: the default rules), e.g. the wheel shop's brand pages on the car's wheel.
     std::function<std::string(const std::string& page)> initial_item;
-    // Enable predicate; disabled items stay focusable but refuse confirm.
+    // Enable predicate; disabled items stay focusable but refuse confirm (a multi item's
+    // confirm runs its chosen child without asking).
     std::function<bool(const std::string& page, const MblItem& item)> enabled;
     // Items a page's list leaves out (no button is built; the ones after it close up), e.g. the
     // GT-mode dealer pages by the game's language. Null = every item.
@@ -149,8 +176,8 @@ public:
     bool finished() const { return finished_; }
     int result() const { return result_; }
     u32 frame() const { return frame_; }
-    // Keys that fired this tick (press edges plus auto-repeat for directions
-    // and L1/R1), for control code driving pages without items.
+    // Keys that fired this tick (press edges and auto-repeat of the directions,
+    // L1/R1 and L2/R2), for control code driving pages without items.
     MenuKeys fired() const { return fired_; }
     MenuKeys pressed() const { return pressed_; }
 
@@ -230,12 +257,15 @@ private:
     void build(const std::string& name, const std::string& from, bool popup);
     void refresh_layers(Level& lv, int dir_code);
     void handle_input(MenuKeys pressed, MenuKeys fired);
-    bool move_focus(int delta, int dir_code);
+    void move_focus(int delta, int dir_code);
     void confirm();
     void run_item(const MblItem& it, int index);
     void start_feedback(Op op, std::string target);
     void perform(Op op, const std::string& target);
     void cancel(bool via_ok);
+    // The base page goes (to the pending target): it fades to black first when its flags say so, else it is torn
+    // down at once for the gap before the next.
+    void leave_page();
     void emit(MenuEvent::Kind k, std::string action, std::string item = {}, int child = -1);
     void sound(const char* name) { sounds_.push_back(name); }
     void step_layers(Level& lv);
@@ -245,6 +275,9 @@ private:
                         float& target) const;
     // The row's offset as drawn now (row_off, or the target before the first frame).
     float row_offset(const Level& lv, float target) const { return lv.row_off_set ? lv.row_off : target; }
+    // Item `i` (element `e`) of a list that scrolls through `window`, as drawn and tapped: its box; `cy` = the center
+    // of its row (a vertical list's rows are the items' height + 8 apart when the layout stacks them in one place).
+    SDL_FRect list_box(const Level& lv, const Element& window, const Element& e, int i, float& cy) const;
     void add_level_draws(std::vector<ElementDraw>& out, const Level& lv, bool is_top) const;
     float fade_alpha(const Element& e, u32 since) const;
     float dying_alpha(const Element& e, const LayerInst& li) const;

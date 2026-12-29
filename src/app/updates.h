@@ -56,11 +56,8 @@ public:
     net::UpdatePrompt prompt() const; // the dialog that applies now (None: up to date / unknown)
     const net::GameVersion& latest() const { return latest_; }
     const net::GameVersion& min_online() const { return min_online_; }
-    const std::string& url() const { return url_; } // the server's URL (may hold {asset})
     net::UpdateLinks links() const;                  // this platform's download and the release page
     const std::string& checked() const { return checked_; } // "2026-10-18 14:05 UTC" ("" never)
-    State state() const { return state_; }
-    const std::string& error() const { return error_; } // State::Failed: why
     std::string status_text() const;                    // one line for Settings
     bool open_download() const;                         // the system browser (false: no URL known)
     bool open_notes() const;
@@ -77,7 +74,7 @@ public:
     bool modal() const { return dialog_.open || dialog_.wait_release; }
     // Every frame before the screens update: shows the startup prompt when one is due and the
     // top screen allows it (Screen::update_prompts).
-    void frame(App& app, bool screen_allows);
+    void frame(bool screen_allows);
     void dialog_update(App& app);                       // menu input (when modal())
     void dialog_event(App& app, const SDL_Event& e);    // pointer input (render coordinates)
     bool dialog_clickable(float x, float y) const;      // Screen::clickable for the dialog
@@ -90,6 +87,7 @@ private:
     void update_due();
     void close_dialog(App& app, bool later);
     void activate(App& app, int item);
+    int hit(float x, float y) const; // the dialog's button there, -1 none
 
     net::VersionCheck check_;
     net::GameVersion latest_, min_online_, dismissed_, shown_;

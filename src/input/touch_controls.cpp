@@ -309,8 +309,6 @@ void TouchControls::build_layout() {
     };
     auto button = [&](float cx, float cy, float r, PadButton b, std::string label) {
         Widget w;
-        w.kind = Widget::Kind::Button;
-        w.shape = Widget::Shape::Circle;
         w.x = cx, w.y = cy, w.w = r, w.h = r;
         w.button = b;
         w.label = std::move(label);
@@ -453,7 +451,6 @@ void TouchControls::build_layout() {
         const float sr = 56 * s;
         Widget stick;
         stick.kind = Widget::Kind::Stick;
-        stick.shape = Widget::Shape::Circle;
         stick.x = stick.knob_x = mL + sr, stick.y = stick.knob_y = mB - sr, stick.w = stick.h = sr;
         add(stick, "photo.stick");
         const float r = 24 * s;

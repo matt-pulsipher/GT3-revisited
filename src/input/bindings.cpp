@@ -721,10 +721,6 @@ std::string_view race_action_name(const PadTarget& t) {
     }
 }
 
-} // namespace gt3r
-
-namespace gt3r {
-
 namespace {
 
 Profile load_profile(const IniDocument& cfg, const std::string& section) {
@@ -1061,7 +1057,6 @@ void PlayerBindings::load(const IniDocument& cfg, const std::string& sec) {
     auto read = [&](const std::string& section, BindingSet s) -> std::optional<Profile> {
         Profile p = part_of(load_profile(cfg, section), s);
         if (p.bindings.empty()) return std::nullopt;
-        p.name = "custom";
         return p;
     };
     controller_menu = {read(sec + ".bindings", BindingSet::Controller), read(sec + ".wheel.bindings", BindingSet::Controller),

@@ -369,6 +369,8 @@ private:
     bool other_server(const std::string& server) const; // named, and not the player's own
     void discord_frame();
     void update_discord_prompt(MenuInput& m);
+    // The yes/no prompt's answer this frame (no wins when both are pressed), or none.
+    std::optional<bool> prompt_answer(const MenuInput& m);
     void render_discord_prompt(Ui& ui);
     void course_frame(MenuInput& m);
     game::CourseDownload course_download_;
@@ -388,7 +390,6 @@ private:
     void copy_address(int i);
     void edit_pointer(MenuInput& m);
     std::string& edit_target();
-    int edit_row() const;
     void begin_edit(Edit which, After then = After::Nothing);
     void end_edit(MenuInput& m, bool keep);
     void to_lobby(int from, bool host);

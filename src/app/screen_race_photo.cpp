@@ -50,20 +50,13 @@ namespace gt3r::race_screen {
 
 namespace {
 
-constexpr float kDeadZone = 0.15f; // as the camera editor's sticks
-
-float stick(const PadState& p, PadAxis a) {
-    const float v = p.axis_f(a);
-    return std::fabs(v) < kDeadZone ? 0.0f : (v - std::copysign(kDeadZone, v)) / (1 - kDeadZone);
-}
-
 // The pad's part (Triangle held: L1 / R1 roll instead of zooming), and the touch roll buttons'.
 race::PhotoInput photo_input(const PadState& p, const TouchControls& touch, bool fast) {
     race::PhotoInput in;
-    in.move_x = stick(p, PadAxis::LX);
-    in.move_y = -stick(p, PadAxis::LY); // (the stick's up is 0)
-    in.turn_x = stick(p, PadAxis::RX);
-    in.turn_y = -stick(p, PadAxis::RY);
+    in.move_x = camera_stick(p, PadAxis::LX);
+    in.move_y = -camera_stick(p, PadAxis::LY); // (the stick's up is 0)
+    in.turn_x = camera_stick(p, PadAxis::RX);
+    in.turn_y = -camera_stick(p, PadAxis::RY);
     in.rise = (p.down(PadButton::R2) ? 1.0f : 0.0f) - (p.down(PadButton::L2) ? 1.0f : 0.0f);
     const float lr = (p.down(PadButton::R1) ? 1.0f : 0.0f) - (p.down(PadButton::L1) ? 1.0f : 0.0f);
     (p.down(PadButton::Triangle) ? in.roll : in.zoom) = lr;
@@ -132,8 +125,6 @@ void RaceScreen::open_photo(App& app) {
         toast("Photo mode is not available in VR");
         return;
     }
-#else
-    (void)app;
 #endif
     photo_anims_ = course_animations();
     photo_.emplace();
@@ -159,12 +150,7 @@ void RaceScreen::open_photo(App& app) {
         view = render::look_at(eye, car + render::Vec3{0, 0.6f, 0}, {0, 1, 0});
     }
     photo_->begin(eye, view, camera_.fovy(), photo_anchor());
-    photo_->set_ground([this](float x, float z, float y) -> std::optional<float> {
-        if (!track_) return std::nullopt;
-        const sim::SurfaceHit h = track_->query().probe(x, z, y);
-        if (!h.hit || h.normal.y < 0.05f) return std::nullopt;
-        return h.height;
-    });
+    photo_->set_ground(road_height());
     apply_photo_view();
     photo_mode_ = race::PhotoMode::Free, photo_target_ = photo_followed(), photo_focus_car_ = -1;
     resolve_photo_follow(); // (no focus yet: Roadside stays put, Fixed to car rides the followed car)

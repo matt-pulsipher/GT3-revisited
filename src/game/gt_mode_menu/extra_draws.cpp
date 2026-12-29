@@ -190,26 +190,15 @@ void inset_garage_car_texts(const PageRef& ref, const std::string& page, DrawLis
 // Tune shop pages (ts/, under a popup too): their left / right aligned texts sit half their
 // font's size in from their boxes, as the original's menu items draw them (menus §5.7; the
 // reference part page: BEFORE / AFTER power 9.5 units in, the price 14).
-void inset_tune_shop_texts(const MenuController& ctl, DrawList& out) {
-    for (int level = 0; level <= ctl.depth(); ++level) {
-        if (!starts(ctl.page_name_at(level), "ts/")) continue;
-        const PageRef ref = ctl.page_at(level);
-        if (!ref) continue;
-        const menu::Page& lay = ref.layout();
-        for (menu::ElementDraw& d : out)
-            if (d.element && page_owns(lay, d.element)) d.font_inset = true;
-    }
-}
-
 // Gran Turismo Concept's settings menu (its Custom page and the slider pages over it): the slider pages
 // hold an axle's letter right-aligned in a box that overlaps its value's left-aligned one, and the Custom page's letters
 // start at their icons' edge; drawn as the original's items draw their texts, half the font's size in from the box's
 // side (0x1BA090), the letter and the value stand side by side.
-void inset_concept_slider_texts(const MenuController& ctl, DrawList& out) {
-    if (!concept_active()) return;
+void inset_item_texts(const MenuController& ctl, DrawList& out) {
+    const bool concept_disc = concept_active();
     for (int level = 0; level <= ctl.depth(); ++level) {
         const std::string& name = ctl.page_name_at(level);
-        if (!starts(name, "set/") && name != "custom") continue;
+        if (!starts(name, "ts/") && !(concept_disc && (starts(name, "set/") || name == "custom"))) continue;
         const PageRef ref = ctl.page_at(level);
         if (!ref) continue;
         const menu::Page& lay = ref.layout();
@@ -240,26 +229,22 @@ void draw_prize_reason(const PageRef& ref, const std::string& page, DrawList& ou
 // widget_art.cpp.)
 void draw_race_buttons(const MenuController& ctl, GtModeSession& s, const PageRef& ref, const std::string& page,
                        DrawList& out) {
-    if (starts(page, "r/") && ref.flow) {
-        for (int i = 0; i < int(ctl.items().size()); ++i) {
-            const MenuController::ItemState& it = ctl.items()[size_t(i)];
-            if (!it.flow || !it.element || it.flow->action != "set_race_code") continue;
-            if (i == ctl.focus())
-                if (auto rules = s.gt().rules(it.flow->name))
-                    if (const Element* doc = hidden_element(ref.layout(), rules->course + "_doc"))
-                        for (const menu::Layer& l : ref.layout().layers)
-                            for (const Element& bar : l.elements)
-                                if (bar.name == "bar_text1" || bar.name == "bar_text") {
-                                    menu::ElementDraw d;
-                                    d.scene = ref.scene;
-                                    d.element = doc;
-                                    d.has_box = true;
-                                    d.box = {bar.x, bar.y, bar.w, bar.h};
-                                    d.z = bar.z + 0.01f;
-                                    out.push_back(d);
-                                }
-        }
-    }
+    const MenuController::ItemState* it = ctl.focused();
+    if (!starts(page, "r/") || !ref.flow || !it || !it->flow || !it->element || it->flow->action != "set_race_code")
+        return;
+    if (auto rules = s.gt().rules(it->flow->name))
+        if (const Element* doc = hidden_element(ref.layout(), rules->course + "_doc"))
+            for (const menu::Layer& l : ref.layout().layers)
+                for (const Element& bar : l.elements)
+                    if (bar.name == "bar_text1" || bar.name == "bar_text") {
+                        menu::ElementDraw d;
+                        d.scene = ref.scene;
+                        d.element = doc;
+                        d.has_box = true;
+                        d.box = {bar.x, bar.y, bar.w, bar.h};
+                        d.z = bar.z + 0.01f;
+                        out.push_back(d);
+                    }
 }
 
 // Expert mode (ours): a race's entry page ("r/<league>/<race>_entry") shows, while Expert mode is on, the rules the race
@@ -607,14 +592,13 @@ void draw_garage_list(const MenuController& ctl, GtModeSession& s, const PageRef
     // Date / name order show the MAKE column (as the original's new-game garage does).
     static const char* const kHeader[] = {"maker", "maker", "maker", "color", "price", "distance", "power", "drive", "aspiration"};
     const int key = std::clamp(s.sort_key, 0, 8);
-    if (*kHeader[key])
-        if (const Element* h = hidden_element(ref.layout(), kHeader[key])) {
-            menu::ElementDraw d;
-            d.scene = ref.scene;
-            d.element = h;
-            d.z = h->z;
-            out.push_back(d);
-        }
+    if (const Element* h = hidden_element(ref.layout(), kHeader[key])) {
+        menu::ElementDraw d;
+        d.scene = ref.scene;
+        d.element = h;
+        d.z = h->z;
+        out.push_back(d);
+    }
     const Element* info = hidden_element(ref.layout(), "info");
     const Element* info_a = hidden_element(ref.layout(), "info_a");
     GtMode& lg = s.list_gt(); // the guest garage during a trade
@@ -706,8 +690,7 @@ void extra_draws(const MenuController& ctl, std::vector<menu::ElementDraw>& out)
     draw_map_pointer(ctl, page, out);
     place_prize_model(ctl, page, out);
     place_status_day(ctl, out);
-    inset_tune_shop_texts(ctl, out);
-    inset_concept_slider_texts(ctl, out);
+    inset_item_texts(ctl, out);
     menu::flow::MenuSet::PageRef ref = ctl.page();
     if (!ref) return;
     inset_garage_car_texts(ref, page, out);
@@ -721,7 +704,7 @@ void extra_draws(const MenuController& ctl, std::vector<menu::ElementDraw>& out)
     // Image widgets of the layers currently shown.
     for (size_t li = 0; li < ref.layout().layers.size(); ++li) {
         if (!ctl.layer_visible(int(li))) continue;
-        for (const Element& w : ref.layout().layers[li].widgets) widget_draws(ctl, w, out);
+        for (const Element& w : ref.layout().layers[li].widgets) widget_draws(ctl, w, int(li), out);
     }
     draw_paint_column(*s, ref, page, out);
     draw_garage_list(ctl, *s, ref, page, out);

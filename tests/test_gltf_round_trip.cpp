@@ -195,6 +195,7 @@ std::string clut_diff(std::vector<gtm1::ClutSet>& a, std::vector<gtm1::ClutSet>&
 }
 
 std::string json_of(const Bytes& glb) { return std::string(glb.begin() + 20, glb.begin() + 20 + rd32(glb, 12)); }
+Bytes glb_with_json(const Bytes& glb, const std::function<void(json::Value&)>& edit);
 
 } // namespace
 
@@ -289,21 +290,12 @@ TEST(gltf_unlit_extension) {
     m.meshes.resize(1);
     m.meshes[0].primitives = {m.meshes[0].primitives[0], m.meshes[0].primitives[1]};
     m.meshes[0].primitives[1].flags = 0;
-    json::Value doc = json::Value::parse(json_of(export_glb(m, everything())));
-    // Without the exported state: glTF's own fields only.
-    for (size_t i = 0; i < doc["materials"].size(); ++i) doc.member("materials")->item(i)->erase("extras");
     const Bytes glb = export_glb(m, everything());
-    std::string text = doc.dump();
-    while (text.size() % 4) text += ' ';
-    Bytes plain(glb.begin(), glb.begin() + 12);
-    const u32 len = u32(text.size());
-    for (int k = 0; k < 4; ++k) plain.push_back(u8(len >> (8 * k)));
-    for (char c : std::string("JSON")) plain.push_back(u8(c));
-    plain.insert(plain.end(), text.begin(), text.end());
-    const size_t bin = 20 + rd32(glb, 12);
-    plain.insert(plain.end(), glb.begin() + std::ptrdiff_t(bin), glb.end());
-    const u32 total = u32(plain.size());
-    std::memcpy(&plain[8], &total, 4);
+    CHECK(rd32(glb, 0) == 0x46546C67 && rd32(glb, 4) == 2); // (glb_with_json writes this header: "glTF", version 2)
+    const Bytes plain = glb_with_json(glb, [](json::Value& doc) {
+        // Without the exported state: glTF's own fields only.
+        for (size_t i = 0; i < doc["materials"].size(); ++i) doc.member("materials")->item(i)->erase("extras");
+    });
     GlbOptions o;
     o.reflections = false;
     const scene::Model back = load_glb(plain, o);
@@ -388,7 +380,8 @@ TEST(gltf_road_reflection_from_roughness) {
         road.vertices.push_back(vertex(x, 2, z, 0xFF808080u));
     road.indices = {0, 2, 1, 0, 3, 2};
     road.primitives.push_back({0, 6, -1, scene::kUnlit});
-    road.primitives.push_back({0, 3, -1, scene::kUnlit}); // (rough: neither mask nor... mirrored)
+    // (rough: not in the mask, so mirrored; here a corner is a hair above the height field)
+    road.primitives.push_back({0, 3, -1, scene::kUnlit});
     m.meshes.push_back(road);
     scene::Mesh post;
     post.name = "post";
@@ -571,8 +564,7 @@ gtm1::MovingParts test_moving_parts() {
 Bytes export_moving(const gtm1::MovingParts& mp) {
     scene::Model m;
     m.name = "test";
-    GlbExportOptions eo;
-    eo.lod = -1, eo.passes = true;
+    const GlbExportOptions eo = everything();
     return export_glb_layers({{&m, "scenery", &mp, nullptr}}, eo);
 }
 
@@ -800,15 +792,12 @@ TEST(gltf_moving_parts_playback) {
         while (now + 1 / 120.0f < t) mp.update(1 / 60.0f), now += 1 / 60.0f;
         const std::vector<scene::Mesh> drawn = mp.meshes();
         CHECK(drawn.size() == 1);
-        // The spin: the piece's first vertex turned and placed (glTF's axes).
+        // The spin: a unit quaternion, which leaves the piece's first vertex (at its origin) at the draw's place.
         const std::vector<float> q = sample(turn, "rotation", now, {0, 0, 0, 1});
         const float x = q[0], y = q[1], z = q[2], w = q[3];
-        const float p[3] = {-0.0f, 0.0f, -0.0f}; // (the piece's vertex 0 in glTF's axes)
-        const float r[3] = {(1 - 2 * (y * y + z * z)) * p[0] + 2 * (x * y - z * w) * p[1] + 2 * (x * z + y * w) * p[2],
-                            2 * (x * y + z * w) * p[0] + (1 - 2 * (x * x + z * z)) * p[1] + 2 * (y * z - x * w) * p[2],
-                            2 * (x * z - y * w) * p[0] + 2 * (y * z + x * w) * p[1] + (1 - 2 * (x * x + y * y)) * p[2]};
+        CHECK(std::fabs(x * x + y * y + z * z + w * w - 1) < 1e-3f);
         const scene::Vertex& v0 = drawn[0].vertices[0];
-        CHECK(std::fabs(r[0] - 5 - -v0.pos[0]) < 1e-3f && std::fabs(r[1] + 1 - v0.pos[1]) < 1e-3f && std::fabs(r[2] - -v0.pos[2]) < 1e-3f);
+        CHECK(std::fabs(v0.pos[0] - 5) < 1e-3f && std::fabs(v0.pos[1] - 1) < 1e-3f && std::fabs(v0.pos[2]) < 1e-3f);
         // ...and a vertex off the axis.
         const scene::Vertex& v2 = drawn[0].vertices[2];
         const float p2[3] = {-2.0f, 0.0f, -1.0f};
@@ -830,15 +819,15 @@ TEST(gltf_moving_parts_playback) {
         const float phase = [&] { float f; std::memcpy(&f, &mp.state().outputs[2], 4); return f; }();
         const int k = std::min(int(phase * 3), 2);
         const float weight = phase * 3 - float(k);
-        int wshown = -1;
+        int wshown = -1, wcount = 0;
         float wweight = -1;
         for (int c = 0; c < 3; ++c) {
             const int n = node_named("node4 draw 2 chunk " + std::to_string(c));
             const json::Value& sc = doc["nodes"][size_t(n)]["scale"];
             if (sample(n, "scale", now, {float(sc[0].number(1)), 1, 1})[0] != 0)
-                wshown = c, wweight = sample(n, "weights", now, {float(doc["nodes"][size_t(n)]["weights"][0].number(0))})[0];
+                wshown = c, ++wcount, wweight = sample(n, "weights", now, {float(doc["nodes"][size_t(n)]["weights"][0].number(0))})[0];
         }
-        CHECK(wshown == k);
+        CHECK(wcount == 1 && wshown == k);
         CHECK(std::fabs(wweight - weight) < 1e-3f);
     }
 }
@@ -881,8 +870,7 @@ TEST(gltf_color_animations_round_trip) {
     m.name = "test";
     m.textures.resize(5);
     for (scene::Texture& t : m.textures) t.width = 4, t.height = 2, t.rgba = std::vector<u32>(8, 0xFF808080u);
-    GlbExportOptions eo;
-    eo.lod = -1, eo.passes = true;
+    const GlbExportOptions eo = everything();
     const Bytes glb = export_glb_layers({{&m, "scenery", nullptr, &sets}}, eo);
     std::vector<gtm1::ClutSet> back;
     const scene::Model mb = load_glb_model(glb, "scenery", 8192, nullptr, nullptr, &back);

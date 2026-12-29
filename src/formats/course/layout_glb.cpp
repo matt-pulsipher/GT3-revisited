@@ -13,19 +13,16 @@ namespace gt3r::course {
 
 namespace {
 
-// A mesh's vertices (a point each: two points at one place stay two), its lines as pairs, each point's file vertex.
+// A mesh's vertices (a point each, numbered as in the file: two points at one place stay two), its lines as pairs.
 struct Lines {
     std::vector<std::array<float, 3>> pos;
-    std::vector<u32> first; // file vertex
     std::vector<std::array<u32, 2>> edges;
 };
 Lines mesh_lines(const GlbPlainMesh& m) {
     Lines out;
     const size_t n = m.positions.size() / 3;
-    for (size_t i = 0; i < n; ++i) {
+    for (size_t i = 0; i < n; ++i)
         out.pos.push_back({m.positions[3 * i], m.positions[3 * i + 1], m.positions[3 * i + 2]});
-        out.first.push_back(u32(i));
-    }
     std::set<std::array<u32, 2>> seen;
     for (const GlbPlainPrimitive& p : m.primitives) {
         if (!p.lines) continue;
@@ -72,14 +69,12 @@ std::vector<Piece> pieces(const Lines& l, const std::string& what) {
         out.push_back(std::move(p));
     };
     // (chains from their ends first, the lower file vertex first; then loops from their lowest file vertex)
-    std::vector<u32> order(l.pos.size());
-    for (u32 i = 0; i < order.size(); ++i) order[i] = i;
-    std::sort(order.begin(), order.end(), [&](u32 a, u32 b) { return l.first[a] < l.first[b]; });
-    for (u32 v : order)
+    const u32 n = u32(l.pos.size());
+    for (u32 v = 0; v < n; ++v)
         if (!done[v] && adj[v].size() == 1) walk(v);
-    for (u32 v : order)
+    for (u32 v = 0; v < n; ++v)
         if (!done[v] && adj[v].size() == 2) walk(v);
-    for (u32 v : order)
+    for (u32 v = 0; v < n; ++v)
         if (!done[v]) walk(v); // (a lone point)
     return out;
 }
@@ -153,14 +148,14 @@ std::vector<LayoutWall> layout_walls(const GlbPlainLayer& layer, bool fresh, con
             long lo = -1;
             size_t at = 0;
             for (size_t i = 0; i < p.v.size(); ++i) {
-                const long k = layout_index(ia, lines.first[p.v[i]]);
+                const long k = layout_index(ia, p.v[i]);
                 if (k >= 0 && (lo < 0 || k < lo)) lo = k, at = i;
             }
             bool decided = false;
             if (lo >= 0) {
                 if (p.loop) {
                     start_at(p, at);
-                    const long nxt = layout_index(ia, lines.first[p.v[1]]), prv = layout_index(ia, lines.first[p.v.back()]);
+                    const long nxt = layout_index(ia, p.v[1]), prv = layout_index(ia, p.v.back());
                     if (nxt >= 0 || prv >= 0) {
                         if (nxt < 0 || (prv >= 0 && prv < nxt)) reverse(p);
                         decided = true;
@@ -191,11 +186,10 @@ std::vector<LayoutWall> layout_walls(const GlbPlainLayer& layer, bool fresh, con
         for (auto& [key, p] : keyed) {
             LayoutWall w;
             for (u32 v : p.v) {
-                const u32 fv = lines.first[v];
-                const float f = layout_value(fa, fv);
+                const float f = layout_value(fa, v);
                 w.flags.push_back(std::isfinite(f) && f >= 0 && f <= 65535 ? u16(f) : 0);
                 w.pos.push_back(lines.pos[v]);
-                w.number.push_back(layout_index(ia, fv));
+                w.number.push_back(layout_index(ia, v));
             }
             out.push_back(std::move(w));
         }
@@ -323,14 +317,14 @@ LayoutAiLine layout_ai_line(const GlbPlainMesh& m, bool fresh) {
     long lo = -1;
     size_t at = 0;
     for (size_t i = 0; i < p.v.size(); ++i) {
-        const long k = layout_index(ia, lines.first[p.v[i]]);
+        const long k = layout_index(ia, p.v[i]);
         if (k >= 0 && (lo < 0 || k < lo)) lo = k, at = i;
     }
     if (lo >= 0) {
         if (p.loop) {
             start_at(p, at);
-            const long nxt = p.v.size() > 1 ? layout_index(ia, lines.first[p.v[1]]) : -1;
-            const long prv = layout_index(ia, lines.first[p.v.back()]);
+            const long nxt = layout_index(ia, p.v[1]);
+            const long prv = layout_index(ia, p.v.back());
             if (nxt < 0 ? prv >= 0 : (prv >= 0 && prv < nxt)) reverse(p);
         } else if (at + 1 == p.v.size() && p.v.size() > 1) {
             reverse(p);
@@ -338,10 +332,9 @@ LayoutAiLine layout_ai_line(const GlbPlainMesh& m, bool fresh) {
     }
     LayoutAiLine out;
     for (u32 v : p.v) {
-        const u32 fv = lines.first[v];
         out.pos.push_back(lines.pos[v]);
-        out.number.push_back(layout_index(ia, fv));
-        out.radius.push_back(layout_value(ra, fv));
+        out.number.push_back(layout_index(ia, v));
+        out.radius.push_back(layout_value(ra, v));
     }
     return out;
 }

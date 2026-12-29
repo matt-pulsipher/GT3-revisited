@@ -101,8 +101,7 @@ Bytes Volume::read_raw(const Entry& e) const {
 }
 
 Bytes Volume::read(const Entry& e) const {
-    Bytes raw = read_raw(e);
-    return e.compressed ? inflate_gzip(raw, e.size) : raw;
+    return e.compressed ? inflate_gzip(read_raw(e), e.size) : read_raw(e);
 }
 
 void Volume::read_range(const Entry& e, u64 offset, void* out, size_t len) const {

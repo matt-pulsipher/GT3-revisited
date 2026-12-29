@@ -602,27 +602,27 @@ void App::apply_mod_effects() {
 
 void App::rescan_mods() {
     if (!vfs_) return;
+    race::forget_course_ahead(); // its thread reads the mods' files, and what it built is of the mods before
     vfs_->scan_mods(mods_dir(), &config_);
-    apply_mod_effects();
-    pcsx2_relister_.start(*vfs_);
-    texture_pack::set_pack(vfs_->textures()); // for what loads from now on
-    race::set_custom_paints(race::load_custom_paints(*vfs_));
-    game::reload_gt_mode_data(); // loaded at the first title menu, with the mods of then
-    if (audio_) audio_->forget_disc_music(); // mods may replace the music index and files
-    measure_disc_music();
+    reload_mods();
 }
 
 void App::set_mod_enabled(const std::string& id, bool enabled) {
     if (!vfs_) return;
     config_.set(vfs_->mods_section(), id, enabled ? "on" : "off"); // this disc's choice
     save_config();
+    race::forget_course_ahead();
     vfs_->set_mod_enabled(id, enabled);
+    reload_mods();
+}
+
+void App::reload_mods() {
     apply_mod_effects();
     pcsx2_relister_.start(*vfs_); // (a registered pack turned on: listed now from its mod's listing)
-    texture_pack::set_pack(vfs_->textures());
+    texture_pack::set_pack(vfs_->textures()); // for what loads from now on
     race::set_custom_paints(race::load_custom_paints(*vfs_));
-    game::reload_gt_mode_data();
-    if (audio_) audio_->forget_disc_music();
+    game::reload_gt_mode_data(); // loaded at the first title menu, with the mods of then
+    if (audio_) audio_->forget_disc_music(); // mods may replace the music index and files
     measure_disc_music();
 }
 
@@ -1222,7 +1222,7 @@ SDL_AppResult App::iterate() {
     apply_screen_changes();
     Screen* top = screens_.empty() ? nullptr : screens_.back().get();
     discord_status().frame(*this, top && top->update_prompts());
-    updates().frame(*this, !shader_wait_.active() && top && top->update_prompts());
+    updates().frame(!shader_wait_.active() && top && top->update_prompts());
     const bool modal = updates().modal(); // the update dialog takes the input
     const Uint64 input_start = SDL_GetTicksNS();
     if (modal && top && top->landscape_ui()) top->cancel_contact();
@@ -1414,8 +1414,10 @@ SDL_AppResult App::iterate() {
     if (unseen_) frame_s = 0; // (its time says nothing about the scene's: not judged)
     // Automatic car detail first: a slow frame takes the added detail away before the resolution, and the detail grows
     // before the resolution does. One of them at a time judges the frames.
-    detail_.frame(frame_s * 1000.0);
-    if (const double ms = detail_.for_resolution(frame_s * 1000.0); dyn_on_ && !hold_scale_ && !shader_wait_.active() && ms >= 0) {
+    // (Neither judges the frames of a paused race that shows its last picture again: they have no scene in them.)
+    const bool drew = !gpu_ || !gpu_->holding_scene() || dyn_cycle_s() > 0;
+    if (drew) detail_.frame(frame_s * 1000.0);
+    if (const double ms = detail_.for_resolution(frame_s * 1000.0); dyn_on_ && !hold_scale_ && !shader_wait_.active() && drew && ms >= 0) {
         float s = dyn_.frame(ms, present_ms);
         if (const double c = dyn_cycle_s(); c > 0) { // testing: down to 50% and back up every c seconds
             const double t = std::fmod(double(SDL_GetTicksNS()) / 1e9 / c, 1.0);
@@ -1457,7 +1459,7 @@ SDL_AppResult App::iterate() {
         LOG_WARN("Frame %d: %.0f ms between frames", frame_, double(now - hitch_prev_end_) / 1e6);
     if (windowless_ && !quit_) pace_frame(); // (not counted in GT3R_HITCH's frame times)
     hitch_prev_end_ = SDL_GetTicksNS();
-    memory_log_.frame(hitch_prev_end_);
+    if (memory_log_.frame(hitch_prev_end_) && vfs_) vfs_->race_loaded();
     if (quit_ && benchmark_ && !benchmark_->valid()) return SDL_APP_FAILURE; // (the result is still written: shutdown)
     return quit_ ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
 }
@@ -1554,6 +1556,10 @@ SDL_AppResult App::event(const SDL_Event& e) {
         thermal_resumed_ = true; // the same surface address can now refer to a new window
         if (thermal_allowed_ && !thermal_) thermal_vote(thermal_top_hz_);
     }
+    // Anything of the app, the display or the window (the events before the keyboard's), or the GPU's contents lost: a
+    // paused race's picture is drawn again, not shown again.
+    if (e.type < SDL_EVENT_KEY_DOWN || (e.type >= SDL_EVENT_RENDER_TARGETS_RESET && e.type <= SDL_EVENT_RENDER_DEVICE_LOST))
+        render::note_gpu_change();
 #if defined(SDL_PLATFORM_IOS)
     // iOS stops every thread soon after this returns, and may then end the app: pictures still being written get their time.
     if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND || e.type == SDL_EVENT_TERMINATING) pictures_.wait(std::chrono::seconds(3));

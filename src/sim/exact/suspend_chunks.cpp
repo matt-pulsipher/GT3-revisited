@@ -297,7 +297,6 @@ PaintMetadata parse_paint_metadata(ByteSpan bytes) {
         row.color = r.u32v();
         v.entries.push_back(row);
     }
-    r.require_done("GPNT");
     return v;
 }
 

@@ -25,8 +25,6 @@ s32 segment_at(const CourseQuery& q, s32 hint, F x, F y) {
     return g.miss ? -1 : g.seg;
 }
 
-F height_at(const CourseQuery& q, s32& seg, bool& miss, F x, F y, F h) { return road_height(q, seg, miss, x, y, h); }
-
 // 0x1F8BF8: point i's segment, traced from point i - 1's segment along the segment between them (straights every 10 m, arcs
 // every 10 degrees); an arc's kind byte becomes 1 (left, radius > 0) or 2 (right), 1 on the side map (line 5).
 s32 trace(const Behaviour& bh, const CourseQuery& q, std::vector<AiPoint>& p, int i, s32 seg, int line) {
@@ -85,7 +83,7 @@ bool stop_line_segment(const CourseQuery& q, const AiCourse& k, s32& seg, F x, F
     for (int i = int(p.size()) - 1; i >= 0; --i) {
         s32 hint = p[size_t(i)].seg;
         bool miss = false;
-        height_at(q, hint, miss, x, y, k100);
+        road_height(q, hint, miss, x, y, k100);
         if (!miss) {
             seg = hint;
             return true;
@@ -94,34 +92,29 @@ bool stop_line_segment(const CourseQuery& q, const AiCourse& k, s32& seg, F x, F
     return false;
 }
 
-// 0x1F8F40: the road under a point: its height, surface index, pit-lane flag and the slope along / bank across the heading
+// 0x1F8F40: the road under a point: its height, surface index and the slope along / bank across the heading
 // from four probes half a metre away (one side alone when its opposite misses); false off the road.
 struct RoadFrame {
     F height, slope, bank;
-    s32 surface = 0, x32 = 0, flags = 0;
+    s32 surface = 0, x32 = 0;
 };
 bool road_frame(const Behaviour& bh, const CourseQuery& q, F x, F y, F heading, s32 seg, RoadFrame& out) {
     Ground g;
     g.x = x, g.h = k100, g.z = -y, g.seg = seg;
     q.ground(g);
     s32 hint = g.seg;
-    out.bank = k0, out.slope = k0;
-    if (g.miss) {
-        out.flags = 0, out.surface = 0, out.height = k0, out.x32 = 0;
-        return false;
-    }
+    if (g.miss) return false;
     const F centre = g.height;
     out.height = centre;
-    out.flags = g.flags & 1;
     out.surface = surface_index(g);
     out.x32 = g.x32;
     const F s = ee::sin(heading) * kHalf;
     const F c = ee::cos(heading) * kHalf;
     bool m1 = false, m2 = false, m3 = false, m4 = false;
-    const F h1 = height_at(q, hint, m1, x - s, y + c, k100);
-    const F h2 = height_at(q, hint, m2, x + s, y - c, k100);
-    const F h3 = height_at(q, hint, m3, x - c, y - s, k100);
-    const F h4 = height_at(q, hint, m4, x + c, y + s, k100);
+    const F h1 = road_height(q, hint, m1, x - s, y + c, k100);
+    const F h2 = road_height(q, hint, m2, x + s, y - c, k100);
+    const F h3 = road_height(q, hint, m3, x - c, y - s, k100);
+    const F h4 = road_height(q, hint, m4, x + c, y + s, k100);
     if ((m1 && m2) || (m3 && m4)) return false;
     if (m1) out.slope = atan2(bh, centre - h2, kHalf);
     else if (!m2) out.slope = atan2(bh, h1 - h2, k1);

@@ -87,13 +87,12 @@ void end_countdown(const RaceFlowInputs& in, RaceFlow& flow) {
 // 0x1EFDE8: a time `t` of the car with index byte `index` (F +0x3E8) not above the session's best (race info + 0x8BC) marks a
 // new record (race info + 0x4C) and, with a result (+0x40), posts 19. Only for the first car, outside replays, with the
 // race-flow byte clear and the data logger off.
-bool new_record(u8 index, u32 t, const RaceFlowInputs& in, RaceFlow& flow, std::vector<RaceEvent>& events) {
-    if (index != 0 || in.replay || in.flow != 0 || in.logger || t == kNoTime) return false;
+void new_record(u8 index, u32 t, const RaceFlowInputs& in, RaceFlow& flow, std::vector<RaceEvent>& events) {
+    if (index != 0 || in.replay || in.flow != 0 || in.logger || t == kNoTime) return;
     // NTSC: a time equal to the session's best is a new record; PAL's 0x1F0D60 asks for a lower one.
-    if (pal_rules(in, Rule::LapRecord) ? !(t < flow.session.lap) : flow.session.lap < t) return false;
+    if (pal_rules(in, Rule::LapRecord) ? !(t < flow.session.lap) : flow.session.lap < t) return;
     flow.record = 1;
     if (flow.result != 0) events.push_back(race_event(0x13, 0, 0));
-    return true;
 }
 
 // ---- the race display's events and the records ----------------------------------------------------------------------------
@@ -268,14 +267,13 @@ void licence_end(std::span<Car> cars, int i, u32 t, const RaceFlowInputs& in, Ra
         return shown();
     }
     s32 result = 0;
-    bool passed = false;
-    for (u32 k = 0; k < 5; ++k) {
-        const u32 limit = k >= 1 && k <= 3 ? in.licence_times[k - 1] : 0;
+    for (u32 k = 0; k < 4; ++k) { // (the last 0 cannot pass where the first did not)
+        const u32 limit = k >= 1 ? in.licence_times[k - 1] : 0;
         if (limit < t) continue;
-        result = s32(k + 1), passed = true;
+        result = s32(k + 1);
         break;
     }
-    if (passed) {
+    if (result != 0) {
         if (in.flow != 0) {
             events.push_back(race_event(5, c.index, 2));
             return shown();
@@ -646,7 +644,7 @@ void race_mode_sector_order(std::span<Car> cars, int i, s32 lap, s32 sector, u32
         return;
     }
     const s32 n = o.count[s], shown = o.shown[s];
-    if (n < 0 || n >= 8) return; // (cannot happen: each car reaches a sector once a lap, and a race has at most 8)
+    if (n < 0 || n >= 8) return; // (a sector's order holds 8 places: a ninth car on the same lap is not posted)
     s32 p = n; // the place by its time, not before the cars already posted
     if (n != shown && shown < n && t < o.time[s][size_t(n - 1)]) {
         p = n - 1;

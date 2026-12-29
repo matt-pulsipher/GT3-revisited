@@ -336,7 +336,6 @@ struct Mpeg2Decoder::Impl {
     // Called on the first slice of a picture, once all extensions are known.
     void begin_picture() {
         started = true;
-        decode_this = false;
         bool ok = d.seq_.valid && mpeg2 && have_pic_ext && pic_structure == 3 &&
                   (pic_type == kI || pic_type == kP || pic_type == kB);
         if (ok && pic_type == kP && bwd < 0) ok = false; // no reference yet
@@ -442,8 +441,7 @@ struct Mpeg2Decoder::Impl {
         }
         reset_dc();
         reset_pmv();
-        int mb_x = -1;
-        bool first = true;
+        int mb_x = -1; // (before the slice's first macroblock)
         const VlcTable& mba = vlc_mb_address_increment();
         for (;;) {
             int inc = 0;
@@ -456,9 +454,8 @@ struct Mpeg2Decoder::Impl {
                 }
                 if (br.exhausted()) throw FormatError("MPEG-2: slice overrun");
             }
-            if (first) {
+            if (mb_x < 0) {
                 mb_x = inc - 1;
-                first = false;
             } else {
                 for (int k = 1; k < inc; ++k)
                     if (mb_x + k < mb_w) skipped_macroblock(mb_x + k, mb_y);

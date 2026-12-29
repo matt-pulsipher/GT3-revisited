@@ -77,7 +77,6 @@ struct CinemaFluidWheel {
     float surface_kind = 0.0f; // 0 wet, 1 snow, 2 dirt, 3 dry (smoke)
     float side_sign = 1.0f;    // -1 left, 1 right
     float is_rear = 1.0f;      // 0 front, 1 rear
-    float road_light = 1.0f;
     float slip_angle = 0.0f;
     int car_slot = 0; // its car in CinemaFluidFrame::cars (whose box does not push the wheel's spray aside)
 };
@@ -155,6 +154,7 @@ struct CinemaOptions {
     // This frame's spray input (tier4), not owned.
     const CinemaFluidFrame* fluid = nullptr;
 
+    bool operator==(const CinemaOptions&) const = default;
     bool any() const { return tier1 || tier2 || tier3 || tier4; }
     bool needs_aux() const { return (tier2 && (gtao || motion_blur || bokeh_dof)) || tier3 || (tier4 && volumetric_spray); }
 };
@@ -382,7 +382,6 @@ private:
     SDL_GPUTexture* spray_reveal_ = nullptr;  // the mist's transmittance (RGBA8), the product of (1 - alpha)
     int spray_w_ = 0, spray_h_ = 0;
     bool spray_failed_ = false;
-    float spray_time_ = 0.0f;
 
     // The cars' shadow maps (D32_FLOAT), around the followed car, and the half-resolution shadow picture they give,
     // blurred bilaterally:
@@ -396,7 +395,7 @@ private:
     SDL_GPUTexture* sh_blur_ = nullptr; // half-res RGBA8, blurred across and down
 
     // Per-resolution render targets
-    SDL_GPUTexture* aux_dn_ = nullptr;    // dn_fmt_: view_normal.xyz + linear_depth
+    SDL_GPUTexture* aux_dn_ = nullptr;    // dn_fmt_: view_normal.xyz (* 0.5 + 0.5), w 1 (depth: aux_depth_)
     SDL_GPUTexture* aux_vm_ = nullptr;    // RGBA16F: velocity.xy + roughness + mat_class
     SDL_GPUTexture* aux_alb_ = nullptr;   // RGBA8: surface albedo + metallic/road mask
     SDL_GPUTexture* aux_depth_ = nullptr;  // D32F, one sample per pixel, reversed Z

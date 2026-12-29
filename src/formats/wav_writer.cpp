@@ -16,7 +16,9 @@ void put32(u8* p, u32 v) {
 }
 void put16(u8* p, u16 v) { p[0] = u8(v), p[1] = u8(v >> 8); }
 
-void header(u8 (&h)[44], u32 rate, u32 channels, u64 bytes) {
+} // namespace
+
+void wav_header(u8* h, u32 rate, u32 channels, u64 bytes) {
     const u32 data = u32(std::min<u64>(bytes, 0xFFFFFFFFull - 36));
     std::memcpy(h, "RIFF", 4);
     put32(h + 4, 36 + data);
@@ -32,15 +34,13 @@ void header(u8 (&h)[44], u32 rate, u32 channels, u64 bytes) {
     put32(h + 40, data);
 }
 
-} // namespace
-
 bool WavWriter::open(const std::string& path, u32 rate, u32 channels) {
     close();
     io_ = host_open_read_write(path);
     if (!io_) return false;
     rate_ = rate, channels_ = channels, bytes_ = 0, failed_ = false;
     u8 h[44];
-    header(h, rate_, channels_, 0);
+    wav_header(h, rate_, channels_, 0);
     if (SDL_WriteIO(io_, h, sizeof h) != sizeof h) failed_ = true;
     return !failed_;
 }
@@ -57,7 +57,7 @@ bool WavWriter::write(const s16* samples, size_t count) {
 bool WavWriter::close() {
     if (!io_) return true;
     u8 h[44];
-    header(h, rate_, channels_, bytes_);
+    wav_header(h, rate_, channels_, bytes_);
     bool ok = !failed_ && SDL_SeekIO(io_, 0, SDL_IO_SEEK_SET) == 0 && SDL_WriteIO(io_, h, sizeof h) == sizeof h;
     ok = SDL_CloseIO(io_) && ok;
     io_ = nullptr;

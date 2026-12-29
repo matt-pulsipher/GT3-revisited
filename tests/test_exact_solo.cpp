@@ -536,9 +536,8 @@ TEST(exact_game_analysis) {
     if (const char* dir = std::getenv("GT3R_ANALYZER_REPLAYS"))
         for (const SoloRun* s : {&a, &b}) {
             race::Replay r;
-            r.course = ev->course, r.car = car, r.event.clear();
+            r.course = ev->course, r.car = car;
             r.kind = race::ReplayKind::TimeTrial, r.laps = 1;
-            r.tick_hz = 60.0;
             r.inputs.assign(s->record->frames, sim::ControlInputs{});
             r.exact = s->record;
             const std::optional<std::string> path = race::save_replay(r, dir);

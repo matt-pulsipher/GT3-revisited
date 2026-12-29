@@ -105,7 +105,6 @@ class Build(vm.Prog):
         super().__init__(path)
         A, R = self.analysis, self.rtti
         self.name = name or os.path.basename(path)
-        self.path = path
         self.mem_end = A.mem_end
         self.strings = {a: s for a, s in A.strings.items() if len(s) >= 4}
         self.fnames = {s: f.label() for s, f in A.functions.items()}
@@ -231,11 +230,8 @@ class Build(vm.Prog):
                 val.pop(rs, None)  # added to something: an offset or an address, not a value of the source
                 val.pop(rt, None)
             # whatever else reads a built value uses it as a constant; a register written loses what it held
-            if op == 0 and k not in (Insn.JR, Insn.JALR):
-                for r in (rs, rt):
-                    if r in val:
-                        settle(r)
-            elif op in (0x08, 0x0A, 0x0B, 0x0C, 0x0E, 0x18, 0x1C) or k == Insn.BRANCH:
+            if (op == 0 and k not in (Insn.JR, Insn.JALR)) or (
+                    op in (0x08, 0x0A, 0x0B, 0x0C, 0x0E, 0x18, 0x1C) or k == Insn.BRANCH):
                 for r in (rs, rt):
                     if r in val:
                         settle(r)
@@ -270,10 +266,7 @@ def similarity(fa, fb):
     r = min(fa.size, fb.size) / max(fa.size, fb.size, 4)
     xa, xb = fa.arith(), fb.arith()
     ta, tb = sum(xa), sum(xb)
-    if ta or tb:
-        fp = 1.0 - sum(abs(x - y) for x, y in zip(xa, xb)) / max(ta + tb, 1)
-    else:
-        fp = 1.0
+    fp = 1.0 - sum(abs(x - y) for x, y in zip(xa, xb)) / max(ta + tb, 1)
     ca, cb = fa.consts, fb.consts
     cs = len(ca & cb) / len(ca | cb) if ca or cb else 1.0
     na, nb = len(fa.calls) + fa.jalr, len(fb.calls) + fb.jalr
@@ -926,7 +919,6 @@ class Layout:
                             if d == 0:
                                 self._down[p].add(("arg", ev[2], k))
                                 self._up[("arg", ev[2], k)].add(p)
-        strong = {seed}
         seen = {seed}
         todo = [seed]
         while todo:
@@ -935,14 +927,11 @@ class Layout:
                 if c not in seen:
                     seen.add(c)
                     if self.accA.extent[c] >= 4 * BIG_STRUCT and c[1] not in self.A.libs:
-                        strong.add(c)
                         todo.append(c)
-            if n in strong:
-                for c in self._up[n]:
-                    if c not in seen:
-                        seen.add(c)
-                        strong.add(c)
-                        todo.append(c)
+            for c in self._up[n]:
+                if c not in seen:
+                    seen.add(c)
+                    todo.append(c)
         return seen
 
     @staticmethod
@@ -1034,7 +1023,7 @@ class Chain:
         return out
 
     def composed(self, k):
-        """({start in build 0: start in build k}, taken) through the steps."""
+        """{start in build 0: start in build k} through the steps."""
         m = {}
         for a in self.builds[0].funcs:
             b = self.follow(a, k)[-1]
@@ -1043,7 +1032,7 @@ class Chain:
         return m
 
     def how(self, a, k):
-        """How a was followed to build k (the weakest step) and the confidence (the product)."""
+        """How a was followed to build k (the first step not matched by code, else the first) and the confidence (the product)."""
         conf, hows = 1.0, []
         for st in self.steps[:k]:
             if a not in st.fmap:

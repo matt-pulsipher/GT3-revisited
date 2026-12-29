@@ -21,10 +21,8 @@ namespace gt3r::race {
 
 namespace {
 
-u64 hash_bytes(ByteSpan b) { return record_hash(b); } // (RaceCourse::file_hash is the same hash)
-
 // 8 bytes a step, for the course cache's check that a file is the one it holds. Never stored, so free to differ from
-// hash_bytes (which the race records' data fingerprint keeps).
+// record_hash (which the race records' data fingerprint keeps; RaceCourse::file_hash is the same hash).
 u64 quick_hash(ByteSpan b) {
     u64 h = 0x9E3779B97F4A7C15ull ^ u64(b.size());
     auto mix = [&h](u64 w) {
@@ -121,7 +119,7 @@ std::shared_ptr<const ex::ProgramData> exact_program_data(const Vfs& vfs, std::s
         if (error) *error = "the disc's program (CORE.GT3) cannot be read";
         return nullptr;
     }
-    const u64 k = hash_bytes(*core);
+    const u64 k = record_hash(*core);
     if (k != key) {
         key = k;
         Decoded d = decode_program(*core);
@@ -172,7 +170,7 @@ std::shared_ptr<const ex::RaceCourse> exact_course(ByteSpan file, const std::str
     static const ex::ProgramData* key_data = nullptr;
     static std::shared_ptr<const ex::RaceCourse> course;
     std::lock_guard<std::mutex> lock(g_mutex);
-    const u64 k = quick_hash(file) ^ hash_bytes(ByteSpan(reinterpret_cast<const u8*>(label.data()), label.size()));
+    const u64 k = quick_hash(file) ^ record_hash(ByteSpan(reinterpret_cast<const u8*>(label.data()), label.size()));
     // (and the program by its fingerprint: another disc's program data may be made where a closed one's was)
     const u64 program = d.fingerprint();
     if (k != key || key_data != &d || key_program != program || !course) {
@@ -192,6 +190,16 @@ std::string exact_base_car(const data::CarDatabase& db, const std::string& label
     if (const data::CarVariant* v = db.variant(label)) return v->car;
     for (const data::CarVariant& v : db.arcade_cars())
         if (v.label == label || v.label == "_" + label) return v.car;
+    return {};
+}
+
+std::string menu_base_car(const data::CarDatabase& db, const std::string& id) {
+    for (const std::string& l : {id, "_" + id}) {
+        if (db.car(l)) return l;
+        if (const data::CarVariant* v = db.variant(l)) return v->car;
+        for (const data::CarVariant& v : db.arcade_cars())
+            if (v.label == l && db.car(v.car)) return v.car;
+    }
     return {};
 }
 
@@ -272,14 +280,14 @@ constexpr u64 kElectricDriveVersion = 0xE1EC7D01;
 
 u64 exact_data_fingerprint(const data::CarDatabase& db, std::span<const ex::StartEntry> entries, ByteSpan course_file,
                            const std::shared_ptr<const ex::RaceCourse>& course) {
-    u64 h = course ? course->file_hash : hash_bytes(course_file);
+    u64 h = course ? course->file_hash : record_hash(course_file);
     std::map<const ByteSpan*, u64> hashed; // (cars share most of their parts' records)
     auto mix = [&](data::TableId t, u64 id) {
         const ByteSpan* r = id ? db.record(t, id) : nullptr;
         u64 v = 0;
         if (r) {
             const auto [it, fresh] = hashed.try_emplace(r);
-            if (fresh) it->second = hash_bytes(*r);
+            if (fresh) it->second = record_hash(*r);
             v = it->second;
         }
         h = (h ^ v) * 1099511628211ull;

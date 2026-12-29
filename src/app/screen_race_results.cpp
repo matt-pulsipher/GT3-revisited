@@ -8,15 +8,6 @@
 
 namespace gt3r::race_screen {
 
-// Game text cut to ASCII (a lead byte becomes '-'), for text drawn with the UTF-8 path.
-std::string RaceScreen::ascii(const std::string& s) {
-    std::string out;
-    for (unsigned char c : s)
-        if (c < 0x80) out += char(c);
-        else if ((c & 0xC0) == 0xC0) out += '-';
-    return out;
-}
-
 // Game text (race::result_car_name): every consumer draws it with the game font.
 std::string RaceScreen::car_display_name(const std::string& label, bool full) const {
     return race::result_car_name(db_, label, full);
@@ -156,22 +147,16 @@ menu::flow::GameResult RaceScreen::build_result() const {
             r.total_time = r.finished ? license_.time() : -1;
         }
     }
-    // Finishing order as indices into rq.opponents (-1 = the player), when GameResult has it.
-    [&](auto& res) { // generic: compiles whether or not GameResult has `order` yet
-        if constexpr (requires { res.order; }) {
-            if (field_)
-                for (const RaceField::Standing& st : field_->standings())
-                    if (st.car >= -1) res.order.push_back(st.car);
-        }
-    }(r);
+    // Finishing order as indices into rq.opponents (-1 = the player).
+    if (field_)
+        for (const RaceField::Standing& st : field_->standings())
+            if (st.car >= -1) r.order.push_back(st.car);
     if (field_ && drawn_paints_.size() == size_t(field_->opponents()) + 1)
         r.opponent_paints.assign(drawn_paints_.begin() + 1, drawn_paints_.end());
     r.abandoned = abandoned_;
     r.started = !prerace_; // left from the pre-race menu (a free session ends back in it): no race
-    [&](auto& res) {
-        if constexpr (requires { res.records_done; }) res.records_done = any_run_recorded_;
-        if constexpr (requires { res.prize_shown; }) res.prize_shown = prize_shown_;
-    }(r);
+    r.records_done = any_run_recorded_;
+    r.prize_shown = prize_shown_;
     if (attract_) r.finished = !attract_interrupted_;
     if (machine_) { // machine tests: finished at the goal (the top-speed test: or by its pause EXIT);
                     // 0-400 m / 0-1000 m: the time to it
@@ -179,35 +164,26 @@ menu::flow::GameResult RaceScreen::build_result() const {
         r.position = r.finished ? 1 : 0;
         r.total_time = machine_time_test() ? machine_time_ : -1;
     }
-    [&](auto& res) {
-        if constexpr (requires { res.top_speed_kmh; }) res.top_speed_kmh = top_speed_kmh_;
-        if constexpr (requires { res.car_dirt; }) res.car_dirt = car_dirt_; // GT mode: the garage car's dirt after the race
-    }(r);
+    r.top_speed_kmh = top_speed_kmh_;
+    r.car_dirt = car_dirt_; // GT mode: the garage car's dirt after the race
     // Licence tests: the medal (GT mode records it as is) and why a run failed.
-    if (!license_event_.empty())
-        if (const data::Event* ev = db_.event(license_event_))
-            [&](auto& res) {
-                if constexpr (requires { res.license_medal; }) {
-                    res.license_medal = res.finished ? license_medal(license_times(*ev), res.total_time) : -1;
-                    res.failure = license_.failure();
-                    // A finished run earlier in this visit (then Retry, Replay...): its result.
-                    if (best_license_ && (!res.finished || (best_license_->medal >= 0 &&
-                                                            (res.license_medal < 0 || best_license_->medal < res.license_medal)))) {
-                        res.finished = true;
-                        res.position = 1;
-                        res.total_time = best_license_->time;
-                        res.license_medal = best_license_->medal;
-                        res.failure.clear();
-                    }
-                }
-            }(r);
-    if (!license_event_.empty())
-        [&](const auto& res) {
-            if constexpr (requires { res.license_medal; })
-                LOG_INFO("license result posted: %s medal %d time %.3f finished %d%s%s", license_event_.c_str(),
-                         res.license_medal, res.total_time, int(res.finished), res.failure.empty() ? "" : " failure ",
-                         res.failure.c_str());
-        }(r);
+    if (!license_event_.empty()) {
+        if (const data::Event* ev = db_.event(license_event_)) {
+            r.license_medal = r.finished ? license_medal(license_times(*ev), r.total_time) : -1;
+            r.failure = license_.failure();
+            // A finished run earlier in this visit (then Retry, Replay...): its result.
+            if (best_license_ && (!r.finished || (best_license_->medal >= 0 &&
+                                                  (r.license_medal < 0 || best_license_->medal < r.license_medal)))) {
+                r.finished = true;
+                r.position = 1;
+                r.total_time = best_license_->time;
+                r.license_medal = best_license_->medal;
+                r.failure.clear();
+            }
+        }
+        LOG_INFO("license result posted: %s medal %d time %.3f finished %d%s%s", license_event_.c_str(), r.license_medal,
+                 r.total_time, int(r.finished), r.failure.empty() ? "" : " failure ", r.failure.c_str());
+    }
     LOG_INFO("Race: result to the menus: %s started %d finished %d position %d/%d best %.3f laps %zu",
              r.mode.c_str(), int(r.started), int(r.finished), r.position, r.cars, r.best_lap, r.lap_times.size());
     return r;

@@ -283,12 +283,8 @@ class Rtti:
                     a += 8
                 self.vtables[vt] = v
                 c.vtables.append(v)
-                for cr in A.code_refs_to(vt):
-                    fn = A.func_at(cr.frm)
-                    if fn:
-                        c.ctor_dtor.add(fn.start)
                 # a vtable may also be addressed at entry 1 (some compilers point past the header)
-                for cr in A.code_refs_to(vt + 8):
+                for cr in A.code_refs_to(vt) + A.code_refs_to(vt + 8):
                     fn = A.func_at(cr.frm)
                     if fn:
                         c.ctor_dtor.add(fn.start)
@@ -313,7 +309,6 @@ class Rtti:
             f = A.functions.get(c.tf)
             if f and not f.name:
                 f.name = "__tf" + c.mangled
-                f.kind = "typeinfo"
         for v in self.vtables.values():
             cname = v.cls.name
             for n, (d, idx, pfn) in enumerate(v.entries[1:], 1):

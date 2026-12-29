@@ -13,22 +13,26 @@
 //   0x40 u32 checkpoint_count      u32 checkpoints_off -> 0x20-byte records
 //   0x48 u32 grid_a_off            u32 grid_b_off      -> lookup grids (triangles: RoadGrid; wall points)
 //   0x50 u32 extra_count           u32 extra_off       -> 0x20-byte records
-//   0x58 u32 0                     u32 end offset
+//   0x58 u32 lamp_count            u32 lamps_off       -> 0x20-byte lamp records (point-light courses; else 0, end)
 //
 // Segment record (0x40 bytes):
 //   u16 vertex_count, u16 triangle_count, u32 vertices_off, u32 triangles_off,
 //   u32 0, u32 checkpoints_off, u16 checkpoint_count, u16 neighbor_count, u16 neighbors[] (ascending), 0...
-//   vertices: {f32 x, y, z; u16 attrA, u16 attrB} (attrs /65535, usually 0xFFFF)
+//   vertices: {f32 x, y, z; u16 attrA, u16 attrB} (attrs /65535, usually 0xFFFF: lighting masks; on
+//   point-light courses attrA is a signed lamp index)
 //   triangles: {u16 a, b, c, 0; u16 material, 0; u16 flags, 0} (see docs/formats/course.md)
 //
 // Wall points form polylines: the first point of each polyline has the
-// point count in the low 16 bits of `tag`, the last has -count; bit 16 marks
-// special points (openings?). Typically: left wall, right wall, pit wall.
+// point count in the low 16 bits of `tag`, the last has -count, and the game
+// closes each one into a loop. Bit 16 marks a corner also tested against the
+// car's edges, bit 17 a sensor edge that only records crossings. Typically:
+// left wall, right wall, pit wall.
 //
-// Checkpoint record: {f32 x0, z0, x1, z1; f32 distance; f32 dir_x, dir_z; f32 ?}:
+// Checkpoint record: {f32 x0, z0, x1, z1; f32 distance; f32 dir_x, dir_z; f32 offset}:
 // a line across the road at `distance` metres from the start line, (dir_x,
 // dir_z) pointing against the direction of travel; the records are ~15 m
-// apart and form a ring around the track.
+// apart and form a ring around the track. `offset` is the line's plane offset,
+// -(dir . (x0, z0)).
 
 #include "base/bytes.h"
 
@@ -50,7 +54,7 @@ struct RoadTriangle {
     u32 edge_flags = 0;
     u32 surface = 0;
     u16 material = 0; // +0x08: surface material index (0 tarmac, 1, 2, ...)
-    u16 flags = 0;    // +0x0C: bit 0 rumble, bit 1 alternate material, bits 3-4 ...
+    u16 flags = 0;    // +0x0C: bit 0 pit lane, bit 1 wet road, bits 3-4 ...
 };
 
 struct RoadSegment {
@@ -60,7 +64,7 @@ struct RoadSegment {
     u16 unknown_a = 0, unknown_b = 0;
     std::vector<u16> wall_refs; // the u16 words from +0x10 to the next segment's vertices (checkpoint_ids, then padding)
     std::vector<u16> checkpoint_ids; // +0x10 / +0x14 (u16 count, unknown_a): the checkpoints the race progress query tries
-    std::vector<u32> vertex_attrs; // 4th word of each vertex: two u16 scalars (0xFFFF = 1.0)
+    std::vector<u32> vertex_attrs; // 4th word of each vertex: two u16 scalars (0xFFFF = 1.0; lighting or a lamp index)
     std::vector<u16> neighbours;   // adjacent segments (+0x16 count, +0x18 ids); prev/next
                                    // above are the first two entries of this list
     Vec3 bounds_min, bounds_max;
@@ -103,7 +107,7 @@ struct Checkpoint {
     float x0 = 0, z0 = 0, x1 = 0, z1 = 0;
     float distance = 0;
     float dir_x = 0, dir_z = 0;
-    float unknown = 0;
+    float unknown = 0; // the plane offset
 };
 
 struct WallPoint {
