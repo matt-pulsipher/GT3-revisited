@@ -40,7 +40,7 @@ struct Client::Impl {
     Transport transport;
     std::deque<Call> calls;
     std::future<Response> response;
-    std::string agent, path, username, message;
+    std::string agent, path, username, saved_user, message;
     bool interactive = false, remember = false, logging_in = false, loading = false, ready = false;
     Reader* disc = nullptr;
     Init initialize;
@@ -166,6 +166,7 @@ struct Client::Impl {
         if (result != RC_OK || !user) {
             if (result == RC_INVALID_CREDENTIALS || result == RC_EXPIRED_TOKEN) {
                 Account::forget(s.path);
+                s.saved_user.clear();
                 s.message = "Sign in again with your RetroAchievements username and password.";
             } else {
                 s.message = "Sign-in failed. Check your connection and try again.";
@@ -210,6 +211,7 @@ struct Client::Impl {
         }
         ram.reset();
         username.clear();
+        saved_user.clear();
         logging_in = loading = ready = false;
         clear_ui();
     }
@@ -239,6 +241,7 @@ void Client::sign_in(std::string_view username, std::string_view password, bool 
     auto& s = *impl_;
     if (!s.interactive || busy() || signed_in() || username.empty() || password.empty()) return;
     s.remember = remember;
+    s.saved_user.clear();
     if (!remember) Account::forget(s.path);
     s.login({std::string(username), {}}, std::string(password));
 }
@@ -255,6 +258,9 @@ void Client::retry() {
     if (!s.interactive || busy() || active()) return;
     if (signed_in()) return s.load();
     const Account account = Account::read(s.path);
+    // When a saved login cannot reach the server, let the player retry
+    // it or remove it without entering a password or restarting the app.
+    s.saved_user = account.username;
     if (!account.token.empty()) {
         s.remember = true;
         s.login(account, {});
@@ -296,7 +302,7 @@ void Client::reset_progress() { if (active()) rc_client_reset(impl_->client); }
 bool Client::busy() const { return impl_->loading || impl_->logging_in; }
 bool Client::signed_in() const { return !impl_->username.empty(); }
 bool Client::active() const { return impl_->ready; }
-const std::string& Client::account() const { return impl_->username; }
+const std::string& Client::account() const { return signed_in() ? impl_->username : impl_->saved_user; }
 const std::string& Client::status() const { return impl_->message; }
 
 std::vector<Achievement> Client::list() const {

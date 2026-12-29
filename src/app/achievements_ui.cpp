@@ -90,7 +90,7 @@ void Page::refresh(Client& client) {
 }
 
 int Page::count(const Client& client) const {
-    return client.signed_in() ? 2 + int(visible_.size()) : 4;
+    return client.account().empty() ? 4 : 2 + int(visible_.size());
 }
 
 bool Page::update(Client& client, SDL_Window* window, const MenuInput& m,
@@ -138,7 +138,7 @@ bool Page::update(Client& client, SDL_Window* window, const MenuInput& m,
     if (client.active() && rows_.selected == 0 && m.horizontal()) row = 0;
     if (row < 0) return false;
     error_.clear();
-    if (client.signed_in()) {
+    if (!client.account().empty()) {
         if (row == 1) asking_ = true, yes_ = false;
         else if (row == 0 && !active_) client.retry();
         else if (row == 0) {
@@ -164,7 +164,7 @@ void Page::render(Client& client, Ui& ui) {
     menu_header(ui, "RetroAchievements", "Casual Mode", &back_);
     const auto& p = ui.palette();
     auto body = menu_body(ui);
-    const bool signed_in = client.signed_in();
+    const bool has_account = !client.account().empty();
     const auto summary = active_ ? std::to_string(earned_) + " / " + std::to_string(items_.size()) + " unlocked" : "";
     ui.fill(body.x, body.y, body.w, 36, p.panel);
     const float width = summary.empty() ? 0 : Ui::measure(summary, 16) + 24;
@@ -176,7 +176,7 @@ void Page::render(Client& client, Ui& ui) {
     if (active_ && rows_.selected >= 2 && rows_.selected < count(client)) {
         const auto& a = items_[visible_[size_t(rows_.selected - 2)]];
         body = menu_message(ui, body, a.description, false, 5);
-    } else if (!signed_in) {
+    } else if (!has_account) {
         body = menu_message(ui, body, "Signing in shares game activity and unlocks with RetroAchievements. "
                             "Remember me saves a login token on this device. Your password is never saved.");
     } else if (active_ && visible_.empty()) {
@@ -185,17 +185,17 @@ void Page::render(Client& client, Ui& ui) {
     const float pitch = std::clamp(std::floor(body.h / 4), ui.touch() ? 44.0f : 36.0f, 52.0f);
     rows_.draw(ui, body, count(client), [&](int i, UiRect box, bool selected, bool pressed) {
         std::string name, value;
-        if (!signed_in) {
+        if (!has_account) {
             const char* fields[] = {"Username", "Password", "Remember me", "Sign in"};
             name = fields[i];
             if (i == 0) value = field_ == 0 ? input_ + "_" : username_;
             if (i == 1) value = field_ == 1 ? mask(input_) + "_" : mask(password_);
             if (i == 2) value = remember_ ? "Yes" : "No";
         } else if (i == 0) {
-            name = active_ ? "Show achievements" : "Retry";
+            name = active_ ? "Show achievements" : client.signed_in() ? "Retry" : "Retry sign-in";
             if (active_) value = kFilters[filter_];
         } else if (i == 1) {
-            name = "Sign out";
+            name = client.signed_in() ? "Sign out" : "Forget saved login";
             value = client.account();
         } else {
             const auto& a = items_[visible_[size_t(i - 2)]];

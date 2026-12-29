@@ -48,7 +48,7 @@ public:
     bool busy() const;
     bool signed_in() const;
     bool active() const;
-    const std::string& account() const;
+    const std::string& account() const; // display name, including a saved login while offline
     const std::string& status() const;
     std::vector<Achievement> list() const;
     const Notice* notice() const;
