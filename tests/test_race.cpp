@@ -612,6 +612,17 @@ TEST(race_tyre_smoke_fog) {
     CHECK(near(TyreSmoke::fog_share(v, 1.0f), 0.2f, 1e-5f));
 }
 
+// What a puff covers of the picture (TyreSmoke::layers adds them up): its square, the part within the view.
+TEST(race_tyre_smoke_share_of_picture) {
+    const render::Mat4 view = render::Mat4::identity(), proj = render::perspective(1.5707963f, 1.0f, 0.1f, 1000.0f); // 90 degrees, square
+    CHECK(near(TyreSmoke::share_of_picture(view, proj, {0, 0, -10}, 10), 1.0f, 1e-4f)); // edge to edge
+    CHECK(near(TyreSmoke::share_of_picture(view, proj, {0, 0, -10}, 5), 0.25f, 1e-4f));
+    CHECK(near(TyreSmoke::share_of_picture(view, proj, {0, 0, -10}, 40), 1.0f, 1e-4f)); // (never over the whole picture)
+    CHECK(near(TyreSmoke::share_of_picture(view, proj, {10, 0, -10}, 5), 0.125f, 1e-4f)); // half of it past the edge
+    CHECK(TyreSmoke::share_of_picture(view, proj, {30, 0, -10}, 5) == 0.0f);
+    CHECK(TyreSmoke::share_of_picture(view, proj, {0, 0, 10}, 5) == 0.0f); // behind the eye
+}
+
 TEST(race_fixed_step) {
     FixedStep f(60.0);
     CHECK(f.advance(1.0 / 30.0) == 2);

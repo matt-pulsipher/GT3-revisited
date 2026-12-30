@@ -114,6 +114,24 @@ float TyreSmoke::farthest(const render::Vec3& eye) const {
     return far;
 }
 
+float TyreSmoke::share_of_picture(const render::Mat4& view, const render::Mat4& proj, const render::Vec3& pos, float size) {
+    const render::Vec3 e = view.transform_point(pos);
+    const float w = proj.at(3, 0) * e.x + proj.at(3, 1) * e.y + proj.at(3, 2) * e.z + proj.at(3, 3);
+    if (w <= 1e-3f) return 0;
+    auto share = [&](int a, float at) { // of an axis, -1 .. 1, the part the square lies on
+        const float c = (proj.at(a, a) * at + proj.at(a, 2) * e.z + proj.at(a, 3)) / w, r = std::fabs(proj.at(a, a)) * size / w;
+        return 0.5f * std::max(0.0f, std::min(c + r, 1.0f) - std::max(c - r, -1.0f));
+    };
+    return share(0, e.x) * share(1, e.y);
+}
+
+float TyreSmoke::layers(const render::Mat4& view, const render::Mat4& proj, const render::Vec3& eye, const View& v) const {
+    float sum = 0;
+    for (const Puff& p : puffs_)
+        if (p.live && visible(v, render::dot(p.pos - eye, v.forward), p.size)) sum += share_of_picture(view, proj, p.pos, p.size);
+    return sum;
+}
+
 void TyreSmoke::emit(const render::Vec3& contact, int surface_index, float intensity, float sun, bool right_side) {
     if (!gpu_ || intensity <= 0.001f) return;
     int c = surface_class(surface_index);
