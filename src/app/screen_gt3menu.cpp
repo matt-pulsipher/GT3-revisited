@@ -247,10 +247,19 @@ public:
             ui.footer("{Triangle}: back");
             return;
         }
+        // A demo can pop before the menu's first update. Keep its black frame across the
+        // whole window instead of presenting the previous menu canvas for that one frame.
+        if (in_game_ && flow_->attract()) {
+            ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0, 255});
+            return;
+        }
         draw_frame(app);
         // 4:3 picture in the middle of the game area.
         const UiRect pic = ui.picture43();
         const SDL_FRect dst{pic.x, pic.y, pic.w, pic.h};
+        // Between attract steps the whole window is black, as the race's loading screen is: the bars beside the 4:3
+        // picture would frame a black box (issue 634). The picture still draws (the "still loading" square).
+        if (attract_gap_ && transition_.active()) ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0, 255});
         if (frame_) SDL_RenderTexture(app.renderer(), canvas_.shown(frame_), nullptr, &dst);
         const char* dbg_env = std::getenv("GT3R_GT3MENU_DEBUG");
         const bool debug = (dbg_env && *dbg_env && *dbg_env != '0') ||
@@ -622,6 +631,7 @@ private:
         if (auto t = flow_->take_transition()) {
             transition_.start(*t);
             if (cover_transition_) transition_.cover();
+            attract_gap_ = cover_transition_;
             cover_transition_ = false;
         }
         if (auto mv = flow_->take_movie()) start_movie(app, *mv);
@@ -853,6 +863,7 @@ private:
     bool in_game_ = false;
     bool course_ahead_ = false; // the pending race's course asked for (build_course_ahead)
     bool cover_transition_ = false; // the next transition starts black (back from an attract demo that goes on)
+    bool attract_gap_ = false;      // the running transition is that one: the whole window black
     bool movie_skipped_ = false, attract_movie_ = false; // the flow's movie on screen: ended by a button; an attract step
     bool frozen_ = false;
     std::deque<std::pair<MenuKeys, MenuKeys>> script_; // GT3R_GT3MENU_SCRIPT: player 1's and player 2's keys a frame
