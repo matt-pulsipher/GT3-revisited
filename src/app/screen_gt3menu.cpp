@@ -160,6 +160,9 @@ public:
             }
             attract_movie_ = false;
             flow_->game_finished();
+            // The attract sequence goes on (the next demo, the opening movie): no menu page comes between, the race
+            // exit's transition left the screen black and the next step loads under it (issue 634).
+            cover_transition_ = flow_->attract();
             achievement_menu(app, true);
             if (!script_.empty()) run_script(app);
         }
@@ -616,7 +619,11 @@ private:
         for (Message& m : messages_) --m.frames;
         messages_.erase(std::remove_if(messages_.begin(), messages_.end(), [](const Message& m) { return m.frames <= 0; }),
                         messages_.end());
-        if (auto t = flow_->take_transition()) transition_.start(*t);
+        if (auto t = flow_->take_transition()) {
+            transition_.start(*t);
+            if (cover_transition_) transition_.cover();
+            cover_transition_ = false;
+        }
         if (auto mv = flow_->take_movie()) start_movie(app, *mv);
         if (auto m = flow_->take_music()) {
             menu_music_ = *m;
@@ -845,6 +852,7 @@ private:
     std::vector<std::pair<SDL_FPoint, float>> wheels_;
     bool in_game_ = false;
     bool course_ahead_ = false; // the pending race's course asked for (build_course_ahead)
+    bool cover_transition_ = false; // the next transition starts black (back from an attract demo that goes on)
     bool movie_skipped_ = false, attract_movie_ = false; // the flow's movie on screen: ended by a button; an attract step
     bool frozen_ = false;
     std::deque<std::pair<MenuKeys, MenuKeys>> script_; // GT3R_GT3MENU_SCRIPT: player 1's and player 2's keys a frame
