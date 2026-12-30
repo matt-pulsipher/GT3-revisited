@@ -98,6 +98,7 @@ public:
         struct Sphere {
             Vec3 center;
             float radius = 0;
+            Vec3 half; // the box about the same centre: half its sides
             bool operator==(const Sphere&) const = default;
         };
         std::vector<Sphere> primitive_spheres; // parallel to `primitives`
@@ -165,7 +166,7 @@ public:
         if (pad <= 0.0f || mesh_index >= meshes_.size()) return;
         note_gpu_change();
         meshes_[mesh_index].radius += pad;
-        for (auto& s : meshes_[mesh_index].primitive_spheres) s.radius += pad;
+        for (auto& s : meshes_[mesh_index].primitive_spheres) s.radius += pad, s.half = s.half + Vec3{pad, pad, pad};
     }
     // The meshes of GTM1 node `node` (MeshInfo::node) as indices into meshes(), in model order
     // (DrawItem::nodes); empty when it has none.

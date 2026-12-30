@@ -220,6 +220,7 @@ render::DrawOptions WetRoad::buffer_options(const render::DrawOptions& main) con
     o.fixed_width = o.fixed_height = 0;
     o.cull = render::CullMode::None; // pre-mirrored scenery and mirrored cars
     o.quantize_rgb5 = false;
+    o.sample_cull = true; // (most parts of the cars further off)
     // The buffer's fog: Env0 +0xC40 (the +0x60 layout; b >= 1 = none).
     o.fog = p_.fog_b < 1.0f;
     o.fog_gt3 = true;

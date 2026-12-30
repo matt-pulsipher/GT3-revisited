@@ -81,6 +81,7 @@ void assemble(const std::vector<scene::Mesh>& meshes, size_t texture_count, bool
                     lo[k] = std::min(lo[k], m.vertices[idx[i]].pos[k]), hi[k] = std::max(hi[k], m.vertices[idx[i]].pos[k]);
             GpuModel::MeshInfo::Sphere sp;
             sp.center = {(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
+            sp.half = {(hi[0] - lo[0]) * 0.5f, (hi[1] - lo[1]) * 0.5f, (hi[2] - lo[2]) * 0.5f};
             float r2 = 0;
             u8 min_a = 255;
             for (u32 i = 0; i < q.index_count; ++i) {
