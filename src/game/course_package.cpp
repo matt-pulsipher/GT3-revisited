@@ -3,6 +3,7 @@
 #include "base/file.h"
 #include "base/log.h"
 #include "base/sha256.h"
+#include "base/zstd.h"
 #include "formats/course/course_recipe.h"
 #include "formats/course/course_weather.h"
 #include "formats/png_reader.h"
@@ -88,10 +89,37 @@ Bytes read_local(const std::string& root, const std::string& path, size_t limit)
     return file->read_at(0, size_t(file->size()));
 }
 
-Bytes picture(ByteSpan data) {
+// Canonical picture payload for the wire package: width, height, and zstd-compressed RGBA
+// pixels. Avoids encoding PNGs with system zlib (zlib vs zlib-ng produce different deflate
+// streams for identical pixels, which would make hosts and clients disagree on the package hash).
+Bytes pack_picture(const PngImage& p) {
+    net::Writer w;
+    w.u32_(p.width);
+    w.u32_(p.height);
+    const ByteSpan raw(reinterpret_cast<const u8*>(p.rgba.data()), p.rgba.size() * 4);
+    const Bytes compressed = deflate_zstd(raw);
+    w.bytes(compressed);
+    if (w.data.size() > kMaxPng) throw FormatError("course picture exceeds 4 MiB");
+    return std::move(w.data);
+}
+
+Bytes pack_picture(ByteSpan data) {
     const auto size = png_size(data);
     if (!size || size->first > kPictureSize || size->second > kPictureSize) throw FormatError("invalid course picture");
-    const PngImage p = decode_png(data, kPictureSize);
+    return pack_picture(decode_png(data, kPictureSize));
+}
+
+Bytes unpack_picture(ByteSpan data) {
+    net::Reader r(data);
+    const u32 width = r.u32_(), height = r.u32_();
+    if (!r.ok() || !width || !height || width > kPictureSize || height > kPictureSize || !r.remaining())
+        throw FormatError("invalid course picture");
+    const Bytes raw = inflate_zstd(r.bytes(r.remaining()), size_t(width) * height * 4);
+    PngImage p{width, height, std::vector<u32>(size_t(width) * height)};
+    std::copy(raw.begin(), raw.end(), reinterpret_cast<u8*>(p.rgba.data()));
+    const Bytes canonical = pack_picture(p);
+    if (!std::equal(data.begin(), data.end(), canonical.begin(), canonical.end()))
+        throw FormatError("unexpected course picture data");
     return encode_png(p.width, p.height, p.rgba);
 }
 
@@ -157,10 +185,8 @@ ModPackage inputs(IniDocument& ini, const CourseFormat& format, const std::strin
             if (art) {
                 if (wire) {
                     const ByteSpan bytes = field(*wire, kMaxPng);
-                    Bytes png = picture(bytes);
-                    if (!std::equal(bytes.begin(), bytes.end(), png.begin(), png.end())) throw FormatError("unexpected course picture data");
-                    add(dest, std::move(png), kMaxPng);
-                } else add(dest, picture(read_local(root, path, kMaxPng)), kMaxPng);
+                    add(dest, unpack_picture(bytes), kMaxPng);
+                } else add(dest, pack_picture(read_local(root, path, kMaxPng)), kMaxPng);
             } else {
                 const bool drivers = format.separate_drivers && (key == "base" || key == "road");
                 const bool use_drivers = drivers && (key == "road" || !ini.get("parts", "road"));
