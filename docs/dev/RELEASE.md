@@ -27,9 +27,10 @@ builds no APKs. `<relay host>` below is the relay's SSH target.
    re-run the failed jobs of the run named by `checked`
    (`gh run rerun <id> --failed`), then re-run `checked`. The only exception is
    [a confirmed Mac runner shortage](#mac-runner-shortages).
-6. **Relay first, if needed.** If the rendezvous protocol or the relay changed:
-   `tools/gt3r-relay/deploy.sh <relay host>` (keeps the versions file). Old games
-   are refused until they update, so do this together with publishing. If the relay's
+6. **Relay first, if needed.** If the relay or rendezvous protocol changed, run
+   `tools/gt3r-relay/deploy.sh <relay host>`. This keeps the versions file.
+   If the new protocol rejects older clients, coordinate deployment with publication
+   so players can download the update immediately. If the relay's
    `stats:` line changed, check the patterns in `tools/relay-monitoring/relay-health.py`
    and re-run its `install.sh` ([relay monitoring](../../tools/relay-monitoring/README.md)).
 7. **Publish.** The tag's CI run drafts the GitHub Release (packages,
@@ -41,12 +42,16 @@ builds no APKs. `<relay host>` below is the relay's SSH target.
    `.github/workflows/discord.yml` then mentions `@everyone` on the project's Discord with the notes'
    opening paragraphs (secret `DISCORD_WEBHOOK_URL`). **Actions → discord → Run workflow** previews
    a published release's message without posting it.
-8. **Announce on the relay.** Online play between versions is only safe when nothing
-   that both games compute changed (race rules, physics, net messages): when in doubt,
-   min_online = latest, as below.
-   `tools/gt3r-relay/set-versions.sh <relay host> x.y.z [min_online]`
-   (min_online defaults to latest, so older games must update to play online; pass
-   the release URL as the 4th argument if the versions file was ever lost).
+8. **Announce on the relay.** Once the downloads are live, run
+   `tools/gt3r-relay/set-versions.sh <relay host> x.y.z` for GT3. For a coordinated
+   release, announce each game separately with its own version. Put `--game gt4r`
+   or `--game ttr` before the host for GT4 or TT.
+
+   The relay already keeps different major and minor versions in separate lobbies.
+   The script preserves each game's existing `min_online` and download URL. Raise
+   the minimum explicitly if a protocol change requires older players to update.
+   When adding a game for the first time, supply both the minimum and the release
+   URL after the version. See [Versions and updates](ONLINE.md#versions-and-updates).
 9. **Check.** A build of the new version with `GT3R_UPDATE_CHECK=1` and an
    isolated data folder (`portable.ini`) logs "Update check: this is x.y.z;
    latest x.y.z"; an older build shows the update dialog.

@@ -1,3 +1,54 @@
+# GT3 Revisited 0.12.0
+
+Use GT3’s built-in [GameBanana](https://gamebanana.com/games/26834) browser to find, install and update mods. Earn RetroAchievements in Casual Mode and check which challenges you have left. Custom events can now require pit stops and driver changes.
+
+**Before updating**, finish suspended races in the build that saved them. Your GT Mode saves carry over. Everyone in an online lobby needs 0.12.
+
+## Built-in GameBanana mod browser
+
+- In [Mods](MODDING.md#gamebanana-mods), select **Browse Mods** or press **R2** (**C** on a keyboard). On small screens, open **Mod tools**. Filter by category, search by title or author, sort by popularity or date and preview screenshots. **Download & review** shows where the files will go before you confirm (#936).
+- Choose **Check for updates** to review a newer version. Compatible single-mod updates keep your folder, per-disc preferences, priority and settings. The browser flags local edits and changes to the package layout before replacing files.
+- In **Mods**, select an installed mod and choose [Settings](MODDING.md#installed-mod-settings), or press **L2** (**Z** on a keyboard). The editor also works offline for ZIPs, copied folders and RecompLauncher installs. Adjust priority and shader parameters, reset one value or all defaults, then save or discard your edits.
+- Authors can add [switches, choices and sliders](MODDING.md#author-defined-settings) to a mod. Gold values mark settings you changed. Enabling a pack and approving its scripts are separate choices.
+
+## RetroAchievements in Casual Mode
+
+- Open **Setup & tools → RetroAchievements** on the home menu or **Settings → General → RetroAchievements → Casual Mode**. Sign in, wait for the unlocked count, then start a challenge. Filter by **All**, **Locked** or **Unlocked** to check progress (#937).
+- Casual Mode supports US, European and Japanese GT3 discs. Gran Turismo Concept remains playable without achievements. Unlocks come from live play. Loading a save, watching a demonstration or replaying a race cannot award previous wins. Hardcore and leaderboard submissions are disabled.
+
+## Racing and custom events
+
+- In offline fields of more than six cars, computer drivers slow for traffic ahead, give cars alongside more room and avoid cutting too far inside corners. Six-car fields and online races keep their existing driving rules. Thanks to @Alexun78 (#834).
+- Mod cars with custom gear ratios can now back up correctly even when the donor uses a gearbox calculated by the game. This also fixes reverse on affected electric conversions. Thanks to @Alexun78 (#892).
+- [Offline event rules](EVENT_RULES.md) let authors require tire service, set a relief driver for a particular stop and add time penalties for missed stops, contact or leaving the track. Penalties adjust the classification while lap times stay as driven. The *Two Stints* example appears in **GT Mode → Race map → Custom Events** once installed (#900).
+- Set tire wear to **1x**, **2x** or **4x** in a custom event file. Adjust computer drivers' corner speeds, braking, road position and behavior in traffic for the whole field, a single entry or a stretch of track. The changes stay with that event and its recordings (#928).
+
+## Race displays, cameras and replays
+
+- [Lua mods](OVERLAYS.md#try-an-example) can add shift lights, lap deltas, proximity radar or a timing tower. **Engine Curve Peaks** labels maximum power and torque on the Car database's **Power** tab. Approve each feature in the mod's settings, then choose **Save changes**. Scripts start off and changes to their code or permissions require fresh approval.
+- Offline, let **Race Director** follow battles in replays, use **Sense of Speed** to widen a driving view with speed or keep the car in frame with **Car Framing**. **Race Report** can export the last offline result (#900, #929).
+- Stepping back through a paused replay reuses nearby race states. The game keeps more seek points when memory allows. Replay lists read only the details they show. Exporting a sequence of PNG frames is faster (#881, #893, #875, #932).
+
+## Online battle
+
+- Under [Race rules → Race display mods](OVERLAYS.md#online-races), the host chooses **Off** (the default), **Player only** for instruments and lap timing, or **Full** to include opponents, gaps and race events. Set the rule before guests ready up. Each player installs and approves their own scripts. Camera control, results export and custom event rules remain offline.
+- The game keeps drawing while it looks up the server. Code joins can recover from a missed relay announcement. Lobby downloads adapt to the connection, and steady connections can start the countdown sooner (#889, #879, #871, #898).
+- The reverse-gear fix changes the physics data for some mod cars. Version 0.11 can reject the same car built by 0.12. The two versions race separately even though both use protocol 8. On LAN or by address, use the same full version.
+
+## Menus and controls
+
+The media viewers and sound tools are grouped under **Developer tools**. Remapped keys now trigger only their assigned actions. If you bind W to Up, pressing it in Settings only moves the selection up (#869).
+
+## Graphics and performance
+
+- Cars and wheels now block the glow of lights behind them. Hood and roof views no longer pick up dark wheel silhouettes from ray-traced lighting. Thanks to @Alexun78 and @MrGarapablo (#884, #939).
+- Metal prepares more shaders in parallel on first launch. Ray-tracing shaders compile in the background. The game reuses the paused picture and draws less often while minimized (#876, #890, #872, #896).
+- HD texture packs load faster. The game imports custom courses once, reads less from mod car models at startup and avoids rescanning unchanged music. Saving textures, photos and screenshots interrupts play less often.
+- Moving a save folder and opening a long list of saves are faster. Quick race, Event creator and Car database load menu pictures as you need them. Quitting no longer waits for background tasks to wake up.
+- The renderer builds on 32-bit ARM again. Thanks to @fsanches (#852).
+
+[All changes since 0.11.1](https://github.com/matt-pulsipher/GT3-revisited/compare/v0.11.1...v0.12.0)
+
 # GT3 Revisited 0.11.1
 
 This patch fixes an Android issue that could hold the game at 30 fps with a higher target selected. You can now choose **90 fps** or **120 fps** in **Settings → Display → Frame rate target** when your display offers the matching refresh rate at its current resolution.

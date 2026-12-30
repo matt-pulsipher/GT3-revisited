@@ -7,13 +7,44 @@
 #include "input/bindings.h"
 #include "vfs/gamebanana_install.h"
 #include "vfs/vfs.h"
+#include <chrono>
 #include <fstream>
 #include <future>
+
+#ifdef __MINGW32__
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 using namespace gt3r;
 using namespace gt3r::gb;
 namespace {
 namespace fs = std::filesystem;
+
+void age_download_directory(const fs::path& dir) {
+    constexpr auto age = std::chrono::hours(25);
+#ifdef __MINGW32__
+    // MinGW's last_write_time can read directory times but fails to set them.
+    // Win32 needs FILE_FLAG_BACKUP_SEMANTICS to open a directory for this.
+    HANDLE handle = CreateFileW(dir.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    CHECK(handle != INVALID_HANDLE_VALUE);
+    if (handle == INVALID_HANDLE_VALUE) return;
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    const u64 ticks = (u64(now.dwHighDateTime) << 32) | now.dwLowDateTime;
+    const u64 earlier = ticks - std::chrono::duration_cast<std::chrono::seconds>(age).count() * 10'000'000ULL;
+    const FILETIME modified{DWORD(earlier), DWORD(earlier >> 32)};
+    CHECK(SetFileTime(handle, nullptr, nullptr, &modified));
+    CloseHandle(handle);
+#else
+    fs::last_write_time(dir, fs::file_time_type::clock::now() - age);
+#endif
+    CHECK(fs::file_time_type::clock::now() - fs::last_write_time(dir) > std::chrono::hours(24));
+}
+
 Bytes blob(std::string_view text) {
     return {text.begin(), text.end()};
 }
@@ -993,9 +1024,8 @@ TEST(gamebanana_retry_while_cancelled_preview_is_removed) {
     const auto stale = cache / "gb-interrupted", backup = cache / "gb-recovery";
     fs::create_directory(stale);
     fs::create_directories(backup / "old-blue-sky");
-    const auto yesterday = fs::file_time_type::clock::now() - std::chrono::hours(25);
-    fs::last_write_time(stale, yesterday);
-    fs::last_write_time(backup, yesterday);
+    age_download_directory(stale);
+    age_download_directory(backup);
     for (int i = 0; i < 8; ++i) {
         auto cancelled = std::async(std::launch::async, [old = std::move(preview)]() mutable { old.reset(); });
         preview = s.stage();

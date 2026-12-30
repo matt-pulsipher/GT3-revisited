@@ -373,6 +373,7 @@ private:
         }
         data_ = std::make_shared<game::GtData>();
         if (!data_->load(menu::flow::vfs_reader(*app.vfs()))) LOG_WARN("Event creator: GT Mode data: %s", data_->error().c_str());
+        db_.set_maker_countries(game::maker_countries(data_->catalog, db_));
         const auto jis = disc_characters(*app.vfs());
         add_disc_cars(app, db_, jis, cars_);
         for (const data::Course& c : db_.courses())
@@ -2094,7 +2095,8 @@ private:
     PointerInput name_pointer_;
 
     PickerArt art_;
-    CarPicker car_picker_;
+    PickerFilter filter_;
+    CarPicker car_picker_{{"Event creator", false, true, &filter_}};
     CoursePicker course_picker_;
     PointerInput pointer_;
     HitList hits_;

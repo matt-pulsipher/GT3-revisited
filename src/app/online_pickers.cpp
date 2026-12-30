@@ -693,8 +693,14 @@ struct Gt3Side : PickerSide {
     bool draw_car(Ui&, const SDL_FRect& dst, const PickerCar& c, int paint) override {
         return turntable.draw(*app, dst, *db, c, paint, *art);
     }
-    std::vector<std::pair<std::string, std::string>> specs(const PickerCar& c) override {
-        std::vector<std::pair<std::string, std::string>> out;
+    PickerStats::Fields specs(const PickerCar& c) override { return figures(c, nullptr); }
+    PickerStats stock(const PickerCar& c) override {
+        PickerStats s;
+        s.details = figures(c, &s);
+        return s;
+    }
+    PickerStats::Fields figures(const PickerCar& c, PickerStats* stock) {
+        PickerStats::Fields out;
         const data::Car* dc = db->car(c.label);
         if (!dc) return out;
         auto spec = [&](const char* label, const std::string& value) { out.emplace_back(label, value); };
@@ -704,7 +710,20 @@ struct Gt3Side : PickerSide {
         if (category.starts_with("Class ")) category.erase(0, 6);
         spec("Class", category);
         if (sm.year) spec("Year", std::to_string(sm.year));
-        spec("Drive", ascii(sm.drive));
+        if (stock) {
+            static constexpr std::pair<std::string_view, const char*> countries[] = {
+                {"jp", "Japan"}, {"us", "USA"}, {"gr", "Germany"}, {"fr", "France"},
+                {"it", "Italy"}, {"uk", "UK"}, {"bel", "Belgium"}, {"aus", "Australia"},
+            };
+            const auto country = db->maker_country(*dc);
+            for (const auto& [region, name] : countries)
+                if (country == region) stock->category("Country", name);
+            stock->category("Drive", ascii(sm.drive));
+            if (const auto engine = db->engine(dc->parts[6])) stock->category("Engine", ascii(engine->layout));
+            stock->category("Aspiration", ascii(sm.aspiration));
+            stock->year = sm.year;
+            stock->weight = sm.weight_kg;
+        } else spec("Drive", ascii(sm.drive));
         // Power as the game's menus show it: a garage car's computed peak (parts and
         // condition), else the catalogue figure; truncated, in the language's unit.
         game::GtModeSession* gs = game::gt_mode_session();
@@ -718,8 +737,9 @@ struct Gt3Side : PickerSide {
             game::PowerPeak p = gs->gt().power_peak(gs->gt().state().garage[size_t(c.garage)]);
             spec("Power", std::to_string(game::display_power(p.ps, units)) + unit + " / " + std::to_string(p.rpm) + "rpm");
         } else if (sm.power_ps) {
-            spec("Power", std::to_string(game::display_power(float(sm.power_ps), units)) + unit +
-                              rpm(sm.power_rpm));
+            const int power = game::display_power(float(sm.power_ps), units);
+            if (stock) stock->power = power, stock->unit = game::power_unit(units);
+            spec("Power", std::to_string(power) + unit + rpm(sm.power_rpm));
         }
         if (sm.torque_kgfm > 0) {
             std::snprintf(buf, sizeof buf, "%.1f kgfm", double(sm.torque_kgfm));
@@ -753,6 +773,7 @@ struct CarPicker::Side : Gt3Side {};
 struct CoursePicker::Side : Gt3Side {};
 
 CarPicker::CarPicker() : side_(std::make_unique<Side>()) {}
+CarPicker::CarPicker(CarPages::Catalog catalog) : side_(std::make_unique<Side>()), pages_(std::move(catalog)) {}
 CarPicker::~CarPicker() = default;
 
 void CarPicker::open(App& app, PickerArt& art, const data::CarDatabase& db, const std::vector<PickerCar>& cars, int selected,

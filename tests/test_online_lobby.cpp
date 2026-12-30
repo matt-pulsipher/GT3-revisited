@@ -1202,6 +1202,106 @@ TEST(lobby_maker_entry_and_paint) {
     }
 }
 
+TEST(creator_picker_filter_sort_and_paint) {
+    struct Side : TestPictures {
+        int reads = 0;
+        PickerStats stock(const PickerCar& car) override {
+            ++reads;
+            PickerStats s;
+            s.category("Country", car.label == "D" ? "USA" : "Japan");
+            s.category("Drive", car.label == "B" ? "FR" : "4WD");
+            s.unit = "HP";
+            s.power = car.label == "A" ? 90 : car.label == "E" ? 0 : 250;
+            s.weight = car.label == "A" ? 1200 : 900;
+            return s;
+        }
+    } side;
+    const SoftwareCanvas canvas(800, 360);
+    side.r = canvas.renderer;
+    CHECK(side.r != nullptr);
+    if (!side.r) return;
+    Ui ui(side.r);
+    ui.landscape_layout(800, 360, 800, 360, {0, 0, 800, 360}, MenuDevice::Controller, 1);
+    const std::vector<PickerCar> cars{picker_car("A", "One"), picker_car("B", "One"), picker_car("C", "Two"),
+                                      picker_car("D", "Three"), picker_car("E", "Two")};
+    using Result = CarPages::Result;
+    using B = PadButton;
+    PickerFilter filter;
+    CarPages pages({"Opponent", false, true, &filter});
+    const auto press = [&](B button) {
+        side.press(button);
+        const auto result = pages.update();
+        pages.render(ui);
+        return result;
+    };
+    pages.open(side, cars, 1, 1, {});
+    pages.render(ui);
+    // Japan AND 4WD, highest power first. Cancel a nested choice first.
+    press(B::Square);
+    press(B::Cross);
+    press(B::Triangle);
+    press(B::Cross);
+    press(B::Down);
+    press(B::Cross);
+    press(B::Down);
+    press(B::Cross);
+    press(B::Down);
+    press(B::Cross);
+    press(B::Down);
+    press(B::Cross);
+    for (int i = 0; i < 3; ++i) press(B::Down);
+    press(B::Cross);
+    CHECK(!filter.active());
+    press(B::Down);
+    CHECK(press(B::Cross) == Result::None);
+    CHECK(filter.selected.size() == 2 && filter.order == PickerFilter::Order::Power && filter.descending);
+    CHECK(pages.car() == 2 && pages.paint() == 0);
+    press(B::Right);
+    CHECK(press(B::Cross) == Result::Chosen && pages.car() == 2 && pages.paint() == 1);
+    press(B::Down);
+    CHECK(pages.car() == 0);
+    press(B::Down);
+    CHECK(pages.car() == 4); // unpublished power sorts last
+    press(B::Down);
+    CHECK(pages.car() == 4 && side.reads == 5);
+    press(B::Triangle);
+    CHECK(pages.car() == 1 && pages.paint() == 1);
+    CHECK(press(B::Triangle) == Result::Cancelled);
+
+    // Another slot reuses the filters. A new sort keeps the preview and paint.
+    pages.open(side, cars, 2, 1, {});
+    press(B::Square);
+    press(B::Down);
+    press(B::Down);
+    press(B::Cross);
+    press(B::Up);
+    press(B::Cross);
+    press(B::Down);
+    press(B::Cross);
+    CHECK(!filter.descending && pages.car() == 2 && pages.paint() == 1);
+    press(B::Up);
+    CHECK(pages.car() == 0);
+    press(B::Down);
+    press(B::Down);
+    CHECK(pages.car() == 4);
+
+    // An empty intersection cannot confirm the pinned car. Reset restores all.
+    filter.selected = {{"Country", "USA"}, {"Drive", "FR"}};
+    pages.open(side, cars, 1, 1, {});
+    CHECK(press(B::Cross) == Result::None);
+    press(B::Square);
+    for (int i = 0; i < 4; ++i) press(B::Down);
+    press(B::Cross);
+    press(B::Triangle);
+    CHECK(filter.active());
+    press(B::Square);
+    for (int i = 0; i < 4; ++i) press(B::Down);
+    press(B::Cross);
+    press(B::Cross);
+    CHECK(!filter.active() && pages.car() == 1 && pages.paint() == 1);
+    CHECK(press(B::Cross) == Result::Chosen);
+}
+
 TEST(makers_first_catalog_and_empty_slots) {
     TestPictures side;
     const SoftwareCanvas canvas(800, 360);
