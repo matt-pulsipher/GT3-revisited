@@ -18,6 +18,10 @@ struct CourseInput {
     Bytes course, drivers; // the native course and, where separate, its computer drivers
 };
 
+// A game may also share menu fields in [course], [menu] and [pictures].
+// Only explicitly recognized picture keys can supply an input file.
+enum class CourseMenuField { Unknown, Text, Description, Picture };
+
 // The two games read different course formats. prepare converts a local glTF source to native data
 // before sending. check builds from the supplied files (empty reader: the actual mounted course),
 // validates the result as for a race, and returns the digest of the road. Both throw FormatError.
@@ -26,6 +30,7 @@ struct CourseFormat {
     bool separate_drivers;
     void (*prepare)(CourseInput&, const std::string& part, const Vfs&, const std::string& label);
     std::string (*check)(const Vfs&, const std::string& label, const IniDocument&, const CourseFileReader&);
+    CourseMenuField (*menu_field)(std::string_view section, std::string_view key) = nullptr;
 };
 
 const CourseFormat& gt3_course_format();
