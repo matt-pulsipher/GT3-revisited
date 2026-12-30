@@ -861,6 +861,9 @@ docs/specs/physics.md §8.
   (§10).
 - **After the stop** the wear is back to the fresh value, so the flags clear.
   The car re-arms only when its wear crosses the threshold again.
+- **Ours, more than six cars** (`RaceSetup::pit_room`, docs/dev/RACE.md): a car
+  that finds no free box as it crosses point 0 stays on the course, its request
+  kept, and tries again a lap later.
 - **Summary:** all CPU cars use one deterministic threshold. They pit
   earlier or later only because of their tire compound (wear rate, grip
   floor) and how much they slide.

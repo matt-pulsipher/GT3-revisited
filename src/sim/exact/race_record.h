@@ -50,6 +50,7 @@ struct RaceRecord {
     // RaceSetup::section). 11: RaceSetup::field_traffic. 12 adds offline event rules only to records that use them.
     static constexpr u32 kVersion = 11;
     static constexpr u32 kEventVersion = 12;
+    static constexpr u32 kPitRoom = 0x100; // with either of them: RaceSetup::pit_room (an older build refuses the record)
     gt3r::rules::Options behavior;
 
     // ---- the program and the course ----
@@ -76,6 +77,7 @@ struct RaceRecord {
     u32 road_addr = 0; // (version 2)
     MadeGrid made_grid = MadeGrid::Off; // (version 7; version 8: MadeGrid::On) RaceSetup::made_grid
     bool field_traffic = false;         // (version 11) RaceSetup::field_traffic
+    bool pit_room = false;              // (kPitRoom) RaceSetup::pit_room
     bool section = false;               // (version 10) RaceSetup::section
     float section_start = 0, section_finish = 0;
     std::vector<StartEntry> entries;

@@ -19,6 +19,42 @@ const F kSlowCorner = F::raw(0x3F4CCCCD);                           // $gp 0x350
 // 0x1F2EC8 (0x1F9DB8): the stop line's point k (from the end when negative); 0x1F2EE8 (0x1F9DF0): its point k.
 F stop_point(AiPlan& plan, s32 k) { return plan.stop_distance(k < 0 ? k + plan.stop_count() : k); }
 
+// Ours, a big field's pits (FlowStep::pit_room): the computer's cars take turns at the stop line's boxes, its points 3 ..
+// count - 5 (the one after them is the player's).
+constexpr s32 kFirstBox = 3;
+s32 last_box(AiPlan& plan) { return plan.stop_count() - 5; }
+bool takes_turns(const Car& c) { return c.index != 0 && c.control == 2; }
+bool to_box(const Car& c) { return c.driver_kind == 2 || c.driver_kind == 3; }
+
+// Meters a car must follow the last one to the same box by: 15 s at the lane's speed, where the last 25 m at 20 km/h and the
+// stop take 10.
+const F kBoxTurn = F::raw(0x43AF0000); // 350
+
+// A box for a car coming in at `s`: one it finds free, if any (`free`: each car to it kBoxTurn ahead or more), with the fewest
+// cars, the farthest of equals (the cars behind pass the fewest standing ones). -1: none still ahead.
+struct BoxChoice {
+    s32 box = -1;
+    bool free = false;
+};
+BoxChoice find_box(std::span<const Car> cars, const Car& c, F s, F lap, AiPlan& plan) {
+    const auto along = [&](F d) { return d < lap * kHalf ? d + lap : d; };
+    s = along(s);
+    BoxChoice best;
+    s32 fewest = 0;
+    for (s32 box = last_box(plan); box >= kFirstBox; --box) {
+        if (!(s < plan.stop_distance(box) - kBoxApproach)) continue;
+        s32 n = 0;
+        bool free = true;
+        for (const Car& o : cars) {
+            if (&o == &c || o.pit_box != box || !to_box(o)) continue;
+            ++n;
+            free = free && s + kBoxTurn < along(o.f3e4);
+        }
+        if (best.box < 0 || (free != best.free ? free : n < fewest)) best = {box, free}, fewest = n;
+    }
+    return best;
+}
+
 } // namespace
 
 bool pit_exit(Car& c, AiPlan& plan) {
@@ -242,7 +278,7 @@ void pit_lane(Car& c, F s, F old, bool hit, bool hit_43c, const PitInputs& in, A
     }
     if (!(c.x535 & 8) || over) return; // a pit request: in at the stop line's point 0
     const F p0 = stop_point(plan, 0);
-    if (old < p0 && p0 <= s) pit_entry(c, plan);
+    if (old < p0 && p0 <= s && !in.wait) pit_entry(c, plan);
 }
 
 void tick_flow(std::span<Car> cars, FlowStep& f, AiPlan& plan) {
@@ -261,7 +297,12 @@ void tick_flow(std::span<Car> cars, FlowStep& f, AiPlan& plan) {
         hooks.pit_lane = [&, i](Car& c, int, F s, F old) {
             f.pit.clock = f.flow->clock;
             const size_t n = f.pit_events->size();
+            // (looked for with a pit request, or on the pit surface: a hit there sends a car in too)
+            const bool was_in = to_box(c), turns = f.pit_room && takes_turns(c) && !was_in && (c.x535 & 0x18) && last_box(plan) > kFirstBox;
+            const BoxChoice choice = turns ? find_box(cars, c, s, f.pit.lap, plan) : BoxChoice{};
+            f.pit.wait = choice.box >= 0 && !choice.free && !(size_t(i) < f.must_stop.size() && f.must_stop[size_t(i)]);
             pit_lane(c, s, old, f.hit[size_t(i)] != 0, f.hit_43c[size_t(i)] != 0, f.pit, plan, *f.pit_events);
+            if (choice.box >= 0 && c.driver_kind == 2) c.pit_box = s8(choice.box);
             for (size_t q = n; q < f.pit_events->size(); ++q) { // 0x1ED9F0 / 0x1EDA40: their notes through 0x1901B8
                 RaceEvent e;
                 e.type = 18, e.car = (*f.pit_events)[q].car, e.arg = 2, e.value = (*f.pit_events)[q].type;

@@ -216,6 +216,7 @@ ExactRace::ExactRace(const RaceSetup& s) {
     const StartResult sr = start_cars(r, s.entries);
     cars_.resize(n);
     field_traffic_ = s.field_traffic && n > 6;
+    pit_room_ = s.pit_room && n > 6;
     for (size_t i = 0; i < n; ++i) {
         cars_[i].behaviour = how, cars_[i].ev = electric_drive(s.db, s.entries[i].eq);
         load_image(cars_[i], sr.records[i].data()), cars_[i].later = sr.later[i];
@@ -312,6 +313,16 @@ void ExactRace::copy_in() {
     }
 }
 
+// Ours (RaceSetup::pit_room): whether two cars' outlines overlap, with half a metre to spare along the car and 0.2 m to the
+// side; for cars that head about the same way, as on the pit lane.
+static bool outlines_meet(const Car& a, const Car& b) {
+    const F spare = F::raw(0x3E4CCCCD); // 0.2
+    const F x = b.pos.x - a.pos.x, y = b.pos.y - a.pos.y;
+    const F along = x * a.fwd.x + y * a.fwd.y, across = ee::abs(x * a.lat.x + y * a.lat.y);
+    return -(a.p.body_rear + b.p.body_front + kHalf) < along && along < a.p.body_front + b.p.body_rear + kHalf &&
+           across < (a.p.body_width + b.p.body_width) * kHalf + spare;
+}
+
 // Phase 10, the conductor's virtual 12 (0x1F3918 / 0x1F3950): the copy-in, the step (all bodies, or each body against the
 // walls), the copy-out 0x1E8828; each response's report to the race (0x1DFEB8: the conductor's virtual 41, the car's hit
 // record), in the order the step made them. The impact effects (0x1FB890) write the car's rumble strength. The step's second
@@ -324,6 +335,11 @@ void ExactRace::collide(size_t first) {
         Car& c = cars_[i];
         b.dt_in = c.dt, b.steer = c.steer_pct, b.ghost = c.ghost != 0, b.control = c.control;
         b.rumble = &c.hit_rumble;
+        // Ours: a car on the pits' stop line is out of car contact, and stays so until no other car overlaps it.
+        if (pit_room_ && !b.ghost)
+            b.ghost = c.driver_kind == 3 || (!b.enabled && std::any_of(cars_.begin(), cars_.end(), [&](const Car& o) {
+                                                 return &o != &c && outlines_meet(c, o);
+                                             }));
     }
     // Posed cars: the body starts back along the posed motion (the pose is the end of this step) from its own outline, with
     // none of last step's contact flags.
@@ -460,6 +476,15 @@ void ExactRace::flow_after(AiPlan& plan, std::span<const PadFrame> pads, int mod
     f.mode_start = mode == 0;
     f.pit = pit_in_;
     f.events = &events_, f.pit_events = &pit_events_;
+    f.pit_room = pit_room_;
+    std::array<u8, kMaxCars> must_stop{};
+    if (pit_room_ && behavior_ && flow_in_.laps > 0) { // (a race against time has no last lap to count to)
+        for (size_t i = 0; i < n; ++i) { // (a stop owed for each lap left to come in on, this one with them)
+            const int owed = behavior_->required(int(i)) - stewards_[i].stops;
+            must_stop[i] = owed > 0 && owed >= flow_in_.laps - (int(cars_[i].laps) - int(cars_[i].lap_base));
+        }
+        f.must_stop = must_stop;
+    }
     f.ghost_step = [this, pads] {
         std::array<PadFrame, kMaxCars> p{};
         for (size_t i = 0; i < pads.size() && i < kMaxCars; ++i) p[i] = pads[i];

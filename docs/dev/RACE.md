@@ -1670,6 +1670,15 @@ too: `race_hash` takes GT3's eight places of the order, or every car of a bigger
   metre between the two, now and where both aim. Six cars or fewer drive as GT3's.
 - **Pit boxes.** A stop line has boxes for six cars, counted back from its end by the car's index. The cars past them
   share the boxes behind the player's, in turn (GT3's count gives them points before the boxes, and no stop).
+- **Pits in turns** (`RaceSetup::pit_room`, ours: more than six cars, never online; bit 0x100 of the race record's
+  version word, which v0.12.0 and older refuse; a replay without it keeps the shared boxes above). As it comes in, a
+  computer's car takes a free box (never the player's): with the fewest cars, the farthest of equals. A box is free when
+  every car on its way to it or in it is 350 m or more ahead, 15 s at the lane's speed: its stop is over by then. With no
+  free box the car stays out another lap and keeps its request, unless an event's mandatory stop has no later lap. A car
+  on the stop line, the player's too, is out of car contact until no other car overlaps it after its stop. GT3 leaves it
+  solid, but a car heads for its box from 25 m before it and most boxes are closer together than that, some only 8 m:
+  cars can pass through each other there. Tests: `big_field_pit_crowd`, `big_field_pit_six`, `big_field_pit_owed`,
+  `big_field_pit_replay_and_suspend`.
 - **HUD place.** GT3's rank strings stop at "12th"; past it the place is made of the same rank-font glyphs
   (`rank_ordinal`: "13th", "21st", "32nd").
 - **Results.** The board shows the first seven rows and the player's own (`ResultsOverlay::kShownRows`). Places

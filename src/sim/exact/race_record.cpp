@@ -387,7 +387,7 @@ void copy_setup_fields(To& to, const From& from) {
     to.ghost_switch = from.ghost_switch;
     to.effects = from.effects;
     to.info = from.info, to.conductor = from.conductor, to.course_addr = from.course_addr, to.road_addr = from.road_addr;
-    to.made_grid = from.made_grid, to.field_traffic = from.field_traffic;
+    to.made_grid = from.made_grid, to.field_traffic = from.field_traffic, to.pit_room = from.pit_room;
     to.section = from.section, to.section_start = from.section_start, to.section_finish = from.section_finish;
     to.recorders = from.recorders, to.ghost_car = from.ghost_car, to.external_ghost = from.external_ghost;
     to.sparks = from.sparks;
@@ -486,7 +486,7 @@ PadFrame RaceRecord::pad(int i, u32 t) const {
 Bytes RaceRecord::serialize() const {
     Writer w;
     w.bytes(ByteSpan(reinterpret_cast<const u8*>(kMagic), 4));
-    w.put<u32>(behavior ? kEventVersion : kVersion);
+    w.put<u32>((behavior ? kEventVersion : kVersion) | (pit_room ? kPitRoom : 0));
     w.put<u64>(program);
     w.put<u64>(data);
     w.put<u8>(u8(behaviour.rules));
@@ -562,9 +562,10 @@ Bytes RaceRecord::serialize() const {
 RaceRecord RaceRecord::parse(ByteSpan data, bool keep_pads) {
     Reader rd(data);
     if (std::memcmp(rd.bytes(4).data(), kMagic, 4) != 0) throw FormatError("not a race record");
-    const u32 version = rd.get<u32>();
+    const u32 word = rd.get<u32>(), version = word & ~kPitRoom;
     if (version < 1 || version > kEventVersion) throw FormatError("race record version " + std::to_string(version) + " is not supported");
     RaceRecord r;
+    r.pit_room = (word & kPitRoom) != 0;
     r.program = rd.get<u64>();
     r.data = rd.get<u64>();
     const u8 rules_of = rd.get<u8>(), rate = rd.get<u8>();

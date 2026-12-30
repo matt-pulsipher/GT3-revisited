@@ -2472,7 +2472,9 @@ read 2026-10-25]:
    points. **The point flags are not cleared**: they carry over from step to
    step. `0x1FB1F0` sets the body's car-contact switch (+0x430; all-bodies mode:
    car+0x136E == 0, i.e. not a ghost; walls-only mode: 0) and clears bit 1 of every
-   point flag when the switch goes from on to off.
+   point flag when the switch goes from on to off. A car in its pit box stays switched
+   on: only ours, in a field of more than six, switches it off there
+   (`RaceSetup::pit_room`, docs/dev/RACE.md).
 2. At most **2 rounds in all bodies together**; each round:
    a. static separation (`0x1FCC98`) for every ordered pair (i, j), i ≠ j, both
       switched on (the pair's road segments connected, `0x228B68`; centres within

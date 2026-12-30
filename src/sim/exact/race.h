@@ -125,6 +125,10 @@ struct RaceSetup {
     // Ours: the computer's drivers of a field bigger than GT3's six cars take care of each other (tick.h AiRoom). No
     // effect in a field of six or fewer, which races as GT3's.
     bool field_traffic = false;
+    // Ours, more than six cars: the pits take a big field in turns (tick_pit.cpp). A computer's car takes a free box as it
+    // comes in, or stays out another lap if there is none, and a car on the stop line is out of car contact. Off: GT3's
+    // pits, the boxes shared by number alone (a replay saved before the rule).
+    bool pit_room = false;
     // Ours (a mod event race's point-to-point section, issue 707): the single race runs from `section_start` to
     // `section_finish` (fractions of the lap from the start line; a finish below the start runs over the line). The grid
     // is made along the main line behind the start, the clock runs from the green light and each car finishes at the
@@ -392,6 +396,7 @@ private:
     std::vector<u8> posed_;
     std::vector<CarContact> car_contacts_;
     bool field_traffic_ = false; // RaceSetup::field_traffic, in a field bigger than GT3's six
+    bool pit_room_ = false;      // RaceSetup::pit_room, the same
     std::vector<CarInputs> inputs_; // run()'s per-car inputs (kept for their storage)
 };
 

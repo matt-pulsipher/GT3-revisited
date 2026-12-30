@@ -509,6 +509,7 @@ public:
                                  : i >= first_remote_  ? remote_cars[size_t(i - first_remote_)] // (online: the car raced here)
                                                        : opps[size_t(i - first_opp)].label);
         rs.sparks = exact_spark_points(db, car_labels, opts_.spark_points); // (the models the screen draws)
+        rs.pit_room = rs.field_traffic && rs.entries.size() > 6;
         if (!make_race(rs, error)) return false;
         remote_.assign(cfg_.remote.size(), {});
         for (size_t j = 0; j < cfg_.remote.size(); ++j) race_->set_posed(first_remote_ + int(j), true);

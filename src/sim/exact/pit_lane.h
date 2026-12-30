@@ -30,6 +30,7 @@ struct PitInputs {
     WearParams wear;                      // the conductor's wear curve (fresh tyres: the service test, the tyre change)
     const RaceConfig* rules = nullptr;    // the race configuration (conductor + 0xE340) and its byte (+0x8000 +0x37AC): the
     u8 config = 0;                        // event's overrides at a human's end of a run (0x1F6380)
+    bool wait = false;                    // ours (FlowStep::pit_room): the car stays out this lap, its request kept
 };
 
 // The AI driver's line and kind switches [ai §1, §13]; each returns whether it switched (the line request found a line).
@@ -86,6 +87,10 @@ struct FlowStep {
     PitInputs pit;                           // its flow is set to &in
     std::vector<RaceEvent>* events = nullptr; // the race's event queue posts
     std::vector<PitEvent>* pit_events = nullptr;
+    // Ours (RaceSetup::pit_room): a computer's car gets a free box as it comes in, and stays out another lap if there is none.
+    // `must_stop`, per car (none: no car): a stop the event's rules ask can wait no longer, so the car comes in all the same.
+    bool pit_room = false;
+    std::span<const u8> must_stop;
     // The free run ghost's extra step (RaceFlowHooks::ghost_step: the race step in its second entry mode) and the snapshots'
     // collision bodies (RaceFlowHooks::save_body / restore_body), the caller's.
     std::function<void()> ghost_step;

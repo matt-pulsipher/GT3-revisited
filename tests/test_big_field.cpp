@@ -22,12 +22,18 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <memory>
+#include <sstream>
 
 using namespace gt3r;
 namespace ex = gt3r::sim::exact;
 
 namespace {
+
+// The US disc's database and program, or another region's (the pits' tests run on every disc).
+data::CarDatabase* any_database() { return test::database() ? test::database() : test::any_region::database(); }
+std::shared_ptr<const ex::ProgramData> any_program() { return test::program() ? test::program() : test::any_region::program(); }
 
 struct BigField {
     std::unique_ptr<race::RaceTrack> track;
@@ -41,13 +47,13 @@ BigField make_field(const std::string& event, int opponents, bool made, std::str
                     ex::Conductor kind = ex::Conductor::SinglePlayer, std::vector<int> grid = {}, int remote = 0,
                     float section_start = -1, float section_finish = 0) {
     BigField out;
-    data::CarDatabase& db = *test::database();
+    data::CarDatabase& db = *any_database();
     const data::Event* ev = db.event(event);
     CHECK(ev != nullptr);
     if (!ev || ev->entries.empty()) return out;
     if (course.empty()) course = ev->course;
-    Disc* disc = test::test_disc();
-    const Volume::Entry* e = disc->volume().find("courses/US/" + course);
+    Disc* disc = test::any_region_disc();
+    const Volume::Entry* e = disc->volume().find(test::course_dir(disc) + course);
     CHECK(e != nullptr);
     if (!e) return out;
     const Bytes file = disc->volume().read(*e);
@@ -61,7 +67,7 @@ BigField make_field(const std::string& event, int opponents, bool made, std::str
     cfg.grid_slots = std::move(grid);
     for (int k = 0; k < remote; ++k) cfg.remote.push_back({"r34_gtr_v_99", opponents + 1 + k, {}, {}, std::nullopt});
     race::ExactFieldOptions o;
-    o.data = test::program();
+    o.data = any_program();
     o.course_file = std::make_shared<const Bytes>(file);
     o.course = course;
     o.kind = kind;
@@ -334,10 +340,144 @@ TEST(big_field_grid_measured_once) {
         if (cases[c].kind == ex::Conductor::SinglePlayer) CHECK(!same_place(alone[c].back(), alone[0].back()));
 }
 
+namespace {
+
+// The setup of the event's race on `course` with `cars` cars (99 laps: enough for every car to come in), its pits by
+// RaceSetup::pit_room or as before it. It reads the record it came from, kept with it.
+struct PitSetup {
+    std::unique_ptr<ex::RaceRecord> record;
+    ex::RaceSetup setup;
+};
+std::optional<PitSetup> pit_setup(const std::string& course, int cars, bool pit_room, int laps = 99) {
+    const BigField f = make_field("Gsunday_e_0001", cars - 1, true, course);
+    if (!f.race) return std::nullopt;
+    const std::shared_ptr<const ex::RaceRecord> record = race::exact_recording(*f.field);
+    CHECK(record != nullptr);
+    if (!record) return std::nullopt;
+    PitSetup s{std::make_unique<ex::RaceRecord>(*record), {}};
+    s.record->laps = laps;
+    const Volume& v = test::any_region_disc()->volume();
+    s.setup = s.record->setup(*any_program(), *any_database(), ex::RaceCourse::load(v.read(*v.find(test::course_dir(test::any_region_disc()) + course)), *any_program()));
+    s.setup.pit_room = pit_room;
+    return s;
+}
+
+bool in_pits(const ex::Car& c) { return c.driver_kind >= 2 && c.driver_kind <= 4; }
+
+// Meters between two cars' outlines along the axis that parts them most (below 0: they overlap).
+double gap_between(const ex::Car& a, const ex::Car& b) {
+    const auto side = [](const ex::Car& p, const ex::Car& q) {
+        const double x = q.pos.x.host() - p.pos.x.host(), y = q.pos.y.host() - p.pos.y.host();
+        double most = -1e9;
+        for (const ex::Vec3& n : {p.fwd, p.lat}) {
+            double lo[2] = {1e9, 1e9}, hi[2] = {-1e9, -1e9};
+            const ex::Car* const both[2] = {&p, &q};
+            for (int k = 0; k < 2; ++k)
+                for (const double u : {double(both[k]->p.body_front.host()), -double(both[k]->p.body_rear.host())})
+                    for (const double w : {0.5, -0.5}) {
+                        const double v = w * both[k]->p.body_width.host();
+                        const double ox = u * both[k]->fwd.x.host() + v * both[k]->lat.x.host(), oy = u * both[k]->fwd.y.host() + v * both[k]->lat.y.host();
+                        const double at = ox * n.x.host() + oy * n.y.host() + (k ? x * n.x.host() + y * n.y.host() : 0);
+                        lo[k] = std::min(lo[k], at), hi[k] = std::max(hi[k], at);
+                    }
+            most = std::max({most, lo[1] - hi[0], lo[0] - hi[1]});
+        }
+        return most;
+    };
+    return std::max(side(a, b), side(b, a));
+}
+
+// What the pits of a race saw while every computer's car was sent in at once.
+struct PitCrowd {
+    int cars = 0, stopped = 0, out = 0, stops = 0; // the computer's cars; of them stopped, and back on the course; stops made
+    int hits = 0, held_hits = 0;                   // pairs of cars that hit in the pits; of them with a car standing in its box
+    int shared = 0;                                // stops begun in a box where another car stood
+    int most = 0;                                  // the computer's cars on their way to a box or in it at once
+    int laps = 0;                                  // the longest wait for a stop (laps from the request to the entry)
+    double back = 0, still = 0, longest = 0;       // seconds in the pits in reverse, standing outside a stop, the longest of a car
+    double overlap = 0;                            // seconds that pairs of cars in the pits were inside each other (0.3 m or more)
+    double seconds = 0;                            // the race's, at the last car's exit
+    u64 hash = 0;
+};
+
+PitCrowd pit_crowd(const ex::RaceSetup& s, double limit) {
+    ex::ExactRace race(s);
+    race.start_countdown();
+    const std::vector<ex::PadFrame> pads(race.size());
+    const size_t n = size_t(race.size());
+    struct Seen {
+        bool stopped = false, out = false, held = false, entered = false;
+        int asked = 0;
+        double still = 0;
+    };
+    std::vector<Seen> seen(n);
+    std::vector<int> touched(n * n, -1000); // (each pair's last hit: half a second without one ends it)
+    PitCrowd c;
+    c.cars = int(n) - 1;
+    constexpr int kAsk = 60 * 45;
+    for (int step = 0; step < int(limit * 60) && c.out < c.cars; ++step) {
+        if (step == 60 * 12) race.drive_on(0); // (the player's car out of the way of the others)
+        if (step == kAsk)
+            for (size_t i = 1; i < n; ++i) {
+                ex::Car& car = race.cars()[i];
+                car.x535 = u8(car.x535 | 8);
+                for (ex::Wheel& w : car.w) w.x28 = 1;
+                seen[i].asked = car.laps;
+            }
+        race.step(pads);
+        if (step < kAsk) continue;
+        c.seconds = step / 60.0;
+        const std::span<const ex::Car> cars = std::as_const(race).cars();
+        for (const auto& hit : race.car_contacts()) {
+            const size_t a = size_t(std::min(hit.struck, hit.striker)), b = size_t(std::max(hit.struck, hit.striker));
+            if (!in_pits(cars[a]) && !in_pits(cars[b])) continue;
+            if (step - touched[a * n + b] > 30) {
+                ++c.hits;
+                c.held_hits += cars[a].hold != 0 || cars[b].hold != 0;
+            }
+            touched[a * n + b] = step;
+        }
+        int coming = 0;
+        for (size_t i = 1; i < n; ++i) {
+            const ex::Car& car = cars[i];
+            Seen& q = seen[i];
+            CHECK(std::isfinite(car.speed.host()));
+            coming += car.driver_kind == 2 || car.driver_kind == 3;
+            const bool held = car.hold != 0;
+            if (in_pits(car) && !q.entered && !q.stopped) q.entered = true, c.laps = std::max(c.laps, int(car.laps) - q.asked);
+            if (held && !q.held) {
+                ++c.stops;
+                if (!q.stopped) q.stopped = true, ++c.stopped;
+                for (size_t j = 0; j < n; ++j)
+                    if (j != i && cars[j].hold != 0 && cars[j].pit_box == car.pit_box) {
+                        ++c.shared;
+                        break;
+                    }
+            }
+            q.held = held;
+            if (in_pits(car) && !held) {
+                const float v = car.speed.host();
+                if (v < -0.5f) c.back += 1 / 60.0;
+                if (std::fabs(v) < 0.5f) c.still += 1 / 60.0, q.still += 1 / 60.0;
+                c.longest = std::max(c.longest, q.still);
+            }
+            if (in_pits(car))
+                for (size_t j = 0; j < i; ++j)
+                    if (in_pits(cars[j]) && gap_between(car, cars[j]) < -0.3) c.overlap += 1 / 60.0;
+            if (q.stopped && !q.out && !in_pits(car)) q.out = true, ++c.out;
+        }
+        c.most = std::max(c.most, coming);
+    }
+    c.hash = ex::race_hash(race);
+    return c;
+}
+
+} // namespace
+
 // The pit boxes: a stop line has boxes for six cars; a bigger field's other cars share them (but the player's), so every car
 // sent in for tyres gets its stop and leaves the lane. A field of six keeps its own boxes.
 TEST(big_field_pit_stops) {
-    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
+    if (!any_database() || !any_program()) SKIP("needs GT3R_DISC");
     BigField f = make_field("Gsunday_e_0001", 15, true, "midfield");
     CHECK(f.race != nullptr);
     if (!f.race) return;
@@ -347,22 +487,150 @@ TEST(big_field_pit_stops) {
         if (int(i) < boxes) CHECK(cars[i].pit_box == boxes + 2 - int(i));
         else CHECK(cars[i].pit_box >= 3 && cars[i].pit_box < cars[0].pit_box);
     }
-    run(f, 60 * 45);
-    std::vector<bool> stopped(cars.size(), false);
-    for (size_t i = 1; i < cars.size(); ++i) { // (every CPU car asks for its pit stop, a wheel to be changed)
-        ex::Car& c = const_cast<ex::Car&>(cars[i]);
-        c.x535 = u8(c.x535 | 8);
-        for (ex::Wheel& w : c.w) w.x28 = 1;
+    // Every CPU car asks for its stop with the boxes shared by number alone, as a replay from before RaceSetup::pit_room has
+    // them (big_field_pit_crowd: today's pits).
+    const std::optional<PitSetup> s = pit_setup("midfield", 16, false);
+    CHECK(s.has_value());
+    if (!s) return;
+    const PitCrowd c = pit_crowd(s->setup, 600);
+    CHECK(c.stopped == 15 && c.out == 15);
+}
+
+// A big field sent into the pits at once (issue 535), by RaceSetup::pit_room: every car gets its stop and is out again, none hits
+// one standing in its box and no two stand in one box. GT3R_PITS="course ..." and GT3R_PITS_CARS="n ..." run other courses
+// and fields, GT3R_PITS_RULE="0 1" the pits as before the rule too (nothing is checked of those, nor of six cars or fewer).
+TEST(big_field_pit_crowd) {
+    if (!any_database() || !any_program()) SKIP("needs GT3R_DISC");
+    const auto words = [](const char* key, const char* otherwise) {
+        const char* v = std::getenv(key);
+        std::istringstream s(v ? v : otherwise);
+        std::vector<std::string> out;
+        for (std::string w; s >> w;) out.push_back(w);
+        return out;
+    };
+    int ran = 0;
+    for (const std::string& course : words("GT3R_PITS", "super"))
+        for (const std::string& cars : words("GT3R_PITS_CARS", "16"))
+            for (const std::string& rule : words("GT3R_PITS_RULE", "1")) {
+                const std::optional<PitSetup> s = pit_setup(course, std::atoi(cars.c_str()), rule == "1");
+                CHECK(s.has_value());
+                if (!s) continue;
+                const PitCrowd c = pit_crowd(s->setup, 1500);
+                std::printf("  %-12s %2d cars, rule %s: %2d stopped, %2d out, %2d stops, %3d hits (%d with a car in its box), %.1f s back, %.1f s "
+                            "standing (%.1f the longest), %d shared, %.1f s overlapping, %d at once, %d laps' wait, %.0f s, %016llx\n",
+                            course.c_str(), c.cars + 1, rule.c_str(), c.stopped, c.out, c.stops, c.hits, c.held_hits, c.back, c.still, c.longest, c.shared,
+                            c.overlap, c.most, c.laps, c.seconds, static_cast<unsigned long long>(c.hash));
+                std::fflush(stdout);
+                ++ran;
+                if (rule != "1" || c.cars < 6) continue;
+                CHECK(c.stopped == c.cars && c.out == c.cars);
+                CHECK(c.held_hits == 0 && c.shared == 0);
+                CHECK(c.back < 1 && c.longest < 5);
+            }
+    CHECK(ran > 0);
+}
+
+// RaceSetup::pit_room changes nothing for six cars, their pits included: the same race to the last bit, and the same file. An
+// online race never has it.
+TEST(big_field_pit_six) {
+    if (!any_database() || !any_program()) SKIP("needs GT3R_DISC");
+    std::optional<PitSetup> s = pit_setup("super", 6, false);
+    CHECK(s.has_value());
+    if (!s) return;
+    const PitCrowd before = pit_crowd(s->setup, 180);
+    s->setup.pit_room = true;
+    const PitCrowd after = pit_crowd(s->setup, 180);
+    CHECK(before.stopped == 5 && before.hash == after.hash);
+    for (const int opponents : {5, 6}) {
+        const BigField f = make_field("Gsunday_e_0001", opponents, true);
+        const auto record = race::exact_recording(*f.field);
+        CHECK(record && record->pit_room == (opponents == 6));
+        if (record) CHECK(record->serialize()[5] == (opponents == 6 ? 1 : 0));
     }
-    for (int k = 0; k < 60 * 200; ++k) {
-        run(f, 1);
-        for (size_t i = 1; i < cars.size(); ++i) stopped[i] = stopped[i] || cars[i].hold != 0;
+    const BigField online = make_field("Gsunday_e_0001", 29, true, "midfield", ex::Conductor::BattleMP, {}, 2);
+    const auto record = race::exact_recording(*online.field);
+    CHECK(record && !record->pit_room && !record->field_traffic);
+}
+
+// Sixteen cars that all owe a stop with one lap left to make it on: more than there are boxes, and every one comes in
+// (FlowStep::must_stop).
+TEST(big_field_pit_owed) {
+    if (!any_database() || !any_program()) SKIP("needs GT3R_DISC");
+    std::optional<PitSetup> s = pit_setup("super", 16, true, 2);
+    CHECK(s.has_value());
+    if (!s) return;
+    std::string error;
+    s->setup.behavior = rules::read(IniDocument::parse("[rules]\nmandatory_stops = 1\n"), "", error);
+    CHECK(s->setup.behavior != nullptr);
+    ex::ExactRace race(s->setup);
+    race.start_countdown();
+    const std::vector<ex::PadFrame> pads(race.size());
+    double apart = 1e9;
+    for (int step = 0; step < 60 * 400; ++step) {
+        if (step == 60 * 12) race.drive_on(0);
+        race.step(pads);
+        for (int i = 1; i < race.size(); ++i)
+            for (int j = 1; j < i; ++j) {
+                const ex::Car &a = race.cars()[size_t(i)], &b = race.cars()[size_t(j)];
+                if (race.steward(size_t(i)).stops && race.steward(size_t(j)).stops && !in_pits(a) && !in_pits(b)) apart = std::min(apart, gap_between(a, b));
+            }
     }
-    for (size_t i = 1; i < cars.size(); ++i) {
-        if (!stopped[i]) std::printf("  car %zu had no stop\n", i);
-        CHECK(stopped[i]);
-        CHECK(cars[i].driver_kind < 2 || cars[i].driver_kind > 4); // (out of the lane again)
-    }
+    int stops = 0;
+    for (int i = 1; i < race.size(); ++i) stops += race.steward(size_t(i)).stops == 1 && race.cars()[size_t(i)].finished != 0;
+    std::printf("  %d of 15 cars made the stop they owed and finished; %.2f m between two of them back on the course\n", stops, apart);
+    CHECK(stops == 15);
+    CHECK(apart > -0.3); // (cars that shared a box parted on the lane)
+    // A race without a number of laps (against time) has no last lap: the cars take turns there too.
+    s = pit_setup("super", 16, true, 0);
+    CHECK(s.has_value());
+    if (!s) return;
+    s->setup.behavior = rules::read(IniDocument::parse("[rules]\nmandatory_stops = 1\n"), "", error);
+    const PitCrowd timed = pit_crowd(s->setup, 1500);
+    CHECK(timed.stopped == 15 && timed.out == 15 && timed.shared == 0);
+}
+
+// A big field's race with cars in the pits, from its record and from a snapshot taken there: the same race to the last bit.
+TEST(big_field_pit_replay_and_suspend) {
+    if (!any_database() || !any_program()) SKIP("needs GT3R_DISC");
+    const BigField f = make_field("Gsunday_e_0001", 15, true, "midfield");
+    CHECK(f.race != nullptr);
+    if (!f.race) return;
+    // (a stop each by the event's rules: a request the test made itself would not be in the record)
+    std::string error;
+    ex::RaceRecord r = *race::exact_recording(*f.field);
+    r.laps = 3, r.behavior = rules::read(IniDocument::parse("[rules]\nmandatory_stops = 1\n"), "", error);
+    CHECK(r.pit_room && r.behavior);
+    const Volume& v = test::any_region_disc()->volume();
+    const auto course = ex::RaceCourse::load(v.read(*v.find(test::course_dir(test::any_region_disc()) + "midfield")), *any_program());
+    ex::ExactRace race(r.setup(*any_program(), *any_database(), course));
+    const auto change = [&](ex::RaceChange c) { r.add_change(c), ex::apply_change(race, c); };
+    change({0, ex::RaceChange::StartCountdown});
+    const std::vector<ex::PadFrame> pads(race.size());
+    const auto step = [&] { r.add_frame(pads), race.step(pads); };
+    // On to a car standing in its box and another past its stop, still out of car contact.
+    const auto caught = [&] {
+        bool held = false, clear = false;
+        for (size_t i = 1; i < size_t(race.size()); ++i) {
+            const ex::Car& c = std::as_const(race).cars()[i];
+            held = held || c.hold != 0, clear = clear || (c.driver_kind == 4 && !race.bodies()[i].enabled);
+        }
+        return held && clear;
+    };
+    int waited = 0;
+    for (; waited < 60 * 400 && !caught(); ++waited) step();
+    CHECK(caught());
+    const Bytes snapshot = ex::encode_exact_snapshot(ex::capture_exact_snapshot(race), r.frames, ex::race_hash(race));
+    for (int k = 0; k < 60 * 20; ++k) step();
+    const ex::RaceRecord saved = ex::RaceRecord::parse(r.serialize());
+    CHECK(saved.pit_room);
+    const ex::RaceSetup setup = saved.setup(*any_program(), *any_database(), course);
+    ex::ExactRace replay(setup), resumed(setup);
+    ex::RacePlayback playback(&saved);
+    while (playback.step(replay)) {}
+    CHECK(ex::race_hash(replay) == ex::race_hash(race));
+    ex::install_exact_snapshot(resumed, ex::parse_exact_snapshot(snapshot).state);
+    for (int k = 0; k < 60 * 20; ++k) resumed.step(pads);
+    CHECK(ex::race_hash(resumed) == ex::race_hash(race));
 }
 
 // A race record of a big field: its cars and the made grid survive the file.
@@ -382,6 +650,27 @@ TEST(big_field_race_record) {
         Bytes old = file; // version 10: no traffic byte before the final hash, so GT3's drivers
         old[4] = 10, old.erase(old.end() - 9);
         CHECK(!ex::RaceRecord::parse(old).field_traffic);
+    }
+    // The pits in turns (kPitRoom): one bit of the version word, with either version; no version past them is read.
+    std::string error;
+    for (const bool rules : {false, true}) {
+        if (rules) r.behavior = rules::read(IniDocument::parse("[rules]\nmandatory_stops = 1\n"), "", error);
+        r.pit_room = false;
+        const Bytes plain = r.serialize();
+        r.pit_room = true;
+        Bytes file = r.serialize();
+        CHECK(file[4] == (rules ? ex::RaceRecord::kEventVersion : ex::RaceRecord::kVersion) && file[5] == 1);
+        CHECK(ex::RaceRecord::parse(file).pit_room && bool(ex::RaceRecord::parse(file).behavior) == rules);
+        file[5] = 0;
+        CHECK(file == plain && !ex::RaceRecord::parse(file).pit_room);
+        file[4] = 13;
+        bool refused = false;
+        try {
+            ex::RaceRecord::parse(file);
+        } catch (const FormatError&) {
+            refused = true;
+        }
+        CHECK(refused);
     }
 }
 
