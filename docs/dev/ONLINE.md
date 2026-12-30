@@ -84,10 +84,16 @@ Not built.
 
 ## State (protocol 8)
 
-GT3 0.11 and GT4 0.4 use protocol 8. It keeps protocol 7's race motion and changes
-the lobby messages. Both games require confirmation of a mod course. GT3 includes
+GT3 0.11–0.12 and GT4 0.4–0.5 use protocol 8. It keeps protocol 7's race motion
+and changes the lobby messages. Both games require confirmation of a mod course. GT3 includes
 the wheel offer in the car descriptor. The relay matches major and minor game
 versions, so protocol 7 players stay on the GT3 0.10 and GT4 0.3 lines.
+
+The game version also separates clients that can read the same packets but build
+different cars. GT3 0.12 corrects the reverse ratio on mod cars with certain donor
+gearboxes. A 0.11 client can reject the resulting car digest. GT4 0.5 adds mod car
+handling options and sound files that 0.4 cannot share. These changes require
+separate lobbies even with the same protocol number.
 
 A car's state is 133 bytes on the wire with three frames of history when one repeats,
 136 while steering (every frame different), at most 145. A race datagram carrying it is

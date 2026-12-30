@@ -9,6 +9,9 @@ modern platforms: **Windows, macOS, Linux, Android, iOS, Meta Quest and PC VR**.
 
 [Join the official GT Revisited Discord](https://discord.gg/BaxPA5DRA7)
 
+**Mods on GameBanana** · [GT3 Revisited](https://gamebanana.com/games/26834) ·
+[GT4 Revisited](https://gamebanana.com/games/26837) · [TT Revisited](https://gamebanana.com/games/26838)
+
 You need a disc image (`.iso` or `.chd`) of your own copy of the game. Nothing
 from the game is included here. Cars, courses, menus, movies and music are
 loaded from your image at runtime and never extracted to disk.
@@ -37,6 +40,10 @@ PS2.
 
 - The full game: GT Mode, Arcade, licenses, championships, endurance races
   with pit stops, 2-player split screen, the Replay Theater
+- Find, install and update mods with the [built-in GameBanana browser](docs/MODDING.md#gamebanana-mods)
+  and [adjust their settings](docs/MODDING.md#installed-mod-settings) in the game
+- Earn [RetroAchievements in Casual Mode](#retroachievements) and track your progress
+  on US, European and Japanese GT3 discs
 - Any resolution, widescreen, high refresh rates and MSAA, or the original
   640×448 if you prefer it
 - Online races for up to 16 players on PC, Mac, Linux, Android and Quest, with
@@ -62,6 +69,8 @@ PS2.
 
 ### Mods
 
+- [Race displays and cameras](docs/OVERLAYS.md) with optional timing towers,
+  radar, shift lights and offline replay direction
 - Texture packs at any resolution. Dump the game's textures from the Mods
   screen, edit them, and reload them live without restarting. You can convert
   PCSX2 texture packs too.
@@ -74,7 +83,6 @@ PS2.
 
 ### Smaller stuff
 
-- [RetroAchievements in Casual Mode](#retroachievements) for Gran Turismo 3
 - Extra views: bumper with no mirror, far chase, free look on the right stick,
   and the driver's view of any car in replays
 - mph or km/h on any disc
@@ -472,6 +480,9 @@ the main menu. The disc's Arcade shortcut opens the same lobby.
 - The host opens **Course** with Cross. Up and Down preview courses. L2
   or F opens **Find**. Accepting a search narrows the list. Cross or
   **Use course** applies the highlighted layout and returns to the lobby.
+- Before guests ready up, the host sets [Race display mods](docs/OVERLAYS.md#online-races)
+  under **Race rules**. **Off** is the default. **Player only** allows instruments
+  and timing. **Full** also allows radar and standings.
 - Square opens **Change car** at the current maker or class. L1 and R1
   switch indexes. Open a group and use Up and Down to browse. Left and
   Right change paint. Cross returns the chosen car to the lobby. Triangle
@@ -523,8 +534,9 @@ the main menu. The disc's Arcade shortcut opens the same lobby.
     **Download update** downloads the package for your system, **Later**
     keeps playing, and **Release notes** opens the release page. A badge in
     the main menu's title bar opens it again.
-  - Sessions through the relay server need an up-to-date game. An older one
-    shows "Update required to play online" when you open Online battle.
+  - Joining by code requires the same major and minor version. For example,
+    0.11 and 0.12 players race separately. A game below the relay's minimum
+    version shows "Update required to play online" when you open Online battle.
   - Offline play is never blocked. Host / Join by address needs the same
     version on both machines.
   - Turn the startup check off under Settings → General ("Check for updates at

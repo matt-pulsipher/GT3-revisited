@@ -95,9 +95,9 @@ the project URL to RAdmin on RetroAchievements to clear the
 Examples for macOS builds with rcheevos 12.5 follow.
 
 ```text
-GT3Revisited/0.11.1 (macOS) rcheevos/12.5
-GT4Revisited/0.4.1 (macOS) rcheevos/12.5
-TTRevisited/0.1.1 (macOS) rcheevos/12.5
+GT3Revisited/0.12.0 (macOS) rcheevos/12.5
+GT4Revisited/0.5.0 (macOS) rcheevos/12.5
+TTRevisited/0.2.0 (macOS) rcheevos/12.5
 ```
 
 ## Verification
