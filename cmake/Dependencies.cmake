@@ -181,19 +181,38 @@ endif()
 
 # --- zlib: GT3 stores compressed files as gzip / raw deflate ---------------
 find_package(ZLIB QUIET)
-if(NOT ZLIB_FOUND)
-  message(STATUS "zlib not found on system; fetching")
-  set(SKIP_INSTALL_ALL ON) # a static zlib is linked in; don't install its files into packages
-  # zlib's example programs register CTest tests ("example", "minigzip") that our build never
-  # builds, so ctest reported them as failed ("Not Run") on Windows CI.
+# GTCRS1 hashes the actual PNG bytes. Use the same encoder as the original
+# Windows builds even when the system's zlib is a compatible implementation
+# with a different deflater. Other codecs keep the system library.
+set(_zlib_source_only)
+if(ZLIB_FOUND)
+  set(_zlib_source_only SOURCE_SUBDIR source-only) # populate without adding upstream targets
+else()
+  set(SKIP_INSTALL_ALL ON)
   set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-  FetchContent_Declare(zlib
-    GIT_REPOSITORY https://github.com/madler/zlib.git
-    GIT_TAG v1.3.1
-    GIT_SHALLOW TRUE)
-  FetchContent_MakeAvailable(zlib)
+endif()
+FetchContent_Declare(zlib
+  GIT_REPOSITORY https://github.com/madler/zlib.git
+  GIT_TAG v1.3.1
+  GIT_SHALLOW TRUE
+  ${_zlib_source_only})
+FetchContent_MakeAvailable(zlib)
+
+add_library(gt3r_course_deflate STATIC "${CMAKE_CURRENT_LIST_DIR}/../src/base/course_deflate.cc")
+target_include_directories(gt3r_course_deflate PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../src")
+set_target_properties(gt3r_course_deflate PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(ZLIB_FOUND)
+  # Keep the private encoder's symbols separate from libz, including on Android.
+  # Z_PREFIX leaves z_errmsg unchanged, which collides with static zlib-ng.
+  target_compile_definitions(gt3r_course_deflate PRIVATE Z_PREFIX z_errmsg=gt3r_course_z_errmsg)
+  target_include_directories(gt3r_course_deflate PRIVATE "${zlib_SOURCE_DIR}")
+  foreach(_file adler32 compress crc32 deflate trees zutil)
+    target_sources(gt3r_course_deflate PRIVATE "${zlib_SOURCE_DIR}/${_file}.c")
+  endforeach()
+else()
   add_library(ZLIB::ZLIB ALIAS zlibstatic)
   target_include_directories(zlibstatic INTERFACE ${zlib_SOURCE_DIR} ${zlib_BINARY_DIR})
+  target_link_libraries(gt3r_course_deflate PRIVATE zlibstatic)
 endif()
 
 # --- glslang + SPIRV-Cross: shader mods (src/render/shader_compiler.*) -----
