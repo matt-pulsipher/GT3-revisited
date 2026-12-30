@@ -44,6 +44,20 @@ inline TextAnchor text_anchor(u16 align) {
     return {anchor % 3, anchor / 3};
 }
 
+// The whole-unit clip a page draws in (draw_elements) for its fractional destination.
+SDL_Rect destination_clip(const SDL_FRect& dst);
+// Where fills beside a page start and stop (render units) to meet that clip without overlap or gap:
+// the renderer turns the clip into pixels as floor(x * scale), width ceil(w * scale) (SDL_render.c,
+// UpdatePixelClipRect), so at a fractional pixel scale its edges are not the destination's. Issue 849:
+// on a 1280 x 800 screen (2.22 pixels a unit) the pause window's dim began at pixel 106 while the dim
+// beside its 4:3 frame ran to pixel 106.67, so column 106 was dimmed twice.
+struct BesideClip {
+    float left, right;
+};
+BesideClip beside_clip(const SDL_FRect& dst, float pixel_scale_x);
+// The renderer's pixels per render unit across (its scale times the logical presentation's).
+float render_pixel_scale_x(SDL_Renderer* r);
+
 // Default: SDL's 8x8 debug font scaled to the font's pixel size.
 void draw_text_debug_font(SDL_Renderer* r, const TextDrawRequest& req);
 

@@ -4,6 +4,7 @@
 
 #include "app/screen_race_impl.h"
 #include "app/suspend_ux.h"
+#include "menu/menu_renderer.h"
 #include "race/suspend_modes.h"
 #include "race/suspend_paint.h"
 
@@ -484,15 +485,23 @@ void RaceScreen::online_pause_note(Ui& ui) {
     ui.text(ui.width() / 2 - w / 2, 40, note, colors::kAccent);
 }
 
+// The pause windows' full-screen dim beside their 4:3 frame on a wide screen, meeting the window's own
+// dim (clipped to whole pixels) without a doubled or a missing column (menu::beside_clip, issue 849).
+void RaceScreen::dim_beside_menu(Ui& ui, const SDL_FRect& dst) {
+    const float W = ui.width(), H = ui.height();
+    const menu::BesideClip side = menu::beside_clip(dst, menu::render_pixel_scale_x(ui.renderer()));
+    const Color dim{0, 0, 0, 126};
+    if (side.left > 0) ui.fill(0, 0, side.left, H, dim);
+    if (side.right < W) ui.fill(side.right, 0, W - side.right, H, dim);
+}
+
 void RaceScreen::render_pause(Ui& ui) {
     const float W = ui.width(), H = ui.height();
     const UiRect pic = ui.picture43();
     if (replay_opts_open_) {
         SDL_FRect dst = original_res_ ? frame_rect_ : SDL_FRect{pic.x, pic.y, pic.w, pic.h};
         menu_frame_ = dst;
-        Color dim{0, 0, 0, 126}; // panel_bg1 reaches past the 4:3 frame (860 wide)
-        if (dst.x > 0) ui.fill(0, 0, dst.x, H, dim);
-        if (dst.x + dst.w < W) ui.fill(dst.x + dst.w, 0, W - dst.x - dst.w, H, dim);
+        dim_beside_menu(ui, dst); // panel_bg1 reaches past the 4:3 frame (860 wide)
         replay_opts_.draw(dst, !app_ || !split_horizontal(*app_));
         return;
     }
@@ -502,9 +511,7 @@ void RaceScreen::render_pause(Ui& ui) {
             menu_frame_ = dst;
             // The window's full-screen dim (pmb "bg1") also covers the picture outside the
             // 4:3 frame on wide screens.
-            Color dim{0, 0, 0, 126};
-            if (dst.x > 0) ui.fill(0, 0, dst.x, H, dim);
-            if (dst.x + dst.w < W) ui.fill(dst.x + dst.w, 0, W - dst.x - dst.w, H, dim);
+            dim_beside_menu(ui, dst);
             pause_menu_.draw(ui.renderer(), dst);
             online_pause_note(ui);
         } else if (replaying_) {
