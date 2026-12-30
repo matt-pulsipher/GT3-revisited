@@ -10,6 +10,8 @@ namespace gt3r {
 
 // Encodes RGBA8 pixels (memory order R,G,B,A) as a PNG file.
 Bytes encode_png(u32 width, u32 height, const std::vector<u32>& rgba);
+// GTCRS1 package identity includes the compressed bytes. Use its pinned encoder.
+Bytes encode_course_png(u32 width, u32 height, const std::vector<u32>& rgba);
 // Ours (the video export's frames): RGBA8 pixels as an opaque RGB PNG (alpha dropped), each row
 // filtered by Sub (the difference from the pixel to its left) and deflated at zlib `level`: quick
 // to write, and smaller than encode_png's.

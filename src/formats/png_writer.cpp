@@ -111,7 +111,7 @@ Bytes encode_png_rgb(u32 width, u32 height, const std::vector<u32>& rgba, int le
     return png_file(width, height, 2, deflate_zlib(raw, level));
 }
 
-Bytes encode_png(u32 width, u32 height, const std::vector<u32>& rgba) {
+static Bytes rgba_rows(u32 width, u32 height, const std::vector<u32>& rgba) {
     Bytes raw;
     raw.reserve(size_t(height) * (width * 4 + 1));
     for (u32 y = 0; y < height; ++y) {
@@ -119,7 +119,15 @@ Bytes encode_png(u32 width, u32 height, const std::vector<u32>& rgba) {
         const u8* row = reinterpret_cast<const u8*>(rgba.data() + size_t(y) * width);
         raw.insert(raw.end(), row, row + size_t(width) * 4);
     }
-    return png_file(width, height, 6, deflate_zlib(raw));
+    return raw;
+}
+
+Bytes encode_png(u32 width, u32 height, const std::vector<u32>& rgba) {
+    return png_file(width, height, 6, deflate_zlib(rgba_rows(width, height, rgba)));
+}
+
+Bytes encode_course_png(u32 width, u32 height, const std::vector<u32>& rgba) {
+    return png_file(width, height, 6, deflate_course_png(rgba_rows(width, height, rgba)));
 }
 
 Bytes encode_wav(u32 sample_rate, u32 channels, const std::vector<s16>& pcm) {

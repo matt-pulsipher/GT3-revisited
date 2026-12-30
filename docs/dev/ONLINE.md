@@ -678,7 +678,11 @@ answer the prompt with `accept=1`.
 with three strings (`GTCRS1`, the label and the road digest), then the normalized course INI
 and its files in reference order, each prefixed with a u32 byte count. Named disc sources
 remain labels. For local sources the host converts glTF, takes only the slots a part uses
-and re-encodes pictures. The receiver assigns the paths under `inputs/` and `courses/` and
+and re-encodes pictures. The PNG bytes count toward both the package size and its hash.
+`encode_course_png` writes RGBA rows with filter 0 and zlib 1.3.1 at level 6, matching
+existing standard-zlib packages even on machines with zlib-ng. The receiver checks the
+same encoding before installing those bytes. An older build with a different deflater
+may need an update. The receiver assigns the paths under `inputs/` and `courses/` and
 builds the recipe in memory. GT3 checks the road, grid and scenery (`game/gt3_course_package.cpp`).
 GT4 also packages the separate driver data with a local base or road and includes its digest.
 GT4's menu fields in `[course]`, `[menu]` and `[pictures]` travel with the recipe. Picture names
