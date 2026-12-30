@@ -55,6 +55,8 @@ struct CourseLibrary {
     enum class Kind { Missing, Disc, Mod };
     std::function<Kind(const std::string&)> kind;
     std::function<void()> rescan;
+    // Only a new installation, after the rescan and final offer check.
+    std::function<void(const std::string& hash)> installed{};
 };
 
 // Host: fill in Settings before publishing. Unchanged selections reuse the session's offer.

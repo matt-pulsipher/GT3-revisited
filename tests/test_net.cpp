@@ -1792,7 +1792,7 @@ TEST(net_required_course_install) {
     using Kind = game::CourseLibrary::Kind;
     const auto& format = game::gt3_course_format();
     const game::CourseLibrary host_lib{src, format, {}, [](const std::string&) { return Kind::Mod; }, {}};
-    int rescans = 0;
+    int rescans = 0, installs = 0;
     game::CourseLibrary guest_lib{dst, format, mods.generic_string(), [&](const std::string& label) {
         return course_file_path(dst, label).empty() ? Kind::Missing : Kind::Mod;
     }, [&] { ++rescans; dst.scan_mods(mods.generic_string(), nullptr); }};
@@ -1803,6 +1803,10 @@ TEST(net_required_course_install) {
     if (!st.course_mod) return;
     host.set_settings(st);
     const auto& hash = st.course_mod->hash;
+    guest_lib.installed = [&](const std::string& id) {
+        CHECK(id == hash && rescans == 1);
+        ++installs;
+    };
     const auto join = [&] {
         CHECK(guest.join("127.0.0.1:" + std::to_string(host.port()), "Guest", "b", 0));
         CHECK(pump({&host, &guest}, [&] { return guest.joined() && guest.settings().course_mod == st.course_mod; }));
@@ -1815,7 +1819,7 @@ TEST(net_required_course_install) {
     CHECK(!host.course_ready() && !std::filesystem::exists(mods));
     CHECK(download.update(guest, guest_lib).empty() && !download.prompting() && guest.course_ready());
     CHECK(pump({&host, &guest}, [&] { return host.course_ready(); }));
-    CHECK(rescans == 1 && dst.read("courses/US/rain_cup") == src.read("courses/US/rain_cup"));
+    CHECK(installs == 1 && rescans == 1 && dst.read("courses/US/rain_cup") == src.read("courses/US/rain_cup"));
     guest.close();
     CHECK(pump({&host}, [&] { return host.players().size() == 1; }));
     join();
@@ -1835,7 +1839,7 @@ TEST(net_required_course_install) {
     download.accept(guest);
     CHECK(pump({&host, &guest}, [&] { return guest.download(hash) && guest.download(hash)->done; }));
     CHECK(!download.update(guest, guest_lib).empty());
-    CHECK(!guest.course_ready() && !host.course_ready() && rescans == 1);
+    CHECK(!guest.course_ready() && !host.course_ready() && rescans == 1 && installs == 1);
     CHECK(read_host_file(marker) == (Bytes{1, 2, 3}));
 }
 

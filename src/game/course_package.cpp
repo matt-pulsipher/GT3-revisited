@@ -334,7 +334,10 @@ std::string CourseDownload::update(net::Session& session, const CourseLibrary& l
             if (installed.empty()) return "your copy of " + label + " differs. Disable it in Mods and rejoin";
             throw FormatError("the installed course differs from the host's");
         }
-        if (!installed.empty()) LOG_INFO("Online: installed course %s in %s", label.c_str(), installed.c_str());
+        if (!installed.empty()) {
+            LOG_INFO("Online: installed course %s in %s", label.c_str(), installed.c_str());
+            if (library.installed) library.installed(mod.hash);
+        }
         session.confirm_course(mod.hash);
         accepted_.clear();
         return {};
