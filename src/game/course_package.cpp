@@ -42,15 +42,21 @@ void check_definition(const IniDocument& ini, const CourseFormat& format) {
     if (!ini.find("course")) throw FormatError("missing [course]");
     for (const auto& s : ini.sections()) {
         if (s.name.empty() && s.entries.empty()) continue;
-        if (s.name != "course" && s.name != "parts" && s.name != "conditions" && s.name != "weather")
+        const bool menu = format.menu_field && (s.name == "menu" || s.name == "pictures");
+        if (!menu && s.name != "course" && s.name != "parts" && s.name != "conditions" && s.name != "weather")
             throw FormatError("unknown course section");
         std::set<std::string> seen;
         for (const auto& [key, value] : s.entries) {
-            if (value.size() > 192 || std::any_of(value.begin(), value.end(), [](unsigned char c) { return c < 32; }) ||
+            const auto field = format.menu_field ? format.menu_field(s.name, key) : CourseMenuField::Unknown;
+            // Descriptions can be paragraphs. They still fit inside the 16 KiB definition.
+            if ((value.size() > 192 && field != CourseMenuField::Description) ||
+                std::any_of(value.begin(), value.end(), [](unsigned char c) { return c < 32; }) ||
                 !seen.insert(key).second)
                 throw FormatError("invalid or repeated course setting");
-            if (s.name == "course" && key != "base" && key != "name" && key != "surface" && key != "icon" &&
-                key != "map" && key != "logo" && key != "picture" && !(format.separate_drivers && key == "cars"))
+            if (menu && field == CourseMenuField::Unknown) throw FormatError("unknown course menu setting");
+            if (s.name == "course" && field == CourseMenuField::Unknown && key != "base" && key != "name" &&
+                key != "surface" && key != "icon" && key != "map" && key != "logo" && key != "picture" &&
+                !(format.separate_drivers && key == "cars"))
                 throw FormatError("unknown course setting");
             if (s.name == "parts" && (!valid_course_label(key) || s.entries.size() > 16)) throw FormatError("invalid course part");
         }
@@ -130,7 +136,8 @@ ModPackage inputs(IniDocument& ini, const CourseFormat& format, const std::strin
     }
     for (auto& s : ini.sections()) {
         for (auto& [key, value] : s.entries) {
-            const bool art = s.name == "course" && (key == "icon" || key == "logo" || key == "map" || key == "picture");
+            const bool menu_art = format.menu_field && format.menu_field(s.name, key) == CourseMenuField::Picture;
+            const bool art = menu_art || (s.name == "course" && (key == "icon" || key == "logo" || key == "map" || key == "picture"));
             if (!art && s.name != "parts" && !(s.name == "course" && key == "base") && !(s.name == "conditions" && key == "like")) continue;
             if (art && value.empty()) continue;
             if (!art && !course::recipe_value_is_file(value)) {
@@ -140,9 +147,11 @@ ModPackage inputs(IniDocument& ini, const CourseFormat& format, const std::strin
                     throw FormatError("course source " + value + " is not on this disc");
                 continue;
             }
-            const std::string dest = "inputs/" + key + (art ? ".png" : ".crs");
+            // A menu picture can override a fallback of the same name. Keep both.
+            const std::string dest = "inputs/" + (menu_art ? s.name + "_" + key : key) + (art ? ".png" : ".crs");
             if (wire && value != dest) throw FormatError("unexpected course file reference");
-            if (value.empty() || value.front() == '/' || value.front() == '\\' || value.find(':') != std::string::npos)
+            if (value.empty() || value.front() == '/' || value.front() == '\\' || value.find(':') != std::string::npos ||
+                (menu_art && value.find("..") != std::string::npos))
                 throw FormatError("unsafe course file reference");
             const std::string path = root + "/" + normalize_vfs_path(value);
             if (art) {

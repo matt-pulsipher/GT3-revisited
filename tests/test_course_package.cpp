@@ -67,10 +67,13 @@ TEST(course_package_disc) {
     write(mod / "my.png", encode_png(2, 2, std::vector<u32>(4, 0xFFAA3344u)));
     write(mod / "files/unrelated", Bytes(65536, 1));
     definition(mod, "other", "[course]\nbase = wet_trial\n");
+    definition(mod, "menu_trial", "[course]\nbase = trialmt\nshort_name = Trial\n");
     host.scan_mods((root / "host").generic_string(), nullptr);
     const auto pkg = game::build_course_package(host, format, "wet_trial");
     CHECK(pkg.offer.hash == sha256_hex(pkg.blob) && pkg.offer.size == pkg.blob.size());
     CHECK(pkg.offer.name == "Wet Trial" && pkg.blob.size() < 1024); // no disc file or unrelated files sent
+    // The GT4 menu extension is opt-in. A GT3 course still uses the original schema.
+    CHECK(refused([&] { game::build_course_package(host, format, "menu_trial"); }));
     CHECK(refused([&] { game::build_course_package(host, format, "other"); }));
     CHECK(refused([&] { game::read_course_package(pkg.blob, guest, format, "another"); }));
     CHECK(refused([&] { game::read_course_package(pkg.blob, guest, format, "wet_trial", "Another course"); }));

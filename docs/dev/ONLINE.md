@@ -675,6 +675,8 @@ remain labels. For local sources the host converts glTF, takes only the slots a 
 and re-encodes pictures. The receiver assigns the paths under `inputs/` and `courses/` and
 builds the recipe in memory. GT3 checks the road, grid and scenery (`game/gt3_course_package.cpp`).
 GT4 also packages the separate driver data with a local base or road and includes its digest.
+GT4's menu fields in `[course]`, `[menu]` and `[pictures]` travel with the recipe. Picture names
+are assigned by section and key, so the download keeps both an override and its fallback.
 The downloaded mod lives in `mods/dl-<first 12 hash digits>/`.
 
 After the rescan, the guest checks that the mounted course produces the advertised package
