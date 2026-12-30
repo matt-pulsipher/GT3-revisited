@@ -469,11 +469,11 @@ private:
         renderer_->set_widget_drawer([this, &app](SDL_Renderer* r, const Element& e, const SDL_FRect& box, float alpha) {
             if (!e.widget_class || e.widget_class->rfind("mpeg", 0) != 0) return;
             // Arcade course / class pickers: the entry's still (stream/course.ipic) until its
-            // movie runs.
+            // movie's first picture is up (the texture holds the entry before's last picture until then).
             if (*e.widget_class != "mpeg" && flow_ && flow_->carousel()) {
                 const GameFlow::Carousel& c = *flow_->carousel();
                 const std::string& id = c.entries[size_t(c.index)];
-                if (movie_path_ != "stream/" + id + "_full.pss" || !movie_.texture()) {
+                if (movie_.picture_name() != "stream/" + id + "_full.pss" || !movie_.texture()) {
                     if (SDL_Texture* t = still(app, r, id)) {
                         float tw = 0, th = 0;
                         SDL_GetTextureSize(t, &tw, &th);
@@ -684,7 +684,7 @@ private:
         }
         try {
             movie_.set_audio_device(app.audio().output_device_id());
-            movie_.start(video::open_movie(*app.vfs(), path), app.audio().music_volume());
+            movie_.start(video::open_movie(*app.vfs(), path), app.audio().music_volume(), 0.0, path);
         } catch (const std::exception& e) {
             LOG_WARN("gt3menu: movie %s: %s", path.c_str(), e.what());
             movie_path_.clear();
