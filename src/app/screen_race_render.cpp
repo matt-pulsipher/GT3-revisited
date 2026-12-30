@@ -6,6 +6,8 @@
 #include "app/screen_race_impl.h"
 #include "app/overlay_draw.h"
 #include "app/disc_text.h"
+#include "overlay/car_sheet.h"
+#include "sim/exact/tick.h"
 
 #include <limits>
 #include "base/frame_clock.h"
@@ -924,6 +926,7 @@ void RaceScreen::sample_overlay(App& app) {
     if (reset_overlays_) {
         app.overlays.begin_race(app.data_dir());
         reset_overlays_ = false;
+        overlay_car_.reset();
     }
     const RaceField* f = exact_field();
     if (!f) return;
@@ -1031,6 +1034,7 @@ std::span<const overlay::Command> RaceScreen::prepare_overlays(App& app, Ui& ui,
     if (reset_overlays_) {
         app.overlays.begin_race(app.data_dir());
         reset_overlays_ = false;
+        overlay_car_.reset();
     }
     auto vehicle = [](const sim::VehicleState& car, const sim::VehicleSetup& spec) {
         const auto forward = race::rotate(car.orientation, {0, 0, -1});
@@ -1051,6 +1055,19 @@ std::span<const overlay::Command> RaceScreen::prepare_overlays(App& app, Ui& ui,
     frame.player = vehicle(render_state_, vehicle_->setup());
     frame.player.id = 1;
     if (const RaceField* f = exact_field()) {
+        // The player's own car, always the one the frame's rpm and gear are read from.
+        const sim::exact::ExactRace* race = replaying_ ? nullptr : exact_race_of(*f);
+        if (race && !race->cars().empty()) {
+            const sim::exact::Car& c = race->cars()[0];
+            if (!overlay_car_)
+                overlay_car_ = overlay::car_sheet(c.p.e, c.p.d, c.p.mass.host(), [&](float w) {
+                    const sim::exact::F omega(w);
+                    return sim::exact::power_cap(c.p.e, sim::exact::lookup_bisect(c.p.e.torque, omega), omega).host();
+                });
+            frame.car = overlay_car_;
+            overlay::car_lamps(frame, c);
+            if (overlay_car_->turbo) frame.boost = d.boost;
+        }
         for (int i = 0; i < f->opponents(); ++i) {
             if (online_ && f->opponent_retired(i)) continue;
             frame.opponents.push_back(vehicle(opponent_view_state(i), f->opponent_setup(i)));

@@ -7,6 +7,7 @@ An overlay is an optional mod that draws over the game. The same HUD and engine 
 Copy a folder from [examples/mods](../examples/mods) into the game's `mods` directory, or zip the folder and install it through **Mods**.
 
 - [Shift Gauge](../examples/mods/shift_gauge) shows the current RPM and lights up near the redline.
+- [Shift Point](../examples/mods/shift_point) times its shift lights by the car's own torque curve and gear ratios, tuning parts included.
 - [Proximity Radar](../examples/mods/proximity_radar) shows nearby vehicles. Start a race with opponents.
 - [TV Timing](../examples/mods/tv_timing) shows a running order and gaps. The highlighted row follows the camera.
 - [Race Director](../examples/mods/race_director) follows close battles in offline TV views.
@@ -26,7 +27,7 @@ Turn on the named permission switch and choose **Save changes**. You can also op
 
 | Example | Switch |
 | --- | --- |
-| TV Timing, Proximity Radar, Lap Delta, Shift Gauge | Show during races |
+| TV Timing, Proximity Radar, Lap Delta, Shift Gauge, Shift Point | Show during races |
 | Engine Curve Peaks | Show on Engine Curve |
 | Race Director, Sense of Speed, Car Framing | Allow camera changes |
 | Race Report | Save race results |
@@ -232,6 +233,36 @@ Each element in `f.events` has `type` and `time`. Entry events add `id`. A draw 
 | `pit_in`, `service`, `pit_out` | Pit entry, a counted stop, and exit. |
 | `driver_change`, `penalty` | A replacement takes over or the time penalty increases. Read the updated row for its value. |
 | `finish` | The entry finishes. A later arrival can change its classified place. |
+
+### The player's car
+
+`f.car` describes the player's own car as set up for this race, with its tuning parts, settings and any changes a mod made. It is there in GT3R and GT4R while `rpm` and `gear` are that car's: when driving, and in B-Spec until you select another car. It is `nil` in replays. Opponents' cars are never described.
+
+| Fields of `f.car` | Meaning |
+| --- | --- |
+| `mass` | Kilograms with the driver and any ballast, without fuel. It is more than the weight on the menus. |
+| `idle`, `rev_limit` | Idle speed and the limiter in RPM. |
+| `upshift` | The RPM at which the automatic gearbox changes up. It is one value from the car's data, often the redline, and not a calculated best shift point. |
+| `torque` | Array of `{ rpm, torque }` at full throttle, in newton metres, every 100 RPM up to the limiter. A turbocharged engine's is at full boost. An event's power limit is included. Engine wear and old oil are not. |
+| `turbo` | Whether it has a turbocharger. |
+| `gearbox` | `"stepped"`, `"stepless"` or `"single"`. |
+| `ratios` | Engine turns for each wheel turn, final drive included, from first gear. `#f.car.ratios` is the number of gears. A stepless gearbox moves between the first and the last value. |
+| `reverse` | The same for reverse. |
+
+The game passes the same table on every draw of a race. Compare it with the one you kept (`f.car ~= known`) to do slow calculations once. Don't change it.
+
+These frame fields come and go with `f.car`:
+
+| Field | Meaning |
+| --- | --- |
+| `clutch_closed` | False while the clutch is open or slipping, as in a gear change. |
+| `tcs`, `asm` | Traction control and stability management: `"off"`, `"on"` or `"active"`. |
+| `boost` | The boost gauge's pressure over the atmosphere's in kgf/cm² (about 1 bar), for a turbocharged car. |
+| `suggested_gear` | GT4R: the gear the game suggests for the corner ahead, when it shows one. |
+| `nitrous` | GT4R: the share of nitrous left, from 1 to 0. |
+| `lateral_g` | GT4R: the G meter's value. Positive pushes the driver to the right. |
+
+`f.gauges` tells which stock instruments GT4R draws, so a mod can fit around them: `"dials"`, `"compact"` or `"hybrid"`. It follows the gauge setting of GT4 Spec II, which `onboard` does not.
 
 ### Drawing over the stock HUD
 
