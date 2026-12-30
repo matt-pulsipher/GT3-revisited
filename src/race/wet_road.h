@@ -88,7 +88,8 @@ public:
                            const render::DrawOptions& main);
     // The frame's items, after the scenery: the alpha clear, the slot 13 mask (the nodes of slot
     // 14's list for the camera) and the composite of `buffer` (a camera-space quad just past the
-    // near plane of `fr`; VR eyes: one quad pair per eye is kept).
+    // near plane of `fr`; VR eyes: one quad pair per eye is kept). Null (mask_visible false: the frame
+    // alpha stays 0): the alpha clear alone.
     void add_frame_items(std::vector<render::DrawItem>& items, const render::Mat4& view, const render::Frustum& fr,
                          SDL_GPUTexture* buffer);
 

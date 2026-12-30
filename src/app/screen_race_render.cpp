@@ -1552,6 +1552,12 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
 size_t RaceScreen::add_wet_road(const render::Vec3& eye, const render::Mat4& view, const render::Mat4& proj,
                                 const render::Frustum& fr, const render::DrawOptions& o) {
     wet_items_.clear();
+    std::vector<render::DrawItem> frame;
+    if (!wet_.mask_visible(view, proj, eye)) { // no wet road in view: nothing shows of the buffer
+        wet_.add_frame_items(frame, view, fr, nullptr);
+        items_.insert(items_.begin() + std::ptrdiff_t(scenery_items_), frame.begin(), frame.end());
+        return frame.size();
+    }
     std::vector<WetRoad::Car> cars;
     CarLook mirrored;
     mirrored.nearest = all_nearest_;
@@ -1574,7 +1580,6 @@ size_t RaceScreen::add_wet_road(const render::Vec3& eye, const render::Mat4& vie
     wet_.add_buffer_items(wet_items_, view, eye, cars);
     SDL_GPUTexture* t = wet_.render(*view_, view, proj, eye, wet_items_, o);
     // GT3 composites it after the scenery, before the cars and their shadows (presentation §K, §I7).
-    std::vector<render::DrawItem> frame;
     wet_.add_frame_items(frame, view, fr, t);
     items_.insert(items_.begin() + std::ptrdiff_t(scenery_items_), frame.begin(), frame.end());
     return frame.size();
