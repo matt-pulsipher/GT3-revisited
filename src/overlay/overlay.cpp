@@ -59,7 +59,7 @@ u64 thread_cpu_ns() {
 }
 
 // The registry keys of a state's callbacks, and of the tables on_camera is given each time.
-const char kMainCallback = 0, kCameraCallback = 0, kCameraTables = 0, kContactCallback = 0;
+const char kMainCallback = 0, kCameraCallback = 0, kCameraTables = 0, kContactCallback = 0, kEventsCallback = 0;
 enum CameraTable { kViewTable = 1, kAccelTable, kBoxTable, kWheelsTable, kWheelTable }; // (kWheelTable .. + 3)
 
 // One picture as on_camera sees it: Camera plus what the host works out from it.
@@ -73,6 +73,28 @@ struct CameraFrame {
     bool box = false, behind = false;
     float left = 0, right = 0, bottom = 0, top = 0;
 };
+
+// A race as the script gives it: views of texts that stay on its stack.
+struct RaceRequest {
+    std::string_view series, id, course;
+    int laps = 0;
+};
+
+// What needs destructors stays out of the Lua callbacks, never inlined into them: a Lua error leaves a callback by longjmp,
+// which unwinds its frame on Windows.
+#ifdef _MSC_VER
+#define OUT_OF_LUA __declspec(noinline)
+#else
+#define OUT_OF_LUA __attribute__((noinline))
+#endif
+OUT_OF_LUA bool has_race(const std::vector<EventRaceAddition>& races, const std::string& mod, const RaceRequest& r) {
+    return std::any_of(races.begin(), races.end(),
+                       [&](const EventRaceAddition& a) { return a.mod == mod && a.series == r.series && a.id == r.id; });
+}
+OUT_OF_LUA void keep_race(std::vector<EventRaceAddition>& out, const std::string& mod, const RaceRequest& r) {
+    EventRaceAddition& a = out.emplace_back();
+    a.mod = mod, a.series = r.series, a.id = r.id, a.course = r.course, a.laps = r.laps;
+}
 
 // Every allocation, including copying the frame into Lua, occurs inside a protected call.
 // Lua errors can longjmp. Callbacks below keep only trivial objects across Lua API calls.
@@ -88,6 +110,8 @@ struct Vm {
     std::vector<Emission>* emissions = nullptr;
     const Contact* contact = nullptr;
     int remaining = 0;
+    std::vector<EventRaceAddition>* races = nullptr;
+    const std::function<bool(std::string_view)>* courses = nullptr;
     const RaceFeed* feed = nullptr;
     unsigned hidden = 0;
     Cut cut;
@@ -291,6 +315,47 @@ struct Vm {
             vm.emissions->push_back(e);
             vm.remaining -= e.count;
         }
+        return 0;
+    }
+
+    static int has_course(lua_State* l) {
+        auto& vm = get(l);
+        if (!vm.courses) return luaL_error(l, "events.has_course outside on_events_load");
+        size_t len;
+        const char* s = luaL_checklstring(l, 1, &len);
+        lua_pushboolean(l, (*vm.courses)(std::string_view(s, len)));
+        return 1;
+    }
+    static std::string_view race_text(lua_State* l, const char* name, size_t max) {
+        lua_getfield(l, 2, name); // (left there: the race's texts are copied at the end)
+        size_t len = 0;
+        const char* s = lua_type(l, -1) == LUA_TSTRING ? lua_tolstring(l, -1, &len) : nullptr;
+        if (!len || len > max) luaL_error(l, "events.add_race needs a text '%s' of 1 to %d characters", name, int(max));
+        return {s, len};
+    }
+    static int add_race(lua_State* l) {
+        auto& vm = get(l);
+        if (!vm.races) return luaL_error(l, "events.add_race outside on_events_load");
+        if (vm.remaining <= 0) return luaL_error(l, "too many races added");
+        size_t len;
+        const char* series = luaL_checklstring(l, 1, &len);
+        if (!len || len > 48) return luaL_argerror(l, 1, "invalid event");
+        luaL_checktype(l, 2, LUA_TTABLE);
+        RaceRequest r;
+        r.series = {series, len};
+        r.id = race_text(l, "id", 32);
+        if (r.id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") != r.id.npos)
+            return luaL_error(l, "a race's id takes a-z, 0-9, _ and -");
+        if (has_race(*vm.races, vm.mod.id, r)) return luaL_error(l, "repeated race id '%s'", r.id.data());
+        r.course = race_text(l, "course", 64);
+        lua_getfield(l, 2, "laps");
+        if (!lua_isnil(l, -1)) {
+            const auto laps = luaL_checkinteger(l, -1);
+            if (laps < 1 || laps > 99) return luaL_error(l, "laps out of range (1 to 99)");
+            r.laps = int(laps);
+        }
+        keep_race(*vm.races, vm.mod.id, r);
+        --vm.remaining;
         return 0;
     }
 
@@ -598,6 +663,14 @@ struct Vm {
             lua_setfield(l, -2, "emit");
             lua_setglobal(l, "effects");
         }
+        if (mod.events) {
+            lua_newtable(l);
+            lua_pushcfunction(l, has_course);
+            lua_setfield(l, -2, "has_course");
+            lua_pushcfunction(l, add_race);
+            lua_setfield(l, -2, "add_race");
+            lua_setglobal(l, "events");
+        }
         lua_newtable(l);
         const char* names[] = {"line", "rect", "circle", "text", "sprite", "image"};
         for (int i = 0; i < (mod.broadcast ? 6 : 5); ++i) {
@@ -627,11 +700,16 @@ struct Vm {
         if (luaL_loadbufferx(l, reinterpret_cast<const char*>(mod.source.data()), mod.source.size(), "@overlay", "t") != LUA_OK)
             return lua_error(l);
         lua_call(l, 0, 0);
-        // Camera and effects mods may also draw with on_hud.
+        // Camera, effects and events mods may also draw with on_hud.
         const char* callback = mod.hook == Hook::Hud ? "on_hud" : "on_engine_curve";
         lua_getglobal(l, callback);
-        if (!lua_isfunction(l, -1) && !mod.camera && !mod.effects) return luaL_error(l, "expected function %s", callback);
+        if (!lua_isfunction(l, -1) && !mod.camera && !mod.effects && !mod.events) return luaL_error(l, "expected function %s", callback);
         lua_rawsetp(l, LUA_REGISTRYINDEX, &kMainCallback);
+        if (mod.events) {
+            lua_getglobal(l, "on_events_load");
+            if (!lua_isfunction(l, -1)) return luaL_error(l, "expected function on_events_load");
+            lua_rawsetp(l, LUA_REGISTRYINDEX, &kEventsCallback);
+        }
         if (mod.effects) {
             lua_getglobal(l, "on_contact");
             if (!lua_isfunction(l, -1)) return luaL_error(l, "expected function on_contact");
@@ -654,6 +732,11 @@ struct Vm {
 
     static int invoke(lua_State* l) {
         auto& vm = get(l);
+        if (vm.races) {
+            lua_rawgetp(l, LUA_REGISTRYINDEX, &kEventsCallback);
+            lua_call(l, 0, 0);
+            return 0;
+        }
         if (!vm.contacts.empty()) {
             for (const Contact& c : vm.contacts) {
                 lua_rawgetp(l, LUA_REGISTRYINDEX, &kContactCallback);
@@ -767,10 +850,7 @@ void Host::reload(const Vfs* vfs, const IniDocument& config, std::string_view di
         e.id = m.id;
         e.hook = m.overlay->hook;
         e.broadcast = m.overlay->broadcast;
-        e.director = m.overlay->director;
-        e.results = m.overlay->results;
-        e.camera = m.overlay->camera;
-        e.effects = m.overlay->effects;
+        static_cast<Permissions&>(e) = *m.overlay;
         e.error = m.overlay->error;
         if (!e.error.empty()) continue;
         const auto file = File::open(m.root + "/" + m.overlay->script);
@@ -788,9 +868,12 @@ void Host::reload(const Vfs* vfs, const IniDocument& config, std::string_view di
         // An API 1 approval can never turn into a camera or file permission through
         // an edit to mod.ini. Reskinning a PNG doesn't change the executable permissions.
         if (e.broadcast) {
-            // (A camera mod's key differs, so its approval never carries over from a script without it.)
-            const std::string key = std::string("hud2:") + (e.director ? "1" : "0") + (e.results ? "1:" : "0:") +
-                                    (e.camera ? "camera:" : "") + (e.effects ? "effects:" : "") + e.digest;
+            // Every permission is in the key, so an approval never carries over to one that was not there. The first two
+            // have places of their own, as the approvals already given do.
+            std::string key = std::string("hud2:") + (e.director ? "1" : "0") + (e.results ? "1:" : "0:");
+            for (const Permission& p : permission_list())
+                if (e.*p.on && p.on != &Permissions::director && p.on != &Permissions::results) key += std::string(p.key) + ":";
+            key += e.digest;
             e.digest = sha256_hex({reinterpret_cast<const u8*>(key.data()), key.size()});
         }
         e.section = section_for(key, m.id);
@@ -866,6 +949,38 @@ bool Host::camera_active() const {
 bool Host::effects_active() const {
     return access(Hook::Hud, false) == net::HudPolicy::Full &&
            std::any_of(mods_.begin(), mods_.end(), [](const auto& m) { return m->effects && m->active; });
+}
+
+bool Host::events_active() const {
+    return access(Hook::Hud, false) == net::HudPolicy::Full &&
+           std::any_of(mods_.begin(), mods_.end(), [](const auto& m) { return m->events && m->active; });
+}
+
+std::vector<EventRaceAddition> Host::collect_event_races(const std::function<bool(std::string_view)>& has_course) {
+    std::vector<EventRaceAddition> out;
+    if (!events_active()) return out;
+    for (auto& e : mods_) {
+        if (!e->events || !e->active) continue;
+        if (!e->vm) e->vm = std::make_unique<Vm>(*e, commands_);
+        const auto start = commands_.size(), before = out.size();
+        Vm& vm = *e->vm;
+        vm.feed = nullptr;
+        vm.races = &out;
+        vm.courses = &has_course;
+        vm.remaining = 32;
+        e->error = vm.call(nullptr, nullptr);
+        vm.races = nullptr;
+        vm.courses = nullptr;
+        commands_.resize(start);
+        if (!e->error.empty()) {
+            out.resize(before);
+            e->active = false;
+            e->stopped = true;
+            e->vm.reset();
+            LOG_WARN("Overlay %s stopped: %s", e->id.c_str(), e->error.c_str());
+        }
+    }
+    return out;
 }
 
 std::span<const Emission> Host::contacts(std::span<const Contact> step) {

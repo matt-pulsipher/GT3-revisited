@@ -8,6 +8,7 @@
 #include "render/math3d.h"
 
 #include <array>
+#include <functional>
 #include <map>
 #include <memory>
 #include <span>
@@ -24,8 +25,24 @@ namespace overlay {
 
 enum class Hook { Hud, EngineCurve };
 
-struct Manifest {
-    bool broadcast = false, director = false, results = false, camera = false, effects = false;
+// What an API 2 script may do besides drawing race information.
+struct Permissions {
+    bool director = false, results = false, camera = false, effects = false, events = false;
+};
+
+// A new permission needs its flag above and a row in permission_list (manifest.cpp). The key in [extension], the approval
+// and the texts the player reads come from there.
+struct Permission {
+    bool Permissions::*on;
+    const char* key;
+    const char *section, *action, *summary; // for a mod that asks for this alone
+    const char *topic, *change, *ability;   // in a list with others: "Cameras and ...", "Allow camera changes and ...", "Can switch views and ..."
+};
+std::span<const Permission> permission_list();
+std::string joined(std::span<const std::string_view> parts); // "a, b and c"
+
+struct Manifest : Permissions {
+    bool broadcast = false;
     std::map<std::string, std::string> images;
     Hook hook = Hook::Hud;
     std::string script, error;
@@ -114,6 +131,13 @@ struct Emission {
     int count = 0; // sparks
 };
 
+// A race an approved script adds to an event. `id` is the author's: with the mod and the series it names the race for good,
+// wherever it ends up in the event.
+struct EventRaceAddition {
+    std::string mod, series, id, course;
+    int laps = 0; // 0: the event's first race's
+};
+
 struct Command {
     enum Kind { Line, Rect, Circle, Text, Sprite, Image } kind;
     float x, y, w, h, angle; // line: w,h are the endpoint, angle is the stroke width
@@ -122,13 +146,13 @@ struct Command {
     std::shared_ptr<const PngImage> image = {};
 };
 
-struct Extension {
+struct Extension : Permissions {
     std::string id, section, digest, error;
     Hook hook = Hook::Hud;
     bool approved = false, active = false;
-    bool broadcast = false, director = false, results = false, camera = false, effects = false;
+    bool broadcast = false;
     std::map<std::string, std::shared_ptr<const PngImage>, std::less<>> images;
-    const char* permissions() const;
+    std::string permissions() const; // everything the player allows, in words
     std::vector<ModSetting> settings;
     Bytes source;
     bool available() const { return !digest.empty(); }
@@ -154,6 +178,9 @@ public:
     // Offline only. Submit the whole step together so callbacks share a resource budget.
     bool effects_active() const;
     std::span<const Emission> contacts(std::span<const Contact> step);
+    // Offline only. The races the approved scripts add, in the mods' order; a script that fails adds none.
+    bool events_active() const;
+    std::vector<EventRaceAddition> collect_event_races(const std::function<bool(std::string_view)>& has_course);
     void begin_race(std::string_view data_dir = {});
     void observe(Race sample);
     unsigned hidden() const { return hidden_; }

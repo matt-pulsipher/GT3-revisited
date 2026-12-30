@@ -13,6 +13,7 @@ Copy a folder from [examples/mods](../examples/mods) into the game's `mods` dire
 - [Sense of Speed](../examples/mods/sense_of_speed) widens the driving views as the car speeds up. The design is Akbarlosers'.
 - [Car Framing](../examples/mods/car_framing) widens trackside replay shots just enough to keep the whole car in view. The design is Alexun78's.
 - [Collision Sparks](../examples/mods/collision_sparks) adds sparks when GT4 cars hit hard or scrape against other cars or walls.
+- [Extra Sunday Race](../examples/mods/extra_sunday_race) adds a race to GT4's Sunday Cup.
 - [Race Report](../examples/mods/race_report) exports the last offline result.
 - [Lap Delta](../examples/mods/lap_delta) estimates a live gap from sampled lap progress. It needs a full uninterrupted lap in this run before it can compare times.
 - [Engine Curve Peaks](../examples/mods/engine_peaks) labels the highest plotted power and torque samples in each vehicle database and on GT4's enlarged Engine Curve graph. The catalog may quote a different RPM.
@@ -31,11 +32,15 @@ Turn on the named permission switch and choose **Save changes**. You can also op
 | Race Director, Sense of Speed, Car Framing | Allow camera changes |
 | Race Report | Save race results |
 | Collision Sparks (GT4) | Allow particle effects |
+| Extra Sunday Race (GT4) | Allow event changes |
 | A mod that requests camera changes and reports | Allow camera changes and save results |
+| A mod that requests events, camera changes and reports | Allow events, cameras and results |
+
+One switch allows everything the mod requests. Its name and the text beside it list each permission.
 
 A mod with other content, such as cars or events, has a separate **Enable** or **Status** control. You can use that content while leaving the optional feature off. Turning off the whole pack stops both.
 
-Approval belongs to this disc, folder and script contents. Changing the script, moving to API 2 or changing the director, camera, effects or results permissions requires fresh approval. Reopen the game after editing files.
+Approval belongs to this disc, folder and script contents. Changing the script, moving to API 2 or changing the director, camera, effects, events or results permissions requires fresh approval. Reopen the game after editing files.
 
 If a script fails, the game discards its drawing for that frame, stops that script and reports the error on the mod's page and in the log. Other overlays can keep drawing. The error stays visible when the game rescans your mods. Toggle the script off and on to retry it, or restart the game. For a display issue, first try disabling the mod. Report issues with a specific script to its author. For an engine issue include the game version, disc, log and a minimal example.
 
@@ -49,7 +54,7 @@ The host sets **Race display mods** under **Race rules** in the lobby. Everyone 
 | **Player only** | The player's instruments, race position, timing and lap progress. Shift Gauge and Lap Delta work. The opponents table is empty. API 2 returns only the local entry with ID 1, without gaps, passing events or other entry IDs. |
 | **Full** | Opponent data, running order, telemetry and events. Proximity Radar and TV Timing can use the full field. |
 
-A room grants access to data. It never distributes or enables scripts. Each player still installs and approves their own mods. The policy applies to all Lua HUD scripts, independent of car or bike rules. It stays fixed for the race and access ends if the connection is lost. The game keeps menu overlays off while connected. Even Full keeps camera direction, camera lens changes, contact effects, results export and event rules disabled online.
+A room grants access to data. It never distributes or enables scripts. Each player still installs and approves their own mods. The policy applies to all Lua HUD scripts, independent of car or bike rules. It stays fixed for the race and access ends if the connection is lost. The game keeps menu overlays off while connected. Even Full keeps camera direction, camera lens changes, contact effects, added races, results export and event rules disabled online.
 
 This rule governs the shared overlay API. It cannot control a separate radar built into a custom game client.
 
@@ -334,6 +339,39 @@ Only `on_contact` can call `effects.emit`. The supported effect is `"sparks"`. I
 ±500 m/s respectively. Each step offers up to 64 contacts and accepts up to 32 particles per mod. A script error discards
 that mod's requests for the step. Extra sparks share a separate 128-particle pool. When it fills up, new sparks are skipped. Stock sparks,
 leaves, physics and photo film data are unchanged.
+
+### Added races (GT4, experimental)
+
+Use API 2, `type = hud` and `events = on` in `[extension]`. Define `on_events_load()`. GT4 calls it offline whenever the
+menus read their event list. The HUD callback is optional.
+
+`on_events_load()` can run several times in one session. Ask for the same races every time, without random numbers or
+anything else that changes between calls. Otherwise the menus and the race can disagree about the event's list.
+
+| Call | Effect |
+| --- | --- |
+| `events.has_course(label)` | True when the disc or an enabled mod has that course. |
+| `events.add_race(series, {id = name, course = label, laps = n})` | Asks for one more race in one of the disc's events of single races, such as `am_sunday`. `laps` is 1 to 99 and defaults to those of the event's first race. |
+
+```lua
+function on_events_load()
+    if events.has_course("tsukuba") then
+        events.add_race("am_sunday", {id = "tsukuba", course = "tsukuba", laps = 3})
+    end
+end
+```
+
+`id` is required: 1 to 32 characters from `a-z`, `0-9`, `_` and `-`, once per event in each mod. Results are saved under the
+mod's folder name, the event and this `id`. They stay with the race when other mods are added, removed or reordered, and come
+back when yours is turned on again. Keep the folder name and the `id` when you update the mod. A new `id` is a new race.
+
+The new race copies the event's first one, with its entry rules, opponents and prize money, and goes after the last. The disc's
+own races stay as they are. An added race counts for nothing else: completion, unlocks, achievements and the event's prize car
+ask for the disc's own races alone.
+
+Each mod can add up to 32 races. An unknown event or course is skipped with a warning in the log. A script error discards all
+of that mod's races. Custom campaigns ignore them. A suspended race cannot be resumed once a change of mods removes it, puts
+another race in its place or gives it another course.
 
 ## Runtime limits
 
