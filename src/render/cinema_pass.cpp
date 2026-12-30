@@ -48,6 +48,7 @@
 #include "render/shaders/generated/cinema_spray_vert.h"
 #include "render/shaders/generated/cinema_ssgi_frag.h"
 #include "render/shaders/generated/cinema_veil_frag.h"
+#include "render/shaders/generated/cinema_veil_vert.h"
 
 #include <algorithm>
 #include <cmath>
@@ -490,7 +491,7 @@ void CinemaPipelines::release(SDL_GPUDevice* dev) {
     relc(pipe_part_spawn_), relc(pipe_part_step_), relc(pipe_autoexp_), relc(pipe_light_cull_);
 
     rels(vs_quad_), rels(vs_aux_), rels(fs_aux_), rels(fs_aux_opaque_), rels(vs_emissive_), rels(fs_emissive_), rels(vs_shadow_), rels(fs_shadow_), rels(fs_shadow_eval_);
-    rels(fs_lighting_), rels(fs_lighting_nort_), rels(fs_ssgi_), rels(fs_gtao_), rels(fs_veil_), rels(vs_spray_), rels(fs_spray_), rels(fs_spray_drop_), rels(fs_spray_comp_), rels(fs_bilat_);
+    rels(fs_lighting_), rels(fs_lighting_nort_), rels(fs_ssgi_), rels(fs_gtao_), rels(vs_veil_), rels(fs_veil_), rels(vs_spray_), rels(fs_spray_), rels(fs_spray_drop_), rels(fs_spray_comp_), rels(fs_bilat_);
     rels(fs_half_prep_), rels(fs_half_hdr_);
     rels(fs_dof_), rels(fs_mblur_tile_), rels(fs_mblur_);
     rels(fs_bloom_down_), rels(fs_bloom_up_), rels(fs_composite_);
@@ -572,6 +573,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     fs_lighting_nort_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_lighting_nort_frag), false, 10, 1);
     fs_ssgi_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_ssgi_frag), false, 4, 1);
     fs_gtao_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_gtao_frag), false, 2, 1);
+    vs_veil_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_veil_vert), true, 0, 1);
     fs_veil_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_veil_frag), false, 2, 1);
     vs_spray_ = make_vertex_ssbo_shader(dev, GT3R_SHADER_CODE(cinema_spray_vert), 0, 2, 1);
     fs_spray_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_spray_frag), false, 1, 1);
@@ -589,7 +591,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
 
     if (!vs_quad_ || !vs_aux_ || !fs_aux_ || !fs_aux_opaque_ || !vs_emissive_ || !fs_emissive_ ||
         !vs_shadow_ || !fs_shadow_ || !fs_shadow_eval_ ||
-        !fs_lighting_ || !fs_lighting_nort_ || !fs_ssgi_ || !fs_gtao_ || !fs_veil_ || !vs_spray_ || !fs_spray_ || !fs_spray_drop_ ||
+        !fs_lighting_ || !fs_lighting_nort_ || !fs_ssgi_ || !fs_gtao_ || !vs_veil_ || !fs_veil_ || !vs_spray_ || !fs_spray_ || !fs_spray_drop_ ||
         !fs_spray_comp_ || !fs_bilat_ || !fs_half_prep_ || !fs_half_hdr_ || !fs_dof_ || !fs_mblur_tile_ ||
         !fs_mblur_ || !fs_bloom_down_ || !fs_bloom_up_ || !fs_composite_) {
         return fail("shader");
@@ -691,19 +693,18 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     pipe_csm_back_ = make_csm_pipe(SDL_GPU_CULLMODE_BACK);
     pipe_csm_none_ = make_csm_pipe(SDL_GPU_CULLMODE_NONE);
 
-    // The veil pipeline: translucent smoke, dust and spray blend ao_blur_ toward 1 (no occlusion) where they
-    // cover opaque scenery.
+    // The game's smoke over the finished picture, testing the auxiliary depth in the shader.
     {
         SDL_GPUColorTargetDescription ct{};
         ct.format = kCol;
         ct.blend_state.enable_blend = true;
-        ct.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+        ct.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
         ct.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
         ct.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-        ct.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-        ct.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+        ct.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+        ct.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
         ct.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        auto pi = triangle_pipeline_info(vs_aux_, fs_veil_);
+        auto pi = triangle_pipeline_info(vs_veil_, fs_veil_);
         scene_vertices(pi);
         pi.target_info.color_target_descriptions = &ct;
         pi.target_info.num_color_targets = 1;
@@ -2325,7 +2326,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         ++rt_frame_;
     }
 
-    // tier2's ambient occlusion: RTAO (Full tier) or half-resolution GTAO, then bilateral blur + smoke veil.
+    // tier2's ambient occlusion: RTAO (Full tier) or half-resolution GTAO, then bilateral blur.
     SDL_GPUTexture* ao_tex = ctx_.white_texture();
     if (do_ao) {
         SDL_GPUTexture* ao_src = ao_raw_;
@@ -2356,59 +2357,6 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         run_bilat(pipe_bilat_ao_, ao_src, ao_tmp_, ao_step, 0.0f, 0.08f, 8.0f);
         run_bilat(pipe_bilat_ao_, ao_tmp_, ao_blur_, 0.0f, ao_step, 0.08f, 8.0f);
 
-        // Dust, smoke and spray fade the occlusion of the scenery they cover.
-        bool has_veil = false;
-        for (const DrawItem& item : items) {
-            if (item.cinema_class == 4 && item.model && item.model->valid()) {
-                has_veil = true;
-                break;
-            }
-        }
-        if (has_veil) {
-            SDL_GPUColorTargetInfo vct{};
-            vct.texture = ao_blur_;
-            vct.load_op = SDL_GPU_LOADOP_LOAD;
-            vct.store_op = SDL_GPU_STOREOP_STORE;
-            SDL_GPURenderPass* vp_pass = SDL_BeginGPURenderPass(cmd, &vct, 1, nullptr);
-            set_vp(vp_pass, hw, hh);
-            SDL_BindGPUGraphicsPipeline(vp_pass, pipe_veil_);
-            const float veil_u[4] = {1.0f / float(hw), 1.0f / float(hh), 0.0f, 0.0f};
-            SDL_PushGPUFragmentUniformData(cmd, 0, veil_u, sizeof(veil_u));
-            SDL_GPUTexture* white = ctx_.white_texture();
-            SDL_GPUSampler* clamp_s = ctx_.sampler(true, true, false);
-            for (const DrawItem& item : items) {
-                if (item.cinema_class != 4 || !item.model || !item.model->valid()) continue;
-                SDL_GPUBufferBinding vb{item.model->vertex_buffer(), 0};
-                SDL_GPUBufferBinding ib{item.model->index_buffer(), 0};
-                SDL_BindGPUVertexBuffers(vp_pass, 0, &vb, 1);
-                SDL_BindGPUIndexBuffer(vp_pass, &ib, item.model->index_element_size());
-                const auto& textures = item.model->textures();
-                for (const auto& mesh : item.model->meshes()) {
-                    const Mat4 world = item.transform * mesh.transform;
-                    const Mat4 mv = view * world;
-                    AuxVertUBO vu{};
-                    vu.cur_mvp = cur_vp * world;
-                    vu.mv = mv;
-                    SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof(vu));
-                    for (const scene::Primitive& prim : mesh.primitives) {
-                        if (prim.index_count == 0) continue;
-                        SDL_GPUTexture* tex = white;
-                        SDL_GPUSampler* samp = clamp_s;
-                        if (prim.texture >= 0 && size_t(prim.texture) < textures.size() &&
-                            textures[size_t(prim.texture)].has_texture()) {
-                            const auto& ti = textures[size_t(prim.texture)];
-                            tex = item.model->sampled_texture(size_t(prim.texture));
-                            samp = ctx_.sampler(ti.clamp_u, ti.clamp_v, ti.no_mips);
-                        }
-                        SDL_GPUTextureSamplerBinding tbs[2]{{tex, samp}, {hdn_b, lin_clamp}};
-                        SDL_BindGPUFragmentSamplers(vp_pass, 0, tbs, 2);
-                        SDL_DrawGPUIndexedPrimitives(vp_pass, prim.index_count, 1,
-                                                     mesh.index_offset + prim.first_index, item.model->draw_vertex_offset(mesh), 0);
-                    }
-                }
-            }
-            SDL_EndGPURenderPass(vp_pass);
-        }
         ao_tex = ao_blur_;
     }
 
@@ -3067,6 +3015,43 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         u.params[3] = 0.0f;
         SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
         SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
+
+        // These puffs already carry the course's colour and opacity. Draw them last so neither the
+        // cars' emissive lights and shadows nor the road's specular highlights can bypass the dust.
+        if (ci.late_smoke()) {
+            for (const DrawItem& item : items) {
+                if (item.cinema_class != 4 || !item.model || !item.model->valid()) continue;
+                SDL_BindGPUGraphicsPipeline(p, pipe_veil_);
+                SDL_GPUTexture* white = ctx_.white_texture();
+                SDL_GPUSampler* clamp_s = ctx_.sampler(true, true, false);
+                SDL_GPUBufferBinding vb{item.model->vertex_buffer(), 0};
+                SDL_GPUBufferBinding ib{item.model->index_buffer(), 0};
+                SDL_BindGPUVertexBuffers(p, 0, &vb, 1);
+                SDL_BindGPUIndexBuffer(p, &ib, item.model->index_element_size());
+                const auto& textures = item.model->textures();
+                for (const auto& mesh : item.model->meshes()) {
+                    const Mat4 mvp = cur_vp * (item.transform * mesh.transform);
+                    SDL_PushGPUVertexUniformData(cmd, 0, &mvp, sizeof(mvp));
+                    for (const scene::Primitive& prim : mesh.primitives) {
+                        if (prim.index_count == 0) continue;
+                        SDL_GPUTexture* tex = white;
+                        SDL_GPUSampler* samp = clamp_s;
+                        if (prim.texture >= 0 && size_t(prim.texture) < textures.size() &&
+                            textures[size_t(prim.texture)].has_texture()) {
+                            const auto& ti = textures[size_t(prim.texture)];
+                            tex = item.model->sampled_texture(size_t(prim.texture));
+                            samp = ctx_.sampler(ti.clamp_u, ti.clamp_v, ti.no_mips);
+                        }
+                        const float blend[4] = {(prim.flags & scene::kAdditive) ? 0.0f : 1.0f, 0, 0, 0};
+                        SDL_PushGPUFragmentUniformData(cmd, 0, blend, sizeof(blend));
+                        SDL_GPUTextureSamplerBinding smoke[2]{{tex, samp}, {depth_b, nearest_clamp_}};
+                        SDL_BindGPUFragmentSamplers(p, 0, smoke, 2);
+                        SDL_DrawGPUIndexedPrimitives(p, prim.index_count, 1,
+                                                     mesh.index_offset + prim.first_index, item.model->draw_vertex_offset(mesh), 0);
+                    }
+                }
+            }
+        }
         SDL_EndGPURenderPass(p);
     }
     return need_aux ? aux_depth_ : nullptr;
