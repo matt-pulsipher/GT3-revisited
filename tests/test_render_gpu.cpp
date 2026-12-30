@@ -433,3 +433,87 @@ TEST(render_gpu_still_scene) {
     for (int k = 0; k < 5; ++k) CHECK(!frame());
     CHECK(SDL_WaitForGPUIdle(ctx->device()));
 }
+
+// #848: with nothing above a flat road, no tap in the ambient occlusion pass should darken it.
+// Look along the surface so even the shallowest slopes sample several different depths.
+TEST(render_gpu_flat_road_occlusion) {
+    const char* mode = SDL_getenv("GT3R_TEST_GPU");
+    const bool debug = mode && SDL_strcmp(mode, "debug") == 0;
+    if (!debug && (!mode || SDL_strcmp(mode, "1") != 0))
+        SKIP("needs GT3R_TEST_GPU and a Vulkan or Metal device");
+    GpuOptions gpu;
+    gpu.debug = debug;
+    gpu.msaa = 1;
+    gpu.vsync = false;
+
+    const bool video = SDL_InitSubSystem(SDL_INIT_VIDEO);
+    CHECK(video);
+    if (!video) return;
+    struct QuitVideo {
+        ~QuitVideo() { SDL_QuitSubSystem(SDL_INIT_VIDEO); }
+    } quit;
+    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
+        SDL_CreateWindow("Render test", 320, 180, SDL_WINDOW_HIDDEN | SDL_WINDOW_NOT_FOCUSABLE), SDL_DestroyWindow);
+    CHECK(window);
+    if (!window) return;
+    auto ctx = GpuContext::create(window.get(), gpu);
+    CHECK(ctx && ctx->cinema_supported());
+    if (!ctx || !ctx->cinema_supported()) return;
+    ctx->prepare_cinema();
+    const Uint64 start = SDL_GetTicks();
+    while (!ctx->cinema_ready() && SDL_GetTicks() - start < 120000) SDL_Delay(5);
+    CHECK(ctx->cinema_ready());
+    if (!ctx->cinema_ready()) return;
+
+    scene::Model road;
+    auto& mesh = road.meshes.emplace_back();
+    for (int i = 0; i < 4; ++i) {
+        auto& v = mesh.vertices.emplace_back();
+        v.pos[0] = (i & 1) ? 100.0f : -100.0f;
+        v.pos[2] = (i & 2) ? -160.0f : -0.5f;
+        v.normal[1] = 1;
+        v.color = 0xff808080;
+    }
+    mesh.indices = {0, 1, 2, 2, 1, 3};
+    auto& prim = mesh.primitives.emplace_back();
+    prim.index_count = 6;
+    prim.flags = scene::kUnlit | scene::kDoubleSided;
+    road.compute_bounds();
+    GpuModel model(*ctx, road);
+    std::vector<DrawItem> items(1);
+    items[0].model = &model;
+    View3D view(*ctx);
+    DrawOptions opts;
+    opts.cinema.tier2 = true;
+    opts.cinema.bokeh_dof = opts.cinema.motion_blur = false;
+    const Vec3 eye{0, 1.8f, 0};
+    const Mat4 camera = look_at(eye, {0, 1.8f, -1}, {0, 1, 0});
+    auto* renderer = ctx->renderer2d();
+    for (int extra : {0, 1}) {
+        const SDL_FRect rect{0, 0, float(318 + extra), float(178 + extra)};
+        const Mat4 projection = perspective(0.8f, rect.w / rect.h, 0.1f, 6000.0f);
+        std::vector<u32> plain, shaded;
+        int w = 0, h = 0;
+        for (bool ao : {false, true}) {
+            opts.cinema.gtao = ao;
+            SDL_PumpEvents();
+            CHECK(SDL_RenderClear(renderer));
+            view.draw(renderer, rect, camera, projection, eye, items, opts);
+            CHECK(SDL_RenderPresent(renderer));
+            ctx->frame_presented();
+            CHECK(view.read_picture(ao ? shaded : plain, w, h));
+        }
+        CHECK(w > 0 && h > 0 && plain.size() == shaded.size());
+        if (plain.empty() || plain.size() != shaded.size()) return;
+        int worst = 0;
+        for (int y = h / 2 + 6; y < h * 3 / 4; ++y) {
+            for (int x = w / 4; x < w * 3 / 4; ++x) {
+                const size_t i = size_t(y * w + x);
+                worst = std::max(worst, int(plain[i] & 255) - int(shaded[i] & 255));
+            }
+        }
+        CHECK((plain[size_t(h * 2 / 3 * w + w / 2)] & 255) > 100);
+        CHECK(worst <= 1);
+    }
+    CHECK(SDL_WaitForGPUIdle(ctx->device()));
+}
