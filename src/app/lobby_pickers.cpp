@@ -103,12 +103,6 @@ std::string value_of(const PickerStats::Fields& fields, const std::string& key) 
     return {};
 }
 
-bool matches(const PickerStats& stats, const PickerFilter& filter) {
-    for (const auto& field : filter.selected)
-        if (std::find(stats.categories.begin(), stats.categories.end(), field) == stats.categories.end()) return false;
-    return true;
-}
-
 std::string row_stat(const PickerStats& s, Order order) {
     const int n = number(s, order);
     if (order == Order::Name) return s.cc ? std::to_string(s.cc) + " cc" : value_of(s.categories, "Drive");
@@ -117,6 +111,17 @@ std::string row_stat(const PickerStats& s, Order order) {
                                 order == Order::Displacement ? " cc" : "");
 }
 } // namespace
+
+bool CarPages::listed(size_t i, const std::string& key, const PickerFilter* filter) const {
+    if (filtering() && !allowed_(int(i))) return false;
+    if (filter) {
+        const auto& fields = stats_[i].categories;
+        for (const auto& choice : filter->selected)
+            if (std::find(fields.begin(), fields.end(), choice) == fields.end()) return false;
+    }
+    const auto& car = (*cars_)[i];
+    return key.empty() || menu_key(car.maker + car.name + car.label).find(key) != std::string::npos;
+}
 
 std::string CarPages::summary() const {
     std::string info = query_;
@@ -135,11 +140,8 @@ void CarPages::open_options(int row) {
     editing_ = -1;
     int count = 0;
     const auto key = menu_key(query_);
-    for (size_t i = 0; i < stats_.size(); ++i) {
-        const auto& c = (*cars_)[i];
-        if (matches(stats_[i], draft_) && (key.empty() || menu_key(c.maker + c.name + c.label).find(key) != std::string::npos))
-            ++count;
-    }
+    for (size_t i = 0; i < stats_.size(); ++i)
+        if (listed(i, key, &draft_)) ++count;
     std::vector<std::string> choices;
     for (const auto& name : fields_) {
         auto value = value_of(draft_.selected, name);
@@ -207,16 +209,11 @@ void CarPages::choose_option(int row) {
 void CarPages::build_groups() {
     groups_.clear();
     const std::string key = menu_key(query_);
-    auto listed = [&](size_t i) {
-        if (filtering() && !allowed_(int(i))) return false;
-        if (settings() && !matches(stats_[i], *settings())) return false;
-        const auto& c = (*cars_)[i];
-        return key.empty() || menu_key(c.maker + c.name + c.label).find(key) != std::string::npos;
-    };
+    auto include = [&](size_t i) { return listed(i, key, settings()); };
     if (catalog_) {
         Group all{"", "All makers", {}};
         for (size_t i = 0; i < cars_->size(); ++i)
-            if (listed(i)) all.cars.push_back(int(i));
+            if (include(i)) all.cars.push_back(int(i));
         if (all.cars.empty()) return;
         groups_.push_back(std::move(all));
         // A catalog search already spans makers. Show the matching
@@ -225,13 +222,13 @@ void CarPages::build_groups() {
     }
     Group garage{"", "Garage", {}, -1, by_class_ ? 0 : -1};
     for (size_t i = 0; i < cars_->size(); ++i)
-        if ((*cars_)[i].garage >= 0 && listed(i)) garage.cars.push_back(int(i));
+        if ((*cars_)[i].garage >= 0 && include(i)) garage.cars.push_back(int(i));
     if (by_class_) {
         for (int k = 1; k <= side_->classes(); ++k) {
             Group g{"", side_->class_name(k), {}, -1, k};
             for (size_t i = 0; i < cars_->size(); ++i) {
                 const PickerCar& c = (*cars_)[i];
-                if (c.garage < 0 && c.arcade_class == k && listed(i)) g.cars.push_back(int(i));
+                if (c.garage < 0 && c.arcade_class == k && include(i)) g.cars.push_back(int(i));
             }
             if (!g.cars.empty()) groups_.push_back(std::move(g));
         }
@@ -243,7 +240,7 @@ void CarPages::build_groups() {
     std::map<std::string, std::pair<std::string, std::vector<int>>> by_maker;
     for (size_t i = 0; i < cars_->size(); ++i) {
         const PickerCar& c = (*cars_)[i];
-        if (c.garage >= 0 || !c.arcade.empty() || !listed(i)) continue; // arcade cars: the class page
+        if (c.garage >= 0 || !c.arcade.empty() || !include(i)) continue; // arcade cars: the class page
         std::string maker = printable(c.maker);
         while (!maker.empty() && maker.back() == ' ') maker.pop_back();
         if (maker.empty() || maker == "-") maker = "Other";
@@ -313,7 +310,8 @@ void CarPages::open(PickerSide& side, const std::vector<PickerCar>& cars, int se
         stats_.reserve(cars.size());
         fields_.clear();
         for (const auto& car : cars) {
-            const auto& s = stats_.emplace_back(side.stock(car));
+            auto& s = stats_.emplace_back(side.stock(car));
+            std::erase_if(s.details, [](const auto& pair) { return pair.second.empty(); });
             for (const auto& field : s.categories)
                 if (std::find(fields_.begin(), fields_.end(), field.first) == fields_.end()) fields_.push_back(field.first);
         }
@@ -788,15 +786,16 @@ void CarPages::render_cars(Ui& ui) {
         }
     }
     sheet.y += head, sheet.h -= head;
-    auto specs = settings() ? stats_[size_t(car_)].details : side_->specs(c);
-    if (settings()) {
-        const auto& fields = stats_[size_t(car_)].categories;
-        specs.insert(specs.begin(), fields.begin(), fields.end());
+    PickerStats live;
+    if (!settings()) {
+        live.details = side_->specs(c);
+        std::erase_if(live.details, [](const auto& pair) { return pair.second.empty(); });
     }
-    std::erase_if(specs, [](const auto& pair) { return pair.second.empty(); });
+    const auto& stats = settings() ? stats_[size_t(car_)] : live;
+    const auto count = stats.categories.size() + stats.details.size();
     const float fact = 21;
-    const float preview = std::max(78.0f, std::min(sheet.w * 0.5f, sheet.h - fact * float((specs.size() + 1) / 2) - 6));
-    const float height = preview + fact * float((specs.size() + 1) / 2) + 6;
+    const float preview = std::max(78.0f, std::min(sheet.w * 0.5f, sheet.h - fact * float((count + 1) / 2) - 6));
+    const float height = preview + fact * float((count + 1) / 2) + 6;
     facts_.layout(sheet, height, fact);
     {
         MenuClip clip(ui, sheet);
@@ -812,8 +811,8 @@ void CarPages::render_cars(Ui& ui) {
                 side_->car_icon(c, {dst.x + (dst.w - w) / 2, dst.y + (dst.h - h) / 2, w, h});
             }
         }
-        for (int i = 0; i < int(specs.size()); ++i) {
-            const auto& [key, value] = specs[size_t(i)];
+        for (size_t i = 0; i < count; ++i) {
+            const auto& [key, value] = i < stats.categories.size() ? stats.categories[i] : stats.details[i - stats.categories.size()];
             const UiRect r{sheet.x + float(i % 2) * sheet.w / 2, top + preview + float(i / 2) * fact, sheet.w / 2, fact};
             const float part = std::min(Ui::measure(key, 14) + 15, r.w * 0.4f);
             ui.label({r.x + 9, r.y, part - 12, fact}, key, 14, p.faint);

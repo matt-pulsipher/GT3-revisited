@@ -147,6 +147,7 @@ private:
     void filter(std::string query);
 
     PickerFilter* settings() const { return catalog_ ? catalog_->filter : nullptr; }
+    bool listed(size_t i, const std::string& key, const PickerFilter* filter) const;
     void open_options(int row = 0);
     void choose_option(int row);
     std::vector<PickerFilter::Order> orders_;
