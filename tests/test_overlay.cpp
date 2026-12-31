@@ -9,6 +9,7 @@
 #include "formats/png_reader.h"
 #include "formats/png_writer.h"
 #include "net/session.h"
+#include "overlay/car_sheet.h"
 #include "overlay/overlay.h"
 #include "overlay/sound_queue.h"
 #include "vfs/vfs.h"
@@ -470,6 +471,194 @@ files/test=tint:Cool
     CHECK(mod.shader_params.size() == 1 && mod.shader_params.front().second == .75f);
     CHECK(!overlay::manifest(IniDocument::parse(std::string(hud_ini) +
         "[settings.x]\ntype=toggle\n[setting.x]\ntype=toggle\n")).error.empty());
+}
+
+namespace {
+constexpr const char* car_ini = "[extension]\napi=2\ntype=hud\n";
+std::shared_ptr<overlay::CarSheet> sample_car() {
+    auto c = std::make_shared<overlay::CarSheet>();
+    c->mass = 690, c->idle = 900, c->rev_limit = 9000, c->upshift = 8500, c->turbo = true;
+    // Flat to 5,000 rpm, then falling: the best shift point is well below the limiter.
+    for (int rpm = 1000; rpm <= 9000; rpm += 100) c->torque.push_back({float(rpm), rpm <= 5000 ? 100.f : 100.f - float(rpm - 5000) * .02f});
+    c->ratios = {15, 10, 7.5f}, c->reverse = 14;
+    return c;
+}
+} // namespace
+
+TEST(overlay_car_data) {
+    Mods m;
+    m.add("car", R"(
+        local known, seen = nil, 0
+        function on_hud(f)
+            assert(f.gauges == "dials")
+            if not f.car then
+                assert(f.tcs == nil and f.asm == nil and f.boost == nil and f.lateral_g == nil and f.clutch_closed == nil)
+                draw.text(0, 0, "none")
+                return
+            end
+            local c = f.car
+            if c ~= known then known, seen = c, seen + 1 end
+            assert(c.mass == 690 and c.idle == 900 and c.rev_limit == 9000 and c.upshift == 8500 and c.turbo == true)
+            assert(c.gearbox == "stepped" and #c.ratios == 3 and c.ratios[2] == 10 and c.reverse == 14)
+            assert(#c.torque == 81 and c.torque[1].rpm == 1000 and c.torque[81].rpm == 9000 and c.torque[1].torque == 100)
+            assert(f.tcs == "active" and f.asm == "off" and f.clutch_closed == false)
+            assert(f.boost == .5 and f.nitrous == nil and f.suggested_gear == nil and f.lateral_g == -1)
+            draw.text(0, 0, "car " .. seen)
+        end)", car_ini);
+    m.add("plain", "function on_hud(f) assert(f.car == nil and f.tcs == nil and f.gauges == nil) draw.text(0,0,'plain') end");
+    m.load();
+    m.allow("car");
+    m.allow("plain");
+    m.host.begin_race();
+    m.host.observe({}); // (broadcast scripts wait for the race's first sample)
+    overlay::Hud h;
+    h.gauges = "dials";
+    h.car = sample_car();
+    h.clutch_closed = false, h.tcs = 2, h.asm_ = 0, h.boost = .5f, h.lateral_g = -1;
+    const auto has = [&](std::string_view text) {
+        const auto c = m.host.draw(h);
+        return std::any_of(c.begin(), c.end(), [&](const auto& cmd) { return cmd.text == text; });
+    };
+    CHECK(has("car 1"));
+    CHECK(has("car 1")); // the same table while the car stays the same
+    CHECK(has("plain")); // API 1 frames are as they were
+    h.car = sample_car();
+    CHECK(has("car 2"));
+    h.car.reset();
+    CHECK(has("none"));
+    for (const auto* id : {"car", "plain"}) CHECK(m.host.find(id)->error.empty());
+}
+
+// A script's edit of f.car stays in its own table until the race ends. The next race has its own set-up's values.
+TEST(overlay_car_data_next_race) {
+    Mods m;
+    m.add("editor", R"(
+        function on_hud(f)
+            draw.text(0, 0, "editor " .. f.car.ratios[1] .. " " .. #f.car.ratios)
+            f.car.ratios[1] = 99
+        end)", car_ini);
+    m.add("reader", "function on_hud(f) draw.text(0, 0, 'reader ' .. f.car.ratios[1] .. ' ' .. #f.car.ratios) end", car_ini);
+    m.load();
+    m.allow("editor");
+    m.allow("reader");
+    const auto first = sample_car();
+    auto second = sample_car();
+    second->ratios = {12, 9, 7, 6};
+    overlay::Hud h;
+    const auto has = [&](std::string_view text) {
+        const auto c = m.host.draw(h);
+        return std::any_of(c.begin(), c.end(), [&](const auto& cmd) { return cmd.text == text; });
+    };
+    const auto race = [&](const std::shared_ptr<overlay::CarSheet>& car) {
+        m.host.begin_race();
+        m.host.observe({});
+        h.car = car;
+    };
+    race(first);
+    CHECK(has("editor 15.0 3"));
+    CHECK(has("editor 99 3")); // (kept: the same table)
+    CHECK(has("reader 15.0 3")); // (another mod's copy)
+    CHECK(first->ratios[0] == 15); // (the host's sheet)
+    race(second);
+    CHECK(has("editor 12.0 4"));
+    CHECK(has("reader 12.0 4"));
+    race(second); // a restart with the same set-up
+    CHECK(has("editor 12.0 4"));
+    for (const auto* id : {"editor", "reader"}) CHECK(m.host.find(id)->error.empty());
+}
+
+TEST(overlay_car_data_online_policy) {
+    using net::HudPolicy;
+    Mods m;
+    m.add("car", R"(
+        function on_hud(f)
+            assert(f.online and f.car.mass == 690 and f.tcs == "on")
+            for _, o in ipairs(f.opponents) do assert(o.car == nil and o.mass == nil and o.ratios == nil) end
+            for _, s in ipairs(f.standings) do assert(s.car == nil and s.mass == nil and s.ratios == nil) end
+            draw.text(0, 0, (f.opponents_available and "full " or "player ") .. #f.opponents)
+        end)", car_ini);
+    m.load();
+    m.allow("car");
+    auto& s = net::online();
+    s.close();
+    if (!s.host(0, "Host", "test", 0)) SKIP("no UDP sockets here");
+    overlay::Hud h;
+    h.online = true;
+    h.car = sample_car();
+    h.tcs = 1;
+    h.opponents.push_back({4, 0});
+    overlay::Race r;
+    r.online = true;
+    for (auto policy : {HudPolicy::Off, HudPolicy::Player, HudPolicy::Full}) {
+        net::Settings cfg;
+        cfg.hud_overlays = policy;
+        s.set_settings(cfg);
+        s.load();
+        s.loaded();
+        s.go(1);
+        m.host.begin_race();
+        m.host.observe(r);
+        const auto out = m.host.draw(h);
+        if (policy == HudPolicy::Off) CHECK(out.empty());
+        else CHECK(out.size() == 1 && out.front().text == (policy == HudPolicy::Full ? "full 1" : "player 0"));
+        s.lobby();
+    }
+    s.close();
+    CHECK(m.host.draw(h).empty());
+    CHECK(m.host.find("car")->error.empty());
+}
+
+TEST(overlay_shift_point_example) {
+    Mods m;
+    std::filesystem::copy(std::filesystem::path(GT3R_SOURCE_DIR) / "examples/mods/shift_point", m.root / "shift_point",
+                          std::filesystem::copy_options::recursive);
+    m.load();
+    m.allow("shift_point");
+    m.host.begin_race();
+    m.host.observe({});
+    overlay::Hud h;
+    h.width = 640, h.height = 360;
+    h.car = sample_car();
+    const auto aim = [&](int gear) {
+        h.gear = gear;
+        for (const auto& c : m.host.draw(h))
+            if (c.kind == overlay::Command::Text) return c.text;
+        return std::string();
+    };
+    // First gear: 15 (200 - rpm / 50) = 10 x 100 at 6,666 rpm, while second still pulls with the flat part's 100 N m.
+    CHECK(aim(1) == "6700 RPM");
+    CHECK(aim(2) == "6300 RPM");
+    CHECK(aim(3).empty() && aim(0).empty()); // nothing to shift up to
+    auto car = sample_car();
+    car->gearbox = overlay::Gearbox::Stepless;
+    h.car = car;
+    CHECK(aim(1).empty());
+    h.car.reset();
+    CHECK(aim(1).empty());
+    CHECK(m.host.find("shift_point")->error.empty());
+}
+
+TEST(overlay_car_sheet) {
+    using sim::exact::F;
+    sim::exact::Engine e;
+    e.idle = 800, e.rev_limit = 7050;
+    e.torque.n = 2;
+    e.torque.x[0] = F(1000 * 0.10471976f), e.torque.x[1] = F(7000 * 0.10471976f);
+    sim::exact::Driveline d;
+    d.gears = 3, d.up_rpm = 6500;
+    d.ratio[0] = F(-12.f), d.ratio[1] = F(12.f), d.ratio[2] = F(8.f), d.ratio[3] = F(6.f);
+    auto s = overlay::car_sheet(e, d, 1000, [](float w) { return w; });
+    CHECK(s->torque.size() == 62 && s->torque.front().rpm == 1000 && s->torque.back().rpm == 7050);
+    CHECK(s->gearbox == overlay::Gearbox::Stepped && s->ratios == (std::vector<float>{12, 8, 6}) && s->reverse == 12 && !s->turbo);
+    // Boxes of kinds 1 and 2 keep the later gears as shares of the first.
+    d.ratio[2] = F(.5f), d.ratio[3] = F(.25f);
+    d.kind = 1;
+    s = overlay::car_sheet(e, d, 1000, [](float) { return 0.f; });
+    CHECK(s->gearbox == overlay::Gearbox::Stepless && s->ratios == (std::vector<float>{12, 6, 3}));
+    d.kind = 2;
+    CHECK(overlay::car_sheet(e, d, 1000, [](float) { return 0.f; })->gearbox == overlay::Gearbox::Stepped);
+    d.kind = 3, d.gears = 1;
+    CHECK(overlay::car_sheet(e, d, 1000, [](float) { return 0.f; })->gearbox == overlay::Gearbox::Single);
 }
 
 TEST(overlay_example_mods) {

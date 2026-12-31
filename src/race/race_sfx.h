@@ -38,6 +38,7 @@ private:
     struct Effect {
         int bank = 0;
         int first = 0, last = 0;
+        float gain = 1;
     };
     std::vector<VoiceId> key_on(VoiceMixer& mixer, const Effect& e, float volume, float pitch, float pan);
 

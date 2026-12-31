@@ -38,6 +38,7 @@
 //
 // Scripted runs (tests, screenshots):
 //   GT3R_QUICKRACE="event=Gsunday_e_0001,car=r34_gtr_v_99,paint=1,mt=1,start"
+// `start_type=default|standing|rolling` sets the start on either race setup page. The script
 // selects the event (its id or race code) and car; `start` starts the race at once,
 // `page=setup` / `page=cars` opens that page; `level=0..3` (a Concept disc 0..2) and `course=<label>` set the
 // arcade difficulty and course. A custom race: `page=custom` or `race=<saved name>` opens it,
@@ -115,7 +116,15 @@ struct CustomSummary {
     std::vector<std::string> opponents;
 };
 
+using race::StartChoice;
+constexpr const char* kStartNames[] = {"Default", "Standing", "Rolling"};
+
+StartChoice step_start(StartChoice choice, int step) {
+    return StartChoice((int(choice) + (step < 0 ? 2 : 1)) % 3);
+}
+
 struct Script {
+    std::optional<StartChoice> start_choice;
     bool have = false, start = false;
     std::string event, car, page, course, race, save;
     int paint = -1, mt = -1, level = -1, laps = -1, place = -1, catchup = -1, order = -1, tires = -2;
@@ -149,6 +158,7 @@ Script read_script() {
         else if (k == "order") s.order = std::atoi(v.c_str());
         else if (k == "race") s.race = v;
         else if (k == "save") s.save = v;
+        else if (k == "start_type") s.start_choice = race::start_choice(v);
         else if (k == "tires") s.tires = std::clamp(std::atoi(v.c_str()), -1, 11);
         else if (k == "grid") {
             for (size_t at = 0; at <= v.size() && int(s.grid.size()) < OpponentGrid::kMaxCars;) {
@@ -251,7 +261,7 @@ public:
 
 private:
     enum class Page { Events, Setup, Cars, Courses, Custom };
-    enum class Row { Car, Colour, Gearbox, Level, Course, Tires, Start };
+    enum class Row { Car, Colour, Gearbox, Level, Course, Tires, StartType, Start };
 
     static constexpr int kSetupCar = -1, kCustomCar = -2;
     enum Hit { kBack, kRow };
@@ -432,6 +442,7 @@ private:
         manual_ = cfg.get("quickrace", "gearbox").value_or("at") == "mt";
         level_ = std::clamp(std::atoi(cfg.get("quickrace", "level").value_or("1").c_str()), 0, levels() - 1);
         arcade_course_ = cfg.get("quickrace", "course").value_or("");
+        start_ = race::start_choice(cfg.get("quickrace", "start_type").value_or(""));
         tires_ = std::clamp(std::atoi(cfg.get("quickrace", "tires").value_or("-1").c_str()), -1, 11);
         select_event(cfg.get("quickrace", "event").value_or(""));
         center_row();
@@ -896,6 +907,7 @@ private:
         rows.push_back(Row::Gearbox);
         if (event().kind == Kind::Arcade) rows.push_back(Row::Level), rows.push_back(Row::Course);
         if (own_car_ && event().kind != Kind::Pod) rows.push_back(Row::Tires); // (a test's own car races as the test has it)
+        if (event().kind == Kind::Race || event().kind == Kind::Arcade) rows.push_back(Row::StartType);
         rows.push_back(Row::Start);
         return rows;
     }
@@ -978,6 +990,10 @@ private:
             tires_ = std::abs(h) > 1 ? tire_choice::step_set(setup_tires(), h, ch) : tire_choice::step_kind(setup_tires(), h, ch);
             break;
         }
+        case Row::StartType:
+            if (cross) return setup_choice(app, row);
+            start_ = step_start(start_, h);
+            break;
         case Row::Start:
             if (cross) start_race(app);
             return;
@@ -1006,9 +1022,16 @@ private:
         });
     }
 
+    void start_picker(StartChoice& choice) {
+        options("Start type", {std::begin(kStartNames), std::end(kStartNames)}, int(choice),
+                [&choice](int i) { choice = StartChoice(i); });
+    }
+
     void setup_choice(App& app, Row row, bool second = false) {
         if (row == Row::Tires) {
             tire_picker(setup_tire_choices(), setup_tires(), second, [this](int stage) { tires_ = stage; });
+        } else if (row == Row::StartType) {
+            start_picker(start_);
         } else if (row == Row::Colour) {
             const auto palette = car_picker_.paints(app, cars_[size_t(car_)]);
             std::vector<std::string> names;
@@ -1066,6 +1089,7 @@ private:
                 setup_view_.add(tire_choice::draw(ui, box, i, on, held, "Tires", setup_tires(), !setup_tire_choices().empty(), dirt));
                 return;
             }
+            case Row::StartType: label = "Start type"; value = kStartNames[size_t(start_)]; break;
             case Row::Start: return;
             }
             MenuField field{row == Row::Car ? MenuField::Style::Action : MenuField::Style::Choice, label, value};
@@ -1106,6 +1130,7 @@ private:
         custom_.car = find_car(cfg.get(section, "car").value_or(""));
         custom_.paint = std::max(0, std::atoi(cfg.get(section, "paint").value_or("0").c_str()));
         custom_.manual = cfg.get(section, "gearbox").value_or("at") == "mt";
+        custom_.start = race::start_choice(cfg.get(section, "start_type").value_or(""));
         custom_.catch_up = cfg.get(section, "catch_up").value_or("off") == "on";
         custom_.fastest_first = cfg.get(section, "grid_order").value_or("listed") == "fastest";
         grid_.read(cfg, section);
@@ -1117,6 +1142,7 @@ private:
         cfg.set(section, "car", car_key(cars_[size_t(custom_.car)]));
         cfg.set(section, "paint", std::to_string(custom_.paint));
         cfg.set(section, "gearbox", custom_.manual ? "mt" : "at");
+        cfg.set(section, "start_type", race::start_key(custom_.start));
         cfg.set(section, "catch_up", custom_.catch_up ? "on" : "off");
         cfg.set(section, "grid_order", custom_.fastest_first ? "fastest" : "listed");
         grid_.write(cfg, section);
@@ -1353,7 +1379,7 @@ private:
     }
 
     // The page's rows: the race at the left, the lineup (OpponentGrid's rows) at the right, then what to do with it.
-    enum class CRow { Course, Laps, Gearbox, CatchUp, Order, Tires, Grid, Save, Delete, Start };
+    enum class CRow { Course, Laps, StartType, Gearbox, CatchUp, Order, Tires, Grid, Save, Delete, Start };
     struct CustomRow {
         CRow kind;
         int grid; // Grid: the grid's row
@@ -1361,7 +1387,7 @@ private:
     static constexpr int kRaceRows = int(CRow::Grid);
     std::vector<CustomRow> custom_rows() const {
         std::vector<CustomRow> rows;
-        for (CRow k : {CRow::Course, CRow::Laps, CRow::Gearbox, CRow::CatchUp, CRow::Order, CRow::Tires}) rows.push_back({k, -1});
+        for (CRow k : {CRow::Course, CRow::Laps, CRow::StartType, CRow::Gearbox, CRow::CatchUp, CRow::Order, CRow::Tires}) rows.push_back({k, -1});
         for (int i = 0; i < grid_.rows(); ++i) rows.push_back({CRow::Grid, i});
         rows.push_back({CRow::Save, -1});
         if (!saved_section_.empty()) rows.push_back({CRow::Delete, -1});
@@ -1377,6 +1403,9 @@ private:
             options("Laps", std::move(names), custom_.laps - 1, [this](int i) { custom_.laps = i + 1; });
             break;
         }
+        case CRow::StartType:
+            start_picker(custom_.start);
+            break;
         case CRow::Gearbox:
             options("Transmission", {"Automatic", "Manual"}, custom_.manual, [this](int i) { custom_.manual = i != 0; });
             break;
@@ -1482,6 +1511,10 @@ private:
             break;
         }
         case CRow::Laps: custom_.laps = (custom_.laps - 1 + h + kMaxLaps) % kMaxLaps + 1; break;
+        case CRow::StartType:
+            if (cross) return start_picker(custom_.start);
+            custom_.start = step_start(custom_.start, h);
+            break;
         case CRow::Gearbox: custom_.manual = !custom_.manual; break;
         case CRow::CatchUp: custom_.catch_up = !custom_.catch_up; break;
         case CRow::Order: custom_.fastest_first = !custom_.fastest_first; break;
@@ -1554,6 +1587,7 @@ private:
             switch (rows[size_t(i)].kind) {
             case CRow::Course: label = "Course"; value = course_name(custom_.course); style = MenuField::Style::Action; break;
             case CRow::Laps: label = "Laps"; value = std::to_string(custom_.laps); break;
+            case CRow::StartType: label = "Start type"; value = kStartNames[size_t(custom_.start)]; break;
             case CRow::Gearbox: label = "Transmission"; value = custom_.manual ? "Manual" : "Automatic"; break;
             case CRow::Order: label = "Grid order"; value = custom_.fastest_first ? "Fastest first" : "As listed"; break;
             case CRow::Tires:
@@ -1595,6 +1629,7 @@ private:
         rq.course = custom_.course;
         rq.difficulty = 1;
         rq.laps = custom_.laps;
+        rq.start_choice = custom_.start;
         rq.car = car_key(cars_[size_t(custom_.car)]);
         rq.car_color = custom_.paint;
         rq.transmission = custom_.manual ? 1 : 0;
@@ -1659,6 +1694,7 @@ private:
         rq.car_color = own_car_ ? paint_ : 0;
         rq.transmission = manual_ ? 1 : 0;
         rq.tires = setup_tires();
+        if (e.kind == Kind::Race || e.kind == Kind::Arcade) rq.start_choice = start_;
         LOG_INFO("Quick race: %s (%s) with %s, paint %d, %s, %s tires", e.name.c_str(), rq.event.c_str(),
                  rq.car.empty() ? "the test's car" : rq.car.c_str(), rq.car_color, manual_ ? "MT" : "AT", tire_choice::text(rq.tires).c_str());
         launch(app, rq);
@@ -1703,6 +1739,7 @@ private:
         cfg.set("quickrace", "gearbox", manual_ ? "mt" : "at");
         cfg.set("quickrace", "level", std::to_string(level_));
         if (!arcade_course_.empty()) cfg.set("quickrace", "course", arcade_course_);
+        cfg.set("quickrace", "start_type", race::start_key(start_));
         cfg.set("quickrace", "tires", std::to_string(tires_));
     }
 
@@ -1723,6 +1760,7 @@ private:
         if (s.level >= 0) level_ = std::min(s.level, levels() - 1);
         if (!s.course.empty()) arcade_course_ = s.course;
         if (s.mt >= 0) manual_ = s.mt != 0;
+        if (s.start_choice) start_ = *s.start_choice;
         if (s.tires >= -1) tires_ = s.tires;
         if (s.page.empty() && !s.start) return;
         // The default selection can be a custom race, which has no disc event.
@@ -1753,6 +1791,7 @@ private:
         if (s.mt >= 0) custom_.manual = s.mt != 0;
         if (s.catchup >= 0) custom_.catch_up = s.catchup != 0;
         if (s.order >= 0) custom_.fastest_first = s.order != 0;
+        if (s.start_choice) custom_.start = *s.start_choice;
         if (s.tires >= -1) grid_.set_player_tires(s.tires);
         if (!s.grid.empty()) {
             grid_.set_count(int(s.grid.size()));
@@ -1786,6 +1825,7 @@ private:
     bool power_hp_ = false; // the language's power unit is HP (BHP, CV), as the race's grid order reads it (FieldConfig::grid_hp)
     std::string power_unit() const { return power_hp_ ? "HP" : "PS"; }
     bool own_car_ = true, manual_ = false;
+    StartChoice start_ = StartChoice::Default;
     int tires_ = -1; // the setup page's tire choice (tire_choice; the race takes setup_tires())
     mutable std::map<std::string, std::vector<int>> tire_stages_; // by car label (tire_stages)
     std::string arcade_course_;
@@ -1793,6 +1833,7 @@ private:
     struct CustomRace {
         std::string course;
         int laps = 3, car = -1, paint = 0;
+        StartChoice start = StartChoice::Default;
         bool manual = false, catch_up = false, fastest_first = false;
     };
     bool has_custom_ = false; // (a disc without the arcade's races has none)

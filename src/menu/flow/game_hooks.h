@@ -17,6 +17,7 @@
 //
 // Without a handler, the menu screen logs the request and shows it on screen.
 
+#include "race/start_choice.h"
 #include "sim/car_spec.h"
 
 #include <array>
@@ -98,6 +99,7 @@ struct GameRequest {
     // event's) and the player's grid slot (-1: behind the opponents). A championship's later rounds: its field's paints.
     std::vector<int> opponent_paints;
     std::vector<std::string> opponent_skills;
+    race::StartChoice start_choice = race::StartChoice::Default;
     bool no_rubber_band = false;
     bool grid_by_power = false; // the opponents' grid as GT mode orders it (race::FieldConfig::grid_by_power), not `opponents` order
     bool listed_grid = false;   // GT mode: a mod event race's grid in `opponents` order, not GT mode's by weight per power

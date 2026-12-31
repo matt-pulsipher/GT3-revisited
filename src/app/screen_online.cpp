@@ -39,9 +39,11 @@
 #include "app/text_keyboard.h"
 #include "app/updates.h"
 #include "app/ui.h"
+#include "base/app_identity.h"
 #include "base/config.h"
 #include "base/log.h"
 #include "game/data/car_database.h"
+#include "game/gamebanana_package.h"
 #include "game/gt_mode.h"
 #include "game/concept_game.h"
 #include "game/gt_mode_menu.h"
@@ -64,10 +66,12 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <future>
 #include <map>
 #include <set>
 #include <cstdlib>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -163,6 +167,7 @@ const game::GtData* gt_data() {
 class OnlineScreen : public Screen, public OnlineLobby {
 public:
     OnlineScreen() : script_(read_script()) {}
+    ~OnlineScreen() override { reset_source(); }
 
     void update(App& app, double) override {
         if (!init_) init(app);
@@ -233,6 +238,9 @@ private:
     u8 roster_paint() const override { return u8(paint_); }
     void session_opened(bool host) override {
         // Session::close forgets offers and pending transfers, even when the lobby screen stays open.
+        reset_source();
+        last_download_.reset();
+        car_sources_.clear();
         wheel_cache_.clear();
         own_packages_.clear();
         prompts_.clear();
@@ -256,9 +264,25 @@ private:
                 art_.clear();
                 grid_sizes_.clear();
                 sync_cpu_view();
+            },
+            [this](const std::string& hash) {
+                auto& ns = net::online();
+                sources_.get()->installed(game::PackageKind::Course, hash, ns.course(), ns.package_source(0, hash), db_, *app_->vfs());
             }};
     }
     void side_frame() override {
+        auto& ns = net::online();
+        if (pending_) {
+            // A required course takes precedence over optional items. A change
+            // of route only changes the fallback while a ZIP is downloading.
+            if (!ns.joined() || (!course_prompting() && prompts_.empty())) reset_source();
+            else {
+                const auto current = download_request(course_prompting());
+                if (!download_sources_.active()) pending_->peer = current.peer;
+                if (current != *pending_) reset_source();
+            }
+        }
+        if (!ns.active()) last_download_.reset();
         if (page_ != Page::Start && page_ != Page::Cars && page_ != Page::Courses) offer_downloads(net::online());
     }
     void run_script() override {
@@ -375,6 +399,9 @@ private:
         // Too old for the relay: say so at once (every time Online battle opens).
         if (updates().required() && !script_.have) updates().open_dialog(net::UpdatePrompt::Required);
         app_ = &app;
+        sources_ = std::async(std::launch::async, [data = app.data_dir()] {
+            return std::make_shared<game::GameBananaSources>(data);
+        });
         if (app.vfs()) {
             db_.load(*app.vfs());
             car_picker_.set_database(db_);
@@ -567,6 +594,17 @@ private:
     }
     bool garage_selected() const { return !cars_.empty() && cars_[size_t(car_sel_)].garage >= 0; }
 
+    // The host can change the course and car independently. Send the current
+    // source list before either offer so a newly received prompt has its choices.
+    void publish_sources(const net::Settings& settings) {
+        auto sources = car_sources_;
+        if (net::online().is_host() && settings.course_mod) {
+            const auto& hash = settings.course_mod->hash;
+            if (auto source = sources_.get()->course(*app_->vfs(), settings.course, hash)) sources[hash] = source;
+        }
+        net::online().set_package_sources(std::move(sources));
+    }
+
     // Tells the session our car (label for the roster, the full descriptor for everyone).
     void announce_car() {
         net::Session& ns = net::online();
@@ -575,6 +613,8 @@ private:
         if (app_ && app_->vfs() && db_.mod_car(oc.car)) offer_own_package(oc);
         if (oc.kind != game::OnlineCar::Kind::Garage && app_ && app_->vfs() && !cars_.empty()) offer_own_livery(oc, paint_);
         if (app_ && app_->vfs()) oc.wheels = own_wheel(oc);
+        if (app_ && app_->vfs()) car_sources_ = sources_.get()->car(oc, db_, *app_->vfs());
+        publish_sources(ns.settings());
         ns.set_car(oc.car, oc.paint);
         ns.set_car_info(game::encode_online_car(oc));
     }
@@ -670,39 +710,187 @@ private:
             std::optional<game::OnlineCar> oc = info ? game::decode_online_car(*info) : std::nullopt;
             if (!oc) continue;
             const u32 limit = ns.package_limit(p.id);
-            if (!oc->livery.empty() && oc->livery_size <= limit && liveries != "off" && !downloading_.count(oc->livery) &&
+            const auto paint_source = ns.package_source(p.id, oc->livery);
+            if (!oc->livery.empty() && (oc->livery_size <= limit || paint_source) && liveries != "off" && !downloading_.count(oc->livery) &&
                 !livery_installed(*oc) && asked_.insert(oc->livery).second) {
-                if (liveries == "show") start_download(p.id, p.name, *oc, true);
-                else prompts_.push_back({p.id, p.name, *oc, true, {}});
+                // Automatic peer downloads never authorize a third-party request.
+                if (liveries == "show" && oc->livery_size <= limit) start_download(p.id, p.name, *oc, true, paint_source);
+                else prompts_.push_back({p.id, p.name, *oc, true, {}, paint_source});
             }
             if (!ns.settings().allow_mods) continue;
             if (app_ && !oc->wheels.empty()) {
-                auto wheels = std::move(oc->wheels);
-                std::erase_if(wheels, [&](const game::WheelOffer& o) {
-                    return o.size > limit || app_->vfs()->exists(app_->vfs()->wheel_dirs().race + o.label) ||
-                           downloading_.count(o.hash) || !asked_.insert(o.hash).second;
-                });
-                if (!wheels.empty()) prompts_.push_back({p.id, p.name, *oc, false, std::move(wheels)});
+                // Front and rear rims may come from different ZIPs.
+                const auto before = prompts_.size();
+                for (const auto& wheel : oc->wheels) {
+                    const auto source = ns.package_source(p.id, wheel.hash);
+                    if ((wheel.size > limit && !source) || app_->vfs()->exists(app_->vfs()->wheel_dirs().race + wheel.label) ||
+                        downloading_.count(wheel.hash) || !asked_.insert(wheel.hash).second) continue;
+                    if (prompts_.size() != before && prompts_.back().source == source &&
+                        (prompts_.back().wheels.front().size <= limit) == (wheel.size <= limit))
+                        prompts_.back().wheels.push_back(wheel);
+                    else prompts_.push_back({p.id, p.name, *oc, false, {wheel}, source});
+                }
             }
-            if (oc->package_size > limit || !game::mod_download_offered(db_, *oc)) continue;
+            const auto source = ns.package_source(p.id, oc->package);
+            if ((oc->package_size > limit && !source) || !game::mod_download_offered(db_, *oc)) continue;
             if (!asked_.insert(oc->package).second) continue;
-            prompts_.push_back({p.id, p.name, *oc, false, {}});
+            prompts_.push_back({p.id, p.name, *oc, false, {}, source});
         }
     }
 
-    void start_download(u8 player, const std::string& from, const game::WheelOffer& wheel) {
+    void start_download(u8 player, const std::string& from, const game::WheelOffer& wheel, gb::Source source) {
         Download& d = downloading_[wheel.hash];
+        d.source = source;
         d.name = from + "'s wheel " + wheel.label, d.from = from, d.wheel = wheel;
         net::online().request_package(wheel.hash, player, wheel.size);
         status("Downloading " + d.name + "...", false);
     }
 
-    void start_download(u8 player, const std::string& from, const game::OnlineCar& car, bool livery) {
+    void start_download(u8 player, const std::string& from, const game::OnlineCar& car, bool livery, gb::Source source) {
         const std::string& hash = livery ? car.livery : car.package;
         const std::string name = car.name.empty() ? car.car : car.name;
         downloading_[hash] = {livery ? from + "'s livery" : name, car.car, from, livery, livery ? game::online_paint_key(db_, car) : ""};
+        downloading_[hash].source = source;
         net::online().request_package(hash, player, livery ? car.livery_size : car.package_size);
         status("Downloading " + downloading_[hash].name + (livery ? "" : " from " + from) + "...", false);
+    }
+
+    bool external_course_source() const override {
+        const auto& ns = net::online();
+        return ns.settings().course_mod && bool(ns.package_source(0, ns.settings().course_mod->hash));
+    }
+
+    game::GameBananaRequest download_request(bool course) const {
+        using Kind = game::PackageKind;
+        const auto& ns = net::online();
+        if (course) {
+            const auto& mod = *ns.settings().course_mod;
+            return {Kind::Course, ns.package_source(0, mod.hash), mod.size <= ns.package_limit(0),
+                    {{ns.course(), mod.hash, mod.size}}};
+        }
+        const auto& p = prompts_.front();
+        const auto limit = ns.package_limit(p.player);
+        if (!p.wheels.empty()) {
+            game::GameBananaRequest r{Kind::Wheels, p.source, true, {}};
+            for (const auto& w : p.wheels) {
+                r.peer &= w.size <= limit;
+                r.items.push_back({w.label, w.hash, w.size});
+            }
+            return r;
+        }
+        const auto& c = p.car;
+        if (p.livery)
+            return {Kind::Livery, p.source, c.livery_size <= limit, {{game::online_paint_key(db_, c), c.livery, c.livery_size}}};
+        return {Kind::Car, p.source, c.package_size <= limit, {{c.car, c.package, c.package_size}}};
+    }
+
+    void reset_source() {
+        download_sources_.close();
+        pending_.reset();
+        if (job_) job_->cancel = true;
+        job_.reset();
+        source_error_.clear();
+    }
+
+    void start_source() {
+        job_ = std::make_shared<DownloadJob>();
+        if (last_download_) {
+            job_->archive = std::move(last_download_->archive);
+            last_download_.reset();
+        }
+        source_error_.clear();
+        // A separately packaged livery needs the local mod car's paint list.
+        // Copy only its definition. The live mod index can change while downloading.
+        std::optional<ModInfo> local;
+        if (pending_->kind == game::PackageKind::Livery) {
+            if (const auto* car = db_.mod_car(prompts_.front().car.car)) {
+                local.emplace();
+                local->id = car->mod;
+                local->cars.push_back(car->file);
+                for (const auto& m : app_->vfs()->mods())
+                    if (m.id == car->mod) local->root = m.root;
+            }
+        }
+        result_ = std::async(std::launch::async, [job = job_, request = *pending_, data = app_->data_dir(),
+                                                  vfs = app_->vfs()->shared_from_this(), local = std::move(local)]() mutable {
+            gb::Client client(kGameBananaGame);
+            return game::download_packages(*job, client, data, *vfs->base(), request, job->archive, std::move(local));
+        });
+    }
+
+    std::optional<bool> download_answer(const MenuInput& m, bool course = false) override {
+        if (!pending_) {
+            const auto answer = OnlineLobby::download_answer(m);
+            if (!answer.value_or(false)) return answer;
+            const auto request = download_request(course);
+            if (!request.source) return request.peer ? answer : std::nullopt;
+            pending_ = request;
+            std::vector<std::string> choices;
+            if (request.peer) choices.push_back(course ? "Host" : "Player");
+            choices.push_back("GameBanana (full ZIP)");
+            download_sources_.open("Download from", std::move(choices));
+            return std::nullopt;
+        }
+        if (download_sources_.active()) {
+            const int pick = download_sources_.update(m, pointer_.take(), m.dt());
+            if (pick == -1) reset_source();
+            if (pick < 0) return std::nullopt;
+            if (pick == 0 && pending_->peer) {
+                reset_source();
+                return true;
+            }
+            start_source();
+            return std::nullopt;
+        }
+        const auto answer = OnlineLobby::download_answer(m);
+        if (answer && !*answer) {
+            reset_source();
+            return std::nullopt;
+        }
+        if (!source_error_.empty()) {
+            if (!answer) return std::nullopt;
+            if (pending_->peer) {
+                reset_source();
+                return true;
+            }
+            start_source();
+            return std::nullopt;
+        }
+        if (result_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return std::nullopt;
+        try {
+            auto blobs = result_.get();
+            for (size_t i = 0; i < blobs.size(); ++i)
+                net::online().offer_package(pending_->items[i].hash, std::move(blobs[i]));
+            last_download_ = std::move(job_);
+            reset_source();
+            return true; // the existing request takes the verified copy from the session cache
+        } catch (const std::exception& e) {
+            LOG_WARN("Online: GameBanana download failed: %s", e.what());
+            source_error_ = "The original file could not be downloaded or did not match the offered mod.";
+            return std::nullopt;
+        }
+    }
+
+    void render_download_question(Ui& ui, const DownloadQuestion& q) override {
+        if (download_sources_.active()) return download_sources_.draw(ui);
+        const bool course = q.kind == DownloadKind::Course;
+        if (!pending_) {
+            auto question = q;
+            const auto r = download_request(course);
+            if (r.source) question.name += r.peer ? "  (GameBanana available)" : "  (GameBanana ZIP only)";
+            return OnlineLobby::render_download_question(ui, question);
+        }
+        const bool failed = !source_error_.empty();
+        std::string detail = failed ? source_error_ : "Checking the original file...";
+        const auto total = job_->progress.total.load(), done = job_->progress.done.load();
+        if (!failed && total && done < total) detail = "Downloading or unpacking ZIP   " + std::to_string(100 * done / total) + "%";
+        const std::array lines{q.name, detail};
+        UiRect no, yes;
+        const auto action = !failed ? "Keep waiting" : !pending_->peer ? "Retry" : course ? "Use host" : "Use player";
+        menu_dialog(ui, failed ? "GameBanana unavailable" : "GameBanana", lines, "Back", action, true, no, yes);
+        hits_.clear();
+        hits_.add(no, kHitPromptNo);
+        hits_.add(yes, kHitPromptYes);
     }
 
     void update_prompt(App& app) {
@@ -712,8 +900,8 @@ private:
         prompts_.pop_front();
         if (*yes) {
             if (!p.wheels.empty()) {
-                for (const auto& wheel : p.wheels) start_download(p.player, p.name, wheel);
-            } else start_download(p.player, p.name, p.car, p.livery);
+                for (const auto& wheel : p.wheels) start_download(p.player, p.name, wheel, p.source);
+            } else start_download(p.player, p.name, p.car, p.livery, p.source);
         } else {
             if (!p.wheels.empty()) status("Skipped wheel download.", false);
             else status("Showing " + p.name + (p.livery ? "'s car without the livery." : "'s car in stock form."), false);
@@ -744,6 +932,7 @@ private:
             }
             LOG_INFO("Online: installed %s in %s", d.name.c_str(), dir->c_str());
             app.rescan_mods(); // (the race reads wheel/<label> through the mods)
+            sources_.get()->installed(game::PackageKind::Wheels, hash, d.wheel->label, d.source, db_, *app.vfs());
             status("Installed " + d.name, false);
             return;
         }
@@ -762,6 +951,7 @@ private:
             }
             LOG_INFO("Online: installed %s in %s", d.name.c_str(), dir->c_str());
             app.rescan_mods(); // (the race picks it up by its hash)
+            sources_.get()->installed(game::PackageKind::Livery, hash, d.model, d.source, db_, *app.vfs());
             status("Installed " + d.name, false);
             return;
         }
@@ -779,6 +969,7 @@ private:
         }
         LOG_INFO("Online: installed %s from %s in %s", d.label.c_str(), d.from.c_str(), dir->c_str());
         reload_mods(app);
+        sources_.get()->installed(game::PackageKind::Car, hash, d.label, d.source, db_, *app.vfs());
         status("Installed " + d.name + " (from " + d.from + ")", false);
     }
 
@@ -996,6 +1187,7 @@ private:
         st.tire_wear = tire_wear_;
         st.stock_settings = rules_.stock_settings;
         st.favorites_only = rules_.favorites_only;
+        publish_sources(st);
         net::online().set_settings(st);
         if (page_ == Page::Cars && app_) {
             assign_classes();
@@ -1986,12 +2178,26 @@ private:
     };
     game::WheelCache wheel_cache_;
     std::map<std::string, OwnPackage> own_packages_; // by car label
+    std::shared_future<std::shared_ptr<game::GameBananaSources>> sources_;
+    gb::Sources car_sources_;
+    std::optional<game::GameBananaRequest> pending_;
+    struct DownloadJob : gb::Job {
+        std::shared_ptr<gb::Preview> archive;
+        ~DownloadJob() {
+            // Like the mod browser, keep removal of large unpacked ZIPs off the menu thread.
+            if (archive) std::thread([p = std::move(archive)]() mutable { p.reset(); }).detach();
+        }
+    };
+    std::shared_ptr<DownloadJob> job_, last_download_;
+    std::future<std::vector<Bytes>> result_;
+    std::string source_error_;
     struct Prompt {
         u8 player = 0;
         std::string name;
         game::OnlineCar car;
         bool livery = false; // its livery, not a mod car
         game::WheelOffers wheels; // missing rims offered together
+        gb::Source source;
     };
     std::deque<Prompt> prompts_;
     std::set<std::string> asked_; // package hashes already offered to the user
@@ -2000,6 +2206,7 @@ private:
         bool livery = false;
         std::string model; // a livery's: the body it must be for
         std::optional<game::WheelOffer> wheel{};
+        gb::Source source{};
     };
     std::map<std::string, Download> downloading_; // by package hash
     game::CarRules rules_; // the host's rules (as set here; without dirt_course)

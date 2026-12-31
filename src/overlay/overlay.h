@@ -10,6 +10,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -43,6 +44,28 @@ struct Vehicle {
     float width = 0, length = 0;
     int id = 0;
 };
+// The player's car as set up for this race, parts and settings included. It stays the same until begin_race.
+enum class Gearbox { Stepped, Stepless, Single };
+struct CarSheet {
+    struct Point { float rpm, torque; }; // N m at full throttle
+    float mass = 0;                      // kg with the driver, without fuel
+    int idle = 0, rev_limit = 0, upshift = 0; // rpm
+    bool turbo = false;
+    std::vector<Point> torque;
+    Gearbox gearbox = Gearbox::Stepped;
+    std::vector<float> ratios; // engine turns per wheel turn, first gear on; a stepless gearbox's lowest and highest
+    float reverse = 0;
+};
+// The course as this race runs it. Distances are metres along the lap from the start line, as the cars' are; below 0: none.
+struct CourseSheet {
+    struct Point { float x, y, z, width; }; // the road's middle, y up
+    bool loop = true;
+    float start = -1, finish = -1; // a race over a part of the road
+    std::vector<float> sectors;    // the lines between them
+    float pit_entry = -1, pit_exit = -1;
+    float line_start = 0, line_step = 0; // point i is at line_start + i x line_step
+    std::vector<Point> line;
+};
 struct Hud {
     float width = 0, height = 0;
     double time = 0; // simulation seconds
@@ -59,6 +82,17 @@ struct Hud {
     bool online = false; // remains true even if this online race loses the connection
     Vehicle player;
     std::vector<Vehicle> opponents;
+    // Broadcast (API 2) scripts only. `car` is empty when rpm and gear are another car's, and in replays; the rest
+    // reads as absent then.
+    std::shared_ptr<const CarSheet> car;
+    bool clutch_closed = true;
+    int tcs = -1, asm_ = -1;           // 0 off, 1 on, 2 acting; -1 unknown
+    int suggested_gear = -1;           // -1 none
+    std::optional<float> boost;        // a turbocharger's pressure above the atmosphere's, bar
+    std::optional<float> nitrous;      // the share left
+    std::optional<float> lateral_g;    // + pushes the driver to the right
+    const char* gauges = nullptr;      // the stock instruments' layout
+    std::shared_ptr<const CourseSheet> course; // broadcast scripts only, replays too
 };
 struct Graph {
     struct Point { float x, y; }; // fractions of the graph, y up

@@ -92,7 +92,13 @@ bool EngineSound::load(Vfs& vfs, int sound_id, int variant, std::string* error, 
         return false;
     }
     set_banks(banks[0], banks[1]);
+    bind_gains(vfs);
     return true;
+}
+
+void EngineSound::bind_gains(const Vfs& vfs) {
+    mod_gain_[0] = vfs.sound_gain("engine");
+    mod_gain_[1] = vfs.sound_gain("exhaust");
 }
 
 void EngineSound::set_banks(std::shared_ptr<const sound::EngineBank> engine,
@@ -144,12 +150,13 @@ void EngineSound::tick(VoiceMixer& mixer, float rpm, float throttle, float doppl
         if (!p.bank) continue;
         float g = levels[b] / 64.0f * kViewGain[int(view_)][b] * volume_ * (enabled_[b] ? 1.0f : 0.0f);
         s32 l, r;
-        unit_volume(g, pan_, l, r);
+        unit_volume(g * mod_gain_[b], pan_, l, r);
         if (mixer.surround_cue()) {
             if (b == 0) cue_.update(pan_, depth_);
             if (cue_.invert_l) l = -l;
             if (cue_.invert_r) r = -r;
         }
+        if (mod_gain_[b] == 0) continue;
         run_player(mixer, p, std::max(kMinRpm, int(rpm)), pitch_scale, l, r, state_.bank[b]);
     }
 }
@@ -262,6 +269,7 @@ bool EngineUnit::load(Vfs& vfs, const std::string& path, std::string* error, Eng
             return false;
         }
         set_bank(std::move(bank));
+        mod_gain_ = path == kWindBank ? vfs.sound_gain("wind") : 1.0f;
     } catch (const std::exception& e) {
         if (error) *error = path + ": " + e.what();
         return false;
@@ -275,19 +283,19 @@ void EngineUnit::set_bank(std::shared_ptr<const sound::EngineBank> bank) {
 }
 
 void EngineUnit::update(VoiceMixer& mixer, float rpm, float gain, float pan, float doppler) {
-    if (!player_.bank) return;
+    if (!player_.bank || mod_gain_ == 0) return;
     s32 l, r;
-    EngineSound::unit_volume(gain, pan, l, r);
+    EngineSound::unit_volume(gain * mod_gain_, pan, l, r);
     u16 pitch_scale = u16(std::clamp(doppler * 4096.0f, 0.0f, 16383.0f));
     EngineSound::run_player(mixer, player_, std::max(kMinRpm, int(rpm)), pitch_scale, l, r, state_);
 }
 
 void EngineUnit::update_at(VoiceMixer& mixer, float rpm, float gain, float x, float z, float doppler) {
-    if (!player_.bank) return;
+    if (!player_.bank || mod_gain_ == 0) return;
     float d = std::max(std::hypot(x, z), 0.25f);
     float pan = std::clamp(x / d, -1.0f, 1.0f);
     s32 l, r;
-    EngineSound::unit_volume(gain, pan, l, r);
+    EngineSound::unit_volume(gain * mod_gain_, pan, l, r);
     if (mixer.surround_cue()) {
         cue_.update(pan, z / d);
         if (cue_.invert_l) l = -l;

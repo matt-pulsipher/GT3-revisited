@@ -6,6 +6,9 @@
 #include "app/screen_race_impl.h"
 #include "app/overlay_draw.h"
 #include "app/disc_text.h"
+#include "overlay/car_sheet.h"
+#include "race/course_sheet.h"
+#include "sim/exact/tick.h"
 
 #include <limits>
 #include "base/frame_clock.h"
@@ -448,6 +451,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
         look.lamp = brake_lamps_.factor(slot); look.brake_now = brake_lamps_.now(slot);
         look.nearest = nearest(slot);
         set_car_lod(look, slot, view, seat);
+        look.shadow_road = track_ ? &track_->query() : nullptr;
         look.cast_shadow = !(passes && passes_frame_.shadow_maps);
         look.headlamp_pool = !(passes && passes_frame_.full);
         return look;
@@ -492,6 +496,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
     auto add_ghost = [&](const sim::VehicleSetup& su) {
         size_t first = items_.size();
         CarLook ghost_look;
+        ghost_look.shadow_road = track_ ? &track_->query() : nullptr;
         ghost_look.instance = 1; // its own morph geometry (the car's is drawn this frame too)
         // Its wheels as any car's not followed by the camera (brake parts, glow, the rims' spinning image); not the
         // showroom rims' turned copies, whose MSAA samples the screen door below would cut into.
@@ -928,6 +933,7 @@ void RaceScreen::sample_overlay(App& app) {
     if (reset_overlays_) {
         app.overlays.begin_race(app.data_dir());
         reset_overlays_ = false;
+        overlay_car_.reset(), overlay_course_.reset();
     }
     const RaceField* f = exact_field();
     if (!f) return;
@@ -1035,6 +1041,7 @@ std::span<const overlay::Command> RaceScreen::prepare_overlays(App& app, Ui& ui,
     if (reset_overlays_) {
         app.overlays.begin_race(app.data_dir());
         reset_overlays_ = false;
+        overlay_car_.reset(), overlay_course_.reset();
     }
     auto vehicle = [](const sim::VehicleState& car, const sim::VehicleSetup& spec) {
         const auto forward = race::rotate(car.orientation, {0, 0, -1});
@@ -1055,6 +1062,23 @@ std::span<const overlay::Command> RaceScreen::prepare_overlays(App& app, Ui& ui,
     frame.player = vehicle(render_state_, vehicle_->setup());
     frame.player.id = 1;
     if (const RaceField* f = exact_field()) {
+        // The player's own car, always the one the frame's rpm and gear are read from.
+        const sim::exact::ExactRace* run = app.overlays.broadcast(online_) ? exact_race_of(*f) : nullptr;
+        const track::Track* track = track_->runtime();
+        if (run && track && !overlay_course_) overlay_course_ = race::course_sheet(*track, run->flow_inputs(), run->course().ai);
+        frame.course = overlay_course_;
+        const sim::exact::ExactRace* race = replaying_ ? nullptr : run;
+        if (race && !race->cars().empty()) {
+            const sim::exact::Car& c = race->cars()[0];
+            if (!overlay_car_)
+                overlay_car_ = overlay::car_sheet(c.p.e, c.p.d, c.p.mass.host(), [&](float w) {
+                    const sim::exact::F omega(w);
+                    return sim::exact::power_cap(c.p.e, sim::exact::lookup_bisect(c.p.e.torque, omega), omega).host();
+                });
+            frame.car = overlay_car_;
+            overlay::car_lamps(frame, c);
+            if (overlay_car_->turbo) frame.boost = d.boost;
+        }
         for (int i = 0; i < f->opponents(); ++i) {
             if (online_ && f->opponent_retired(i)) continue;
             frame.opponents.push_back(vehicle(opponent_view_state(i), f->opponent_setup(i)));

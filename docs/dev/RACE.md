@@ -2305,6 +2305,9 @@ screen, `screen_race_license.cpp` the flow. The rules (presentation §A):
   would end 3 s after car 0's last lap, finished = false, back to the title. Its replay
   view is picked per demo (`race::pick_attract_view`, `attract_view_`): mode 0 MANUAL, mode
   2 with a random target or mode 1 AUTO, mode 1 forced after two demos without it.
+  However it ends, the race-exit transition runs over its last frame (10 frames held, then the
+  wash to black, as every race's, presentation §C1); the next demo or the opening movie then loads
+  under that black, with no menu page between (the menu's loading transition starts covered).
 - GT Mode's Preview (`go_preview`, the entry page's PREVIEW): the same race on the event the
   menus chose (`race_preview_`, gt_mode §11): the event's start and countdown, no car of the
   player's, and `ExactFieldOptions::locked` (race info +0x7C): no laps, no time limit, so only

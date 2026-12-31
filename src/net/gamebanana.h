@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base/bytes.h"
+#include "net/gamebanana_source.h"
 #include "vfs/mod_archive.h"
 #include <chrono>
 #include <functional>
@@ -66,7 +67,9 @@ public:
     std::vector<Category> categories(Job& job, bool refresh = false);
     Mod detail(Job& job, int id, bool refresh = false);
     std::shared_ptr<Picture> picture(Job& job, const std::string& url);
-    Mod download(Job& job, int id, const FileInfo& file, const Sink& sink);
+    // Always resolve and check the file on a fresh profile. For a browser selection,
+    // also verify that its metadata still matches what was shown to the player.
+    Mod download(Job& job, int game, Source source, const FileInfo* selection, const Sink& sink);
 
 private:
     void request(Job&, const std::string&, size_t limit, bool archive, const Sink&);
