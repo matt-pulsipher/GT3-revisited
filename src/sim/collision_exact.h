@@ -127,6 +127,8 @@ struct Body {
     F dt_in;
     s8 steer = 0;
     bool ghost = false;
+    bool pit_lane = false;  // input for this step, independent of the conductor's ghost
+    bool pit_ghost = false; // held through pit exit until the outlines separate
     s8 control = 0;
     // The car field the step writes: the last wall hit's strength for the rumble (car +0x1474; null: none).
     F* rumble = nullptr;

@@ -18,6 +18,17 @@ namespace cx = collide::exact;
 
 const F kZero = F::raw(0), kHalf = F::raw(0x3F000000), kOne = F::raw(0x3F800000);
 
+// The game's pit mark is set by a single wheel. Require the whole car to enter,
+// then keep it ghosted through the last wheel and any overlap at the exit.
+bool pit_ghost_zone(const Car& c, bool ghosted) {
+    if (c.driver_kind == 3) return true; // stop line, including a car lifted for service
+    if (!(c.x535 & 0x10)) return false;
+    if (ghosted) return true;
+    for (const Ground& g : c.g)
+        if (g.miss || !(g.flags & 1)) return false;
+    return true;
+}
+
 // The conductors whose virtual 12 is the all-bodies step (0x1F3918: walls and car contact); the base conductor's
 // (0x1F3950) steps each body against the walls only.
 bool all_bodies(Conductor k) {
@@ -216,6 +227,7 @@ ExactRace::ExactRace(const RaceSetup& s) {
     const StartResult sr = start_cars(r, s.entries);
     cars_.resize(n);
     field_traffic_ = s.field_traffic && n > 6;
+    pit_ghosting_ = s.pit_ghosting && n > 6 && pit_in_.pit_lines && has_pits(kind_);
     for (size_t i = 0; i < n; ++i) {
         cars_[i].behaviour = how, cars_[i].ev = electric_drive(s.db, s.entries[i].eq);
         load_image(cars_[i], sr.records[i].data()), cars_[i].later = sr.later[i];
@@ -300,6 +312,13 @@ void race_info_frame(RaceInfoStart& info, std::vector<RaceEvent>& events, int st
     }
 }
 
+bool ExactRace::in_ghost_zone(size_t i) const {
+    if (!pit_ghosting_) return false;
+    // Posed cars skip the local service countdown. Use their owner's state and the predicted pose.
+    if (posed_[i]) return bodies_[i].pit_lane;
+    return pit_ghost_zone(cars_[i], bodies_[i].pit_ghost);
+}
+
 // 0x1E8730: each body's committed state from its car (position, velocity, heading, yaw rate) and its road segment hint.
 void ExactRace::copy_in() {
     for (size_t i = 0; i < cars_.size(); ++i) {
@@ -323,6 +342,7 @@ void ExactRace::collide(size_t first) {
         cx::Body& b = bodies_[i];
         Car& c = cars_[i];
         b.dt_in = c.dt, b.steer = c.steer_pct, b.ghost = c.ghost != 0, b.control = c.control;
+        if (!posed_[i]) b.pit_lane = in_ghost_zone(i);
         b.rumble = &c.hit_rumble;
     }
     // Posed cars: the body starts back along the posed motion (the pose is the end of this step) from its own outline, with
@@ -723,7 +743,11 @@ void pose_motion(Car& d, const Car& s) {
     d.x535 = u8((d.x535 & ~0x10u) | (s.x535 & 0x10u));
 }
 
-void ExactRace::pose(int i, const Car& src) { pose_motion(cars_.at(size_t(i)), src); }
+void ExactRace::pose(int i, const Car& src, bool owner_in_pits) {
+    pose_motion(cars_.at(size_t(i)), src);
+    cx::Body& b = bodies_[size_t(i)];
+    b.pit_lane = pit_ghosting_ && (owner_in_pits || pit_ghost_zone(src, b.pit_ghost));
+}
 
 void ExactRace::apply_impulse(int i, F px, F py, F jx, F jy) {
     Car& c = cars_.at(size_t(i));

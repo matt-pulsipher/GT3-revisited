@@ -125,6 +125,7 @@ struct RaceSetup {
     // Ours: the computer's drivers of a field bigger than GT3's six cars take care of each other (tick.h AiRoom). No
     // effect in a field of six or fewer, which races as GT3's.
     bool field_traffic = false;
+    bool pit_ghosting = true; // fields over six only, off for older recordings
     // Ours (a mod event race's point-to-point section, issue 707): the single race runs from `section_start` to
     // `section_finish` (fractions of the lap from the start line; a finish below the start runs over the line). The grid
     // is made along the main line behind the start, the clock runs from the green light and each car finishes at the
@@ -257,6 +258,8 @@ public:
     const GapMatrix& gaps() const { return gaps_; }
     const PassByState& pass_by() const { return pass_; } // 0x1F59B0's (conductor + 0xBA34), as the last step left them
     const Proximity& proximity() const { return prox_; }
+    bool pit_ghosting() const { return pit_ghosting_; }
+    bool in_ghost_zone(size_t i) const;
     const std::vector<collide::exact::Body>& bodies() const { return bodies_; }
     std::vector<collide::exact::Body>& bodies() { return bodies_; }
     const Vu0Random& random() const { return rng_; }
@@ -314,7 +317,7 @@ public:
     bool posed(int i) const;
     // Car i's motion at the end of the coming step (pose_motion from src, e.g. a prediction of the car on its own one-car
     // race). The collision step starts its body back along it (position - velocity x dt, heading - yaw rate x dt).
-    void pose(int i, const Car& src);
+    void pose(int i, const Car& src, bool owner_in_pits = false);
     // An impulse on car i in the horizontal plane (physics frame; N s at the point (px, py)), as the collision step's car
     // response changes a body: the velocity by j / m, the yaw rate by (r x j) / (10 I_z) (its body's im / ii). Online: a hit
     // only the other player's machine saw.
@@ -391,6 +394,7 @@ private:
     std::vector<u8> hit_, hit_43c_;
     std::vector<u8> posed_;
     std::vector<CarContact> car_contacts_;
+    bool pit_ghosting_ = false;
     bool field_traffic_ = false; // RaceSetup::field_traffic, in a field bigger than GT3's six
     std::vector<CarInputs> inputs_; // run()'s per-car inputs (kept for their storage)
 };

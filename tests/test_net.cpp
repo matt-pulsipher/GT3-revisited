@@ -177,6 +177,7 @@ TEST(net_wire_roundtrip) {
     s.entry = {1, 1, false, true, 1, 1};
     s.laps = 2;
     s.rev_limiter = true;
+    s.pit_surface = true, s.pit_hold = 30;
     s.inputs[0] = {0x1F, 2, 1, -4096, 4096, 120, 0, 0};
     s.inputs[1] = s.inputs[0];                          // repeated: one byte
     s.inputs[2] = {0x1B, 4, -1, 2048, 0, 4096, 4096, 4096}; // the back and third axes too
@@ -191,6 +192,7 @@ TEST(net_wire_roundtrip) {
     CHECK(r.at_end());
     CHECK(t.player == 3 && t.tick == 12345 && t.clock == -2950);
     CHECK(t.motion == s.motion && t.entry == s.entry);
+    CHECK(t.pit_surface && t.pit_hold == 30);
     CHECK(t.laps == 2 && t.rev_limiter && !t.respawned);
     CHECK(t.input_count == 3 && t.inputs[0] == s.inputs[0] && t.inputs[1] == s.inputs[1] && t.inputs[2] == s.inputs[2]);
     // Read back and written again (the host relays states this way): the same bytes.

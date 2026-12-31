@@ -16,6 +16,7 @@
 #include "sim/exact/race_inputs.h"
 #include "sim/exact/tick.h"
 
+#include <bitset>
 #include <map>
 #include <memory>
 #include <optional>
@@ -49,6 +50,8 @@ std::vector<std::vector<sim::exact::SparkPoint>> exact_spark_points(
 // The exact race behind a field (nullptr for another field), and the pad frames its last step gave the cars (the players'
 // from their pads or inputs, empty frames for the others): for tests, replays and the online code.
 const sim::exact::ExactRace* exact_race_of(const RaceField& f);
+// Opponent indices to omit from the view while sharing a pit box. Focus -1 is the player.
+std::bitset<sim::exact::kMaxCars> exact_hidden_pit_opponents(const RaceField& f, int focus);
 // The live field's original entries, including the fitted parts and the start sequence.
 const sim::exact::RaceSetup* exact_setup_of(const RaceField& f);
 const std::vector<sim::exact::PadFrame>* exact_frames_of(const RaceField& f);

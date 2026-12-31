@@ -156,6 +156,8 @@ struct CarSnapshot {
     CarEntry entry;
     u8 laps = 0;           // laps completed
     bool rev_limiter = false;
+    bool pit_surface = false;
+    u8 pit_hold = 0; // remaining service in groups of ten ticks, for drawing shared boxes
     bool respawned = false; // the owner put the car back on the track lately (a jump is no teleport)
     // inputs[0] = this step's frame, [1] the step before, ... (input_count valid).
     PadInput inputs[kInputHistory];
