@@ -342,11 +342,13 @@ std::shared_ptr<Picture> Client::picture(Job& job, const std::string& url) {
     return decode({reinterpret_cast<const u8*>(body.data()), body.size()});
 }
 
-Mod Client::download(Job& job, int id, const FileInfo& file, const Sink& sink) {
-    auto current = detail(job, id, true);
-    for (auto& f : current.files) {
-        if (f.id != file.id || f.size != file.size || f.name != file.name || f.added != file.added || !f.blocked.empty())
-            continue;
+Mod Client::download(Job& job, int game, Source source, const FileInfo* selection, const Sink& sink) {
+    if (!source || game != game_) throw FormatError("Invalid GameBanana source.");
+    auto current = detail(job, source.submission, true);
+    for (const auto& f : current.files) {
+        if (f.id != source.file || !f.blocked.empty()) continue;
+        if (selection && (f.id != selection->id || f.size != selection->size || f.name != selection->name ||
+                          f.added != selection->added || !selection->blocked.empty())) continue;
         job.progress.total = f.size;
         job.progress.done = 0;
         request(job, dl + std::to_string(f.id), f.size, true, [&](ByteSpan data) {

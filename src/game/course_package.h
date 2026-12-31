@@ -55,6 +55,8 @@ struct CourseLibrary {
     enum class Kind { Missing, Disc, Mod };
     std::function<Kind(const std::string&)> kind;
     std::function<void()> rescan;
+    // Only a new installation, after the rescan and final offer check.
+    std::function<void(const std::string& hash)> installed{};
 };
 
 // Host: fill in Settings before publishing. Unchanged selections reuse the session's offer.
@@ -65,7 +67,7 @@ class CourseDownload {
 public:
     // Guest: check the current selection and any completed transfer. A failure is terminal for
     // this lobby. The caller shows the reason and returns to the connection page.
-    std::string update(net::Session& session, const CourseLibrary& library);
+    std::string update(net::Session& session, const CourseLibrary& library, bool external_source = false);
     const std::string& prompt() const { return prompt_; }
     bool prompting() const { return !prompt_.empty(); }
     void accept(net::Session& session);

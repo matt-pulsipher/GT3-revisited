@@ -1153,3 +1153,29 @@ TEST(gamebanana_grid_navigation_paging_and_category_fallback) {
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);
 }
+
+TEST(gamebanana_online_source_and_staging) {
+    Store s;
+    CHECK(sources(s.data, 26834).empty());
+    s.install();
+    const auto receipts = sources(s.data, 26834);
+    CHECK(receipts.size() == 1 && sources(s.data, 26837).empty());
+    if (receipts.empty()) return;
+    const auto [folder, source] = *receipts.begin();
+    CHECK(source.submission == 1 && source.file == 5);
+    const auto before = read(s.mods / folder / "mod.ini");
+    fs::path temp;
+    {
+        const auto before_calls = s.calls;
+        auto preview = stage_package(s.job, s.client, s.data, 26834, source);
+        CHECK(s.calls == before_calls + 4); // one profile, /dl, files and filecache
+        temp = preview->staging;
+        CHECK(read(temp / "unpacked" / folder / "shaders/sky.glsl") == "one");
+    }
+    CHECK(!fs::exists(temp) && read(s.mods / folder / "mod.ini") == before);
+    ++s.id;
+    CHECK(refused([&] { stage_package(s.job, s.client, s.data, 26834, source); }));
+    CHECK(refused([&] { stage_package(s.job, s.client, s.data, 26837, {1, s.id}); }));
+    std::ofstream(s.root / "gamebanana/26834/1.json") << "broken";
+    CHECK(sources(s.data, 26834).empty());
+}

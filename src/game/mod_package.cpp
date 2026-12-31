@@ -344,6 +344,15 @@ bool check_package_contents(const ModPackage& p, std::string* error) {
     return true;
 }
 
+Bytes reencode_package_image(const ModPackage::File& f) {
+    if (ext_of(f.path) == "png") {
+        const PngImage img = decode_png(f.data, kMaxImageDim);
+        return encode_png(img.width, img.height, img.rgba);
+    }
+    if (ext_of(f.path) == "glb") return reencode_glb_images(f.data, kMaxImageDim);
+    return {};
+}
+
 std::optional<std::string> install_mod_package(const ModPackage& p, const std::string& hash, const std::string& mods_dir,
                                                const std::string& car_name, const std::string& from, std::string* error) {
     if (hash.size() < 12) {
@@ -377,12 +386,7 @@ std::optional<std::string> install_mod_package(const ModPackage& p, const std::s
         // manager's thumbnails, the system's media scan) reads only what our encoders wrote.
         Bytes ours;
         try {
-            if (ext_of(f.path) == "png") {
-                const PngImage img = decode_png(f.data, kMaxImageDim);
-                ours = encode_png(img.width, img.height, img.rgba);
-            } else if (ext_of(f.path) == "glb") {
-                ours = reencode_glb_images(f.data, kMaxImageDim);
-            }
+            ours = reencode_package_image(f);
         } catch (const std::exception& ex) {
             fail(error, f.path + ": " + ex.what());
             return std::nullopt;

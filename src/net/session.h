@@ -22,6 +22,7 @@
 //   host: s.set_settings({...}); when s.all_ready(): s.load(); when s.all_loaded(): s.go(delay) (net/start_delay.h);
 //   race: s.send_state(snapshot) every tick, s.remote(id) for the others, s.send_finish(t, best).
 
+#include "net/gamebanana_source.h"
 #include "net/protocol.h"
 #include "net/rendezvous.h"
 #include "net/socket.h"
@@ -245,6 +246,9 @@ public:
     // Lobby.
     // Our car descriptor (game::OnlineCar, opaque here; at most 1 KB), sent to everyone.
     void set_car_info(const Bytes& info);
+    // Optional, independent of car descriptor and settings versions. Publish before the offers.
+    void set_package_sources(gb::Sources sources);
+    gb::Source package_source(u8 owner, const std::string& hash) const;
     const Bytes* car_info(u8 id) const; // nullptr until that player sent one
     void set_car(const std::string& car, u8 paint);
     void set_ready(bool ready);
@@ -459,6 +463,8 @@ private:
     size_t bulk_turn_ = 0;
     void pump_bulk(Conn& c, double now, int sharing, double fair_pace);
     void leave_bulk(Conn& c);
+    std::map<u8, gb::Sources> package_sources_;
+    gb::Sources my_sources_; // a joining client may announce before Welcome
     Bytes my_car_info_;
     void send_car_info(Conn* to, u8 id, const Bytes& info); // host: to one client, or everyone (nullptr)
     std::map<u8, Punch> punches_;         // client: per other client
