@@ -797,6 +797,7 @@ private:
     // changed the menu (the caller's update stops there).
     bool menu_pointer(App& app);
     void online_pause_note(Ui& ui);
+    void dim_beside_menu(Ui& ui, const SDL_FRect& dst);
     // An online race: the names over the cars in the view drawn into `rect`, and the list of the players.
     void draw_online_field(Ui& ui, const SDL_FRect& rect);
     void render_pause(Ui& ui);
@@ -1188,6 +1189,7 @@ private:
     double cut_acc_ = 0;
     race::DissolveClock dissolve_; // the post pass's dissolve from the last picture (presentation §G16)
     race::FinishCue replay_finish_; // a field replay's finish jingle (the followed car's finish)
+    std::bitset<sim::exact::kMaxCars> pit_hidden_;
     int hidden_opponent_ = -1;      // collect_items: an opponent not drawn (an on-board replay view)
     bool driver_view_ = false;
     int attract_car_frames_ = 0;

@@ -195,7 +195,8 @@ RaceScreen::PhotoHit RaceScreen::photo_hit() const {
     if (vehicle_) test(car_visual_.get(), photo_state_, vehicle_->setup(), 0);
     if (const RaceField* f = exact_field())
         for (int i = 0; i < f->opponents() && size_t(i) < opp_visuals_.size(); ++i)
-            test(opp_visuals_[size_t(i)].get(), opponent_view_state(i), f->opponent_setup(i), i + 1);
+            if (!pit_hidden_[size_t(i)])
+                test(opp_visuals_[size_t(i)].get(), opponent_view_state(i), f->opponent_setup(i), i + 1);
     if (best < PhotoHit::kMax) hit.distance = best;
     return hit;
 }

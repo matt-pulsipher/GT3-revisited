@@ -74,6 +74,134 @@ std::string PickerSide::maker_title(const std::string& maker) { return title_cas
 
 // --- car picker ---
 
+namespace {
+using Order = PickerFilter::Order;
+
+int number(const PickerStats& s, Order order) {
+    switch (order) {
+    case Order::Power: return s.power;
+    case Order::Weight: return s.weight;
+    case Order::Year: return s.year;
+    case Order::Displacement: return s.cc;
+    default: return 0;
+    }
+}
+
+std::string sort_title(Order order, bool descending) {
+    switch (order) {
+    case Order::Power: return descending ? "Power (highest first)" : "Power (lowest first)";
+    case Order::Weight: return descending ? "Weight (heaviest first)" : "Weight (lightest first)";
+    case Order::Year: return descending ? "Year (newest first)" : "Year (oldest first)";
+    case Order::Displacement: return descending ? "Displacement (largest first)" : "Displacement (smallest first)";
+    default: return descending ? "Name (Z to A)" : "Name (A to Z)";
+    }
+}
+
+std::string value_of(const PickerStats::Fields& fields, const std::string& key) {
+    for (const auto& [name, value] : fields)
+        if (name == key) return value;
+    return {};
+}
+
+std::string row_stat(const PickerStats& s, Order order) {
+    const int n = number(s, order);
+    if (order == Order::Name) return s.cc ? std::to_string(s.cc) + " cc" : value_of(s.categories, "Drive");
+    if (!n) return "--";
+    return std::to_string(n) + (order == Order::Power ? " " + s.unit : order == Order::Weight ? " kg" :
+                                order == Order::Displacement ? " cc" : "");
+}
+} // namespace
+
+bool CarPages::listed(size_t i, const std::string& key, const PickerFilter* filter) const {
+    if (filtering() && !allowed_(int(i))) return false;
+    if (filter) {
+        const auto& fields = stats_[i].categories;
+        for (const auto& choice : filter->selected)
+            if (std::find(fields.begin(), fields.end(), choice) == fields.end()) return false;
+    }
+    const auto& car = (*cars_)[i];
+    return key.empty() || menu_key(car.maker + car.name + car.label).find(key) != std::string::npos;
+}
+
+std::string CarPages::summary() const {
+    std::string info = query_;
+    if (const auto* f = settings()) {
+        auto add = [&](const std::string& text) {
+            if (!info.empty()) info += " / ";
+            info += text;
+        };
+        for (const auto& field : f->selected) add(field.second);
+        if (f->order != Order::Name || f->descending) add(sort_title(f->order, f->descending));
+    }
+    return info;
+}
+
+void CarPages::open_options(int row) {
+    editing_ = -1;
+    int count = 0;
+    const auto key = menu_key(query_);
+    for (size_t i = 0; i < stats_.size(); ++i)
+        if (listed(i, key, &draft_)) ++count;
+    std::vector<std::string> choices;
+    for (const auto& name : fields_) {
+        auto value = value_of(draft_.selected, name);
+        choices.push_back(name + "    " + (value.empty() ? "Any" : value));
+    }
+    choices.push_back("Sort    " + sort_title(draft_.order, draft_.descending));
+    choices.push_back("Show results (" + std::to_string(count) + ")");
+    choices.push_back("Reset filters and sort");
+    options_.open("Filter and sort", std::move(choices), row);
+}
+
+void CarPages::choose_option(int row) {
+    const int sort = int(fields_.size());
+    if (editing_ >= 0) {
+        if (row >= 0 && editing_ == sort) {
+            draft_.order = orders_[size_t(row / 2)];
+            draft_.descending = row % 2 != 0;
+        } else if (row >= 0) {
+            const auto& field = fields_[size_t(editing_)];
+            std::erase_if(draft_.selected, [&](const auto& entry) { return entry.first == field; });
+            if (row) draft_.selected.emplace_back(field, values_[size_t(row)]);
+        }
+        open_options(editing_);
+    } else if (row == sort + 2) {
+        draft_ = {};
+        open_options(sort + 1);
+    } else if (row == sort + 1) {
+        *settings() = draft_;
+        // Results span all makers. Preserve the model and its paint if it still matches.
+        in_group_ = false;
+        regroup();
+        if (groups_.empty()) return;
+        const auto& all = groups_.front().cars;
+        const auto it = std::find(all.begin(), all.end(), car_);
+        enter_group(0, it == all.end() ? 0 : int(it - all.begin()));
+    } else if (row == sort) {
+        editing_ = row;
+        std::vector<std::string> choices;
+        int selected = 0;
+        for (const auto order : orders_) {
+            if (order == draft_.order) selected = int(choices.size()) + int(draft_.descending);
+            choices.push_back(sort_title(order, false));
+            choices.push_back(sort_title(order, true));
+        }
+        options_.open("Sort by", std::move(choices), selected);
+    } else if (row >= 0) {
+        editing_ = row;
+        const auto& field = fields_[size_t(row)];
+        values_ = {"Any"};
+        for (const auto& s : stats_) {
+            auto value = value_of(s.categories, field);
+            if (!value.empty()) values_.push_back(std::move(value));
+        }
+        std::sort(values_.begin() + 1, values_.end());
+        values_.erase(std::unique(values_.begin(), values_.end()), values_.end());
+        const auto it = std::find(values_.begin(), values_.end(), value_of(draft_.selected, field));
+        options_.open(field, values_, it == values_.end() ? 0 : int(it - values_.begin()));
+    }
+}
+
 // Maker page: the garage first, then the makers by dealer region in GT Mode's order (Japan,
 // USA, Germany, ...) and name; makers without a dealer last. Class page: the arcade class
 // page's order, classes C, B, A, S, rally cars, then the garage. Only the allowed cars when
@@ -81,15 +209,11 @@ std::string PickerSide::maker_title(const std::string& maker) { return title_cas
 void CarPages::build_groups() {
     groups_.clear();
     const std::string key = menu_key(query_);
-    auto listed = [&](size_t i) {
-        if (filtering() && !allowed_(int(i))) return false;
-        const auto& c = (*cars_)[i];
-        return key.empty() || menu_key(c.maker + c.name + c.label).find(key) != std::string::npos;
-    };
+    auto include = [&](size_t i) { return listed(i, key, settings()); };
     if (catalog_) {
         Group all{"", "All makers", {}};
         for (size_t i = 0; i < cars_->size(); ++i)
-            if (listed(i)) all.cars.push_back(int(i));
+            if (include(i)) all.cars.push_back(int(i));
         if (all.cars.empty()) return;
         groups_.push_back(std::move(all));
         // A catalog search already spans makers. Show the matching
@@ -98,13 +222,13 @@ void CarPages::build_groups() {
     }
     Group garage{"", "Garage", {}, -1, by_class_ ? 0 : -1};
     for (size_t i = 0; i < cars_->size(); ++i)
-        if ((*cars_)[i].garage >= 0 && listed(i)) garage.cars.push_back(int(i));
+        if ((*cars_)[i].garage >= 0 && include(i)) garage.cars.push_back(int(i));
     if (by_class_) {
         for (int k = 1; k <= side_->classes(); ++k) {
             Group g{"", side_->class_name(k), {}, -1, k};
             for (size_t i = 0; i < cars_->size(); ++i) {
                 const PickerCar& c = (*cars_)[i];
-                if (c.garage < 0 && c.arcade_class == k && listed(i)) g.cars.push_back(int(i));
+                if (c.garage < 0 && c.arcade_class == k && include(i)) g.cars.push_back(int(i));
             }
             if (!g.cars.empty()) groups_.push_back(std::move(g));
         }
@@ -116,7 +240,7 @@ void CarPages::build_groups() {
     std::map<std::string, std::pair<std::string, std::vector<int>>> by_maker;
     for (size_t i = 0; i < cars_->size(); ++i) {
         const PickerCar& c = (*cars_)[i];
-        if (c.garage >= 0 || !c.arcade.empty() || !listed(i)) continue; // arcade cars: the class page
+        if (c.garage >= 0 || !c.arcade.empty() || !include(i)) continue; // arcade cars: the class page
         std::string maker = printable(c.maker);
         while (!maker.empty() && maker.back() == ' ') maker.pop_back();
         if (maker.empty() || maker == "-") maker = "Other";
@@ -135,6 +259,16 @@ void CarPages::build_groups() {
 
 bool CarPages::regroup() {
     build_groups();
+    if (const auto* f = settings(); f && (f->order != Order::Name || f->descending)) {
+        for (auto& group : groups_) {
+            std::stable_sort(group.cars.begin(), group.cars.end(), [&](int a, int b) {
+                if (f->order == Order::Name) return (*cars_)[size_t(a)].name > (*cars_)[size_t(b)].name;
+                const int x = number(stats_[size_t(a)], f->order), y = number(stats_[size_t(b)], f->order);
+                if (!x || !y) return x > y; // unpublished figures last in either direction
+                return f->descending ? x > y : x < y;
+            });
+        }
+    }
     bool found = false;
     // Prefer the actual maker over the aggregate catalog entry.
     const size_t first = catalog_ && groups_.size() > 1 ? 1 : 0;
@@ -170,6 +304,24 @@ void CarPages::open(PickerSide& side, const std::vector<PickerCar>& cars, int se
     pointer_.clear();
     query_.clear();
     search_.close();
+    options_.close();
+    if (settings()) {
+        stats_.clear();
+        stats_.reserve(cars.size());
+        fields_.clear();
+        for (const auto& car : cars) {
+            auto& s = stats_.emplace_back(side.stock(car));
+            std::erase_if(s.details, [](const auto& pair) { return pair.second.empty(); });
+            for (const auto& field : s.categories)
+                if (std::find(fields_.begin(), fields_.end(), field.first) == fields_.end()) fields_.push_back(field.first);
+        }
+        for (const auto& field : settings()->selected)
+            if (std::find(fields_.begin(), fields_.end(), field.first) == fields_.end()) fields_.push_back(field.first);
+        orders_ = {Order::Name};
+        for (auto order : {Order::Power, Order::Weight, Order::Year, Order::Displacement})
+            if (std::any_of(stats_.begin(), stats_.end(), [=](const auto& s) { return number(s, order) > 0; }))
+                orders_.push_back(order);
+    }
     has_classes_ = std::any_of(cars.begin(), cars.end(), [](const PickerCar& c) { return c.arcade_class > 0; });
     if (!has_classes_) by_class_ = false;
     // A GT3 arcade variant may exist only under Classes. Prefer the
@@ -270,6 +422,10 @@ CarPages::Result CarPages::footer_action(int which) {
         show_groups();
         return at_index ? Result::Cancelled : Result::None;
     }
+    case kOptions:
+        draft_ = *settings();
+        open_options();
+        break;
     case kSearch: find(); break;
     case kClear: filter({}); break;
     case kPrev: case kNext:
@@ -329,6 +485,7 @@ void CarPages::filter(std::string query) {
 }
 
 bool CarPages::clickable(float x, float y) const {
+    if (options_.active()) return options_.clickable(x, y);
     if (search_.active()) return search_.clickable(x, y);
     if (paints_.active()) return paints_.clickable(x, y);
     return hits_.at(x, y) || (in_group_ ? models_.at(x, y) : index_.at(x, y)) >= 0;
@@ -378,6 +535,11 @@ CarPages::Result CarPages::pointer_actions(std::span<const MenuAction> actions) 
 CarPages::Result CarPages::update() {
     const MenuInput& m = side_->menu();
     const auto actions = pointer_.take();
+    if (options_.active()) {
+        const int row = options_.update(m, actions, m.dt());
+        if (row != -2) choose_option(row);
+        return Result::None;
+    }
     if (search_.active()) {
         std::string query;
         if (search_.update(m, actions, query)) filter(std::move(query));
@@ -394,6 +556,7 @@ CarPages::Result CarPages::update() {
     if (std::any_of(actions.begin(), actions.end(), [](const auto& a) {
             return a.kind == MenuAction::Kind::Click || a.kind == MenuAction::Kind::Back;
         })) return Result::None;
+    if (settings() && m.pressed(PadButton::Square)) return footer_action(kOptions);
     if (allowed_ && m.pressed(PadButton::Square)) return footer_action(kToggleFilter);
     if (!in_group_ && (m.pressed(PadButton::L1) || m.pressed(PadButton::R1))) return footer_action(kSwitchView);
     if (groups_.empty()) {
@@ -427,8 +590,8 @@ void CarPages::render(Ui& ui) {
     const UiRect safe = ui.safe();
     const std::string groups = by_class_ ? "Classes" : "Makers";
     const std::string title = in_group_ ? groups_[size_t(group_)].title : groups;
+    std::string info = summary();
     if (ui.menu_device() == MenuDevice::Controller) {
-        std::string info = query_;
         if (allowed_) {
             if (!info.empty()) info += "    /    ";
             info += filtering() ? (bikes() ? "Eligible bikes" : "Eligible cars") : (bikes() ? "All bikes" : "All cars");
@@ -438,8 +601,8 @@ void CarPages::render(Ui& ui) {
         menu_path(ui, in_group_ ? groups : parent, title, info);
     } else {
         UiRect back;
-        const float end = safe.right() - (allowed_ ? 85 : 0) - 72 - (in_group_ ? 91 : has_classes_ ? 82 : 0);
-        const auto& hint = !in_group_ && query_.empty() && catalog_ && !allowed_ ? catalog_->title : query_;
+        const float end = safe.right() - (settings() ? 106 : 0) - (allowed_ ? 85 : 0) - 72 - (in_group_ ? 91 : has_classes_ ? 82 : 0);
+        const auto& hint = !in_group_ && info.empty() && catalog_ && !allowed_ ? catalog_->title : info;
         menu_header(ui, title, hint, &back, in_group_ ? groups : "Cancel", end);
         hits_.add(back, kBack);
         float edge = safe.right();
@@ -451,6 +614,7 @@ void CarPages::render(Ui& ui) {
         };
         if (in_group_) button(bikes() ? "Use bike" : "Use car", 91, kChoose, ui.touch());
         if (allowed_) button(filtering() ? "Eligible" : bikes() ? "All bikes" : "All cars", 85, kToggleFilter, filtering());
+        if (settings()) button("Filter / Sort", 106, kOptions, settings()->active());
         if (query_.empty()) button("Find", 72, kSearch);
         else button("Clear", 72, kClear);
         if (!in_group_ && has_classes_) button(by_class_ ? "Makers" : "Classes", 82, kSwitchView);
@@ -458,6 +622,7 @@ void CarPages::render(Ui& ui) {
     if (in_group_) render_cars(ui);
     else render_groups(ui);
     search_.draw(ui);
+    options_.draw(ui);
 }
 
 void CarPages::render_current(Ui& ui, UiRect& body) {
@@ -499,6 +664,7 @@ void CarPages::render_groups(Ui& ui) {
     const int n = int(groups_.size());
     if (!n) {
         menu_note(ui, {body.x, body.y, body.w, ui.row_height()}, !query_.empty() ? "No matches for " + query_ :
+                  settings() && settings()->active() ? "No matches. Change or reset the filters." :
                   filtering() ? (bikes() ? "No eligible bikes" : "No eligible cars") : bikes() ? "No bikes" : "No cars");
     } else {
         // Only a handful of classes. Keep the full maker index dense.
@@ -531,6 +697,7 @@ void CarPages::render_groups(Ui& ui) {
     std::string hint = n ? "{Arrows} Browse    {Cross} Open" : "";
     if (has_classes_) hint += by_class_ ? "    {L1}/{R1} Makers" : "    {L1}/{R1} Classes";
     if (allowed_) hint += filtering() ? (bikes() ? "    {Square} All bikes" : "    {Square} All cars") : "    {Square} Eligible only";
+    if (settings()) hint += "    {Square} Filter / Sort";
     hint += "    {L2|F} Find";
     if (!query_.empty()) hint += "    {R2} Clear";
     menu_footer(ui, hint + "    {Triangle} Cancel");
@@ -568,7 +735,9 @@ void CarPages::render_cars(Ui& ui) {
     } else {
         models_.draw(ui, list, int(g.cars.size()), [&](int i, UiRect r, bool active, bool held) {
             const auto& car = (*cars_)[size_t(g.cars[size_t(i)])];
-            menu_row(ui, r, model_name(car, g.maker), car.garage < 0 && side_->favorite(car) ? "*" : "", active, false, true, held);
+            const auto stat = settings() ? row_stat(stats_[size_t(g.cars[size_t(i)])], settings()->order)
+                                         : car.garage < 0 && side_->favorite(car) ? "*" : "";
+            menu_row(ui, r, model_name(car, g.maker), stat, active, false, true, held);
         }, false, picker_pitch(ui, list.h));
     }
 
@@ -617,11 +786,16 @@ void CarPages::render_cars(Ui& ui) {
         }
     }
     sheet.y += head, sheet.h -= head;
-    auto specs = side_->specs(c);
-    std::erase_if(specs, [](const auto& pair) { return pair.second.empty(); });
+    PickerStats live;
+    if (!settings()) {
+        live.details = side_->specs(c);
+        std::erase_if(live.details, [](const auto& pair) { return pair.second.empty(); });
+    }
+    const auto& stats = settings() ? stats_[size_t(car_)] : live;
+    const auto count = stats.categories.size() + stats.details.size();
     const float fact = 21;
-    const float preview = std::max(78.0f, std::min(sheet.w * 0.5f, sheet.h - fact * float((specs.size() + 1) / 2) - 6));
-    const float height = preview + fact * float((specs.size() + 1) / 2) + 6;
+    const float preview = std::max(78.0f, std::min(sheet.w * 0.5f, sheet.h - fact * float((count + 1) / 2) - 6));
+    const float height = preview + fact * float((count + 1) / 2) + 6;
     facts_.layout(sheet, height, fact);
     {
         MenuClip clip(ui, sheet);
@@ -637,8 +811,8 @@ void CarPages::render_cars(Ui& ui) {
                 side_->car_icon(c, {dst.x + (dst.w - w) / 2, dst.y + (dst.h - h) / 2, w, h});
             }
         }
-        for (int i = 0; i < int(specs.size()); ++i) {
-            const auto& [key, value] = specs[size_t(i)];
+        for (size_t i = 0; i < count; ++i) {
+            const auto& [key, value] = i < stats.categories.size() ? stats.categories[i] : stats.details[i - stats.categories.size()];
             const UiRect r{sheet.x + float(i % 2) * sheet.w / 2, top + preview + float(i / 2) * fact, sheet.w / 2, fact};
             const float part = std::min(Ui::measure(key, 14) + 15, r.w * 0.4f);
             ui.label({r.x + 9, r.y, part - 12, fact}, key, 14, p.faint);
@@ -652,6 +826,7 @@ void CarPages::render_cars(Ui& ui) {
     hint += bikes() ? "    {Cross} Use bike" : "    {Cross} Use car";
     const std::string parent = by_class_ ? "Classes" : "Makers";
     if (allowed_) hint += filtering() ? (bikes() ? "    {Square} All bikes" : "    {Square} All cars") : "    {Square} Eligible only";
+    if (settings()) hint += "    {Square} Filter / Sort";
     hint += "    {L2|F} Find";
     if (!query_.empty()) hint += "    {R2} Clear";
     menu_footer(ui, hint + "    {Triangle} " + parent);

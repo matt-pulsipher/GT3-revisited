@@ -103,7 +103,7 @@ net::CarSnapshot machine_step(Machine& m, const ex::PadFrame& frame, bool physic
     m.ninputs = std::min(m.ninputs + 1, net::kInputHistory);
     const ex::Car& c = m.race().cars()[0];
     const int laps = std::max(0, int(c.laps) - int(c.lap_base) - 1);
-    net::CarSnapshot s = race::make_snapshot(c, *race::exact_player_entry(f), ++m.tick, f.race_time(), laps, m.inputs, m.ninputs);
+    net::CarSnapshot s = race::make_snapshot(m.race(), 0, *race::exact_player_entry(f), ++m.tick, f.race_time(), laps, m.inputs, m.ninputs);
     net::Writer w;
     net::write_snapshot(w, s);
     net::Reader r(w.data);

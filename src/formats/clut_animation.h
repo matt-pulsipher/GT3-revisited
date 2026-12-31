@@ -76,7 +76,9 @@ public:
         u32 cpsm = 0;           // TEX0.CPSM: how the palette's colours read (clut_rgba)
         std::vector<u8> texels; // palette index per texel
         u32 palette[256] = {};  // RGBA8 of the static entries
+        u32 cur_pal[256] = {};  // static entries pre-filled with tcc alpha
         s32 source[256];        // animated entries: (animation << 16 | word), else -1
+        std::vector<u16> animated_entries; // indices i where source[i] >= 0
         std::vector<u32> rgba;  // the texels' colours now
     };
     // The set from its data (what a file other than a Tex1 carries: docs/formats/gltf.md "Color

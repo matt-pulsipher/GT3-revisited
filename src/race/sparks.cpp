@@ -177,12 +177,8 @@ void SparkDraw::add_items(std::vector<render::DrawItem>& items, const sim::exact
         ++n;
     }
     if (n == 0) return;
-    for (size_t i = n * 4; i < verts_.size(); ++i) { // unused: a black point (added: nothing)
-        scene::Vertex& v = verts_[i];
-        v.pos[0] = verts_[0].pos[0], v.pos[1] = verts_[0].pos[1], v.pos[2] = verts_[0].pos[2];
-        v.color = 0;
-    }
-    gpu_->update_vertices(verts_);
+    gpu_->set_primitive_index_count(0, 0, u32(n * 6));
+    gpu_->update_vertex_range(verts_.data(), 0, u32(n * 4), true);
     render::DrawItem it{gpu_.get(), {}, 0};
     it.helper = true; // never culled (positions change every frame); unfogged, as GT3's
     items.push_back(it);

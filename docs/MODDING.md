@@ -1697,6 +1697,12 @@ with entry rules, prize money and a prize car.
   picture squeezed into them when there is none), the **league** GT Mode lists it in, single races or a **championship**, the
   license it needs, the **car rules**, the **prizes** (per place, the champion's
   bonus, a prize car in a color of your choice or a random one) and the **opponents**.
+- In the car picker, open **Filter / Sort** (Square) and choose **Country → Japan**
+  and **Drive → 4WD**. Choose **Show results** to browse matching models across
+  all makers. You can also filter by engine layout and aspiration, or sort by
+  power, weight or year. The figures are for stock cars. Country comes from the
+  maker's GT Mode dealer when available. The picker remembers your choices
+  while you edit, and the event's entry rules stay unchanged.
 - **Car rules** are GT3's own: the car type (race and rally cars, tuned cars,
   stock road cars), the drivetrain, the engine (NA or turbo), the **tires**
   (any, or dirt: only a car with dirt tires enters) and the cars

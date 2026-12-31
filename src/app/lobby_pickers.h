@@ -5,6 +5,7 @@
 // paint sheet and course map are usable with a pad, a pointer or touch.
 #include "app/landscape.h"
 #include "app/menu_search.h"
+#include "app/picker_stats.h"
 #include "app/menu_widgets.h"
 #include "app/course_pages.h"
 #include "app/ui.h"
@@ -55,6 +56,9 @@ public:
     // The car page's facts in order, label and value (an empty value is not shown).
     virtual std::vector<std::pair<std::string, std::string>> specs(const PickerCar& c) = 0;
 
+    // Read once per editor picker, never for a lobby or a fitted garage car.
+    virtual PickerStats stock(const PickerCar&) { return {}; }
+
     // A maker as its tile names it (default: "ASTON MARTIN" -> "Aston Martin"), its logo, its region (the tiles' order; -1:
     // none, last) and the region's flag. `garage_of`: whose garage ("GT Mode").
     virtual std::string maker_title(const std::string& maker);
@@ -88,6 +92,7 @@ public:
         std::string title;
         bool bikes = false;
         bool colors = true;
+        PickerFilter* filter = nullptr;
     };
     CarPages() = default;
     explicit CarPages(Catalog catalog) : catalog_(std::move(catalog)) {}
@@ -100,7 +105,7 @@ public:
               Entry entry = Entry::Makers);
     Result update();
     void render(Ui& ui);
-    void event(const SDL_Event& e) { pointer_.event(e, true); search_.event(e); }
+    void event(const SDL_Event& e) { pointer_.event(e, true); if (!options_.active()) search_.event(e); }
     bool clickable(float x, float y) const;
     void close() { search_.close(); cancel_contact(); }
     void cancel_contact() { pointer_.clear(); models_.cancel(); index_.stop(); facts_.stop(); held_ = -1; }
@@ -124,7 +129,7 @@ private:
         int region = -1;          // PickerSide::maker_region
         int cls = -1;             // class page: 1.., 0 = the garage; -1 on the maker page
     };
-    enum Footer { kChoose, kBack, kToggleFilter, kSwitchView, kToggleFavorite, kPaint, kPrev, kNext, kSearch, kClear };
+    enum Footer { kChoose, kBack, kToggleFilter, kSwitchView, kToggleFavorite, kPaint, kPrev, kNext, kSearch, kClear, kOptions };
     void build_groups();
     // Rebuilds the groups (view or filter changed) and finds the focused car again.
     bool regroup();
@@ -140,6 +145,18 @@ private:
     void render_cars(Ui& ui);
     void find();
     void filter(std::string query);
+
+    PickerFilter* settings() const { return catalog_ ? catalog_->filter : nullptr; }
+    bool listed(size_t i, const std::string& key, const PickerFilter* filter) const;
+    void open_options(int row = 0);
+    void choose_option(int row);
+    std::vector<PickerFilter::Order> orders_;
+    std::string summary() const;
+    std::vector<PickerStats> stats_;
+    MenuChoices options_;
+    PickerFilter draft_;
+    std::vector<std::string> fields_, values_;
+    int editing_ = -1;
 
     bool bikes() const { return catalog_ && catalog_->bikes; }
     bool colors() const { return !catalog_ || catalog_->colors; }

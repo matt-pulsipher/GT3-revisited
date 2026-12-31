@@ -112,7 +112,7 @@ void write_snapshot(Writer& w, const CarSnapshot& s) {
     w.u8_(s.player);
     w.u32_(s.tick);
     w.u32_(u32(s.clock));
-    w.u8_(u8((s.rev_limiter ? 1 : 0) | (s.respawned ? 2 : 0)));
+    w.u8_(u8((s.rev_limiter ? 1 : 0) | (s.respawned ? 2 : 0) | (s.pit_surface ? 4 : 0) | (s.pit_hold << 3)));
     w.u8_(s.laps);
     const CarEntry& e = s.entry;
     w.u8_(u8((e.pedal_style & 7) | (e.wheel_type & 7) << 3 | (e.asm_on ? 0x40 : 0) | (e.tcs_on ? 0x80 : 0)));
@@ -153,6 +153,7 @@ bool read_snapshot(Reader& r, CarSnapshot& s) {
     s.clock = s32(r.u32_());
     const u8 flags = r.u8_();
     s.rev_limiter = flags & 1, s.respawned = flags & 2;
+    s.pit_surface = flags & 4, s.pit_hold = flags >> 3;
     s.laps = r.u8_();
     const u8 e = r.u8_(), e2 = r.u8_();
     s.entry = {u8(e & 7), u8((e >> 3) & 7), (e & 0x40) != 0, (e & 0x80) != 0, u8(e2 & 3), u8((e2 >> 2) & 15)};

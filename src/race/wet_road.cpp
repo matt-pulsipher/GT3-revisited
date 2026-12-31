@@ -106,6 +106,18 @@ bool WetRoad::load(render::GpuContext& ctx, const Vfs& vfs, const scene::Model& 
 }
 
 void WetRoad::finish(render::GpuContext& ctx, const Vfs& vfs) {
+    mask_spheres_.clear();
+    if (mask_) {
+        const auto& meshes = mask_->meshes();
+        mask_spheres_.reserve(meshes.size());
+        for (const auto& m : meshes) {
+            const render::Vec3 c = m.transform.transform_point(m.center);
+            const float sx = render::length({m.transform.at(0, 0), m.transform.at(1, 0), m.transform.at(2, 0)});
+            const float sy = render::length({m.transform.at(0, 1), m.transform.at(1, 1), m.transform.at(2, 1)});
+            const float sz = render::length({m.transform.at(0, 2), m.transform.at(1, 2), m.transform.at(2, 2)});
+            mask_spheres_.push_back({c, m.radius * std::max({sx, sy, sz})});
+        }
+    }
     // Blur passes: the buffer onto itself through an NDC quad (identity view and projection),
     // source shifted by -0.5 / +0.5 texel (GT3's sprites: UV 0 / 1 at the GS's pixels).
     for (int k = 0; k < 2; ++k) {
@@ -220,6 +232,7 @@ render::DrawOptions WetRoad::buffer_options(const render::DrawOptions& main) con
     o.fixed_width = o.fixed_height = 0;
     o.cull = render::CullMode::None; // pre-mirrored scenery and mirrored cars
     o.quantize_rgb5 = false;
+    o.sample_cull = true; // (most parts of the cars further off)
     // The buffer's fog: Env0 +0xC40 (the +0x60 layout; b >= 1 = none).
     o.fog = p_.fog_b < 1.0f;
     o.fog_gt3 = true;
@@ -299,31 +312,27 @@ bool WetRoad::mask_visible(const render::Mat4& view, const render::Mat4& proj, c
         if (l > 0)
             for (int i = 0; i < 4; ++i) planes[k][i] /= l;
     }
-    auto in_frustum = [&](const render::GpuModel::MeshInfo& m) {
-        const render::Vec3 c = m.transform.transform_point(m.center);
-        const float sx = render::length({m.transform.at(0, 0), m.transform.at(1, 0), m.transform.at(2, 0)});
-        const float sy = render::length({m.transform.at(0, 1), m.transform.at(1, 1), m.transform.at(2, 1)});
-        const float sz = render::length({m.transform.at(0, 2), m.transform.at(1, 2), m.transform.at(2, 2)});
-        const float r = m.radius * std::max({sx, sy, sz});
+    auto in_frustum = [&](const MaskSphere& ms) {
         for (int k = 0; k < 6; ++k)
-            if (planes[k][0] * c.x + planes[k][1] * c.y + planes[k][2] * c.z + planes[k][3] < -r) return false;
+            if (planes[k][0] * ms.center.x + planes[k][1] * ms.center.y + planes[k][2] * ms.center.z + planes[k][3] <
+                -ms.radius)
+                return false;
         return true;
     };
-    const auto& meshes = mask_->meshes();
     if (!nodes) {
-        for (const auto& m : meshes)
-            if (in_frustum(m)) return true;
+        for (const MaskSphere& ms : mask_spheres_)
+            if (in_frustum(ms)) return true;
         return false;
     }
     for (u16 n : *nodes)
         for (u32 mi : mask_->node_meshes(n))
-            if (mi < meshes.size() && in_frustum(meshes[mi])) return true;
+            if (mi < mask_spheres_.size() && in_frustum(mask_spheres_[mi])) return true;
     return false;
 }
 
 void WetRoad::add_frame_items(std::vector<render::DrawItem>& items, const render::Mat4& view, const render::Frustum& fr,
                               SDL_GPUTexture* buffer) {
-    if (!reflection_ || !buffer) return;
+    if (!reflection_) return;
     FrameQuads& q = frame_quads(fr);
     render::Mat4 cam = render::inverse(view); // camera -> world
     if (mask_) { // (without slot 13 the frame alpha the scenery left is the weight)
@@ -331,12 +340,14 @@ void WetRoad::add_frame_items(std::vector<render::DrawItem>& items, const render
         clr.in_order = clr.frame_alpha = true;
         clr.wet_stencil = 1;
         items.push_back(clr);
+        if (!buffer) return;
         render::DrawItem mk{mask_.get(), {}, 0};
         mk.in_order = mk.frame_alpha = mk.guard_band = true;
         mk.wet_stencil = 2;
         mk.nodes = mask_vis_.visible(cam.at(0, 3), cam.at(1, 3), cam.at(2, 3)); // (the camera's position)
         items.push_back(mk);
     }
+    if (!buffer) return;
     render::DrawItem comp{q.frame.get(), cam, 0};
     comp.in_order = true;
     comp.texture = buffer;

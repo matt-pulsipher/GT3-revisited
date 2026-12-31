@@ -93,8 +93,9 @@ net::CarEntry car_entry(const ex::Car& c, bool asm_on, bool tcs_on) {
     return e;
 }
 
-net::CarSnapshot make_snapshot(const ex::Car& c, const net::CarEntry& entry, u32 tick, double race_time, int laps,
+net::CarSnapshot make_snapshot(const ex::ExactRace& race, size_t i, const net::CarEntry& entry, u32 tick, double race_time, int laps,
                                const net::PadInput* inputs, int n, bool respawned) {
+    const ex::Car& c = race.cars()[i];
     net::CarSnapshot s;
     s.tick = tick;
     s.clock = s32(std::lround(race_time * 3000.0));
@@ -103,6 +104,8 @@ net::CarSnapshot make_snapshot(const ex::Car& c, const net::CarEntry& entry, u32
     s.laps = u8(std::clamp(laps, 0, 255));
     s.rev_limiter = c.rev_limiter != 0;
     s.respawned = respawned;
+    s.pit_surface = race.in_ghost_zone(i);
+    if (c.driver_kind == 3) s.pit_hold = u8(std::min(31, (c.hold + 9) / 10));
     s.input_count = u8(std::clamp(n, 0, net::kInputHistory));
     for (int i = 0; i < s.input_count; ++i) s.inputs[i] = inputs[i];
     complete_snapshot(s);
@@ -233,6 +236,8 @@ RemoteCar::Pose RemoteCar::shadow_pose(double t) {
     p.heading = c->heading.host(), p.yaw_rate = c->yaw_rate.host();
     p.brake = c->brake_pedal.host();
     p.car = c;
+    p.pit_surface = snap_.pit_surface;
+    p.pit_hold = snap_.pit_hold;
     return p;
 }
 

@@ -188,6 +188,40 @@ Placed place(const DrawItem& item, const GpuModel::MeshInfo& mesh, const Vec3& e
     return m;
 }
 
+} // namespace
+
+bool box_between_samples(const Mat4& mvp, const Vec3& c, const Vec3& half, int w, int h, int samples) {
+    // Each corner in clip space: the centre plus or minus each half side.
+    float at[3], side[3][3]; // x, y and w
+    constexpr int kRow[3] = {0, 1, 3};
+    for (int r = 0; r < 3; ++r) {
+        const int k = kRow[r];
+        at[r] = mvp.at(k, 0) * c.x + mvp.at(k, 1) * c.y + mvp.at(k, 2) * c.z + mvp.at(k, 3);
+        side[0][r] = mvp.at(k, 0) * half.x, side[1][r] = mvp.at(k, 1) * half.y, side[2][r] = mvp.at(k, 2) * half.z;
+    }
+    if (at[2] - std::fabs(side[0][2]) - std::fabs(side[1][2]) - std::fabs(side[2][2]) < 1e-3f) return false; // by the eye
+    float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
+    for (int i = 0; i < 8; ++i) {
+        float p[3];
+        for (int r = 0; r < 3; ++r)
+            p[r] = at[r] + ((i & 1) ? side[0][r] : -side[0][r]) + ((i & 2) ? side[1][r] : -side[1][r]) +
+                   ((i & 4) ? side[2][r] : -side[2][r]);
+        const float iw = 1.0f / p[2];
+        for (int a = 0; a < 2; ++a) lo[a] = std::min(lo[a], p[a] * iw), hi[a] = std::max(hi[a], p[a] * iw);
+    }
+    constexpr float kSpare = 1.0f / 16;
+    const float n = float(std::max(samples, 1));
+    for (int a = 0; a < 2; ++a) {
+        const float size = float(a == 0 ? w : h);
+        const float from = ((lo[a] * 0.5f + 0.5f) * size - kSpare) * n - 0.5f;
+        const float to = ((hi[a] * 0.5f + 0.5f) * size + kSpare) * n - 0.5f;
+        if (std::ceil(from) > to) return true; // (no whole number, a sample's place, from one to the other)
+    }
+    return false;
+}
+
+namespace {
+
 int item_lod(const DrawItem& item, const DrawOptions& opt) { return item.lod == -2 ? opt.lod : item.lod; }
 
 // A point's depth in front of the eye (the view's -z).
@@ -2470,6 +2504,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     for (const DrawItem& item : items) {
         const GpuModel* model = item.model;
         if (!model || !model->valid() || item.cinema_class == 2) continue;
+        if (which == Items::Late && item.cinema_class == 4 && opt.cinema.late_smoke()) continue;
         if ((which == Items::Early && item.late) || (which == Items::Late && !item.late)) continue;
         // The rims' mask shapes go into their mask alone, and the mask has nothing else.
         if (which == Items::SpinMask ? !item.spin_mask_shape || item.late || !ctx_.spin_copies() : item.spin_mask_shape)
@@ -2739,6 +2774,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         return (float(tex_min) * float(vert_min)) * (1.0f / 65025.0f) > aref + 0.004f;
     };
     auto draw_prim_one = [&](const Visible& v, const scene::Primitive& p, int half, u8 pre_flags = 0) {
+        if (p.index_count == 0) return;
         if (v.item->hide_glass && (p.flags & scene::kGlass)) return;
         // The mask: what covers the picture (not the depth-only, alpha-only or added passes).
         if (spin_mask && (p.flags & (scene::kDepthOnly | scene::kAlphaOnly | scene::kAdditive | scene::kMultiplyDest)))
@@ -3337,14 +3373,26 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         else key.alpha_fill = true;
         if (bind(key)) draw_quad();
     };
+    // DrawOptions::sample_cull: the picture's size, its pixels per unit of the frustum's half width or height at most.
+    constexpr float kSampleCullPixels = 3;
+    const int sampled_w = opt.sample_cull ? offscreen_w_ : 0, sampled_h = offscreen_h_;
+    const float px_most = 0.5f * std::max(float(sampled_w) * std::fabs(proj.at(0, 0)), float(sampled_h) * std::fabs(proj.at(1, 1)));
+    const Visible* sampled_v = nullptr;
+    Mat4 sampled_mvp;
     // Primitive pi's sphere where the item puts it lies outside the frustum (in a mesh of more than one primitive) or
-    // beyond `far_w` (when above 0).
+    // beyond `far_w` (when above 0), or its box between the picture's samples (DrawOptions::sample_cull).
     auto prim_culled = [&](const Visible& v, size_t pi, float far_w) {
         const GpuModel::MeshInfo::Sphere& ps = v.mesh->primitive_spheres[pi];
         const Vec3 c = v.is_id ? ps.center : v.world.transform_point(ps.center);
         const float r = ps.radius * v.scale;
         if (opt.frustum_cull && v.mesh->primitives.size() > 1 && sphere_outside_frustum(planes, c, r)) return true;
-        return far_w > 0 && eye_depth(view, c) - r > far_w;
+        if (far_w > 0 && eye_depth(view, c) - r > far_w) return true;
+        if (!sampled_w) return false;
+        // (Only what is a few pixels wide: the larger ones take a sample, the test for nothing.)
+        const float w = view_proj.at(3, 0) * c.x + view_proj.at(3, 1) * c.y + view_proj.at(3, 2) * c.z + view_proj.at(3, 3);
+        if (r * px_most > kSampleCullPixels * w) return false;
+        if (!v.is_id && sampled_v != &v) sampled_v = &v, sampled_mvp = view_proj * v.world;
+        return box_between_samples(v.is_id ? view_proj : sampled_mvp, ps.center, ps.half, sampled_w, sampled_h, ctx_.msaa());
     };
     auto draw_prim = [&](const Visible& v, const scene::Primitive& p, int half = 0) {
         if (!v.item->background && !v.item->helper && v.copies == 0) {
@@ -3851,7 +3899,9 @@ SDL_GPUTexture* View3D::render_offscreen(int slot, int w, int h, const Mat4& vie
     DrawStats keep = stats_;
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
     if (ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1);
+    offscreen_w_ = w, offscreen_h_ = h;
     encode(cmd, pass, view, proj, eye, items, opt);
+    offscreen_w_ = offscreen_h_ = 0;
     SDL_EndGPURenderPass(pass);
     if (!batch_) ctx_.note_submit();
     if (!batch_) SDL_SubmitGPUCommandBuffer(cmd);

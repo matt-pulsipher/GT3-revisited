@@ -218,6 +218,9 @@ When another movie starts, or a loop starts its next pass, the layout is
 decided again from the new movie's pictures, but the picture left in the
 texture stays until the new movie's first one replaces it: meanwhile
 `picture_rects()` draws it with the layout it was drawn with.
+`picture_name()` names the movie that picture came from (the `name` given to
+`start()`), so the arcade course and class pickers show the new entry's still
+until its movie's first picture is up, not the entry before's last picture.
 
 ## Game-flow API
 

@@ -47,6 +47,13 @@ const char* description();
 // would, through ANGLE (angle) or the graphics driver's own OpenGL ES. False also when SDL turned
 // to ANGLE for the driver's (a driver without OpenGL ES 3.0 contexts).
 bool probe(bool angle);
+// Compile and link before committing a frame to the offscreen target.
+bool prepare_present_shader(SDL_GPUDevice* device, SDL_GPUShader* fs);
+// Renders a prepared full-target post-process fragment shader (e.g. GammaPass) directly onto the
+// current GL framebuffer (typically FB 0), avoiding an intermediate target and extra blit.
+bool draw_present_shader(SDL_GPUDevice* device, SDL_Renderer* renderer, SDL_GPUShader* fs,
+                         SDL_GPUTexture* src_tex, SDL_GPUSampler* src_smp,
+                         const void* frag_uniforms, Uint32 frag_uniforms_size);
 
 } // namespace gt3r::render::gles
 

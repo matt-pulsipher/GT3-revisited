@@ -121,6 +121,7 @@ private:
 class CarPicker {
 public:
     CarPicker();
+    explicit CarPicker(CarPages::Catalog catalog);
     ~CarPicker();
     using Result = CarPages::Result;
     // `art`, `cars` and `db` must outlive the picker while it is open (CarPages::open).

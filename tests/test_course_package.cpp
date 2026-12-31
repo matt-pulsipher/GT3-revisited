@@ -56,6 +56,43 @@ TEST(course_package_validation) {
     CHECK(refused([&] { game::read_course_package(Bytes(128, 0), vfs, format, "ring"); }));
 }
 
+TEST(course_package_manual_pictures) {
+    const fs::path root = test::temp_dir("course_package_manual_pictures");
+    Vfs host(nullptr), guest(nullptr);
+    auto format = game::gt3_course_format();
+    // Keep this a no-disc test. Only the native track parser and road digest are stand-ins.
+    format.prepare = [](game::CourseInput&, const std::string&, const Vfs&, const std::string&) {};
+    format.check = [](const Vfs&, const std::string&, const IniDocument&, const game::CourseFileReader&) {
+        return std::string("road");
+    };
+    std::vector<u32> pixels(160 * 120);
+    for (size_t i = 0; i < pixels.size(); ++i) pixels[i] = 0xff000000u | (u32(i) * 99431u);
+    const auto manual = [&](Vfs& vfs, const fs::path& dir, const Bytes& png) {
+        definition(dir, "ring", "[course]\nbase = track.crs\npicture = art.png\n");
+        write(dir / "track.crs", Bytes{1, 2, 3});
+        write(dir / "art.png", png);
+        vfs.scan_mods(dir.parent_path().generic_string(), nullptr);
+        return game::build_course_package(vfs, format, "ring");
+    };
+    const auto pkg = manual(host, root / "host/Ring", encode_png(160, 120, pixels));
+    const auto copy = manual(guest, root / "guest/My copy", encode_png_rgb(160, 120, pixels));
+    CHECK(pkg.offer == copy.offer && pkg.blob == copy.blob);
+    const auto unpacked = game::read_course_package(pkg.blob, guest, format, "ring");
+    CHECK(unpacked.files.at(1).path == "inputs/picture.png");
+    // GTCRS1 with the original zlib 1.3.1 encoder, including PNG framing and filter bytes.
+    CHECK(sha256_hex(unpacked.files.at(1).data) == "128e6fefe022cd975ef87300d64fdb5dd15cd1cdc23769f8448f4fcebb264814");
+
+    // A local file over the limit fails before being read or sent. Show which input to check.
+    fs::resize_file(root / "host/Ring/track.crs", net::kMaxPackage + 1);
+    net::Session session;
+    net::Settings settings;
+    settings.course = "ring";
+    const game::CourseLibrary library{host, format, {}, [](const std::string&) { return game::CourseLibrary::Kind::Mod; }, {}};
+    const auto reason = game::offer_course(session, settings, library);
+    CHECK(reason.find("track.crs") != std::string::npos && reason.find("128 MiB") != std::string::npos);
+    CHECK(!settings.course_mod);
+}
+
 TEST(course_package_disc) {
     auto* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");

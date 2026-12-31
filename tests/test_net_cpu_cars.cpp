@@ -267,16 +267,17 @@ Result run(const std::vector<Seat>& seats, const Options& o, int max_steps = 60 
             m.ninputs = std::min(m.ninputs + 1, net::kInputHistory);
             const ex::Car& c0 = m.race().cars()[0];
             send_state(k, m.id, m.my_seat,
-                       through_wire(race::make_snapshot(c0, *race::exact_player_entry(f), ++m.tick, f.race_time(),
+                       through_wire(race::make_snapshot(m.race(), 0, *race::exact_player_entry(f), ++m.tick, f.race_time(),
                                                         std::max(0, int(c0.laps) - int(c0.lap_base) - 1), m.inputs, m.ninputs)));
             // The host's CPU cars, 30 states a second each, staggered (RaceScreen::online_cpu_cars).
             if (m.id == 0)
                 for (int s = 0; s < n_seats; ++s) {
                     if (!is_cpu(s) || (m.tick + u32(m.opp_of[size_t(s)])) % 2 != 0) continue;
-                    const ex::Car& c = m.race().cars()[size_t(1 + m.opp_of[size_t(s)])];
+                    const size_t car = size_t(1 + m.opp_of[size_t(s)]);
+                    const ex::Car& c = m.race().cars()[car];
                     net::CarEntry e = race::car_entry(c, true, true);
                     e.control = 1;
-                    send_state(k, 0, s, through_wire(race::make_snapshot(c, e, ++m.cpu_tick[size_t(s)], f.race_time(),
+                    send_state(k, 0, s, through_wire(race::make_snapshot(m.race(), car, e, ++m.cpu_tick[size_t(s)], f.race_time(),
                                                                          std::max(0, int(c.laps) - int(c.lap_base) - 1), nullptr, 0)));
                 }
             // Our cars' hits on posed cars: to the struck car's owner, from the car that struck it.

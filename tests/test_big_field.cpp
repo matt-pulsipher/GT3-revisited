@@ -14,6 +14,7 @@
 #include "race/exact_field.h"
 #include "race/exact_setup.h"
 #include "race/hud.h"
+#include "race/net_race.h"
 #include "race/results.h"
 #include "sim/course_collision.h"
 #include "sim/exact/race.h"
@@ -41,13 +42,13 @@ BigField make_field(const std::string& event, int opponents, bool made, std::str
                     ex::Conductor kind = ex::Conductor::SinglePlayer, std::vector<int> grid = {}, int remote = 0,
                     float section_start = -1, float section_finish = 0) {
     BigField out;
-    data::CarDatabase& db = *test::database();
+    data::CarDatabase& db = test::test_disc() ? *test::database() : *test::any_region::database();
     const data::Event* ev = db.event(event);
     CHECK(ev != nullptr);
     if (!ev || ev->entries.empty()) return out;
     if (course.empty()) course = ev->course;
-    Disc* disc = test::test_disc();
-    const Volume::Entry* e = disc->volume().find("courses/US/" + course);
+    Disc* disc = test::any_region_disc();
+    const Volume::Entry* e = disc->volume().find(test::course_dir(disc) + course);
     CHECK(e != nullptr);
     if (!e) return out;
     const Bytes file = disc->volume().read(*e);
@@ -61,7 +62,7 @@ BigField make_field(const std::string& event, int opponents, bool made, std::str
     cfg.grid_slots = std::move(grid);
     for (int k = 0; k < remote; ++k) cfg.remote.push_back({"r34_gtr_v_99", opponents + 1 + k, {}, {}, std::nullopt});
     race::ExactFieldOptions o;
-    o.data = test::program();
+    o.data = test::test_disc() ? test::program() : test::any_region::program();
     o.course_file = std::make_shared<const Bytes>(file);
     o.course = course;
     o.kind = kind;
@@ -77,7 +78,7 @@ BigField make_field(const std::string& event, int opponents, bool made, std::str
     return out;
 }
 
-// Steps the race with the player's car standing (the CPU cars drive): `steps` frames of 1/60 s.
+// Steps the race with the player's car standing (the CPU cars drive), one native tick per step.
 void run(BigField& f, int steps) {
     for (int k = 0; k < steps; ++k) f.field->player().step(sim::ControlInputs{}, 1.0 / 60.0);
 }
@@ -334,11 +335,146 @@ TEST(big_field_grid_measured_once) {
         if (cases[c].kind == ex::Conductor::SinglePlayer) CHECK(!same_place(alone[c].back(), alone[0].back()));
 }
 
+// A held vertex on the other car must let go too. At exit, crossing outlines can
+// overlap even with every vertex outside. A small sideways gap then suffices.
+TEST(big_field_pit_exit) {
+    namespace cx = sim::collide::exact;
+    using ex::F;
+    std::vector<cx::Body> bodies(2);
+    for (int i = 0; i < 2; ++i) {
+        auto& b = bodies[size_t(i)];
+        cx::build(b, F(2.f), F(2.f), F(1.6f), F(1200.f), F(200.f), i);
+        b.dt_in = F(1.f / 60.f);
+        b.enabled = true;
+    }
+    cx::pair_tables(bodies);
+    auto& a = bodies[0];
+    auto& b = bodies[1];
+    a.pit_lane = true;
+    b.p[0].flags = 2;
+    b.p[0].other = 0;
+    b.ch = F(1.5707963f);
+    cx::step_all(bodies);
+    CHECK(!a.enabled && b.enabled && !(b.p[0].flags & 2));
+    a.pit_lane = false;
+    cx::step_all(bodies);
+    CHECK(a.pit_ghost && !a.enabled && !a.car_hit && !b.car_hit);
+    b.have_points = false;
+    b.cx = F(2.9f); // inside the radius sum, clear of the actual outlines
+    cx::step_all(bodies);
+    CHECK(!a.pit_ghost && a.enabled);
+    a.ghost = a.pit_lane = true;
+    cx::step_all(bodies);
+    a.pit_lane = false;
+    cx::step_all(bodies);
+    CHECK(!a.pit_ghost && !a.enabled);
+}
+
+TEST(big_field_pit_rules) {
+    if (!test::any_region::database() || !test::any_region::program()) SKIP("needs GT3R_DISC");
+    for (const int opponents : {5, 6}) {
+        BigField f = make_field("Gsunday_e_0001", opponents, true, "midfield");
+        if (!f.race) return;
+        auto& player = const_cast<ex::Car&>(f.race->cars()[0]);
+        player.x535 = 8;
+        player.driver_kind = 2;
+        CHECK(!f.field->pit_ghost(-1)); // requested and approaching, still on track
+        player.x535 |= 0x10;
+        for (auto& g : player.g) g.flags = 0, g.miss = 0;
+        for (auto& g : player.g) {
+            CHECK(!f.field->pit_ghost(-1));
+            g.flags = 3; // wet pit pavement
+        }
+        CHECK(f.field->pit_ghost(-1) == (opponents > 5));
+        player.g[2].miss = 1; // a missed query can retain the previous flags
+        CHECK(!f.field->pit_ghost(-1));
+        player.x535 = 0;
+        player.driver_kind = 3;
+        CHECK(f.field->pit_ghost(-1) == (opponents > 5));
+        player.driver_kind = 0;
+        auto& a = const_cast<ex::Car&>(f.race->cars()[1]);
+        auto& b = const_cast<ex::Car&>(f.race->cars()[size_t(opponents)]);
+        a.driver_kind = b.driver_kind = 3;
+        a.hold = b.hold = 100;
+        b.pos = a.pos;
+        CHECK(race::exact_hidden_pit_opponents(*f.field, -1).none() == (opponents == 5));
+        if (opponents == 5) continue;
+        CHECK(race::exact_hidden_pit_opponents(*f.field, -1)[5]); // same hold, lower index wins
+        CHECK(race::exact_hidden_pit_opponents(*f.field, 5)[0]);
+        b.hold = 50;
+        CHECK(race::exact_hidden_pit_opponents(*f.field, -1)[0]);
+        b.hold = 0, b.driver_kind = 2;
+        CHECK(race::exact_hidden_pit_opponents(*f.field, -1)[5]);
+        b.driver_kind = 4;
+        CHECK(race::exact_hidden_pit_opponents(*f.field, -1)[0]);
+        CHECK(race::exact_hidden_pit_opponents(*f.field, 0)[5]);
+        b.pos.x = a.pos.x + ex::F(10.f);
+        CHECK(race::exact_hidden_pit_opponents(*f.field, -1).none());
+        b.pos = a.pos, b.pit_box = 3;
+        CHECK(race::exact_hidden_pit_opponents(*f.field, -1).none());
+        const auto rec = race::exact_recording(*f.field);
+        CHECK(rec && rec->pit_ghosting);
+        if (!rec) return;
+        auto legacy = *rec;
+        legacy.pit_ghosting = false;
+        const auto* setup = race::exact_setup_of(*f.field);
+        ex::ExactRace old(legacy.setup(*setup->data, *setup->db, setup->course));
+        old.cars()[0].x535 |= 0x10;
+        for (auto& g : old.cars()[0].g) g.flags = 1, g.miss = 0;
+        CHECK(!old.in_ghost_zone(0));
+        auto state = ex::capture_exact_snapshot(*f.race);
+        state.bodies[1].enabled = false;
+        state.bodies[1].pit_ghost = true;
+        const auto saved = ex::parse_exact_snapshot(ex::encode_exact_snapshot(state, 0, 0));
+        CHECK(saved.state.bodies[1].pit_ghost && !saved.state.bodies[1].enabled);
+    }
+}
+
+TEST(big_field_pit_online) {
+    if (!test::any_region::database() || !test::any_region::program()) SKIP("needs GT3R_DISC");
+    BigField f = make_field("Gsunday_e_0001", 5, true, "midfield", ex::Conductor::BattleMP, {}, 1);
+    if (!f.race) return;
+    race::RemoteCar::Pose pose;
+    ex::Car remote = f.race->cars()[6];
+    pose.car = &remote;
+    auto& player = const_cast<ex::Car&>(f.race->cars()[0]);
+    const auto snapshot = [&] { return race::make_snapshot(*f.race, 0, {}, 0, 0, 0, nullptr, 0); };
+    player.x535 |= 0x10;
+    for (auto& g : player.g) g.flags = 1, g.miss = 0;
+    player.g[3].flags = 0;
+    CHECK(!snapshot().pit_surface);
+    player.g[3].flags = 1;
+    CHECK(snapshot().pit_surface);
+    const auto before = player.vel.x;
+    f.field->apply_player_impulse(0, 0, 12000, 0);
+    CHECK(before == player.vel.x);
+    player.x535 &= 0xEF;
+    remote.x535 |= 0x10;
+    for (auto& g : remote.g) g.flags = 0, g.miss = 0;
+    remote.g[0].flags = 1;
+    f.field->set_remote_pose(5, pose);
+    CHECK(!f.field->pit_ghost(5)); // prediction alone has just one wheel in
+    pose.pit_surface = true;
+    f.field->set_remote_pose(5, pose);
+    CHECK(f.field->pit_ghost(5) && !f.field->opponent_ghost(5));
+    run(f, 1);
+    CHECK(f.race->bodies()[6].pit_ghost && !f.race->bodies()[6].enabled);
+    pose.pit_surface = false;
+    f.field->set_remote_pose(5, pose);
+    run(f, 1);
+    CHECK(f.race->bodies()[6].pit_ghost); // the same wheel on exit keeps contact off
+    remote.x535 &= 0xEF;
+    remote.g[0].flags = 0;
+    f.field->set_remote_pose(5, pose);
+    run(f, 1);
+    CHECK(!f.field->pit_ghost(5) && f.race->bodies()[6].enabled);
+}
+
 // The pit boxes: a stop line has boxes for six cars; a bigger field's other cars share them (but the player's), so every car
 // sent in for tyres gets its stop and leaves the lane. A field of six keeps its own boxes.
 TEST(big_field_pit_stops) {
-    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
-    BigField f = make_field("Gsunday_e_0001", 15, true, "midfield");
+    if (!test::any_region::database() || !test::any_region::program()) SKIP("needs GT3R_DISC");
+    BigField f = make_field("Gsunday_e_0001", 31, true, "midfield");
     CHECK(f.race != nullptr);
     if (!f.race) return;
     const std::span<const ex::Car> cars = f.race->cars();
@@ -347,17 +483,33 @@ TEST(big_field_pit_stops) {
         if (int(i) < boxes) CHECK(cars[i].pit_box == boxes + 2 - int(i));
         else CHECK(cars[i].pit_box >= 3 && cars[i].pit_box < cars[0].pit_box);
     }
-    run(f, 60 * 45);
+    const int hz = ex::steps_per_second(cars.front().behaviour);
+    run(f, hz * 45);
     std::vector<bool> stopped(cars.size(), false);
     for (size_t i = 1; i < cars.size(); ++i) { // (every CPU car asks for its pit stop, a wheel to be changed)
         ex::Car& c = const_cast<ex::Car&>(cars[i]);
         c.x535 = u8(c.x535 | 8);
         for (ex::Wheel& w : c.w) w.x28 = 1;
     }
-    for (int k = 0; k < 60 * 200; ++k) {
+    bool shared = false;
+    int contacts = 0, boundary = 0;
+    std::array<bool, 32> protected_car{};
+    for (int k = 0; k < hz * 220; ++k) {
+        // Collision uses the wheel queries from the previous step. A partial entry is still solid.
+        for (size_t i = 0; i < cars.size(); ++i) protected_car[i] = f.race->in_ghost_zone(i) || cars[i].hold;
         run(f, 1);
+        if (!shared && race::exact_hidden_pit_opponents(*f.field, -1).any()) shared = true;
+        for (const auto& hit : f.race->car_contacts()) {
+            const auto a = size_t(hit.struck), b = size_t(hit.striker);
+            if (protected_car[a] || protected_car[b]) ++contacts;
+            if ((cars[a].x535 | cars[b].x535) & 0x10) ++boundary;
+        }
         for (size_t i = 1; i < cars.size(); ++i) stopped[i] = stopped[i] || cars[i].hold != 0;
     }
+    std::printf("  %d protected contacts, %d touching pit pavement, %td stops\n", contacts, boundary,
+                std::count(stopped.begin(), stopped.end(), true));
+    CHECK(shared);
+    CHECK(contacts == 0);
     for (size_t i = 1; i < cars.size(); ++i) {
         if (!stopped[i]) std::printf("  car %zu had no stop\n", i);
         CHECK(stopped[i]);
@@ -382,6 +534,12 @@ TEST(big_field_race_record) {
         Bytes old = file; // version 10: no traffic byte before the final hash, so GT3's drivers
         old[4] = 10, old.erase(old.end() - 9);
         CHECK(!ex::RaceRecord::parse(old).field_traffic);
+        CHECK(!y.pit_ghosting);
+        r.pit_ghosting = true;
+        const auto current = r.serialize();
+        CHECK(current[4] == ex::RaceRecord::kPitVersion);
+        CHECK(ex::RaceRecord::parse(current).pit_ghosting);
+        CHECK(ex::RaceRecord::parse(current).serialize() == current);
     }
 }
 
@@ -425,6 +583,10 @@ TEST(mod_event_race_record) {
     const auto copy = ex::RaceRecord::parse(encoded);
     CHECK(copy.behavior && copy.behavior->cars[1].driver == "Two" && copy.behavior->cars[1].ballast_kg == 50);
     CHECK(copy.serialize() == encoded);
+    r.pit_ghosting = true;
+    const auto shared = ex::RaceRecord::parse(r.serialize());
+    CHECK(shared.pit_ghosting && shared.behavior && shared.serialize() == r.serialize());
+    r.pit_ghosting = false;
     r.behavior.reset();
     CHECK(r.serialize() == plain);
 }

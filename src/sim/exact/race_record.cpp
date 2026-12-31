@@ -429,6 +429,7 @@ RaceSetup RaceRecord::setup(const ProgramData& d, const data::CarDatabase& db, s
     RaceSetup s;
     s.data = &d, s.db = &db, s.course = std::move(c);
     copy_setup_fields(s, *this);
+    s.pit_ghosting = pit_ghosting;
     s.rules = &rules;
     s.behavior = behavior;
     s.entries = entries;
@@ -440,6 +441,7 @@ RaceRecord RaceRecord::of(const RaceSetup& s, std::string course_label) {
     if (s.data) r.program = s.data->fingerprint(), r.behaviour = s.data->behaviour();
     r.course = std::move(course_label);
     copy_setup_fields(r, s);
+    r.pit_ghosting = s.pit_ghosting && s.entries.size() > 6;
     r.rules = s.rules ? *s.rules : race_config(s.event);
     if (s.kind == Conductor::SinglePlayer) r.behavior = s.behavior;
     r.entries = s.entries;
@@ -486,7 +488,7 @@ PadFrame RaceRecord::pad(int i, u32 t) const {
 Bytes RaceRecord::serialize() const {
     Writer w;
     w.bytes(ByteSpan(reinterpret_cast<const u8*>(kMagic), 4));
-    w.put<u32>(behavior ? kEventVersion : kVersion);
+    w.put<u32>(pit_ghosting ? kPitVersion : behavior ? kEventVersion : kVersion);
     w.put<u64>(program);
     w.put<u64>(data);
     w.put<u8>(u8(behaviour.rules));
@@ -554,6 +556,7 @@ Bytes RaceRecord::serialize() const {
     w.put<u8>(section ? 1 : 0);
     if (section) w.put<u32>(std::bit_cast<u32>(section_start)), w.put<u32>(std::bit_cast<u32>(section_finish));
     w.put<u8>(field_traffic ? 1 : 0);
+    if (pit_ghosting) w.put<u8>(behavior ? 1 : 0);
     if (behavior) w.str(behavior->source.serialize());
     w.put<u64>(final_hash);
     return std::move(w.out);
@@ -563,7 +566,7 @@ RaceRecord RaceRecord::parse(ByteSpan data, bool keep_pads) {
     Reader rd(data);
     if (std::memcmp(rd.bytes(4).data(), kMagic, 4) != 0) throw FormatError("not a race record");
     const u32 version = rd.get<u32>();
-    if (version < 1 || version > kEventVersion) throw FormatError("race record version " + std::to_string(version) + " is not supported");
+    if (version < 1 || version > kPitVersion) throw FormatError("race record version " + std::to_string(version) + " is not supported");
     RaceRecord r;
     r.program = rd.get<u64>();
     r.data = rd.get<u64>();
@@ -682,7 +685,8 @@ RaceRecord RaceRecord::parse(ByteSpan data, bool keep_pads) {
             throw FormatError("race record: bad section");
     }
     if (version >= 11) r.field_traffic = rd.get<u8>() != 0;
-    if (version >= kEventVersion) {
+    r.pit_ghosting = version >= kPitVersion;
+    if (version == kEventVersion || (r.pit_ghosting && rd.get<u8>() != 0)) {
         const u32 size = rd.var();
         if (r.kind != Conductor::SinglePlayer || size > 128 * 1024) throw FormatError("race record: invalid event");
         const auto bytes = rd.bytes(size);

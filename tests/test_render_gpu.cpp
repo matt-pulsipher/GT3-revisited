@@ -1,4 +1,5 @@
 // Optional, no disc. Run with GT3R_TEST_GPU=1 (or debug for SDL's GPU checks).
+#include "render/gamma_pass.h"
 #include "render/test_models.h"
 #include "render/view3d.h"
 #include "render/warm_keys.h"
@@ -88,6 +89,96 @@ TEST(render_gpu_cinema_spray) {
         CHECK(std::any_of(wet.begin(), wet.end(), [&](u32 p) { return p != wet.front(); }));
         CHECK(dry.size() == wet.size() && dry != wet);
     }
+    CHECK(SDL_WaitForGPUIdle(ctx->device()));
+}
+
+// #946: Full lighting used to put the car's lighting and shadow back over GT3's dust.
+// Use a flat puff so its contribution to the final picture is known exactly.
+TEST(render_gpu_cinema_smoke) {
+    const char* mode = SDL_getenv("GT3R_TEST_GPU");
+    const bool debug = mode && SDL_strcmp(mode, "debug") == 0;
+    if (!debug && (!mode || SDL_strcmp(mode, "1") != 0))
+        SKIP("needs GT3R_TEST_GPU and a Vulkan or Metal device");
+    const bool video = SDL_InitSubSystem(SDL_INIT_VIDEO);
+    CHECK(video);
+    if (!video) return;
+    struct QuitVideo {
+        ~QuitVideo() { SDL_QuitSubSystem(SDL_INIT_VIDEO); }
+    } quit;
+    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
+        SDL_CreateWindow("Smoke test", 160, 90, SDL_WINDOW_HIDDEN | SDL_WINDOW_NOT_FOCUSABLE), SDL_DestroyWindow);
+    CHECK(window);
+    if (!window) return;
+    GpuOptions gpu;
+    gpu.debug = debug;
+    gpu.msaa = 1;
+    gpu.vsync = false;
+    auto ctx = GpuContext::create(window.get(), gpu);
+    CHECK(ctx && ctx->cinema_supported());
+    if (!ctx || !ctx->cinema_supported()) return;
+    ctx->prepare_cinema();
+    const Uint64 start = SDL_GetTicks();
+    while (!ctx->cinema_ready() && SDL_GetTicks() - start < 120000) SDL_Delay(5);
+    CHECK(ctx->cinema_ready());
+    if (!ctx->cinema_ready()) return;
+
+    auto panel = [](u32 color, u32 flags) {
+        scene::Model scene;
+        auto& mesh = scene.meshes.emplace_back();
+        for (int i = 0; i < 4; ++i) {
+            auto& v = mesh.vertices.emplace_back();
+            v.pos[0] = (i & 1) ? 1.0f : -1.0f;
+            v.pos[1] = (i & 2) ? 1.0f : -1.0f;
+            v.normal[2] = 1;
+            v.color = color;
+        }
+        mesh.indices = {0, 1, 2, 2, 1, 3};
+        auto& prim = mesh.primitives.emplace_back();
+        prim.index_count = 6;
+        prim.flags = scene::kUnlit | scene::kDoubleSided | flags;
+        scene.compute_bounds();
+        return scene;
+    };
+    GpuModel car(*ctx, panel(0xff808080, 0));
+    GpuModel dust(*ctx, panel(0xff383838, scene::kAlphaBlend | scene::kNoDepthWrite));
+    GpuModel mist(*ctx, panel(0x80383838, scene::kAlphaBlend | scene::kNoDepthWrite));
+    GpuModel spray(*ctx, panel(0x80383838, scene::kAdditive | scene::kNoDepthWrite));
+    View3D view(*ctx);
+    DrawOptions options;
+    auto& c = options.cinema;
+    c.tier1 = c.tier2 = c.tier3 = true;
+    c.auto_exposure = c.motion_blur = false;
+    const Vec3 eye{0, 0, 5};
+    const Mat4 camera = look_at(eye, {0, 0, 0}, {0, 1, 0});
+    const Mat4 projection = perspective(0.8f, 160.0f / 90, 0.1f, 6000.0f);
+    auto draw = [&](GpuModel* puff, float z) {
+        std::vector<DrawItem> items(1);
+        items[0].model = &car;
+        items[0].cinema_class = 3;
+        if (puff) {
+            auto& item = items.emplace_back();
+            item.model = puff;
+            item.late = item.helper = true;
+            item.cinema_class = 4;
+            item.transform = translate({0, 0, z});
+        }
+        auto* renderer = ctx->renderer2d();
+        SDL_PumpEvents();
+        CHECK(SDL_RenderClear(renderer));
+        view.draw(renderer, {0, 0, 160, 90}, camera, projection, eye, items, options);
+        CHECK(SDL_RenderPresent(renderer));
+        ctx->frame_presented();
+        std::vector<u32> pixels;
+        int w = 0, h = 0;
+        CHECK(view.read_picture(pixels, w, h));
+        return pixels.empty() ? -1 : int(pixels[size_t(h / 2 * w + w / 2)] & 255);
+    };
+    const int clear = draw(nullptr, 0);
+    CHECK(clear > 60);
+    CHECK(draw(&dust, -1) == clear); // behind the car
+    CHECK(draw(&dust, 1) == 56);
+    CHECK(std::abs(draw(&mist, 1) - (clear + 56) / 2) <= 1);
+    CHECK(std::abs(draw(&spray, 1) - std::min(255, clear + 28)) <= 1); // Route 5
     CHECK(SDL_WaitForGPUIdle(ctx->device()));
 }
 
@@ -433,6 +524,69 @@ TEST(render_gpu_still_scene) {
     for (int k = 0; k < 5; ++k) CHECK(!frame());
     CHECK(SDL_WaitForGPUIdle(ctx->device()));
 }
+
+#if GT3R_GLES
+// GT3R_TEST_GPU=gles. A bad shader must fail before the frame is redirected. A good one
+// must brighten the two halves without flipping the picture on the way to the window.
+TEST(render_gpu_gles_gamma) {
+    const char* mode = SDL_getenv("GT3R_TEST_GPU");
+    if (!mode || SDL_strcmp(mode, "gles") != 0) SKIP("needs GT3R_TEST_GPU=gles and OpenGL ES 3");
+    const bool video = SDL_InitSubSystem(SDL_INIT_VIDEO);
+    CHECK(video);
+    if (!video) return;
+    struct QuitVideo {
+        ~QuitVideo() { SDL_QuitSubSystem(SDL_INIT_VIDEO); }
+    } quit;
+    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
+        SDL_CreateWindow("Gamma", 160, 90, SDL_WINDOW_HIDDEN | gt3r_gl_window_flags()), SDL_DestroyWindow);
+    CHECK(window);
+    if (!window) return;
+    GpuOptions gpu;
+    gpu.gles = true;
+    gpu.msaa = 1;
+    gpu.vsync = false;
+    auto ctx = GpuContext::create(window.get(), gpu);
+    CHECK(ctx && ctx->gles());
+    if (!ctx || !ctx->gles()) return;
+    SDL_Renderer* r = ctx->renderer2d();
+
+    // Compiles in isolation, but v_uv from the presentation vertex shader is a vec2.
+    ShaderCode bad{};
+    bad.gles = "#version 300 es\nin highp vec3 v_uv; out highp vec4 color;\n"
+               "void main() { color = vec4(v_uv, 1.0); }\n";
+    bad.gles_blocks = bad.gles_samplers = "";
+    SDL_GPUShader* fs = ctx->create_shader(bad, false, 0, 0);
+    CHECK(fs);
+    if (!fs) return;
+    CHECK(!gles::prepare_present_shader(ctx->device(), fs));
+    CHECK(!SDL_GetRenderTarget(r));
+    SDL_ReleaseGPUShader(ctx->device(), fs);
+
+    GammaPass gamma(*ctx);
+    int w = 0, h = 0;
+    CHECK(SDL_GetRenderOutputSize(r, &w, &h));
+    const bool active = gamma.begin(w, h);
+    CHECK(active);
+    if (!active) return;
+    CHECK(SDL_SetRenderDrawColor(r, 64, 0, 0, 255));
+    CHECK(SDL_RenderClear(r));
+    CHECK(SDL_SetRenderDrawColor(r, 0, 0, 64, 255));
+    const SDL_FRect bottom{0, float(h / 2), float(w), float(h - h / 2)};
+    CHECK(SDL_RenderFillRect(r, &bottom));
+    gamma.end(2.0f);
+    CHECK(!SDL_GetRenderTarget(r));
+    CHECK(!SDL_RenderClipEnabled(r));
+    SDL_Surface* pixels = SDL_RenderReadPixels(r, nullptr);
+    CHECK(pixels);
+    if (!pixels) return;
+    Uint8 red = 0, green = 0, blue = 0, alpha = 0;
+    CHECK(SDL_ReadSurfacePixel(pixels, w / 2, h / 4, &red, &green, &blue, &alpha));
+    CHECK(red >= 127 && red <= 129 && blue == 0);
+    CHECK(SDL_ReadSurfacePixel(pixels, w / 2, 3 * h / 4, &red, &green, &blue, &alpha));
+    CHECK(blue >= 127 && blue <= 129 && red == 0);
+    SDL_DestroySurface(pixels);
+}
+#endif
 
 // #848: with nothing above a flat road, no tap in the ambient occlusion pass should darken it.
 // Look along the surface so even the shallowest slopes sample several different depths.

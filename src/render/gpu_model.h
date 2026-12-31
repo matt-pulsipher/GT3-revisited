@@ -44,6 +44,27 @@ public:
     // Rewrites the vertex buffer (same layout and count as at construction, meshes in
     // order), e.g. camera-facing billboards. Returns false on a size mismatch.
     bool update_vertices(const std::vector<scene::Vertex>& all);
+    // One contiguous slice `[first_vertex, first_vertex + count)` of the vertex buffer.
+    struct VertexRange {
+        const scene::Vertex* data = nullptr;
+        u32 first_vertex = 0;
+        u32 count = 0;
+    };
+    // Rewrites one or more slices of the vertex buffer in a single staging map, copy pass,
+    // and command buffer submission. Set `discard_rest` when no vertices outside `ranges`
+    // will be drawn, allowing the driver to cycle the buffer on the first copy instead of
+    // synchronizing with prior draws. Preserves `scene_still()` unchanged-data skipping.
+    bool update_vertex_ranges(const VertexRange* ranges, size_t range_count, bool discard_rest = false);
+    // Convenience wrapper for a single contiguous slice.
+    bool update_vertex_range(const scene::Vertex* data, u32 first_vertex, u32 count, bool discard_rest = false);
+    // Updates the active index slice drawn for one primitive without rebuilding the index buffer.
+    void set_primitive_range(size_t mesh_index, size_t prim_index, u32 first_index, u32 index_count);
+    // Updates the active index count drawn for one primitive without rebuilding the index buffer.
+    void set_primitive_index_count(size_t mesh_index, size_t prim_index, u32 index_count);
+    // Updates a mesh's bounding sphere after in-place vertex deformation (e.g. skeletal skinning).
+    // When `clear_primitive_spheres` is true, drops stale per-primitive spheres so guard-band
+    // clipping falls back to the updated mesh sphere.
+    void set_mesh_bounds(size_t mesh_index, const Vec3& center, float radius, bool clear_primitive_spheres = false);
     // Replaces textures' texels (RGBA8, the size they were uploaded with) and rebuilds their
     // mipmaps, e.g. textures recoloured by CLUT animations; a texture other models share
     // becomes this model's own first. Returns false when one is skipped (unknown index, size
@@ -98,6 +119,7 @@ public:
         struct Sphere {
             Vec3 center;
             float radius = 0;
+            Vec3 half; // the box about the same centre: half its sides
             bool operator==(const Sphere&) const = default;
         };
         std::vector<Sphere> primitive_spheres; // parallel to `primitives`
@@ -165,7 +187,7 @@ public:
         if (pad <= 0.0f || mesh_index >= meshes_.size()) return;
         note_gpu_change();
         meshes_[mesh_index].radius += pad;
-        for (auto& s : meshes_[mesh_index].primitive_spheres) s.radius += pad;
+        for (auto& s : meshes_[mesh_index].primitive_spheres) s.radius += pad, s.half = s.half + Vec3{pad, pad, pad};
     }
     // The meshes of GTM1 node `node` (MeshInfo::node) as indices into meshes(), in model order
     // (DrawItem::nodes); empty when it has none.
@@ -221,6 +243,8 @@ private:
         SDL_GPUBuffer* buffer;
         const void* data;
         u32 size;
+        u32 offset = 0;
+        bool cycle = true;
     };
     // Copies the uploads into their buffers through staging_ in one command buffer.
     bool stage(const Upload* uploads, int count);
@@ -228,6 +252,7 @@ private:
     // that there is nothing to upload and the model has not changed. Otherwise the change is counted (note_gpu_change).
     bool same_update(const std::vector<scene::Vertex>& vertices, const std::vector<u32>* indices = nullptr,
                      const std::vector<MeshInfo>* before = nullptr);
+    bool same_range_update(const VertexRange* ranges, size_t range_count);
     // Fills node_start_ / node_meshes_ from meshes_.
     void index_nodes();
     // update_geometry's and update_geometry_raw's upload of the new meshes_' vertices and u32 indices. `before` is the

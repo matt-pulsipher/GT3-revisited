@@ -1670,6 +1670,14 @@ too: `race_hash` takes GT3's eight places of the order, or every car of a bigger
   metre between the two, now and where both aim. Six cars or fewer drive as GT3's.
 - **Pit boxes.** A stop line has boxes for six cars, counted back from its end by the car's index. The cars past them
   share the boxes behind the player's, in turn (GT3's count gives them points before the boxes, and no stop).
+  In fields larger than six, all four wheels must be on marked pit pavement to disable car contact on entry.
+  A car on the stop line (driver kind 3) is also protected, even when lifted for service. A pit request alone
+  leaves contact on. Wall contact still works. On exit, contact resumes once the last wheel leaves the
+  marked pavement and the car's outline clears every other car.
+  The snapshot keeps that state in the body's contact byte (0 disabled, 1 enabled, 2 clearing the pits).
+  Race record version 13 selects this rule and can also carry event rules. Earlier records keep their original contacts.
+  When two cars overlap at a shared box and at least one is stopped for service, the view keeps the watched car,
+  then a departing car, then the one with the shortest hold left. Both stops run on their own clocks.
 - **HUD place.** GT3's rank strings stop at "12th"; past it the place is made of the same rank-font glyphs
   (`rank_ordinal`: "13th", "21st", "32nd").
 - **Results.** The board shows the first seven rows and the player's own (`ResultsOverlay::kShownRows`). Places
@@ -2297,6 +2305,9 @@ screen, `screen_race_license.cpp` the flow. The rules (presentation §A):
   would end 3 s after car 0's last lap, finished = false, back to the title. Its replay
   view is picked per demo (`race::pick_attract_view`, `attract_view_`): mode 0 MANUAL, mode
   2 with a random target or mode 1 AUTO, mode 1 forced after two demos without it.
+  However it ends, the race-exit transition runs over its last frame (10 frames held, then the
+  wash to black, as every race's, presentation §C1); the next demo or the opening movie then loads
+  under that black, with no menu page between (the menu's loading transition starts covered).
 - GT Mode's Preview (`go_preview`, the entry page's PREVIEW): the same race on the event the
   menus chose (`race_preview_`, gt_mode §11): the event's start and countdown, no car of the
   player's, and `ExactFieldOptions::locked` (race info +0x7C): no laps, no time limit, so only

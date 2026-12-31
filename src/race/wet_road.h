@@ -88,7 +88,8 @@ public:
                            const render::DrawOptions& main);
     // The frame's items, after the scenery: the alpha clear, the slot 13 mask (the nodes of slot
     // 14's list for the camera) and the composite of `buffer` (a camera-space quad just past the
-    // near plane of `fr`; VR eyes: one quad pair per eye is kept).
+    // near plane of `fr`; VR eyes: one quad pair per eye is kept). Null (mask_visible false: the frame
+    // alpha stays 0): the alpha clear alone.
     void add_frame_items(std::vector<render::DrawItem>& items, const render::Mat4& view, const render::Frustum& fr,
                          SDL_GPUTexture* buffer);
 
@@ -104,6 +105,11 @@ private:
     WetRoadParams p_;
     ClutAnimations cluts_;
     std::unique_ptr<render::GpuModel> reflection_, mask_;
+    struct MaskSphere {
+        render::Vec3 center;
+        float radius = 0;
+    };
+    std::vector<MaskSphere> mask_spheres_; // pre-transformed world bounding spheres of mask_->meshes()
     course::Visibility reflection_vis_, mask_vis_; // slots 10 and 14
     FrameQuads quads_[2];                       // the frame's alpha clear and composite, per view frustum
     u64 quad_uses_ = 0;

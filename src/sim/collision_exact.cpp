@@ -479,6 +479,35 @@ void enable(Body& b, bool on) {
     b.enabled = on;
 }
 
+// At pit exit, restore contact only when the two collision outlines are disjoint. Each
+// convex outline runs counterclockwise. An edge with all of the other car to its right
+// separates them, even for cars merging at different headings.
+bool separates(const Body& a, const Body& b) {
+    for (size_t i = 0; i < a.p.size(); ++i) {
+        const Point& p = a.p[i];
+        const Point& q = a.p[(i + 1) % a.p.size()];
+        const F dx = q.sx - p.sx, dy = q.sy - p.sy;
+        bool outside = true;
+        for (const Point& r : b.p)
+            if (dy * (r.sx - p.sx) < dx * (r.sy - p.sy)) {
+                outside = false;
+                break;
+            }
+        if (outside) return true;
+    }
+    return false;
+}
+
+bool overlaps_another(const Body& a, const std::vector<Body>& bodies) {
+    for (const Body& b : bodies) {
+        if (&a == &b || (a.hint != b.hint && !linked(a, a.hint, b.hint))) continue;
+        const F x = a.sx - b.sx, y = a.sy - b.sy, r = a.radius + b.radius;
+        if (r * r < x * x + y * y) continue;
+        if (!separates(a, b) && !separates(b, a)) return true;
+    }
+    return false;
+}
+
 // 0x1FCC98: static separation: o's start-world points inside t's outline; the one that is deepest along the line of
 // centres (its distance to the boundary crossing of that line through it) moves both bodies half that each.
 void separate(std::vector<Body>& bd, int it, int io) {
@@ -538,6 +567,10 @@ void persist(std::vector<Body>& bd, int i) {
     for (Point& q : me.p) {
         if (!(q.flags & 2)) continue;
         Body& o = bd[size_t(q.other)];
+        if (o.pit_ghost) { // the edge this vertex rested on just entered the pits
+            q.flags &= ~2u;
+            continue;
+        }
         const Point& p = o.p[size_t(q.edge)];
         const Point& n = o.p[size_t((q.edge + 1) & 7)];
         F wx = q.sx - p.sx, wy = q.sy - p.sy, ey = n.sy - p.sy, ex = n.sx - p.sx;
@@ -996,9 +1029,11 @@ F wrap_heading(F h, const Behaviour& bh) {
 void step_all(std::vector<Body>& bd, Trace* trace, int rounds) {
     using namespace fn;
     const int n = int(bd.size());
+    // A car leaving the lane needs every other body's current start points.
+    for (Body& b : bd) init(b, b.dt_in);
     for (Body& b : bd) {
-        init(b, b.dt_in);
-        enable(b, !b.ghost);
+        b.pit_ghost = b.pit_lane || (b.pit_ghost && overlaps_another(b, bd));
+        enable(b, !b.ghost && !b.pit_ghost);
     }
     F last = kOne;
     for (int round = 0; round < rounds && round < 2;) {

@@ -78,6 +78,10 @@ public:
     // The farthest any live puff reaches from `eye` (its quad's corners lie size x sqrt 2 from its middle); 0 with none
     // (DrawOptions::offscreen_far).
     float farthest(const render::Vec3& eye) const;
+    // How many times over the puffs add_items would draw cover the picture, on average over it: what drawing them at its
+    // size costs the GPU (each puff's square on the screen, the part within it; what hides them left out of account).
+    static float share_of_picture(const render::Mat4& view, const render::Mat4& proj, const render::Vec3& pos, float size); // one puff's
+    float layers(const render::Mat4& view, const render::Mat4& proj, const render::Vec3& eye, const View& v = {}) const;
 
 private:
     struct Class {
@@ -100,6 +104,7 @@ private:
     bool whole_ = false;    // every puff whole, without the ground-line split: GT3's reduced smoke buffer
     std::vector<Puff> puffs_ = std::vector<Puff>(256);
     static constexpr size_t kVerts = 10; // per puff: two polygon fans of 5 (above / below the ground line)
+    std::vector<std::pair<float, u32>> order_; // persistent (dist2, puff index) sort scratch
     std::vector<scene::Vertex> verts_;
     std::unique_ptr<render::GpuModel> gpu_;
     std::unique_ptr<render::GpuModel> gpu_blend_; // additive courses: the mirror's alpha-blended copy
