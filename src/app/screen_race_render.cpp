@@ -7,6 +7,7 @@
 #include "app/overlay_draw.h"
 #include "app/disc_text.h"
 #include "overlay/car_sheet.h"
+#include "race/course_sheet.h"
 #include "sim/exact/tick.h"
 
 #include <limits>
@@ -932,7 +933,7 @@ void RaceScreen::sample_overlay(App& app) {
     if (reset_overlays_) {
         app.overlays.begin_race(app.data_dir());
         reset_overlays_ = false;
-        overlay_car_.reset();
+        overlay_car_.reset(), overlay_course_.reset();
     }
     const RaceField* f = exact_field();
     if (!f) return;
@@ -1040,7 +1041,7 @@ std::span<const overlay::Command> RaceScreen::prepare_overlays(App& app, Ui& ui,
     if (reset_overlays_) {
         app.overlays.begin_race(app.data_dir());
         reset_overlays_ = false;
-        overlay_car_.reset();
+        overlay_car_.reset(), overlay_course_.reset();
     }
     auto vehicle = [](const sim::VehicleState& car, const sim::VehicleSetup& spec) {
         const auto forward = race::rotate(car.orientation, {0, 0, -1});
@@ -1062,8 +1063,12 @@ std::span<const overlay::Command> RaceScreen::prepare_overlays(App& app, Ui& ui,
     frame.player.id = 1;
     if (const RaceField* f = exact_field()) {
         // The player's own car, always the one the frame's rpm and gear are read from.
-        const sim::exact::ExactRace* race = replaying_ ? nullptr : exact_race_of(*f);
-        if (race && !race->cars().empty() && app.overlays.broadcast(online_)) {
+        const sim::exact::ExactRace* run = app.overlays.broadcast(online_) ? exact_race_of(*f) : nullptr;
+        const track::Track* track = track_->runtime();
+        if (run && track && !overlay_course_) overlay_course_ = race::course_sheet(*track, run->flow_inputs(), run->course().ai);
+        frame.course = overlay_course_;
+        const sim::exact::ExactRace* race = replaying_ ? nullptr : run;
+        if (race && !race->cars().empty()) {
             const sim::exact::Car& c = race->cars()[0];
             if (!overlay_car_)
                 overlay_car_ = overlay::car_sheet(c.p.e, c.p.d, c.p.mass.host(), [&](float w) {

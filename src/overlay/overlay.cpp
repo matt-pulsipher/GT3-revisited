@@ -59,7 +59,7 @@ u64 thread_cpu_ns() {
 }
 
 // The registry keys of a state's callbacks, and of the tables on_camera is given each time.
-const char kMainCallback = 0, kCameraCallback = 0, kCameraTables = 0, kContactCallback = 0, kCarTable = 0;
+const char kMainCallback = 0, kCameraCallback = 0, kCameraTables = 0, kContactCallback = 0, kCarTable = 0, kCourseTable = 0;
 enum CameraTable { kViewTable = 1, kAccelTable, kBoxTable, kWheelsTable, kWheelTable }; // (kWheelTable .. + 3)
 
 // One picture as on_camera sees it: Camera plus what the host works out from it.
@@ -90,6 +90,7 @@ struct Vm {
     int remaining = 0;
     const RaceFeed* feed = nullptr;
     std::shared_ptr<const CarSheet> car; // what the table at kCarTable was made from
+    std::shared_ptr<const CourseSheet> course; // and the one at kCourseTable
     unsigned hidden = 0;
     Cut cut;
     bool save_results = false;
@@ -486,6 +487,53 @@ struct Vm {
         if (h.nitrous) field(l, "nitrous", *h.nitrous);
         if (h.lateral_g) field(l, "lateral_g", *h.lateral_g);
     }
+    // frame.course_data: made once for each sheet, as the car's is.
+    static void course_table(lua_State* l, const CourseSheet& c) {
+        lua_createtable(l, 0, 8);
+        flag(l, "loop", c.loop);
+        optional(l, "start", c.start);
+        optional(l, "finish", c.finish);
+        int i = 0;
+        if (!c.sectors.empty()) {
+            lua_createtable(l, int(c.sectors.size()), 0);
+            for (const float d : c.sectors) {
+                lua_pushnumber(l, d);
+                lua_rawseti(l, -2, ++i);
+            }
+            lua_setfield(l, -2, "sectors");
+        }
+        if (c.pit_entry >= 0 && c.pit_exit >= 0) {
+            lua_createtable(l, 0, 2);
+            field(l, "entry", c.pit_entry);
+            field(l, "exit", c.pit_exit);
+            lua_setfield(l, -2, "pit");
+        }
+        if (c.line.empty()) return;
+        field(l, "line_start", c.line_start);
+        field(l, "line_step", c.line_step);
+        lua_createtable(l, int(c.line.size()), 0);
+        i = 0;
+        for (const auto& p : c.line) {
+            lua_createtable(l, 0, 4);
+            field(l, "x", p.x);
+            field(l, "y", p.y);
+            field(l, "z", p.z);
+            field(l, "width", p.width);
+            lua_rawseti(l, -2, ++i);
+        }
+        lua_setfield(l, -2, "line");
+    }
+    static void course_data(lua_State* l, const Hud& h) {
+        if (!h.course) return;
+        auto& vm = get(l);
+        if (vm.course != h.course) {
+            course_table(l, *h.course);
+            lua_rawsetp(l, LUA_REGISTRYINDEX, &kCourseTable);
+            vm.course = h.course;
+        }
+        lua_rawgetp(l, LUA_REGISTRYINDEX, &kCourseTable);
+        lua_setfield(l, -2, "course_data");
+    }
     static void frame(lua_State* l, const Hud& h) {
         lua_createtable(l, 0, 20);
         lua_pushboolean(l, h.online);
@@ -528,7 +576,7 @@ struct Vm {
         }
         lua_setfield(l, -2, "opponents");
         if (get(l).feed) race_data(l, *get(l).feed);
-        if (get(l).mod.broadcast) car_data(l, h);
+        if (get(l).mod.broadcast) car_data(l, h), course_data(l, h);
     }
     static void curve(lua_State* l, const Graph& g) {
         lua_createtable(l, 0, 7);
