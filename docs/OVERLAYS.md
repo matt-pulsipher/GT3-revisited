@@ -205,10 +205,10 @@ Time is in seconds, distance in metres and speed in metres per second. Entry num
 
 | Fields in `f.session` | Meaning |
 | --- | --- |
-| `kind` | `"race"`, `"license"`, `"mission"` (GT4), `"time_trial"`, `"free_run"`, `"practice"` (free practice and qualifying), `"machine_test"`, or `"unknown"` when the game doesn't tell. TT always gives `"unknown"`. |
+| `kind` | `"race"`, `"license"`, `"mission"` (GT4), `"challenge"` (TT), `"time_trial"`, `"free_run"`, `"practice"` (free practice and qualifying), `"machine_test"`, or `"unknown"` when the game doesn't tell. |
 | `targets` | Table with the `gold`, `silver` and `bronze` times in seconds, as on the disc. Nil when the event has none, and a medal without a time is nil. |
 | `cones`, `cones_total` | Cones knocked down so far and the number asked for, in the GT4 tests that count them. Nil elsewhere. `cones` is nil in a replay. |
-| `sections` | Timed parts of a lap, one more than the course's split points. Nil when the game times no sections here: a course without split points, a mission, a GT4 test with other cars unless it is a pace car test, a machine test, or TT. |
+| `sections` | Timed parts of a lap, one more than the course's split points. Nil when the game times no sections here: a course without split points, a mission, a GT4 test with other cars unless it is a pace car test, a machine test, or a TT test without split notices. |
 | `wrong_way` | True while the game shows its wrong-way sign to the player. False in replays. |
 | `penalty_left` | Whole seconds of slowdown the player still has to serve in GT4, 0 when there is none. Nil in GT3, TT and replays. This is unrelated to `penalty_s` in the standings, which is time added to the result. |
 
