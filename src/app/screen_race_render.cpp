@@ -1057,7 +1057,7 @@ std::span<const overlay::Command> RaceScreen::prepare_overlays(App& app, Ui& ui,
     if (const RaceField* f = exact_field()) {
         // The player's own car, always the one the frame's rpm and gear are read from.
         const sim::exact::ExactRace* race = replaying_ ? nullptr : exact_race_of(*f);
-        if (race && !race->cars().empty()) {
+        if (race && !race->cars().empty() && app.overlays.broadcast(online_)) {
             const sim::exact::Car& c = race->cars()[0];
             if (!overlay_car_)
                 overlay_car_ = overlay::car_sheet(c.p.e, c.p.d, c.p.mass.host(), [&](float w) {
