@@ -75,16 +75,21 @@ bool LeafDraw::load(render::GpuContext& ctx, const std::optional<Bytes>& img) {
     constexpr size_t kPool = size_t(sim::exact::Sparks::kPool);
     scene::Mesh mesh;
     mesh.name = "leaves";
-    verts_.assign(kShapes * kPool * 4, scene::Vertex{});
+    // Sparks::kPool holds at most kPool active leaves across all kShapes combined; pack them
+    // contiguously by shape into one kPool-quad buffer so each frame uploads a single slice.
+    verts_.assign(kPool * 4, scene::Vertex{});
     for (size_t i = 0; i < verts_.size(); ++i) // spread like the sparks': the bounds never cull the item
         verts_[i].pos[0] = (i & 1) ? 5000.0f : -5000.0f;
     mesh.vertices = verts_;
+    for (u32 q = 0; q < u32(kPool); ++q)
+        for (u32 c : {0u, 1u, 2u, 2u, 1u, 3u}) mesh.indices.push_back(q * 4 + c); // the strip v0 v1 v2 v3
     for (size_t k = 0; k < kShapes; ++k) {
         scene::Primitive p;
-        p.first_index = u32(mesh.indices.size());
-        for (u32 q = 0; q < u32(kPool); ++q)
-            for (u32 c : {0u, 1u, 2u, 2u, 1u, 3u}) mesh.indices.push_back(u32((k * kPool + q) * 4) + c); // the strip v0 v1 v2 v3
-        p.index_count = u32(mesh.indices.size()) - p.first_index;
+        // Primitive 0 owns the full kPool-quad index table; primitives 1..kShapes-1 start with a
+        // single quad so GpuModel preserves all kShapes primitives and set_primitive_range()
+        // points each shape into [0, kPool * 6) each frame.
+        p.first_index = 0;
+        p.index_count = k == 0 ? u32(kPool * 6) : 6u;
         p.texture = int(k);
         p.flags = scene::kAlphaTest | scene::kUnlit | scene::kDoubleSided;
         mesh.primitives.push_back(p);
@@ -101,9 +106,18 @@ void LeafDraw::add_items(std::vector<render::DrawItem>& items, const sim::exact:
     // The point the face test measures from: the view's translation negated (in the view's own axes).
     const render::Vec3 from{-view.at(0, 3), -view.at(1, 3), -view.at(2, 3)};
     const float lb = s.leaf_rules().light_base.host(), lg = s.leaf_rules().light_gain.host();
-    constexpr size_t kPool = size_t(sim::exact::Sparks::kPool);
     std::array<size_t, kShapes> used{};
-    bool any = false;
+    size_t total = 0;
+    for (int k = s.first(); k >= 0; k = s.pool()[size_t(k)].next) {
+        if (!s.is_leaf(k)) continue;
+        const size_t shape = std::min<size_t>(s.leaves()[size_t(k)].shape, kShapes - 1);
+        ++used[shape];
+        ++total;
+    }
+    if (total == 0) return;
+    std::array<size_t, kShapes> start{};
+    for (size_t k = 1; k < kShapes; ++k) start[k] = start[k - 1] + used[k - 1];
+    std::array<size_t, kShapes> cursor = start;
     for (int k = s.first(); k >= 0; k = s.pool()[size_t(k)].next) {
         if (!s.is_leaf(k)) continue;
         const sim::exact::Leaf& p = s.leaves()[size_t(k)];
@@ -123,7 +137,7 @@ void LeafDraw::add_items(std::vector<render::DrawItem>& items, const sim::exact:
         const bool near_side = render::dot(at - from, ay) < 0;
         const u32 col = vertex_color(leaf_color(ay, near_side, p.shade.host(), light, lb, lg));
         const float uv[4][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}}; // (0x31BAA0)
-        const size_t base = (shape * kPool + used[shape]++) * 4;
+        const size_t base = (cursor[shape]++) * 4;
         for (size_t j = 0; j < 4; ++j) {
             const sim::exact::Vec3& q = sh.corners[j];
             const render::Vec3 w = at + ax * q.x.host() + az * q.z.host();
@@ -133,16 +147,10 @@ void LeafDraw::add_items(std::vector<render::DrawItem>& items, const sim::exact:
             v.uv[0] = uv[j][0], v.uv[1] = uv[j][1];
             v.color = col;
         }
-        any = true;
     }
-    if (!any) return;
-    for (size_t k = 0; k < kShapes; ++k) // unused: a transparent point
-        for (size_t i = (k * kPool + used[k]) * 4; i < (k + 1) * kPool * 4; ++i) {
-            scene::Vertex& v = verts_[i];
-            v.pos[0] = from.x, v.pos[1] = from.y - 1000.0f, v.pos[2] = from.z;
-            v.color = 0;
-        }
-    gpu_->update_vertices(verts_);
+    for (size_t k = 0; k < kShapes; ++k)
+        gpu_->set_primitive_range(0, k, used[k] ? u32(start[k] * 6) : 0u, u32(used[k] * 6));
+    gpu_->update_vertex_range(verts_.data(), 0, u32(total * 4), true);
     render::DrawItem it{gpu_.get(), {}, 0};
     it.helper = true; // never culled (positions change every frame)
     items.push_back(it);
