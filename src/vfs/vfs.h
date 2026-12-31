@@ -73,6 +73,7 @@ struct ModInfo {
     // every shaders/*.glsl by name), and their parameters ([shader.parameters]: name = number, at most 16).
     std::vector<std::string> shaders;
     std::vector<std::pair<std::string, float>> shader_params;
+    std::map<std::string, float> sound_gains; // [sound_effects] and sound-bound sliders
     // Validated [setting.id] values, scoped to this mod. Conditions only filter discovered content.
     std::map<std::string, std::string> settings;
     std::set<std::string> excluded;
@@ -157,6 +158,8 @@ public:
     std::vector<render::ModShaderPass> shader_passes() const;
     // Every mod's textures listed, the ones that are off too (a screen that shows their count).
     void list_textures();
+    // Resolve when loading a bank, never in the mixer callback.
+    float sound_gain(const std::string& name) const;
     void set_mod_enabled(const std::string& id, bool enabled);
     // A registered pack listed again (texture_pack::pcsx2_pictures_in(folder)): the pictures of the mod `id` while its
     // pack is still `folder`, kept in its folder's listing. True when they changed (textures() then has them).
@@ -228,6 +231,7 @@ private:
     WheelDirs wheel_dirs_;
     std::optional<Language> language_;
     std::vector<ModInfo> mods_;
+    std::map<std::string, float> sound_gains_;
     std::map<std::string, std::string> overrides_; // vol path -> host path
     std::map<std::string, std::string> override_source_; // vol path -> mod id
     std::shared_ptr<const texture_pack::Pack> textures_;

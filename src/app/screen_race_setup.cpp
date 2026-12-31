@@ -1028,6 +1028,7 @@ void RaceScreen::load_player_engines(App& app, bool force) {
         if (const data::ModCar* mc = db_.mod_car(p.label); mc && mc->electric) {
             motor = make_motor_banks({mc->whine_order, mc->whine_level, mc->inverter_level});
             e.set_banks(motor.whine, motor.inverter);
+            e.bind_gains(*app.vfs());
             if (err) LOG_INFO("Race: %s is electric: synthesised motor sound", p.label.c_str());
         } else {
             motor = {};

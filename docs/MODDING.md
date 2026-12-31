@@ -121,7 +121,7 @@ cars/race.ini = style:Race
 ```
 
 - Use a stable section ID after `settings.` with 1–48 letters (A–Z, a–z),
-  digits, hyphens or underscores. Reserve `requires` for content rules. Each mod can have up to 32 settings. Give each a
+  digits, hyphens or underscores. Reserve `requires` for content rules. Each mod can have up to 64 settings. Give each a
   `type` and a `default`. Optional `label` and `description` allow 80 and
   320 UTF-8 bytes respectively. Keep them on one line. Semicolons and hash
   signs start comments.
@@ -145,6 +145,8 @@ cars/race.ini = style:Race
   `liveries/`, `wheels/`, `textures/`, `replacements/` or `shaders/`.
   They cannot open new paths or run commands. Restart the game if the content
   was already loaded.
+- An optional `sound` binds a slider to one [sound effect](#sound-effect-volume).
+  The slider value is a percentage from 0 to 100.
 - An optional `shader` names a parameter for the mod's shader passes. Switches
   supply 0 or 1, choices supply their zero-based index and sliders supply their
   number. Keep the option order aligned with the shader. The limit of 16
@@ -174,6 +176,41 @@ Priority, raw shader parameters, approval and other mods' values stay private.
 An option with a `shader` binding can feed both Lua and the shader.
 See [Shift Gauge](../examples/mods/shift_gauge) and the
 [Lua overlay guide](../docs/OVERLAYS.md).
+
+## Sound effect volume
+
+For a fixed mix, put gains in `mod.ini`. A gain of 0 mutes a sound, 0.5 halves
+its amplitude and 1 preserves the original level. For example, to mute the
+gearbox and turn down tire squeal, use the following settings.
+
+```ini
+[sound_effects]
+turbine2 = 0
+on_skill = 0.5
+```
+
+To give the player control in **Mods → Settings**, declare a percentage slider
+instead. The setting ID can differ from the effect name.
+
+```ini
+[settings.gearbox]
+type = slider
+label = Gearbox whine (%)
+sound = turbine2
+min = 0
+max = 100
+step = 1
+default = 100
+```
+
+Use `gt3tool se game.iso` for the disc's exact effect names. The additional
+keys are `engine`, `exhaust` and `wind`. Electric cars use engine and exhaust
+for the motor and inverter. A name that the game never plays has no effect.
+Only one slider per mod can control a given sound. It overrides a fixed gain in
+the same mod. The highest-priority active mod wins for each sound, using the
+usual folder order for ties. Gains apply when sound banks load, so restart the
+game if the old mix is still playing. Music and overall volume stay under the
+game's normal audio controls.
 
 ## GameBanana mods
 
