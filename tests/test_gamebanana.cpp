@@ -866,7 +866,7 @@ TEST(gamebanana_menu_touch_pad_cancel_confirm_and_offline) {
         // A launcher install made since the catalog opened is detected on the detail page.
         const auto external = s.mods / "Ocean Sky (2)";
         fs::create_directories(external);
-        std::ofstream(external / "mod.ini") << ini;
+        std::ofstream(external / "mod.ini", std::ios::binary) << ini;
         tap.x = 400;
         tap.y = 225;
         CHECK(browser.clickable(tap.x, tap.y));
