@@ -689,7 +689,7 @@ std::string_view race_action_name(const PadTarget& t) {
     if (t.kind == PadTarget::Kind::Axis) {
         using H = InputSource::Half;
         switch (t.axis) {
-        case PadAxis::LX: return "Steer";
+        case PadAxis::LX: return t.half == H::Negative ? "Steer left (analog)" : t.half == H::Positive ? "Steer right (analog)" : "Steering axis";
         // Ours: the look around (race/camera_rig.h), the right stick's.
         case PadAxis::RX: return t.half == H::Negative ? "Look left" : t.half == H::Positive ? "Look right" : "Look left / right";
         case PadAxis::RY: return t.half == H::Full ? "Look ahead / behind" : "";
@@ -715,8 +715,8 @@ std::string_view race_action_name(const PadTarget& t) {
     case PadButton::L1: return "Look back";
     case PadButton::Start: return "Pause";
     case PadButton::R3: return "Perf. overlay";
-    case PadButton::Left: return "Steer left";
-    case PadButton::Right: return "Steer right";
+    case PadButton::Left: return "Steer left (digital)";
+    case PadButton::Right: return "Steer right (digital)";
     default: return "";
     }
 }
@@ -1024,8 +1024,8 @@ bool PlayerBindings::bind(DeviceKind kind, bool race, const PadTarget& target, c
     if (s == BindingSet::Controller && kind == DeviceKind::Keyboard) kind = controller_kind(source);
     std::optional<Profile>& c = slot(kind, race, s);
     if (!c) c = set(kind, race, s); // as it stands (under "gt3", the menu's)
-    // The race's RX halves are controls of their own (Look left / right): replacing the whole axis keeps them.
-    if (race && replace && target.kind == PadTarget::Kind::Axis && target.axis == PadAxis::RX &&
+    // The race's LX and RX halves are controls of their own (Look left / right): replacing the whole axis keeps them.
+    if (race && replace && target.kind == PadTarget::Kind::Axis && (target.axis == PadAxis::RX || target.axis == PadAxis::LX) &&
         target.half == InputSource::Half::Full) {
         c->remove_target(target);
         replace = false;
