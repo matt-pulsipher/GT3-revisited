@@ -826,7 +826,10 @@ bool RaceScreen::build_vehicle(App& app) {
         time_limit_ = 0;
         const data::Event* ev = db_.event(race_event_);
         if (ev) {
-            EventStart es = event_start(*ev);
+            cfg.start_choice = launch_.request.start_choice;
+            if (replaying_ && replay_.exact)
+                cfg.start_choice = recorded_start(replay_.exact->start_type, replay_.exact->rules[0]);
+            const EventStart es = event_start(*ev, cfg.start_choice);
             music_start_type_ = es.type;
             // Demo races (start type 0 with a speed): every car starts moving, no countdown.
             demo_start_kmh_ = es.type == 0 && es.initial_kmh > 0 ? es.initial_kmh : 0.0f;

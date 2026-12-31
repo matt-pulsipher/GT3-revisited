@@ -352,8 +352,11 @@ public:
         static const std::vector<u8> kNoEvent(0x200, 0);
         rs.event = ev && ev->bytes.size() >= 0x1F4 ? ev->bytes : ByteSpan(kNoEvent.data(), kNoEvent.size());
         ex::RaceConfig own_rules{};
-        if (cfg_.no_rubber_band || wear_x > 0) {
+        const bool choose_start = cfg_.start_choice != StartChoice::Default && opts_.kind == ex::Conductor::SinglePlayer;
+        if (choose_start || cfg_.no_rubber_band || wear_x > 0) {
             own_rules = ex::race_config(rs.event);
+            // Clear the event speed so Concept's flying grid cannot supersede the chosen start.
+            if (choose_start) own_rules[0] = 0;
             if (cfg_.no_rubber_band) ex::clear_rubber_band(own_rules);
             if (wear_x > 0) apply_wear_x(own_rules, wear_x, db);
             rs.rules = &own_rules;
@@ -375,7 +378,7 @@ public:
             rs.logger = opts_.logger ? 1 : 0, rs.logger_record = opts_.logger_record ? 1 : 0;
         }
         if (ev && ev->bytes.size() >= 0x1F4) {
-            rs.start_type = ev->bytes[0x1F3];
+            rs.start_type = choose_start ? event_start(*ev, cfg_.start_choice).type : ev->bytes[0x1F3];
             rs.countdown = ev->bytes[0x1F2];
         } else {
             rs.start_type = 2;

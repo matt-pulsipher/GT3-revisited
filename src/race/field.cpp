@@ -13,7 +13,7 @@
 
 namespace gt3r::race {
 
-EventStart event_start(const data::Event& ev) {
+EventStart event_start(const data::Event& ev, StartChoice choice) {
     EventStart e;
     e.laps = ev.laps;
     e.cars = ev.cars_in_race;
@@ -23,6 +23,10 @@ EventStart event_start(const data::Event& ev) {
     e.time_limit_s = 60.0 * double(b[0x1E4]); // u8 (+0x1E5 is the league byte)
     e.flying_m = -float(s16(rd16(b, 0x1E6)));
     e.type = b[0x1F3];
+    if (choice != StartChoice::Default) {
+        e.type = choice == StartChoice::Rolling ? 3 : 2;
+        e.initial_kmh = 0;
+    }
     switch (e.type) {
     case 0: e.countdown = double(b[0x1F2]); break;
     case 1: e.countdown = 4.0; break;
