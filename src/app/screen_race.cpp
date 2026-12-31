@@ -157,6 +157,7 @@ void RaceScreen::update(App& app, double dt) {
         dt = frame_dt_ = export_tick_dt();
     }
     if (ss_ || ss_drawing_) ss_sync(app);
+    if (!paused_) overlay_sounds_.update(app.audio().voices()); // (the next queued sound, under the results too)
     // Launched from the menus or online: the loading picture is drawn before each blocking
     // part of the load, the set-up and then the course and cars (menus §6).
     if (!init_) {

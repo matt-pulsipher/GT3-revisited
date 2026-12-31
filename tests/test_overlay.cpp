@@ -11,11 +11,14 @@
 #include "net/session.h"
 #include "overlay/car_sheet.h"
 #include "overlay/overlay.h"
+#include "overlay/sound_queue.h"
 #include "vfs/vfs.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <filesystem>
+#include <future>
 
 using namespace gt3r;
 namespace {
@@ -915,6 +918,432 @@ TEST(overlay_broadcast_images_cuts_results_and_approval) {
     m.add("tv", code, "[extension]\napi=2\ntype=hud\nresults=on\n");
     m.load();
     CHECK(!m.host.find("tv")->approved);
+}
+
+namespace {
+// A queue over a decoder that reads nothing, and the mixer it speaks on.
+struct Speaker {
+    std::atomic<int> decoded{0};
+    VoiceMixer mixer;
+    overlay::SoundQueue queue{[this](const std::string&) {
+        ++decoded;
+        auto frame = std::make_shared<Bytes>(16, u8(0));
+        (*frame)[1] = 0x01;
+        return overlay::DecodedSound{frame};
+    }};
+
+    // Ends what plays and returns the name of the file started after it.
+    std::string next() {
+        mixer.stop_all();
+        queue.wait_decoded();
+        queue.update(mixer);
+        return std::filesystem::path(queue.playing()).stem().string();
+    }
+    std::string rest() {
+        std::string said;
+        for (auto name = next(); !name.empty(); name = next()) said += name + " ";
+        return said;
+    }
+};
+const std::string sounds_ini = std::string(broadcast_ini) + "[sounds]\na = a.wav\nb = b.wav\nc = c.wav\nd = d.wav\n";
+
+std::string said(overlay::Host& host, overlay::SoundQueue* queue) {
+    std::string out;
+    for (const auto& c : host.draw(overlay::Hud{}, queue)) out += c.text;
+    return out;
+}
+} // namespace
+
+TEST(overlay_sounds_are_declared_and_queued) {
+    Mods m;
+    m.add("radio", R"(
+        function on_hud(f)
+            assert(not sound.busy())
+            assert(sound.play("a") and sound.play({"b", "c"}, .5) and sound.busy())
+        end)", sounds_ini);
+    m.add("wrong", "function on_hud(f) sound.play('a') sound.play({'b', 'other'}) end", sounds_ini);
+    m.add("quiet", "function on_hud(f) assert(sound == nil) end", broadcast_ini);
+    m.add("outside", "function on_hud(f) end", std::string(broadcast_ini) + "[sounds]\nx = ../x.wav\n");
+    m.load();
+    CHECK(!m.host.find("outside")->error.empty());
+    for (const auto* id : {"radio", "wrong", "quiet"}) m.allow(id);
+    m.host.observe(sample_race());
+    Speaker s;
+    m.host.draw(overlay::Hud{}, &s.queue);
+    CHECK(s.rest() == "a b c "); // (the failed script's are dropped)
+    CHECK(m.host.find("radio")->error.empty() && m.host.find("quiet")->error.empty() && !m.host.find("wrong")->error.empty());
+}
+
+TEST(overlay_sounds_bad_requests_and_no_player) {
+    Mods m;
+    m.add("silent", "function on_hud(f) assert(not sound.play('a') and not sound.busy()) sound.stop() draw.text(0,0,'ok') end",
+          sounds_ini);
+    m.load();
+    m.allow("silent");
+    m.host.observe(sample_race());
+    CHECK(said(m.host, nullptr) == "ok"); // a game that plays no sounds
+    m.host.find("silent")->allow(m.config, false);
+    Speaker s;
+    for (const char* bad : {"{}", "{1}", "{'a', {}}", "'a', 2", "nil",
+                            "{'a','a','a','a','a','a','a','a','a','a','a','a','a','a','a','a','a'}"}) {
+        m.add("bad", "function on_hud(f) sound.play(" + std::string(bad) + ") end", sounds_ini);
+        m.load();
+        m.allow("bad");
+        m.host.draw(overlay::Hud{}, &s.queue);
+        CHECK(!m.host.find("bad")->error.empty());
+        CHECK(!s.queue.busy("bad"));
+    }
+}
+
+TEST(overlay_sounds_are_limited_across_frames) {
+    Mods m;
+    m.add("radio", "function on_hud(f) if sound.play('a') then draw.text(0,0,'y') end end", sounds_ini);
+    m.load();
+    m.allow("radio");
+    m.host.observe(sample_race());
+    Speaker s;
+    std::string taken;
+    for (int frame = 0; frame < 24; ++frame) taken += said(m.host, &s.queue);
+    CHECK(taken.size() == overlay::kMaxSoundsWaiting && s.queue.room("radio") == 0);
+    s.queue.wait_decoded();
+    CHECK(s.decoded == int(overlay::kSoundsDecodedAhead));
+    CHECK(s.next() == "a");
+    CHECK(said(m.host, &s.queue) == "y" && said(m.host, &s.queue).empty());
+}
+
+TEST(overlay_sound_phrase_is_taken_or_refused_whole) {
+    Mods m;
+    m.add("radio", R"(
+        local n = 0
+        function on_hud(f)
+            n = n + 1
+            if n == 1 then
+                for i = 1, 15 do assert(sound.play('a')) end
+                assert(not sound.play({'b', 'c'}) and sound.play('d') and not sound.play('d'))
+            else
+                sound.stop()
+                assert(not sound.busy() and sound.play({'a','b','c','d','a','b','c','d','a','b','c','d','a','b','c','d'}))
+                assert(not sound.play('a'))
+            end
+        end)", sounds_ini);
+    m.load();
+    m.allow("radio");
+    m.host.observe(sample_race());
+    Speaker s;
+    m.host.draw(overlay::Hud{}, &s.queue);
+    CHECK(m.host.find("radio")->error.empty());
+    CHECK(s.rest() == "a a a a a a a a a a a a a a a d ");
+    for (int i = 0; i < 2; ++i) s.queue.add("radio", {{"a.wav"}});
+    m.host.draw(overlay::Hud{}, &s.queue);
+    CHECK(m.host.find("radio")->error.empty());
+    CHECK(s.rest() == "a b c d a b c d a b c d a b c d ");
+}
+
+TEST(overlay_sound_mods_take_turns_and_stop_their_own) {
+    Speaker s;
+    s.queue.add("one", {{"a1"}, {"a2"}});
+    s.queue.add("one", {{"a3"}});
+    s.queue.add("one", {{"a4"}});
+    CHECK(s.next() == "a1");
+    s.queue.add("two", {{"b1"}, {"b2"}});
+    s.queue.add("two", {{"b3"}});
+    CHECK(s.rest() == "a2 b1 b2 a3 b3 a4 ");
+
+    s.queue.add("one", {{"a1"}, {"a2"}});
+    s.queue.add("two", {{"b1"}});
+    s.queue.add("one", {{"a3"}});
+    CHECK(s.next() == "a1");
+    CHECK(s.queue.busy("one") && s.queue.busy("two"));
+    s.queue.stop("two"); // does not cut the other
+    CHECK(s.queue.playing() == "a1" && !s.queue.busy("two"));
+    s.queue.add("two", {{"b1"}});
+    s.queue.stop("one");
+    CHECK(s.queue.playing().empty() && !s.queue.busy("one"));
+    CHECK(s.rest() == "b1 ");
+    CHECK(!s.queue.busy("two"));
+}
+
+TEST(overlay_sound_clear_keeps_current_phrase_and_other_mods) {
+    Mods m;
+    m.add("radio", R"(function on_hud()
+        sound.clear()
+        assert(sound.busy() and sound.play("c"))
+        sound.clear()
+        assert(sound.play("d"))
+    end)", sounds_ini);
+    m.load();
+    m.allow("radio");
+    m.host.observe(sample_race());
+    Speaker s;
+    s.queue.add("radio", {{"a.wav"}, {"b.wav"}});
+    CHECK(s.next() == "a");
+    for (int i = 0; i < 15; ++i) CHECK(s.queue.add("radio", {{"old.wav"}}));
+    s.queue.add("other", {{"other.wav"}});
+    m.host.draw(overlay::Hud{}, &s.queue);
+    CHECK(m.host.find("radio")->error.empty());
+    CHECK(s.rest() == "b other d ");
+}
+
+TEST(overlay_sound_clear_is_atomic_on_script_error) {
+    Mods m;
+    m.add("radio", "function on_hud() sound.clear() assert(not sound.busy()) error('stop') end", sounds_ini);
+    m.load();
+    m.allow("radio");
+    m.host.observe(sample_race());
+    Speaker s;
+    s.queue.add("radio", {{"old.wav"}});
+    m.host.draw(overlay::Hud{}, &s.queue);
+    CHECK(!m.host.find("radio")->active && s.rest() == "old ");
+}
+
+TEST(overlay_sound_mod_can_be_muted) {
+    Mods m;
+    const char* script = R"(
+        local n = 0
+        function on_hud(f)
+            n = n + 1
+            draw.text(0, 0, n .. (sound.play('a') and 'y' or 'n') .. (sound.busy() and 'y' or 'n'))
+        end)";
+    m.add("radio", script, sounds_ini);
+    m.add("other", "function on_hud(f) sound.play('b') end", sounds_ini);
+    m.load();
+    m.allow("radio");
+    m.allow("other");
+    m.host.observe(sample_race());
+    Speaker s;
+    CHECK(said(m.host, &s.queue) == "1yy");
+    const auto digest = m.host.find("radio")->digest;
+    m.host.find("radio")->mute(m.config, true);
+    m.config = IniDocument::parse(m.config.serialize());
+    m.load();
+    const auto* radio = m.host.find("radio");
+    CHECK(radio->muted && radio->approved && radio->digest == digest);
+    CHECK(said(m.host, &s.queue) == "2nn"); // same script state
+    CHECK(!s.queue.busy("radio") && s.queue.busy("other"));
+    radio->mute(m.config, false);
+    m.load();
+    CHECK(said(m.host, &s.queue) == "3yy");
+}
+
+TEST(overlay_sound_clear_does_not_wait_for_a_file) {
+    std::promise<void> reading, read;
+    auto finish = read.get_future().share();
+    VoiceMixer mixer;
+    overlay::SoundQueue queue{[&](const std::string& path) {
+        if (path == "slow") {
+            reading.set_value();
+            finish.wait();
+        }
+        auto frame = std::make_shared<Bytes>(16, u8(0));
+        (*frame)[1] = 0x01;
+        return overlay::DecodedSound{frame};
+    }};
+    queue.add("radio", {{"slow"}});
+    reading.get_future().wait();
+    queue.clear(); // returns with the file still being read
+    CHECK(!queue.busy("radio"));
+    queue.add("radio", {{"next"}});
+    queue.update(mixer);
+    CHECK(queue.playing().empty());
+    read.set_value();
+    queue.wait_decoded();
+    queue.update(mixer);
+    CHECK(queue.playing() == "next");
+}
+
+TEST(overlay_sound_file_that_is_missing) {
+    CHECK(!overlay::decode_sound((test::temp_dir("overlay_sound") / "none.wav").string()).adpcm);
+}
+
+TEST(overlay_race_radio_example) {
+    namespace fs = std::filesystem;
+    Mods m;
+    fs::copy(fs::path(GT3R_SOURCE_DIR) / "examples/mods/race_radio", m.root / "race_radio", fs::copy_options::recursive);
+    m.load();
+    m.allow("race_radio");
+    const auto* mod = m.host.find("race_radio");
+    CHECK(mod && mod->sounds.size() == 5);
+    if (!mod) return;
+    for (const auto& [name, file] : mod->sounds) CHECK(overlay::decode_sound(file).adpcm);
+    CHECK(mod->after_finish);
+    // The win is called only once nobody can take it.
+    Speaker s;
+    auto r = sample_race();
+    std::swap(r.standings[0], r.standings[1]);
+    r.standings[0].position = 1;
+    r.standings[0].laps = 3; // (the other car a lap's end behind)
+    r.standings[1].laps = 2;
+    const auto draw = [&](double results_time) {
+        m.host.observe(r);
+        overlay::Hud h;
+        h.results_time = results_time;
+        m.host.draw(h, &s.queue);
+        CHECK(m.host.find("race_radio")->error.empty());
+        return s.rest();
+    };
+    CHECK(draw(-1) == "start ");
+    r.elapsed = 100;
+    r.standings[0].finished = true;
+    r.standings[0].finish_time = 100; // (a penalty could put it later still)
+    CHECK(draw(0).empty());
+    r.elapsed = 100.5;
+    CHECK(draw(.5) == "win ");
+    r.elapsed = 101;
+    CHECK(draw(1).empty());
+}
+
+TEST(overlay_position_is_final) {
+    overlay::RaceFeed feed;
+    auto r = sample_race();
+    const auto final = [&] {
+        auto next = r;
+        feed.observe(next, true);
+        return feed.race().position_final;
+    };
+    CHECK(!final());
+    auto &other = r.standings[0], &me = r.standings[1];
+    other.finished = true, other.laps = 3, other.finish_time = 99;
+    r.elapsed = 100;
+    me.finished = true, me.laps = 3;
+    me.finish_time = 105; // with its penalty
+    CHECK(!final());
+    r.elapsed = 105;
+    CHECK(!final());
+    r.elapsed = 105.1;
+    CHECK(final());
+    r.online = true;
+    CHECK(!final());
+}
+
+TEST(overlay_position_waits_for_running_cars) {
+    // A timed race: finishing does not mean the same number of laps.
+    overlay::RaceFeed feed;
+    auto r = sample_race();
+    r.laps = 0;
+    r.time_limit = 600;
+    r.elapsed = 620;
+    std::swap(r.standings[0], r.standings[1]);
+    auto &me = r.standings[0], &other = r.standings[1];
+    me.finished = true, me.laps = 10, me.finish_time = 610;
+    const auto final = [&](bool full = true) {
+        auto next = r;
+        feed.observe(next, full);
+        return feed.race().position_final;
+    };
+    other.laps = 9; // the same lap, behind: it can only draw level, with a later time
+    CHECK(final());
+    CHECK(final(false));
+    other.laps = 10; // as many laps: one more at the line puts it ahead
+    CHECK(!final());
+    CHECK(!final(false)); // (also where the rivals are not shown)
+    other.finished = true, other.laps = 11, other.finish_time = 615;
+    CHECK(final());
+
+    // More laps and still on the road, ranked ahead of the lapped player.
+    other.finished = false;
+    std::swap(r.standings[0], r.standings[1]);
+    CHECK(!final());
+    r.standings[0].laps = 9; // ranked ahead is enough, whatever the laps say
+    CHECK(!final());
+}
+
+TEST(overlay_position_after_a_penalty) {
+    overlay::RaceFeed feed;
+    auto r = sample_race();
+    std::swap(r.standings[0], r.standings[1]);
+    auto &me = r.standings[0], &other = r.standings[1];
+    r.elapsed = 100;
+    me.finished = true, me.laps = 3, me.finish_time = 130; // 30 s of penalty
+    other.laps = 2;                                        // not there yet, but inside those 30 s
+    const auto final = [&] {
+        auto next = r;
+        feed.observe(next, true);
+        return feed.race().position_final;
+    };
+    CHECK(!final());
+    other.finished = true, other.laps = 3, other.finish_time = 110;
+    std::swap(r.standings[0], r.standings[1]); // it now ranks ahead
+    r.elapsed = 110;
+    CHECK(!final());
+    r.elapsed = 130.1;
+    CHECK(final());
+}
+
+TEST(overlay_finish_under_the_results) {
+    Mods m;
+    const char* script = R"(
+        local n = 0
+        function on_hud(f)
+            n = n + 1
+            for _, e in ipairs(f.events) do if e.type == "finish" and e.id == 2 then sound.play("%s") end end
+            hud.hide("timing")
+            draw.text(0, 0, n)
+        end)";
+    const auto with = [&](const char* name) {
+        std::string s = script;
+        s.replace(s.find("%s"), 2, name);
+        return s;
+    };
+    m.add("plain", with("a"), sounds_ini);
+    m.add("captions", with("b"), "[extension]\napi=2\ntype=hud\ndirector=on\nresults=on\nafter_finish=on\n[sounds]\nb=b.wav\n");
+    m.load();
+    m.allow("plain");
+    m.allow("captions");
+    Speaker s;
+    auto r = sample_race();
+    const auto draw = [&](double results_time) {
+        m.host.observe(r);
+        overlay::Hud h;
+        h.results_time = results_time;
+        std::string out;
+        for (const auto& c : m.host.draw(h, &s.queue)) out += c.text + " ";
+        return out;
+    };
+    CHECK(draw(-1).size() == 4);
+    r.elapsed = 100;
+    r.standings[0].finished = true; // another car: no call for the hidden HUD
+    CHECK(draw(0) == "2 ");
+    r.standings[1].finished = true;
+    r.standings[1].finish_time = 100;
+    CHECK(draw(.1) == "3 ");
+    CHECK(m.host.hidden() == overlay::Timing);
+    const std::string heard = s.rest();
+    CHECK(heard == "a b " || heard == "b a ");
+    CHECK(draw(1) == "4 ");
+    CHECK(draw(overlay::kAfterFinishSeconds + overlay::kAfterFinishFade).empty() && m.host.hidden() == 0);
+    CHECK(s.rest().empty());
+    CHECK(draw(-1).size() == 4); // plain: 1, the finish, and this one
+    r.elapsed = 0; // a restart
+    CHECK(m.host.find("plain")->error.empty() && m.host.find("captions")->error.empty());
+}
+
+TEST(overlay_after_finish_keeps_the_approval) {
+    Mods m;
+    m.add("tv", "function on_hud(f) end", broadcast_ini);
+    m.load();
+    m.allow("tv");
+    const auto digest = m.host.find("tv")->digest;
+    m.add("tv", "function on_hud(f) end", std::string(broadcast_ini) + "after_finish=on\n");
+    m.load();
+    CHECK(m.host.find("tv")->digest == digest && m.host.find("tv")->approved && m.host.find("tv")->after_finish);
+    CHECK(!overlay::manifest(IniDocument::parse(std::string(broadcast_ini) + "after_finish=yes")).error.empty());
+}
+
+TEST(overlay_language) {
+    Mods m;
+    m.add("words", "local at=language function on_hud(f) draw.text(0,0,at) end", broadcast_ini);
+    m.load();
+    m.allow("words");
+    m.host.observe(sample_race());
+    const auto said = [&](const char* code) {
+        if (code) m.host.set_language(code);
+        const auto out = m.host.draw(overlay::Hud{});
+        return out.empty() ? std::string() : out[0].text;
+    };
+    CHECK(said(nullptr) == "en");
+    CHECK(said("ES") == "es" && said("SP") == "es" && said("GB") == "en" && said("BR") == "en" && said("GR") == "de" && said("JP") == "ja");
+    m.load();
+    CHECK(said(nullptr) == "ja");
 }
 
 TEST(overlay_broadcast_effects_are_transactional) {

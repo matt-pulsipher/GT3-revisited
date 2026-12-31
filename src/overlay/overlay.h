@@ -13,6 +13,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <string_view>
 #include <vector>
 
@@ -23,11 +24,14 @@ struct PngImage;
 
 namespace overlay {
 
+class SoundQueue;
+
 enum class Hook { Hud, EngineCurve };
 
 struct Manifest {
     bool broadcast = false, director = false, results = false, camera = false, effects = false;
-    std::map<std::string, std::string> images;
+    bool after_finish = false; // keeps drawing for a while under the results (no extra access)
+    std::map<std::string, std::string> images, sounds;
     Hook hook = Hook::Hud;
     std::string script, error;
     std::vector<ModSetting> settings;
@@ -72,6 +76,9 @@ struct Hud {
     bool onboard = false;
     Mode mode = Mode::Drive;
     bool finished = false;
+    // Seconds since the finish while the results have taken the race display's place in a live race, else
+    // negative. Only the mods with after_finish show then; the others run just for the finish event.
+    double results_time = -1;
     bool online = false; // remains true even if this online race loses the connection
     Vehicle player;
     std::vector<Vehicle> opponents;
@@ -148,6 +155,10 @@ struct Emission {
     int count = 0; // sparks
 };
 
+inline constexpr size_t kMaxSounds = 512; // of one mod
+// How long after_finish mods stay under the results, and the game's fade at the end of it.
+inline constexpr double kAfterFinishSeconds = 3, kAfterFinishFade = 0.25;
+
 struct Command {
     enum Kind { Line, Rect, Circle, Text, Sprite, Image } kind;
     float x, y, w, h, angle; // line: w,h are the endpoint, angle is the stroke width
@@ -162,11 +173,16 @@ struct Extension {
     bool approved = false, active = false;
     bool broadcast = false, director = false, results = false, camera = false, effects = false;
     std::map<std::string, std::shared_ptr<const PngImage>, std::less<>> images;
+    std::map<std::string, std::string, std::less<>> sounds; // name -> host path
+    std::string language = "en";
+    bool muted = false; // the player turned this mod's sounds off
+    bool after_finish = false;
     const char* permissions() const;
     std::vector<ModSetting> settings;
     Bytes source;
     bool available() const { return !digest.empty(); }
     void allow(IniDocument& config, bool on) const;
+    void mute(IniDocument& config, bool on) const;
 };
 
 class Host {
@@ -176,6 +192,8 @@ public:
     // Load metadata only. A script starts on the first eligible draw, never at mod installation.
     void reload(const Vfs* vfs, const IniDocument& config, std::string_view disc = {});
     const Extension* find(std::string_view id) const;
+    // The game's language (its own code: US, GB, ES, ...), for the scripts' `language`. A change starts the scripts again.
+    void set_language(std::string_view code);
     bool active(Hook hook, bool online = false) const;
     bool broadcast(bool online) const;
     bool director() const;
@@ -194,7 +212,8 @@ public:
     Cut cut() const { return cut_; }
     Cut take_cut() { auto c = cut_; cut_ = {}; return c; }
     // Valid until the next call. A failing callback loses its entire batch.
-    std::span<const Command> draw(const Hud& hud);
+    // `sounds`: where sound.play goes; none when the game doesn't play them.
+    std::span<const Command> draw(const Hud& hud, SoundQueue* sounds = nullptr);
     std::span<const Command> draw(const Graph& graph);
 
 private:
@@ -203,13 +222,13 @@ private:
     std::vector<Command> commands_;
     std::vector<Emission> emissions_;
     RaceFeed feed_;
-    std::string data_dir_;
+    std::string data_dir_, language_ = "en";
     unsigned hidden_ = 0;
     Cut cut_;
     bool save_results_ = false;
     int exported_finishers_ = -1;
     void export_results();
-    std::span<const Command> run(Hook hook, const Hud* hud, const Graph* graph);
+    std::span<const Command> run(Hook hook, const Hud* hud, const Graph* graph, SoundQueue* sounds = nullptr);
     struct Motion {
         double time = 0;
         int focus = 0;

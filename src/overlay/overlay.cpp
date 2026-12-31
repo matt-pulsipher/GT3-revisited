@@ -1,4 +1,5 @@
 #include "overlay/overlay.h"
+#include "overlay/sound_queue.h"
 
 #include "base/app_identity.h"
 #include "base/config.h"
@@ -94,6 +95,10 @@ struct Vm {
     unsigned hidden = 0;
     Cut cut;
     bool save_results = false;
+    const SoundQueue* sound_queue = nullptr; // on_hud of a game that plays sounds
+    std::vector<std::vector<SoundRequest>> phrases;
+    size_t asked = 0; // files in `phrases`
+    bool stop_sounds = false, clear_pending = false;
     bool opponents_available = false;
     size_t used = 0, growth = 0, start = 0;
     int ticks = 0;
@@ -323,6 +328,7 @@ struct Vm {
         integer(l, "focus", r.focus);
         flag(l, "started", r.started);
         flag(l, "complete", r.complete);
+        flag(l, "position_final", r.position_final);
         flag(l, "can_direct", r.can_direct && get(l).mod.director);
         integer(l, "cameras", r.cameras);
         lua_createtable(l, int(r.standings.size()), 0);
@@ -432,6 +438,62 @@ struct Vm {
         if (ok) vm.save_results = true;
         lua_pushboolean(l, ok);
         return 1;
+    }
+    static int play_fn(lua_State* l) {
+        auto& vm = get(l);
+        if (!vm.hud) return luaL_error(l, "sound.play outside on_hud");
+        // One name, or a list of them: a phrase. All of it is checked before any of it is kept.
+        const bool list = lua_istable(l, 1);
+        const size_t count = list ? size_t(lua_rawlen(l, 1)) : 1;
+        if (count < 1 || count > kMaxSoundsWaiting) return luaL_argerror(l, 1, "a phrase has 1 to 16 sounds");
+        const double volume = luaL_optnumber(l, 2, 1);
+        if (!(volume >= 0 && volume <= 1)) return luaL_argerror(l, 2, "volume out of range (0..1)");
+        std::array<const std::string*, kMaxSoundsWaiting> files{};
+        for (size_t i = 0; i < count; ++i) {
+            if (list) lua_rawgeti(l, 1, lua_Integer(i + 1));
+            else lua_pushvalue(l, 1);
+            if (lua_type(l, -1) != LUA_TSTRING) return luaL_argerror(l, 1, "expected a sound name or a list of them");
+            size_t len;
+            const char* name = lua_tolstring(l, -1, &len);
+            const auto it = vm.mod.sounds.find(std::string_view(name, len));
+            if (it == vm.mod.sounds.end()) return luaL_argerror(l, 1, "unknown sound");
+            files[i] = &it->second;
+            lua_pop(l, 1);
+        }
+        bool room = vm.sound_queue && !vm.mod.muted;
+        if (room) {
+            const size_t free = vm.stop_sounds ? kMaxSoundsWaiting : vm.sound_queue->room(vm.mod.id, vm.clear_pending);
+            room = vm.asked + count <= free;
+        }
+        if (room) {
+            auto& phrase = vm.phrases.emplace_back();
+            for (size_t i = 0; i < count; ++i) phrase.push_back({*files[i], float(volume)});
+            vm.asked += count;
+        }
+        lua_pushboolean(l, room);
+        return 1;
+    }
+    static int busy_fn(lua_State* l) {
+        auto& vm = get(l);
+        const bool queued = vm.sound_queue && !vm.mod.muted && !vm.stop_sounds && vm.sound_queue->busy(vm.mod.id, vm.clear_pending);
+        lua_pushboolean(l, queued || vm.asked);
+        return 1;
+    }
+    static int clear_fn(lua_State* l) {
+        auto& vm = get(l);
+        if (!vm.hud) return luaL_error(l, "sound.clear outside on_hud");
+        vm.phrases.clear();
+        vm.asked = 0;
+        vm.clear_pending = true;
+        return 0;
+    }
+    static int stop_fn(lua_State* l) {
+        auto& vm = get(l);
+        if (!vm.hud) return luaL_error(l, "sound.stop outside on_hud");
+        vm.phrases.clear();
+        vm.asked = 0;
+        vm.stop_sounds = true;
+        return 0;
     }
 
     static void vehicle(lua_State* l, const Vehicle& v) {
@@ -689,6 +751,18 @@ struct Vm {
             lua_setfield(l, -2, "save_results");
         }
         lua_setglobal(l, "hud");
+        if (!mod.sounds.empty()) {
+            lua_newtable(l);
+            lua_pushcfunction(l, play_fn);
+            lua_setfield(l, -2, "play");
+            lua_pushcfunction(l, busy_fn);
+            lua_setfield(l, -2, "busy");
+            lua_pushcfunction(l, clear_fn);
+            lua_setfield(l, -2, "clear");
+            lua_pushcfunction(l, stop_fn);
+            lua_setfield(l, -2, "stop");
+            lua_setglobal(l, "sound");
+        }
         if (mod.effects) {
             lua_newtable(l);
             lua_pushcfunction(l, emit);
@@ -721,6 +795,8 @@ struct Vm {
         lua_setglobal(l, "settings");
         lua_pushstring(l, app_identity().file_stem.c_str());
         lua_setglobal(l, "game");
+        lua_pushstring(l, mod.language.c_str());
+        lua_setglobal(l, "language");
         if (luaL_loadbufferx(l, reinterpret_cast<const char*>(mod.source.data()), mod.source.size(), "@overlay", "t") != LUA_OK)
             return lua_error(l);
         lua_call(l, 0, 0);
@@ -793,6 +869,9 @@ struct Vm {
         start = commands.size();
         cut = {};
         hidden = 0;
+        phrases.clear();
+        asked = 0;
+        stop_sounds = clear_pending = false;
         save_results = false;
         if (!state) {
             growth = 2 * kHeap;
@@ -847,6 +926,21 @@ struct Host::Instance : Extension {
 Host::Host() = default;
 Host::~Host() = default;
 
+void Host::set_language(std::string_view code) {
+    // (GT3's codes and GT4's; both games' other English ones are US, GB, UK and BR)
+    static constexpr std::pair<std::string_view, const char*> kCodes[] = {
+        {"JP", "ja"}, {"FR", "fr"}, {"GR", "de"}, {"DE", "de"}, {"IT", "it"}, {"SP", "es"},
+        {"ES", "es"}, {"PT", "pt"}, {"KR", "ko"}, {"CN", "zh"}, {"TW", "zh"}};
+    const auto it = std::find_if(std::begin(kCodes), std::end(kCodes), [&](const auto& c) { return c.first == code; });
+    const std::string_view language = it == std::end(kCodes) ? "en" : it->second;
+    if (language == language_) return;
+    language_ = language;
+    for (auto& m : mods_) {
+        m->language = language_;
+        m->vm.reset();
+    }
+}
+
 void Host::reload(const Vfs* vfs, const IniDocument& config, std::string_view disc) {
     // Opening the Mods page rescans the directory. Preserve each unchanged instance,
     // including any failure the player came to inspect, until it is turned off or edited.
@@ -868,6 +962,7 @@ void Host::reload(const Vfs* vfs, const IniDocument& config, std::string_view di
         e.results = m.overlay->results;
         e.camera = m.overlay->camera;
         e.effects = m.overlay->effects;
+        e.after_finish = m.overlay->after_finish;
         e.error = m.overlay->error;
         if (!e.error.empty()) continue;
         const auto file = File::open(m.root + "/" + m.overlay->script);
@@ -893,6 +988,9 @@ void Host::reload(const Vfs* vfs, const IniDocument& config, std::string_view di
         e.section = section_for(key, m.id);
         e.approved = config.get(e.section, "approved") == e.digest;
         e.settings = m.overlay->settings;
+        e.language = language_;
+        e.muted = config.get(e.section, "muted") == "on";
+        for (const auto& [name, sound] : m.overlay->sounds) e.sounds.emplace(name, m.root + "/" + sound);
         if (e.approved && m.enabled) {
             if (active++ >= kMaxExtensions) e.error = "Too many overlays enabled (maximum 8).";
             else {
@@ -918,8 +1016,12 @@ void Host::reload(const Vfs* vfs, const IniDocument& config, std::string_view di
                 }
                 e.active = true;
                 for (auto& old : previous) {
-                    if (old && old->section == e.section && old->digest == e.digest && old->hook == e.hook && old->settings == e.settings) {
+                    if (old && old->section == e.section && old->digest == e.digest && old->hook == e.hook && old->settings == e.settings &&
+                        old->sounds.empty() == e.sounds.empty()) {
                         old->images = std::move(e.images);
+                        old->sounds = std::move(e.sounds);
+                        old->muted = e.muted;
+                        old->after_finish = e.after_finish;
                         mods_.back() = std::move(old);
                         break;
                     }
@@ -1148,28 +1250,41 @@ void Host::begin_race(std::string_view data_dir) {
         if (m->hook == Hook::Hud) m->vm.reset();
 }
 
-std::span<const Command> Host::draw(const Hud& hud) { return run(Hook::Hud, &hud, nullptr); }
+std::span<const Command> Host::draw(const Hud& hud, SoundQueue* sounds) { return run(Hook::Hud, &hud, nullptr, sounds); }
 std::span<const Command> Host::draw(const Graph& graph) { return run(Hook::EngineCurve, nullptr, &graph); }
 
-std::span<const Command> Host::run(Hook hook, const Hud* hud, const Graph* graph) {
+std::span<const Command> Host::run(Hook hook, const Hud* hud, const Graph* graph, SoundQueue* sounds) {
     commands_.clear();
     hidden_ = 0;
     cut_ = {};
     const auto policy = access(hook, hud && hud->online);
     if (policy == net::HudPolicy::Off) return {};
+    // The player's finish, not yet seen by a script.
+    const bool under_results = hud && hud->results_time >= 0;
+    const bool finish_event = under_results &&
+        std::any_of(feed_.events().begin(), feed_.events().end(), [&](const Event& event) {
+            return std::string_view(event.type) == "finish" &&
+                   std::any_of(feed_.race().standings.begin(), feed_.race().standings.end(),
+                               [&](const Entry& p) { return p.player && p.id == event.id; });
+        });
     for (auto& e : mods_) {
+        if (sounds && e->muted) sounds->stop(e->id);
         if (e->hook != hook || !e->active) continue;
         if (hud && !e->broadcast && (hud->mode != Mode::Drive || hud->finished)) continue;
         if (e->broadcast && (feed_.race().online != hud->online || feed_.race().mode != hud->mode ||
             feed_.full() != (policy == net::HudPolicy::Full))) continue;
+        const bool shown = !under_results || (e->after_finish && hud->results_time < kAfterFinishSeconds + kAfterFinishFade);
+        if (!shown && !(finish_event && e->broadcast)) continue;
         if (!e->vm) {
             LOG_INFO("Starting Lua overlay '%s' (%.12s)", e->id.c_str(), e->digest.c_str());
             e->vm = std::make_unique<Vm>(*e, commands_);
         }
         const auto start = commands_.size();
         e->vm->opponents_available = policy == net::HudPolicy::Full;
+        e->vm->sound_queue = sounds;
         e->vm->feed = e->broadcast ? &feed_ : nullptr;
         e->error = e->vm->call(hud, graph);
+        e->vm->sound_queue = nullptr;
         if (!e->error.empty()) {
             commands_.resize(start);
             e->active = false;
@@ -1177,9 +1292,18 @@ std::span<const Command> Host::run(Hook hook, const Hud* hud, const Graph* graph
             e->vm.reset();
             LOG_WARN("Overlay %s stopped: %s", e->id.c_str(), e->error.c_str());
         } else {
-            hidden_ |= e->vm->hidden;
-            if (e->vm->cut.id) cut_ = e->vm->cut;
+            if (shown) {
+                hidden_ |= e->vm->hidden;
+                if (e->vm->cut.id) cut_ = e->vm->cut;
+            } else {
+                commands_.resize(start);
+            }
             save_results_ |= e->vm->save_results;
+            if (sounds) {
+                if (e->vm->stop_sounds) sounds->stop(e->id);
+                else if (e->vm->clear_pending) sounds->stop(e->id, true);
+                for (auto& phrase : e->vm->phrases) sounds->add(e->id, std::move(phrase));
+            }
         }
     }
     if (hud) {
