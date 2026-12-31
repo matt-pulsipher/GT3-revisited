@@ -304,6 +304,31 @@ void save(const fs::path& file, const Preview& p, const Installed& r) {
 }
 } // namespace
 
+Sources sources(const std::string& data, int game) {
+    Sources result;
+    const auto dir = path(data) / "gamebanana" / std::to_string(game);
+    std::error_code ec;
+    if (!fs::is_directory(fs::symlink_status(dir, ec))) return {};
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        try {
+            const auto& file = it->path();
+            if (file.extension() != ".json") continue;
+            auto v = Value::parse(small(file));
+            Source source{v["submission"].integer(), v["file"].integer()};
+            if (!source || v["game"].integer() != game || v["source"].string() != "GameBanana" ||
+                file.filename() != std::to_string(source.submission) + ".json" || !v["paths"].is_object()) continue;
+            for (const auto& [name, hash] : v["paths"].members()) {
+                if (name.empty() || name != mod_id_from(name) || hash.string().size() != 64) continue;
+                auto [entry, fresh] = result.emplace(name, source);
+                if (!fresh) entry->second = {}; // ambiguous ownership
+            }
+        } catch (const std::exception&) {
+            // An unreadable receipt should never interfere with ordinary player transfers.
+        }
+    }
+    return result;
+}
+
 Inventory inventory(Job& job, const std::string& data, int game, const std::vector<Mod>& catalog) {
     auto mods = path(data) / "mods", dir = records(data, game);
     directory(mods);
@@ -356,12 +381,13 @@ Preview::~Preview() {
     if (!staging.empty()) fs::remove_all(path(staging), ec);
 }
 
-std::shared_ptr<Preview> prepare(Job& job, Client& client, const std::string& data, const Mod& mod, const FileInfo& file) {
+static std::shared_ptr<Preview> unpack(Job& job, Client& client, const std::string& data, int game, Source source,
+                                       const FileInfo* selection) {
     job.check();
     auto p = std::make_shared<Preview>();
     auto cache = path(platform::cache_dir(data));
     if (cache != path(data)) directory(cache.parent_path());
-    cache /= "gamebanana-downloads-" + std::to_string(mod.game);
+    cache /= "gamebanana-downloads-" + std::to_string(game);
     directory(cache);
     // An interrupted transfer may leave a partial ZIP. Never sweep a transaction
     // that could hold the player's previous version.
@@ -382,39 +408,43 @@ std::shared_ptr<Preview> prepare(Job& job, Client& client, const std::string& da
         }
         if (!ec && !backup) fs::remove_all(entry.path(), ec);
     }
-    auto temp = cache / ("gb-" + std::to_string(mod.game) + "-" + std::to_string(std::random_device{}()));
+    auto temp = cache / ("gb-" + std::to_string(game) + "-" + std::to_string(std::random_device{}()));
     if (!fs::create_directory(temp)) throw FormatError("Cannot create download folder.");
     p->staging = utf8(temp);
-    if (!file.blocked.empty() || !safe_archive_path(file.name) || file.name.find('/') != file.name.npos ||
-        !to_lower(file.name).ends_with(".zip"))
-        throw FormatError("Invalid download name or scan.");
-    std::string stem = mod_id_from(file.name.substr(0, file.name.size() - 4));
-    if (stem.empty()) throw FormatError("Missing archive name.");
-    auto archive = temp / (stem + ".zip");
+    auto archive = temp / "download.zip";
     std::ofstream stream(archive, std::ios::binary);
     if (!stream) throw FormatError("Cannot create download.");
-    p->mod = client.download(job, mod.id, file, [&](ByteSpan b) {
+    p->mod = client.download(job, game, source, selection, [&](ByteSpan b) {
         return bool(stream.write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size())));
     });
-    if (p->mod.game != mod.game) throw FormatError("Wrong game.");
     stream.close();
     if (!stream) throw FormatError("Cannot finish download.");
-    for (auto& current : p->mod.files)
-        if (current.id == file.id) p->file = current;
+    for (const auto& current : p->mod.files)
+        if (current.id == source.file && current.blocked.empty()) {
+            p->file = current;
+            break;
+        }
+    const auto& name = p->file.name;
+    const auto stem = mod_id_from(name.substr(0, name.size() - 4));
+    if (stem.empty()) throw FormatError("Missing archive name.");
     std::string error;
     auto zip = ZipArchive::open(utf8(archive), &error);
     if (!zip) throw FormatError(error);
     validate(*zip);
     auto unpacked = temp / "unpacked";
-    auto plan = plan_mod_install(*zip, utf8(archive.filename()), utf8(unpacked), &error);
+    auto plan = plan_mod_install(*zip, stem + ".zip", utf8(unpacked), &error);
     if (!plan || plan->mods.empty()) throw FormatError(error);
     if (plan->mods.size() > 32) throw FormatError("Too many mods in one ZIP.");
     job.progress.cancel = &job.cancel;
     if (!install_mod_archive(*zip, *plan, utf8(unpacked), utf8(temp / "extract"), &job.progress, &error))
         throw FormatError(error);
     job.check();
+    if (!selection) {
+        for (const auto& m : plan->mods) fingerprint(job, unpacked / m.id, true);
+        return p;
+    }
     auto mods = path(data) / "mods";
-    p->before = inventory(job, data, mod.game, {p->mod})[mod.id];
+    p->before = inventory(job, data, game, {p->mod})[source.submission];
     p->conflict = p->before.conflict;
     if (p->before.file && p->before.paths.size() != plan->mods.size()) p->conflict = "Package layout changed.";
     for (auto& m : plan->mods) {
@@ -432,6 +462,14 @@ std::shared_ptr<Preview> prepare(Job& job, Client& client, const std::string& da
             p->file.version = m.version.substr(0, 64);
     }
     return p;
+}
+
+std::shared_ptr<Preview> prepare(Job& job, Client& client, const std::string& data, const Mod& mod, const FileInfo& file) {
+    return unpack(job, client, data, mod.game, {mod.id, file.id}, &file);
+}
+
+std::shared_ptr<Preview> stage_package(Job& job, Client& client, const std::string& data, int game, Source source) {
+    return unpack(job, client, data, game, source, nullptr);
 }
 
 Installed commit(Job& job, const std::string& data, Preview& p) {

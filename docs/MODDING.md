@@ -121,7 +121,7 @@ cars/race.ini = style:Race
 ```
 
 - Use a stable section ID after `settings.` with 1–48 letters (A–Z, a–z),
-  digits, hyphens or underscores. Reserve `requires` for content rules. Each mod can have up to 32 settings. Give each a
+  digits, hyphens or underscores. Reserve `requires` for content rules. Each mod can have up to 64 settings. Give each a
   `type` and a `default`. Optional `label` and `description` allow 80 and
   320 UTF-8 bytes respectively. Keep them on one line. Semicolons and hash
   signs start comments.
@@ -145,6 +145,8 @@ cars/race.ini = style:Race
   `liveries/`, `wheels/`, `textures/`, `replacements/` or `shaders/`.
   They cannot open new paths or run commands. Restart the game if the content
   was already loaded.
+- An optional `sound` binds a slider to one [sound effect](#sound-effect-volume).
+  The slider value is a percentage from 0 to 100.
 - An optional `shader` names a parameter for the mod's shader passes. Switches
   supply 0 or 1, choices supply their zero-based index and sliders supply their
   number. Keep the option order aligned with the shader. The limit of 16
@@ -174,6 +176,41 @@ Priority, raw shader parameters, approval and other mods' values stay private.
 An option with a `shader` binding can feed both Lua and the shader.
 See [Shift Gauge](../examples/mods/shift_gauge) and the
 [Lua overlay guide](../docs/OVERLAYS.md).
+
+## Sound effect volume
+
+For a fixed mix, put gains in `mod.ini`. A gain of 0 mutes a sound, 0.5 halves
+its amplitude and 1 preserves the original level. For example, to mute the
+gearbox and turn down tire squeal, use the following settings.
+
+```ini
+[sound_effects]
+turbine2 = 0
+on_skill = 0.5
+```
+
+To give the player control in **Mods → Settings**, declare a percentage slider
+instead. The setting ID can differ from the effect name.
+
+```ini
+[settings.gearbox]
+type = slider
+label = Gearbox whine (%)
+sound = turbine2
+min = 0
+max = 100
+step = 1
+default = 100
+```
+
+Use `gt3tool se game.iso` for the disc's exact effect names. The additional
+keys are `engine`, `exhaust` and `wind`. Electric cars use engine and exhaust
+for the motor and inverter. A name that the game never plays has no effect.
+Only one slider per mod can control a given sound. It overrides a fixed gain in
+the same mod. The highest-priority active mod wins for each sound, using the
+usual folder order for ties. Gains apply when sound banks load, so restart the
+game if the old mix is still playing. Music and overall volume stay under the
+game's normal audio controls.
 
 ## GameBanana mods
 
@@ -228,6 +265,24 @@ The game reads up to 16 parameters. The browser does not run setup scripts.
 
 ### Using RecompLauncher
 
+In Easy Setup, choose your ISO or CHD. The launcher passes it to the game on each
+start, overriding the last disc. GT3 and Gran Turismo Concept share one launcher
+profile. Choose the disc for the game you want to play. For a modified disc with a
+custom serial, skip Easy Setup and select the image in the game.
+
+Desktop backups and cloud saves cover saves, replays and config.ini in the default
+profile. Keep the default save folder for sync. A custom save folder outside the
+profile needs its own backup.
+
+Regular updates keep the same profile. When moving to a separate recomp, keep both
+installs until you verify your progress. RecompLauncher 0.95 Beta 3's **Switch
+Completely** can only transfer a single save location. This game uses several.
+
+In RecompLauncher 0.95 Beta 3 on desktop, install **GameBanana** under **Settings →
+Plugins → Get Plugins** to browse and update mods. Android only lists installed mods.
+If you enable automatic updates, let the launcher manage those mods and avoid
+installing the same submission in the game.
+
 RecompLauncher uses its folder loader and the same `{data}/mods` directory as
 the game in the selected profile. The launcher sets `RECOMPLAUNCHER_DATA`.
 With `RECOMPLAUNCHER=1` the launcher manages game updates and Browse Mods remains
@@ -255,7 +310,9 @@ before offering a shader for another game.
 
 For both installers use one top-level folder, for example
 `my_effect/mod.ini` and `my_effect/shaders/effect.glsl`. Keep the readme inside
-that folder. The launcher can strip one enclosing directory. The in-game importer
+that folder. The launcher finds the shallowest folder containing
+`mod.ini` or a supported content folder such as `shaders/`. Keep one mod per
+archive so the launcher can identify it unambiguously. The in-game importer
 also accepts supported manifestless layouts, and may derive the folder from the
 ZIP basename. Keep that basename stable. Use a separate ZIP per variant. Avoid
 executables, native plug-ins, links, absolute paths and external folder references.
@@ -834,6 +891,16 @@ skidpad_g = 0.88               ; 300 ft skidpad, kept for reference (also: zero_
 0x1D = 120                     ; 0x30:u16 = 1000, 0x44:f32 = 2.1 (docs/formats/database.md)
 ```
 
+For the car name logo in `[dealer]`, use a transparent PNG with a **3.2:1**
+canvas. The 256 × 80 example and the dealer's 320 × 100 logo area have
+the same proportions. For sharper artwork on high-resolution displays,
+export at 1024 × 320 from a high-resolution source. The menu PNG decoder
+accepts up to 8192 pixels per side.
+
+Keep the lettering in proportion and add transparent padding to fit the
+canvas. For example, when adapting a 252 × 90 logo from GT4, add 18 pixels
+on each side to make it 288 × 90. A 768 × 240 logo already fits GT3.
+
 In arcade mode, a mod car appears at the end of its class's car list. It is
 drawn in the turning showroom, with its own specs and its `[paints]` colors,
 and races against that class's opponents. The icon strip shows its
@@ -1059,7 +1126,75 @@ The body is lit with GT3's car lighting and gets GT3's reflection pass on paint
 and glass. Wheels, tyres (but for their picture: "The tires' picture"), the ground shadow and camera points still come from
 the donor's car file; the shadow is stretched to the car's size. The lamp glows
 (the flares round the lamps at night and on the brake lamps) are the donor's
-too, unless the car file places them:
+too, unless the car file places them.
+
+#### Baking car textures
+
+Part of the sheen on GT3's paint is already in the body texture. On the
+New Beetle, a broad band of light runs along the top of the door and curves
+over each wheel arch. The lower door is much darker, with a thin bright line
+on the sill. On the V8 Vantage, the band follows the shoulder crease and
+picks out the edges of the side vents. These shapes stay on the panels as
+the scenery moves across them in the game's reflection pass.
+
+**See it on your disc.** Try these exports with the US GT3 v1.00 disc:
+
+```sh
+gt3tool model game.iso cars/day/vw0020 beetle --paint=4 --no-reflection
+gt3tool model game.iso cars/day/am0006 vantage --paint=4 --no-reflection
+```
+
+Open `beetle/vw0020_tex24.png` and `vantage/am0006_tex19.png`. Both are
+512 × 128 side views. Look at how much of the car's shape you can read in
+the picture alone. Try the Beetle again with `--paint=2` in another folder
+to see how the same contours carry across red and yellow paint.
+
+**Build the sheen into your paint.** Baking means saving shading into a
+texture. Make two images. Ambient occlusion (AO) darkens recesses around
+door handles and under trim. Soft studio lighting gives the broad panels
+their shape. AO alone leaves the middle of the door flat.
+
+1. **Prepare the surface.** Work on a copy. Unwrap the mesh so each face
+   has its own space on the texture (UV map). Leave gaps between pieces so
+   shading won't bleed across seams. Keep nearby bodywork in place so it
+   can shade the panels.
+2. **Bake the creases.** In Blender, choose [Cycles](https://docs.blender.org/manual/en/latest/render/cycles/baking.html).
+   In the Shader Editor,
+   add an Image Texture node, create a blank image and leave the node
+   selected and unconnected. Select the mesh and use **Render Properties →
+   Bake → Ambient Occlusion**. Save the image. Expect pale open surfaces
+   and darker corners.
+3. **Bake the soft light.** Put a large white area light above and slightly
+   to one side of the car. Give the body a temporary white diffuse material.
+   Select a new blank Image Texture node in that material. Bake **Diffuse**
+   with **Direct** and **Indirect** enabled and **Color** off. Save this
+   second image. Move the light and rebake until the shoulder is lighter
+   than the lower door. Check both sides of the car.
+4. **Shape the sheen.** In an image editor, start with the studio bake.
+   Paint a soft light band along the shoulder, taper it around the arches
+   and pick out sharp edges like the sill with a narrower stroke. Check
+   that the band lines up where the door meets the wing. Add the AO on a
+   Multiply layer and lower its opacity until the gaps still show detail.
+5. **Keep the paint tintable.** For a car with `[paints]`, use white for
+   the brightest areas and neutral greys for the rest. White lets the
+   selected colour show at full strength. Grey darkens it. Restore the
+   paint material and connect the finished PNG to **Base Color**. Embed
+   it in the GLB using the same UV map. A separate AO map won't show up
+   in the car loader.
+
+Check the texture on the model with a flat, unlit preview in Blender. You
+should still see the curve of the wings and doors. Then rotate the car in
+the game and try a light and a dark paint. If the panels only take shape
+when a reflection crosses them, revisit the gradient. If a sharp glint
+looks stuck to the door, soften it and let the game add the moving highlight.
+
+**Finish the other surfaces.** Bake the trim, grille, interior, badges and
+lamp housings too. For coloured parts, layer the shading over the original
+texture with Multiply and adjust the opacity to keep the colours clear.
+
+For headlights and tail lights, use close-up photos of the real car as
+references for lens ribs, reflectors and dark dividers. Check the rear lamps
+with the brakes off and on so that detail survives both states.
 
 #### Material settings
 
@@ -1069,17 +1204,27 @@ strongly its reflection pass shows. A glTF body gets those values from each
 material's name (the table above) or, in a file the game exported, from the
 material's own `gt3r` properties. A `[material.<name>]` section sets them
 for every material whose name contains `<name>` (ignoring case; when several
-sections match, the longest name wins):
+sections match, the longest name wins).
+
+Once the [paint gradient](#baking-car-textures) looks right, try this
+community starting point in the car's INI.
+It reduces the light on the whole panel and adds a soft highlight. It leaves
+the reflection weight alone. If your material is called `body`, change the
+section to `[material.body]`.
 
 ```ini
-[material.paint]       ; every material named ...paint...
-specular = 2           ; the highlight's strength (one number, or red green blue)
-shininess = 16         ; the highlight's tightness: under 6, under 12, or 12 and up
-reflection = 1         ; the reflection pass's weight, 0 to 1 (0: none)
-
-[material.trim]
-reflection = 0.4       ; any material can reflect: this one gets a pass of its own
+[material.paint]       ; matches body_paint
+ambient = 0.82
+diffuse = 0.82
+specular = 0.48
+shininess = 8
 ```
+
+Compare with a disc car on the same track, in both sun and shade. If the
+whole panel looks washed out, lower `ambient` in shade or `diffuse` in sun.
+If just the bright spot is too strong, lower `specular`. If reflected scenery
+hides the paint, try adding `reflection = 0.8` under the same heading and
+adjust from there. Remove the section to return to the model's original look.
 
 | Key | What it sets | Without a section |
 |---|---|---|
@@ -1100,7 +1245,10 @@ ambient and diffuse light with no highlight; painted bodies and windows reflect
 at full weight, chrome wheels at 0.6. Many of the disc's paints add a
 highlight: solid ones a `specular` of 1 with a `shininess` under 12, metallic
 ones a `diffuse` of 0.5, a `specular` of 1.5 to 2 and a `shininess` of 16.
-Keys left out keep the values the material's name gives it. On a file that carries its own reflection
+
+Omitted keys keep the values from the material's name or its `gt3r` properties.
+You can also add a reflection to plain trim with `reflection = 0.4` under
+`[material.trim]`. On a file that carries its own reflection
 passes (the `env_` materials of an exported car), `[material.env]` sets them.
 
 #### Levels of detail (LODs)

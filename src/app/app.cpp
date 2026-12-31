@@ -596,10 +596,12 @@ void App::set_language(const std::string& code) {
     save_config();
     if (vfs_->language() == *l) return;
     vfs_->set_language(*l);
+    overlays.set_language(code);
     game::close_gt_mode(); // its data follows the language (units, money, names)
 }
 
 void App::apply_mod_effects() {
+    overlays.set_language(language());
     overlays.reload(vfs_.get(), config_);
     if (gpu_) gpu_->set_mod_shaders(vfs_ ? vfs_->shader_passes() : std::vector<render::ModShaderPass>{});
 }

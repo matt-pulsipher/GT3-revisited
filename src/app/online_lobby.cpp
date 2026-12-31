@@ -171,7 +171,7 @@ void OnlineLobby::course_frame(MenuInput& m) {
     const auto& mod = *ns.settings().course_mod;
     const bool downloading = ns.download(mod.hash) != nullptr;
     auto library = course_library();
-    const std::string why = library ? course_download_.update(ns, *library) : "course downloads are unavailable";
+    const std::string why = library ? course_download_.update(ns, *library, external_course_source()) : "course downloads are unavailable";
     if (!why.empty()) {
         LOG_WARN("Online: left the lobby: %s", why.c_str());
         leave();
@@ -258,7 +258,7 @@ void OnlineLobby::lobby_update(MenuInput& m) {
         return;
     }
     if (page_ != kPageStart && course_download_.prompting()) {
-        const std::optional<bool> yes = accept_course_script() ? std::optional(true) : download_answer(m);
+        const std::optional<bool> yes = accept_course_script() ? std::optional(true) : download_answer(m, true);
         if (!yes) return;
         m.suppress();
         if (*yes) course_download_.accept(ns);
@@ -359,6 +359,7 @@ void OnlineLobby::lobby_render(Ui& ui) {
 
 bool OnlineLobby::lobby_clickable(float x, float y) const {
     const HitArea* h = hits_.at(x, y);
+    if (!discord_ && download_sources_.active()) return download_sources_.clickable(x, y);
     if (discord_ || (page_ != kPageStart && (course_download_.prompting() || modal_open()))) return h && (h->id == kHitPromptYes || h->id == kHitPromptNo);
     if (keyboard_.is_open()) return keyboard_.clickable(x, y);
     if (kick_.active()) return kick_.clickable(x, y);

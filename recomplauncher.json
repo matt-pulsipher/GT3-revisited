@@ -181,7 +181,15 @@
       "defaults": { "video/show_fps": "off" }
     }
   ],
-  "mods": {"loader":"folder","stores":{"gamebanana":26834}},
+  "retroachievements": true,
+  "mods": {
+    "loader": "folder",
+    "stores": { "gamebanana": 26834 },
+    "starts_with": [
+      "mod.ini", "files", "cars", "makers", "courses", "events",
+      "textures", "liveries", "wheels", "shaders", "replacements"
+    ]
+  },
   "folders": {"mods": [{"path":"{data}/mods"}]},
   "actions": [{"id":"mods","label":"Open Mods Folder","open":"mods"}],
   "saves": ["{data}/saves", "{data}/replays", "{data}/config.ini"],

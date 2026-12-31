@@ -48,6 +48,7 @@ struct Race {
     int laps = 0, focus = 0;
     bool can_direct = false;
     int cameras = 0;
+    bool position_final = false; // (set by the feed: the finished player cannot move down any more)
     std::vector<Entry> standings;
     Session session;
 };

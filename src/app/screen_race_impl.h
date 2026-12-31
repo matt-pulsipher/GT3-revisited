@@ -15,6 +15,7 @@
 #include "app/screen_registry.h"
 #include "app/screen_online.h"
 #include "app/screen_race.h"
+#include "overlay/sound_queue.h"
 #include "app/video_export.h"
 #include "menu/flow/game_hooks.h"
 #include "menu/flow/options.h"
@@ -797,6 +798,7 @@ private:
     // changed the menu (the caller's update stops there).
     bool menu_pointer(App& app);
     void online_pause_note(Ui& ui);
+    void dim_beside_menu(Ui& ui, const SDL_FRect& dst);
     // An online race: the names over the cars in the view drawn into `rect`, and the list of the players.
     void draw_online_field(Ui& ui, const SDL_FRect& rect);
     void render_pause(Ui& ui);
@@ -1639,7 +1641,10 @@ private:
     CameraRig camera_;
     Hud hud_;
     bool reset_overlays_ = true;
+    std::shared_ptr<const overlay::CarSheet> overlay_car_; // this race's, for Lua HUD mods
+    std::shared_ptr<const overlay::CourseSheet> overlay_course_; // likewise
     std::vector<overlay::Entry> overlay_entries_;
+    overlay::SoundQueue overlay_sounds_; // the overlays' sound.play
     bool overlay_manual_ = false, overlay_follow_ = false;
     bool can_direct_overlay() const;
     bool overlay_view() const;

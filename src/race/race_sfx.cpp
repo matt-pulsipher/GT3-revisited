@@ -28,9 +28,11 @@ bool RaceSfx::load(const Vfs& vfs) {
     if (std::optional<Bytes> inf = vfs.read("sound/se.inf")) {
         try {
             index_ = sound::parse_se_index(*inf);
-            for (const sound::SoundEffect& e : index_)
+            for (auto& e : index_) {
+                e.gain = vfs.sound_gain(e.name);
                 if (e.bank < banks_.size() && banks_[e.bank] && e.last < banks_[e.bank]->regions.size())
-                    effects_[e.name] = {e.bank, e.first, e.last};
+                    effects_[e.name] = {e.bank, e.first, e.last, e.gain};
+            }
         } catch (const std::exception& e) {
             LOG_WARN("Race sfx: se.inf: %s", e.what());
         }
@@ -64,7 +66,8 @@ std::vector<VoiceId> RaceSfx::key_on(VoiceMixer& mixer, const Effect& e, float v
 
 void RaceSfx::play(VoiceMixer& mixer, const std::string& name, float volume, float pitch, float pan) {
     auto it = effects_.find(name);
-    if (it == effects_.end() || volume <= 0.01f) return;
+    if (it == effects_.end() || volume <= 0.01f || it->second.gain == 0) return;
+    volume *= it->second.gain;
     std::erase_if(oneshots_, [&](VoiceId v) { return !mixer.playing(v); });
     for (VoiceId v : key_on(mixer, it->second, volume, pitch, pan)) oneshots_.push_back(v);
 }

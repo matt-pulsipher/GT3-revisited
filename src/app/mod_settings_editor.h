@@ -16,6 +16,7 @@ public:
         std::function<void(const std::string&, bool)> set_enabled;
         const overlay::Host* overlays = nullptr;
         std::function<void(const overlay::Extension&, bool)> allow{};
+        std::function<void(const overlay::Extension&, bool)> mute{};
     };
     template <class App> static Host callbacks(App& app) {
         return {[&app](auto* mods) { app.rescan_mods(mods); },
@@ -23,6 +24,10 @@ public:
                 &app.overlays,
                 [&app](const overlay::Extension& ext, bool on) {
                     ext.allow(app.config(), on);
+                    app.save_config();
+                },
+                [&app](const overlay::Extension& ext, bool on) {
+                    ext.mute(app.config(), on);
                     app.save_config();
                 }};
     }

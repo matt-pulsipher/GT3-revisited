@@ -1,28 +1,22 @@
 #version 450
-// Ambient occlusion under the game's own smoke, dust and spray: the blurred half-res GTAO is blended toward 1
-// where such a puff lies in front of the scene, so the occlusion of walls and crowds hidden behind thick dust or
-// smoke does not show through it. Cars in front of the puff keep theirs.
-layout(location = 0) in vec3 v_view_pos;
-layout(location = 2) in vec2 v_uv;
-layout(location = 5) in float v_color_a;
+// The game's own smoke, dust and spray over the lit picture. Lighting a surface
+// through already blended smoke would paint its silhouette back onto the cloud.
+layout(location = 0) in vec2 v_uv;
+layout(location = 1) in vec4 v_color;
 
-layout(set = 2, binding = 0) uniform sampler2D u_tex; // the puff's texture
-layout(set = 2, binding = 1) uniform sampler2D u_dn;  // half_dn_ (linear eye depth in .w)
-
+layout(set = 2, binding = 0) uniform sampler2D u_tex;
+layout(set = 2, binding = 1) uniform sampler2D u_depth; // full-resolution auxiliary depth, reversed Z
 layout(set = 3, binding = 0) uniform VeilUniforms {
-    vec4 inv_res; // xy: 1/hw, 1/hh; zw: 0
+    vec4 blend; // x: 1 for normal blending, 0 for additive spray
 } u;
 
-layout(location = 0) out vec4 o_ao;
+layout(location = 0) out vec4 o_color;
 
 void main() {
-    vec2 uv = clamp(gl_FragCoord.xy * u.inv_res.xy, vec2(0.001), vec2(0.999));
-    float puff_d = max(-v_view_pos.z, 0.01);
-    float scene_d = texture(u_dn, uv).w;
-    // Behind the scene (a car or barrier in front of it): discarded.
-    if (scene_d > 0.05 && puff_d > scene_d + 0.20) discard;
-    float tex_a = texture(u_tex, v_uv).a;
-    float a = clamp(tex_a * v_color_a * 1.45, 0.0, 1.0);
-    if (a <= 0.01) discard;
-    o_ao = vec4(1.0, 1.0, 1.0, a);
+    if (gl_FragCoord.z < texelFetch(u_depth, ivec2(gl_FragCoord.xy), 0).r) discard;
+    vec4 t = texture(u_tex, v_uv);
+    // Unlit modulation as in model.frag, premultiplied for the two blend modes.
+    vec3 rgb = floor(floor(t.rgb * 255.0 + 0.05) * v_color.rgb + 0.001) / 255.0;
+    float a = t.a * v_color.a;
+    o_color = vec4(rgb * a, a * u.blend.x);
 }

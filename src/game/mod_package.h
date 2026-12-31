@@ -80,6 +80,10 @@ bool check_package_contents(const ModPackage& p, std::string* error = nullptr);
 // A path a package may contain (exposed for tests).
 bool safe_package_path(const std::string& path);
 
+// The bytes a multiplayer install writes for a picture or model. Empty means
+// the file is written as supplied. Throws on an invalid image.
+Bytes reencode_package_image(const ModPackage::File& file);
+
 // Writes a validated package as a mod: <mods_dir>/dl-<first 12 hash digits>/ with a mod.ini
 // naming the car and who it came from. Returns the mod folder.
 std::optional<std::string> install_mod_package(const ModPackage& p, const std::string& hash, const std::string& mods_dir,

@@ -746,6 +746,30 @@ size_t CarVisual::triangles(int lod, int copies) const {
     return n;
 }
 
+float car_shadow_bias(const sim::VehicleState& s, const sim::Vec3& center, const sim::Vec3& eye,
+                      const sim::TrackQuery* road) {
+    constexpr float base = 0.02f;
+    if (!road) return base;
+    // On a kerb the plane through the wheels cuts into the upper pavement. Measure
+    // the step perpendicular to the local road so a continuous bank adds no bias.
+    const sim::SurfaceHit h = road->probe(center.x, center.z, center.y + 0.3f);
+    if (!h.hit || h.normal.y < 0.5f) return base;
+    const sim::Vec3 ground{center.x, h.height, center.z};
+    float low = 0, high = 0;
+    for (const auto& w : s.wheels) {
+        const float d = (w.contact - ground).dot(h.normal);
+        low = std::min(low, d);
+        high = std::max(high, d);
+    }
+    // Scaling about the eye closes this much of the normal distance to the
+    // pavement. Limit the pull for low cameras and distant cars behind barriers.
+    const sim::Vec3 view = eye - ground;
+    const float height = view.dot(h.normal);
+    if (height <= 0 || high - low <= base * height) return base;
+    const float limit = std::min(0.15f, 1.0f / view.length());
+    return std::max(base, std::min(limit, std::min(high - low, 0.2f) / height));
+}
+
 size_t CarVisual::add_items(std::vector<render::DrawItem>& items, const sim::VehicleState& s,
                             const sim::VehicleSetup& setup, const render::Vec3& eye, const CarLook& look) const {
     const int lod = look.nearest ? 0 : level(s, eye, look);
@@ -774,10 +798,14 @@ size_t CarVisual::add_items(std::vector<render::DrawItem>& items, const sim::Veh
             render::Mat4 sh = shear(shadow_params_.shear);
             render::Mat4 flat;
             flat.at(1, 1) = 1e-3f;
-            // Depth bias (GT3 nudges the shadow's near/far planes): pull it 2 % towards the eye
-            // along the view rays, which leaves its screen position unchanged.
-            render::Mat4 bias = render::translate(eye) * render::scale({0.98f, 0.98f, 0.98f}) *
-                                render::translate(render::Vec3{0, 0, 0} - eye);
+            // Move along the view rays, leaving screen positions unchanged. The
+            // headlamp pool extends well beyond the car, so keep its usual bias.
+            auto biased = [&](float pull) {
+                const float k = 1 - pull;
+                return render::translate(eye) * render::scale({k, k, k}) *
+                       render::translate(render::Vec3{0, 0, 0} - eye) * g;
+            };
+            const render::Mat4 projected = biased(car_shadow_bias(s, c, {eye.x, eye.y, eye.z}, look.shadow_road));
             // GT3 draws them before the body (node 1, then 5, then 6), so the body and wheels
             // cover them: each is drawn whole at its place (in_order), ahead of the body items
             // (presentation §I7).
@@ -790,11 +818,11 @@ size_t CarVisual::add_items(std::vector<render::DrawItem>& items, const sim::Veh
             };
             for (int k = 0; shadow_[0] && look.cast_shadow && k < look.lamp_shadows && k < 4; ++k)
                 if (look.lamp_alpha[k] > 0.01f)
-                    shadow(shadow_[0].get(), bias * g * shear(look.lamp_shear[k]), look.lamp_alpha[k]);
+                    shadow(shadow_[0].get(), projected * shear(look.lamp_shear[k]), look.lamp_alpha[k]);
             if (shadow_[0] && look.cast_shadow && look.lamp_shadows == 0 && look.shadow > 0.01f)
-                shadow(shadow_[0].get(), bias * g * sh, look.shadow); // > 1: blend clamps
-            if (shadow_[2] && look.headlamp_pool) shadow(shadow_[2].get(), bias * g * flat, 1);
-            if (shadow_[1]) shadow(shadow_[1].get(), bias * g * flat, look.cast_shadow ? 1.0f : 0.85f);
+                shadow(shadow_[0].get(), projected * sh, look.shadow); // > 1: blend clamps
+            if (shadow_[2] && look.headlamp_pool) shadow(shadow_[2].get(), biased(0.02f) * flat, 1);
+            if (shadow_[1]) shadow(shadow_[1].get(), projected * flat, look.cast_shadow ? 1.0f : 0.85f);
         }
     }
     const size_t body = items.size();

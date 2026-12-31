@@ -132,7 +132,7 @@ void OnlineLobby::render_cpu_page(Ui& ui, OpponentGrid& g, int room) {
     choices_.draw(ui);
 }
 
-std::optional<bool> OnlineLobby::download_answer(const MenuInput& m) {
+std::optional<bool> OnlineLobby::download_answer(const MenuInput& m, bool course) {
     const std::optional<bool> answer = prompt_answer(m);
     if (answer) prompt_ = {};
     return answer;

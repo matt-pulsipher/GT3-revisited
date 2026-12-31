@@ -559,7 +559,9 @@ void RaceScreen::update_drive(App& app, double dt) {
         if (any || (finished_ && finish_wait_ > kAttractFinishHold) || limit) {
             attract_interrupted_ = any || !limit;
             LOG_INFO("Attract demo: ended at %.3f s (%s)", race_time_, any ? "button" : limit ? "time limit" : "finish");
-            leave(app);
+            // The race exit's transition over the demo's last frame, as every race's (RacePS2Base::vf42, presentation
+            // §C1), then the next demo, the opening movie or the title (issue 634: it was a cut).
+            begin_exit_transition(ExitThen::RunEnd);
             return;
         }
     }

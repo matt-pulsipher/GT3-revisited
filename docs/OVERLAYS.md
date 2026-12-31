@@ -7,12 +7,15 @@ An overlay is an optional mod that draws over the game. The same HUD and engine 
 Copy a folder from [examples/mods](../examples/mods) into the game's `mods` directory, or zip the folder and install it through **Mods**.
 
 - [Shift Gauge](../examples/mods/shift_gauge) shows the current RPM and lights up near the redline.
+- [Shift Point](../examples/mods/shift_point) times its shift lights by the car's own torque curve and gear ratios, tuning parts included.
+- [Course Map](../examples/mods/course_map) draws a map with the sector lines and the pit entry, and counts down the last metres to it.
 - [Proximity Radar](../examples/mods/proximity_radar) shows nearby vehicles. Start a race with opponents.
 - [TV Timing](../examples/mods/tv_timing) shows a running order and gaps. The highlighted row follows the camera.
 - [Race Director](../examples/mods/race_director) follows close battles in offline TV views.
 - [Sense of Speed](../examples/mods/sense_of_speed) widens the driving views as the car speeds up. The design is Akbarlosers'.
 - [Car Framing](../examples/mods/car_framing) widens trackside replay shots just enough to keep the whole car in view. The design is Alexun78's.
 - [Collision Sparks](../examples/mods/collision_sparks) adds sparks when GT4 cars hit hard or scrape against other cars or walls.
+- [Race Radio](../examples/mods/race_radio) speaks at the start, on low fuel, on the last lap and for a podium, and writes the message in the player's language. Its voice is synthetic.
 - [Race Report](../examples/mods/race_report) exports the last offline result.
 - [Lap Delta](../examples/mods/lap_delta) estimates a live gap from sampled lap progress. It needs a full uninterrupted lap in this run before it can compare times.
 - [Section Times](../examples/mods/section_times) lists the game's section times against your best lap of the race. In a license test it shows the time left for each medal.
@@ -27,7 +30,7 @@ Turn on the named permission switch and choose **Save changes**. You can also op
 
 | Example | Switch |
 | --- | --- |
-| TV Timing, Proximity Radar, Lap Delta, Section Times, Shift Gauge | Show during races |
+| TV Timing, Proximity Radar, Lap Delta, Section Times, Shift Gauge, Shift Point, Course Map, Race Radio | Show during races |
 | Engine Curve Peaks | Show on Engine Curve |
 | Race Director, Sense of Speed, Car Framing | Allow camera changes |
 | Race Report | Save race results |
@@ -117,7 +120,7 @@ Use [API 2](#api-2-for-race-broadcasts) for timing towers, race events, images, 
 
 ## API 1
 
-The global `game` is `"gt3r"`, `"gt4r"` or `"ttr"`. The `settings` table holds the mod's values. Each overlay runs in its own Lua state. Locals outside the callback persist between draws. A race start or retry clears HUD state. Changing an overlay's settings resets that overlay. A rescan preserves unchanged scripts. The game doesn't save script state in replays, suspended races or careers.
+The global `game` is `"gt3r"`, `"gt4r"` or `"ttr"`. The global `language` is the language the player chose in the game: `"en"`, `"es"`, `"fr"`, `"de"`, `"it"`, `"pt"`, `"ja"`, `"ko"` or `"zh"`. A script starts again when it changes. The `settings` table holds the mod's values. Each overlay runs in its own Lua state. Locals outside the callback persist between draws. A race start or retry clears HUD state. Changing an overlay's settings resets that overlay. A rescan preserves unchanged scripts. The game doesn't save script state in replays, suspended races or careers.
 
 ### on_hud(frame)
 
@@ -197,6 +200,7 @@ Time is in seconds, distance in metres and speed in metres per second. Entry num
 | `started`, `complete`, `elapsed` | Race start, local finish and the race clock. The clock can run backwards on a replay seek. |
 | `track_length`, `total_laps` | Circuit length and scheduled laps. Zero means unavailable or open-ended. |
 | `time_limit` | Scheduled race duration in seconds. Zero means no timed finish. For a countdown use `math.max(0, math.ceil(frame.time_limit - frame.elapsed))`. The race can continue until a finish-line crossing. |
+| `position_final` | True once the finished player cannot move down any more: their time, event penalties included, has passed, and every car still running is ranked behind them with fewer laps. It can stay false until the results. Always false online, where finish times arrive from other machines. |
 | `focus` | ID of the followed entry. This can change between cuts. |
 | `standings` | Entries in race order. Retired online players can disappear. `player.id` and `opponents[i].id` also identify entries when available. |
 | `session` | What the player is driving, its targets and the player's live marks. See below. |
@@ -243,7 +247,87 @@ Each element in `f.events` has `type` and `time`. Entry events add `id`. A draw 
 | `off_track` | An entry leaves the track. |
 | `pit_in`, `service`, `pit_out` | Pit entry, a counted stop, and exit. |
 | `driver_change`, `penalty` | A replacement takes over or the time penalty increases. Read the updated row for its value. |
-| `finish` | The entry finishes. A later arrival can change its classified place. |
+| `finish` | The entry finishes. A later arrival can change its classified place; for the player, wait for `position_final`. |
+
+### The player's finish
+
+GT4's results take the race display's place as the player crosses the line, and HUDs go with it. Every API 2 HUD still gets the player's `finish` event: in a live race `on_hud` runs for it once, even when nothing it draws is shown. `sound.play` works in that call, and the sounds play out under the results. Nothing is drawn, hidden or cut by it.
+
+A HUD with captions can ask to stay:
+
+```ini
+[extension]
+api = 2
+type = hud
+after_finish = on
+```
+
+It then keeps running and drawing for three seconds under the results and fades out. This gives no extra access, so it doesn't change the approval. GT3R already keeps API 2 HUDs running after the finish. Replays have no extra call, and license tests end their HUDs as before.
+
+### The player's car
+
+`f.car` describes the player's own car as set up for this race, with its tuning parts, settings and any changes a mod made. It is there in GT3R and GT4R while `rpm` and `gear` are that car's: when driving, and in B-Spec until you select another car. It is `nil` in replays. Opponents' cars are never described.
+
+| Fields of `f.car` | Meaning |
+| --- | --- |
+| `mass` | Kilograms with the driver and any ballast, without fuel. It is more than the weight on the menus. |
+| `idle`, `rev_limit` | Idle speed and the limiter in RPM. |
+| `upshift` | The RPM at which the automatic gearbox changes up. It is one value from the car's data, often the redline, and not a calculated best shift point. |
+| `torque` | Array of `{ rpm, torque }` at full throttle, in newton metres, every 100 RPM up to the limiter. A turbocharged engine's is at full boost. An event's power limit is included. Engine wear and old oil are not. |
+| `turbo` | Whether it has a turbocharger. |
+| `gearbox` | `"stepped"`, `"stepless"` or `"single"`. |
+| `ratios` | Engine turns for each wheel turn, final drive included, from first gear. `#f.car.ratios` is the number of gears. A stepless gearbox moves between the first and the last value. |
+| `reverse` | The same for reverse. |
+
+The game passes the same table on every draw of a race. Compare it with the one you kept (`f.car ~= known`) to do slow calculations once.
+
+The table is your script's own copy. Changing it never changes the car or what other mods see, but the change stays in your copy: a gear ratio you edit is still edited on the next draw. Copy the values you want to alter into a table of your own. Each race, restarts included, starts the script again with a new table of the car as it is set up then.
+
+These frame fields come and go with `f.car`:
+
+| Field | Meaning |
+| --- | --- |
+| `clutch_closed` | False while the clutch is open or slipping, as in a gear change. |
+| `tcs`, `asm` | Traction control and stability management: `"off"`, `"on"` or `"active"`. |
+| `boost` | The boost gauge's pressure over the atmosphere's in kgf/cm² (about 1 bar), for a turbocharged car. |
+| `suggested_gear` | GT4R: the gear the game suggests for the corner ahead, when it shows one. |
+| `nitrous` | GT4R: the share of nitrous left, from 1 to 0. |
+| `lateral_g` | GT4R: the G meter's value. Positive pushes the driver to the right. |
+
+`f.gauges` tells which stock instruments GT4R draws, so a mod can fit around them: `"dials"`, `"compact"` or `"hybrid"`. It follows the gauge setting of GT4 Spec II, which `onboard` does not.
+
+### The course
+
+`f.course_data` describes the course as this race runs it, in GT3R and GT4R, driving, watching and in replays. It holds nothing about the other cars, so a **Player only** room has it too. Like `f.car` it is one table for the whole race and your script's own copy. A field is `nil` when the game does not know it, and the whole table is `nil` on a course without distances, such as a skid pad.
+
+Every distance is in metres along the lap, from the start line in the direction of the race. The player is at `f.progress * f.track_length`. A reversed course has distances of its own, already the right way round.
+
+| Fields of `f.course_data` | Meaning |
+| --- | --- |
+| `loop` | True when the end of the road joins its start. False for a road from one place to another. |
+| `sectors` | Array of the lines between sectors, where the game takes its section times. The last sector ends at the finish line and is not in the array. |
+| `pit` | `{ entry, exit }`, on a course with a pit lane. The game takes over a car in the lane at `entry` and gives the player his car back at `exit`. The lane leaves the road before `entry`, so call early. `exit` is usually past the start line and then the smaller number. |
+| `start`, `finish` | Where a race over a part of the road starts and ends, such as a license test or an event from place to place. |
+| `line` | Array of `{ x, y, z, width }` along the middle of the road, pit lane left out. `y` is the height. Seen from above, draw `x` to the right and `z` down. `width` is the paved width there and can include a paved run-off. |
+| `line_start`, `line_step` | `line[i]` is at the distance `line_start + (i-1) * line_step`. The step is 10 metres, or more on a course too long for 1,000 points. On a loop the last point joins the first. At most it takes about 200 KiB of your script's memory. |
+
+There are no corner markers. The games only keep the arcs of the computer drivers' lines, which do not match the corners one to one.
+
+To count down to a place, take the remainder by the lap's length. Lua's `%` is never negative here, so a pit lane just past the start line is still 200 metres ahead when you are 150 metres short of the line.
+
+```lua
+function on_hud(f)
+    local c = f.course_data
+    if not c or not c.pit or not f.progress then return end
+    local left = c.pit.entry - f.progress * f.track_length
+    if c.loop then left = left % f.track_length end
+    if left > 0 and left < 300 then
+        draw.text(f.width/2, 80, "BOX IN " .. math.ceil(left) .. " METRES")
+    end
+end
+```
+
+[Course Map](../examples/mods/course_map) draws the line as a map with the sectors and the pit entry on it.
 
 Section times are cumulative, like the game's own T1 and T2. The last section ends at the line, so it has no `section` event: its time is the `lap` event's `lap_time` minus the last `section` event's. In a GT3 license test of several laps the times run from the start of the test. A car that reverses over a split point and crosses it again is timed again. After a rewind or a seek the crossings ahead come again, so drop the current lap's times when `elapsed` goes back. [Section Times](../examples/mods/section_times) is a complete example.
 
@@ -261,6 +345,37 @@ flag = flag.png
 ```
 
 Call `draw.image("flag",x,y,width,height,color)` using the upper left corner and optional tint. The engine loads these files when enabling the mod. The script has no file handle or path lookup.
+
+### Sounds
+
+Put MP3, Ogg Vorbis or WAV files beside `mod.ini` and register them by name, up to 512. The table `sound` exists only in a mod with `[sounds]`. GT3R and GT4R play them.
+
+```ini
+[sounds]
+box_en = box_en.mp3
+box_es = box_es.mp3
+```
+
+| Call | Effect |
+| --- | --- |
+| `sound.play(name, volume)` | Asks for a sound. `volume` is 0 to 1 and defaults to 1. False when it won't be heard. |
+| `sound.play({name, ...}, volume)` | Asks for a phrase of 1 to 16 files, taken or refused whole. |
+| `sound.busy()` | True while a sound of this mod plays or waits for its turn. |
+| `sound.clear()` | Drops this mod’s unstarted phrases, including earlier requests this draw. A phrase already playing finishes. |
+| `sound.stop()` | Ends what this mod plays and drops what it has waiting. |
+
+All mods share one voice and sounds play one at a time. Nothing comes between the files of a phrase, and mods with several phrases waiting take turns. A mod can have 16 files waiting besides the one playing. `sound.play` returns false when there is no room, when the game doesn't play sounds or when the player turned off **Play sounds** in the mod's settings. Another mod may be speaking while `sound.busy()` is false; the sound then waits its turn. The game mixes each file to mono, plays at most 30 seconds of it and applies the player's sound effects volume. A script error discards that draw's requests. A restart stops everything. Sounds already asked for go on under the results.
+
+```lua
+local said = false
+function on_hud(f)
+    local me
+    for _, e in ipairs(f.standings) do if e.player then me = e end end
+    if me and me.fuel and me.fuel < 5 and not said and not sound.busy() then
+        said = sound.play(language == "es" and "box_es" or "box_en")
+    end
+end
+```
 
 ### Offline camera direction
 

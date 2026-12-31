@@ -14,6 +14,7 @@
 #include "audio/engine_sound.h"
 #include "audio/loop_effect.h"
 #include "audio/surround_cue.h"
+#include "base/config.h"
 #include "base/file.h"
 #include "base/game_random.h"
 #include "base/ps2_float.h"
@@ -28,6 +29,7 @@
 #include "race/license.h"
 #include "race/race_audio.h"
 #include "race/race_playlist.h"
+#include "vfs/mod_settings.h"
 #include "vfs/vfs.h"
 
 #include <SDL3/SDL.h>
@@ -155,6 +157,108 @@ TEST(sound_loop_effect) {
     fx.update(m, 0, 0);
     m.mix(out.data(), 512);
     CHECK(!fx.playing(m));
+}
+
+TEST(sound_mod_loop_gain) {
+    // Two names may address the same sample. Only the selected effect should be quieter.
+    const auto bank = loop_bank(0x4000);
+    VoiceMixer mixer;
+    LoopEffect left, right;
+    left.set(bank, 0, 0.5f);
+    right.set(bank, 0);
+    left.update(mixer, 0.5f, 0);
+    right.update(mixer, 0, 0.5f);
+    std::vector<s16> out(2 * 512);
+    mixer.mix(out.data(), 512);
+    CHECK(out[1000] > 0 && std::abs(2 * out[1000] - out[1001]) < 8);
+    left.update(mixer, 0.25f, 0);
+    mixer.mix(out.data(), 512);
+    CHECK(out[1000] > 0 && std::abs(4 * out[1000] - out[1001]) < 12);
+}
+
+TEST(sound_mod_settings) {
+    namespace fs = std::filesystem;
+    const auto root = test::temp_dir("sound-mixer");
+    const auto mods = root / "mods";
+    fs::create_directories(mods / "mix");
+    const auto ini = IniDocument::parse(
+        "[mod]\nname=Test mix\n[sound_effects]\nturbine2=0.7\n"
+        "[settings.gearbox]\ntype=slider\nsound=turbine2\nmin=0\nmax=100\nstep=1\ndefault=100\n"
+        "[settings.tires]\ntype=slider\nsound=on_skill\nmin=0\nmax=100\nstep=1\ndefault=100\n");
+    CHECK(ini.save((mods / "mix/mod.ini").generic_string()));
+    const std::string dir = mods.generic_string();
+    Vfs vfs(nullptr);
+    vfs.scan_mods(dir, nullptr);
+    CHECK(vfs.mods().size() == 1);
+    CHECK(vfs.sound_gain("turbine2") == 1); // slider takes precedence over a fixed gain
+    auto edit = read_mod_settings(dir, "mix");
+    for (auto& f : edit.fields) {
+        if (!f.custom()) continue;
+        CHECK(f.kind == ModSetting::Kind::Slider && f.uniform() == 100);
+        if (f.sound == "turbine2") f.slide(0);
+        if (f.sound == "on_skill") f.slide(0.35);
+    }
+    std::atomic<bool> cancel{false};
+    save_mod_settings(dir, "mix", edit, cancel);
+    vfs.scan_mods(dir, nullptr);
+    CHECK(vfs.sound_gain("turbine2") == 0 && vfs.sound_gain("turbine") == 1);
+    CHECK(close(vfs.sound_gain("on_skill"), 0.35f));
+    CHECK(vfs.sound_gain("unknown") == 1);
+
+    fs::create_directories(mods / "fixed");
+    CHECK(IniDocument::parse("[mod]\npriority=5\n[sound_effects]\nturbine2=0.25 ; quieter\nengine=0\n"
+                             "bad=nan\nbad2=-1\nbad3=1.1\nbad4=0junk\n").save((mods / "fixed/mod.ini").generic_string()));
+    vfs.scan_mods(dir, nullptr);
+    CHECK(vfs.mods().back().sound_gains.size() == 2);
+    CHECK(vfs.sound_gain("turbine2") == 0.25f && vfs.sound_gain("engine") == 0);
+    CHECK(close(vfs.sound_gain("on_skill"), 0.35f));
+    vfs.set_mod_enabled("fixed", false);
+    CHECK(vfs.sound_gain("turbine2") == 0 && vfs.sound_gain("engine") == 1);
+    vfs.set_mod_enabled("mix", false);
+    CHECK(vfs.sound_gain("turbine2") == 1);
+    edit = read_mod_settings(dir, "mix");
+    edit.reset();
+    save_mod_settings(dir, "mix", edit, cancel);
+    fs::remove_all(mods / "fixed");
+    vfs.scan_mods(dir, nullptr);
+    CHECK(vfs.sound_gain("turbine2") == 1 && vfs.sound_gain("on_skill") == 1);
+}
+
+TEST(sound_mod_disc) {
+    Disc* disc = test::any_region_disc();
+    if (!disc) SKIP("needs GT3R_DISC");
+    Vfs vfs(&disc->volume());
+    ModInfo mod;
+    mod.sound_gains = {{"turbine2", 0}, {"cursor", 0}, {"count_d", 0}};
+    vfs.apply_mods({mod});
+    race::RaceSfx sfx;
+    menu::flow::MenuSounds menu;
+    CHECK(sfx.load(vfs) && menu.load(vfs));
+    VoiceMixer mixer;
+    menu.play(mixer, "cursor");
+    sfx.play(mixer, "count_d");
+    CHECK(mixer.active_voices() == 0);
+    sfx.play(mixer, "count_s");
+    CHECK(mixer.active_voices() == 2);
+    mixer.stop_all();
+
+    race::CarExtraSounds car;
+    CHECK(car.bind(sfx.banks(), sfx.index()));
+    race::CarExtraSounds::Frame frame;
+    frame.view = race::SoundView::InCarTarget;
+    frame.whine = true;
+    frame.torque = 300;
+    frame.shaft = 300;
+    frame.u = 30;
+    for (int i = 0; i < 2; ++i) car.step({true, 1.0f, 1.0f, 600, 3000, 0});
+    car.update(sfx, mixer, frame);
+    CHECK(mixer.active_voices() == 2); // spool and cabin, no gearbox
+    car.stop(mixer);
+    mixer.stop_all();
+    vfs.apply_mods({});
+    CHECK(sfx.load(vfs) && car.bind(sfx.banks(), sfx.index()));
+    car.update(sfx, mixer, frame);
+    CHECK(mixer.active_voices() == 3);
 }
 
 TEST(sound_loop_effect_levels_and_priority) {

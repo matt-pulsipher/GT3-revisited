@@ -63,7 +63,10 @@ struct ModSettingsEditor::State {
     int permission = -1;
     bool approved = false, was_approved = false;
     std::string action, notice, digest, section;
-    int firstField() const { return permission == 1 ? 2 : 1; }
+    // Only for a mod with sounds: the row before the settings.
+    bool has_sounds = false, muted = false, was_muted = false;
+    int soundRow() const { return has_sounds ? firstField() - 1 : -1; }
+    int firstField() const { return (permission == 1 ? 2 : 1) + has_sounds; }
     int count() const { return int(settings.fields.size()) + firstField(); }
     ~State() {
         if (task) storage.cancel();
@@ -103,6 +106,7 @@ struct ModSettingsEditor::State {
             settings = std::move(t->settings);
             if (permission != 0) original.push_back(enabled ? "Enabled" : "Disabled");
             if (permission >= 0) original.push_back(approved ? "On" : "Off");
+            if (has_sounds) original.push_back(muted ? "Off" : "On");
             for (const auto& field : settings.fields)
                 original.push_back(field.display(field.value));
             return Result::Editing;
@@ -118,6 +122,8 @@ struct ModSettingsEditor::State {
                 changedScript = true;
             }
         }
+        if (muted != was_muted && host.mute)
+            if (const auto* ext = host.overlays->find(folder); ext && ext->section == section) host.mute(*ext, muted);
         for (const auto& m : vfs->mods()) {
             if (m.id == folder && m.for_disc && m.enabled != enabled) {
                 host.set_enabled(folder, enabled);
@@ -277,6 +283,10 @@ struct ModSettingsEditor::State {
             if (!digest.empty()) approved = step ? step > 0 : !approved;
             return;
         }
+        if (i == soundRow()) {
+            muted = step ? step < 0 : !muted;
+            return;
+        }
         if (!i) {
             enabled = step ? step > 0 : !enabled;
             return;
@@ -355,6 +365,10 @@ struct ModSettingsEditor::State {
                     MenuField access{Style::Switch, action, digest.empty() ? "Unavailable" : approved ? "On" : "Off"};
                     access.fraction = approved ? 1 : 0;
                     access.draw(ui, box, selected, pressed, i, false);
+                } else if (i == soundRow()) {
+                    MenuField sound{Style::Switch, "Play sounds", muted ? "Off" : "On"};
+                    sound.fraction = muted ? 0 : 1;
+                    sound.draw(ui, box, selected, pressed, i, false);
                 } else if (!i) {
                     MenuField status{Style::Switch, "Status", enabled ? "Enabled" : "Disabled"};
                     status.fraction = enabled ? 1 : 0;
@@ -395,7 +409,10 @@ struct ModSettingsEditor::State {
         y += 62;
         if (!pic && chosen < count() && box.bottom() - y > 105) {
             ui.fill(box.x, y, box.w, 1, p.line);
-            const auto label = chosen == permission ? action : chosen ? label_of(settings.fields[chosen - firstField()]) : "Status";
+            const auto label = chosen == permission   ? action
+                               : chosen == soundRow() ? std::string("Play sounds")
+                               : chosen               ? label_of(settings.fields[chosen - firstField()])
+                                                      : std::string("Status");
             ui.label({box.x, y + 10, box.w, 25}, label, 18, p.ink, 0, FontFace::Title);
             ui.label({box.x, y + 36, box.w, 22}, "Saved value   " + original[chosen], 16, p.edge);
             y += 62;
@@ -415,6 +432,8 @@ struct ModSettingsEditor::State {
             help = "Save these settings and return to the previous page.";
         else if (chosen == permission)
             help = notice;
+        else if (chosen == soundRow())
+            help = "Turn off to silence this mod. It applies to this disc.";
         else if (!chosen)
             help = "Status and script approval apply to this disc. Other settings apply to all discs in this profile.";
         else if (chosen == firstField())
@@ -484,6 +503,8 @@ void ModSettingsEditor::open(SDL_Window* window, std::string mods, const Vfs& vf
             s.digest = ext->digest;
             s.section = ext->section;
             s.action = overlay::menu_labels(*ext).action;
+            s.has_sounds = !ext->sounds.empty();
+            s.muted = s.was_muted = ext->muted;
             s.approved = s.was_approved = ext->approved && (s.permission != 0 || mod.enabled);
             s.notice = std::string(overlay::trust_notice) + " " + ext->permissions();
             if (!ext->error.empty()) s.notice = ext->error + " " + s.notice;

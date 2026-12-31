@@ -4,6 +4,8 @@
 #include <map>
 
 namespace gt3r::gb {
+Sources sources(const std::string& data, int game);
+
 struct Installed {
     int file = 0, added = 0;
     std::string version;
@@ -27,6 +29,9 @@ struct Preview {
     Installed before;
     ~Preview();
 };
+// For online play. Extract the exact file to temporary storage without inspecting or
+// replacing local installations. The caller verifies the rebuilt package against its offer.
+std::shared_ptr<Preview> stage_package(Job&, Client&, const std::string& data, int game, Source);
 std::shared_ptr<Preview> prepare(Job&, Client&, const std::string& data, const Mod&, const FileInfo&);
 Installed commit(Job&, const std::string& data, Preview&);
 } // namespace gt3r::gb

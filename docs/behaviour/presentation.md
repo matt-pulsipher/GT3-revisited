@@ -2793,9 +2793,14 @@ car's heading; `CarShadowParams`):
   and length +0xA78.
 - **Color and alpha.** Color +0xA60; alpha = vertex alpha x +0xA6C, times F
   for node 1 (§I2).
-- **Placement.** Both are lifted 2 cm, with a 2 % pull towards the eye, blended
-  without depth writes, before the car's body (§I7), so the body and wheels cover
-  them.
+- **Placement.** Both are lifted 2 cm and pulled 2 % towards the eye along
+  the view rays. When a car straddles a kerb, the wheel contacts span a step
+  relative to the road under the car. The renderer increases the pull to clear
+  the step without shifting the shadow on screen. It considers up to 20 cm of
+  relief and limits the correction to 15 % of the viewing distance or 1 m,
+  whichever is smaller. On a continuous bank the usual 2 % applies.
+  Both shadows blend without depth writes before the car's body (§I7), so
+  the body and wheels cover them.
 - **Headlamp pool** (node 5): drawn additively in the ground frame, its alpha
   scaled by Env0 +0x58. 0 means not drawn (for example Trial Mountain); Seattle
   uses 0.5 and Route 5 1.0.

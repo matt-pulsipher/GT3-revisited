@@ -20,7 +20,8 @@ u16 scaled_pitch(const sound::InstRegion& r, float pitch) {
 
 } // namespace
 
-void LoopEffect::set(std::shared_ptr<const sound::InstBank> bank, int region) {
+void LoopEffect::set(std::shared_ptr<const sound::InstBank> bank, int region, float gain) {
+    gain_ = gain;
     bank_ = std::move(bank);
     region_ = bank_ && region >= 0 && size_t(region) < bank_->regions.size() ? region : -1;
     voice_ = {};
@@ -55,7 +56,7 @@ void LoopEffect::follow(VoiceMixer& mixer, float l, float r, float pitch, int pr
 void LoopEffect::send(VoiceMixer& mixer, float l, float r, float pitch, int priority, bool key) {
     if (!valid()) return;
     const sound::InstRegion& reg = bank_->regions[size_t(region_)];
-    s16 vl = side_volume(l, reg), vr = side_volume(r, reg);
+    s16 vl = side_volume(l * gain_, reg), vr = side_volume(r * gain_, reg);
     if (vl == 0 && vr == 0) {
         stop(mixer);
         return;
@@ -86,9 +87,10 @@ VoiceId LoopEffect::play_once(VoiceMixer& mixer, const std::shared_ptr<const sou
 }
 
 bool LoopEffect::resolve(const std::vector<sound::SoundEffect>& effects, const std::string& name, int sel, int& bank,
-                         int& region) {
+                         int& region, float* gain) {
     for (const sound::SoundEffect& e : effects)
         if (e.name == name) {
+            if (gain) *gain = e.gain;
             bank = e.bank;
             region = sel == 2 ? e.last : e.first;
             return true;

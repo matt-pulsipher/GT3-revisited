@@ -160,6 +160,9 @@ public:
             }
             attract_movie_ = false;
             flow_->game_finished();
+            // The attract sequence goes on (the next demo, the opening movie): no menu page comes between, the race
+            // exit's transition left the screen black and the next step loads under it (issue 634).
+            cover_transition_ = flow_->attract();
             achievement_menu(app, true);
             if (!script_.empty()) run_script(app);
         }
@@ -244,10 +247,19 @@ public:
             ui.footer("{Triangle}: back");
             return;
         }
+        // A demo can pop before the menu's first update. Keep its black frame across the
+        // whole window instead of presenting the previous menu canvas for that one frame.
+        if (in_game_ && flow_->attract()) {
+            ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0, 255});
+            return;
+        }
         draw_frame(app);
         // 4:3 picture in the middle of the game area.
         const UiRect pic = ui.picture43();
         const SDL_FRect dst{pic.x, pic.y, pic.w, pic.h};
+        // Between attract steps the whole window is black, as the race's loading screen is: the bars beside the 4:3
+        // picture would frame a black box (issue 634). The picture still draws (the "still loading" square).
+        if (attract_gap_ && transition_.active()) ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0, 255});
         if (frame_) SDL_RenderTexture(app.renderer(), canvas_.shown(frame_), nullptr, &dst);
         const char* dbg_env = std::getenv("GT3R_GT3MENU_DEBUG");
         const bool debug = (dbg_env && *dbg_env && *dbg_env != '0') ||
@@ -469,11 +481,11 @@ private:
         renderer_->set_widget_drawer([this, &app](SDL_Renderer* r, const Element& e, const SDL_FRect& box, float alpha) {
             if (!e.widget_class || e.widget_class->rfind("mpeg", 0) != 0) return;
             // Arcade course / class pickers: the entry's still (stream/course.ipic) until its
-            // movie runs.
+            // movie's first picture is up (the texture holds the entry before's last picture until then).
             if (*e.widget_class != "mpeg" && flow_ && flow_->carousel()) {
                 const GameFlow::Carousel& c = *flow_->carousel();
                 const std::string& id = c.entries[size_t(c.index)];
-                if (movie_path_ != "stream/" + id + "_full.pss" || !movie_.texture()) {
+                if (movie_.picture_name() != "stream/" + id + "_full.pss" || !movie_.texture()) {
                     if (SDL_Texture* t = still(app, r, id)) {
                         float tw = 0, th = 0;
                         SDL_GetTextureSize(t, &tw, &th);
@@ -616,7 +628,12 @@ private:
         for (Message& m : messages_) --m.frames;
         messages_.erase(std::remove_if(messages_.begin(), messages_.end(), [](const Message& m) { return m.frames <= 0; }),
                         messages_.end());
-        if (auto t = flow_->take_transition()) transition_.start(*t);
+        if (auto t = flow_->take_transition()) {
+            transition_.start(*t);
+            if (cover_transition_) transition_.cover();
+            attract_gap_ = cover_transition_;
+            cover_transition_ = false;
+        }
         if (auto mv = flow_->take_movie()) start_movie(app, *mv);
         if (auto m = flow_->take_music()) {
             menu_music_ = *m;
@@ -684,7 +701,7 @@ private:
         }
         try {
             movie_.set_audio_device(app.audio().output_device_id());
-            movie_.start(video::open_movie(*app.vfs(), path), app.audio().music_volume());
+            movie_.start(video::open_movie(*app.vfs(), path), app.audio().music_volume(), 0.0, path);
         } catch (const std::exception& e) {
             LOG_WARN("gt3menu: movie %s: %s", path.c_str(), e.what());
             movie_path_.clear();
@@ -845,6 +862,8 @@ private:
     std::vector<std::pair<SDL_FPoint, float>> wheels_;
     bool in_game_ = false;
     bool course_ahead_ = false; // the pending race's course asked for (build_course_ahead)
+    bool cover_transition_ = false; // the next transition starts black (back from an attract demo that goes on)
+    bool attract_gap_ = false;      // the running transition is that one: the whole window black
     bool movie_skipped_ = false, attract_movie_ = false; // the flow's movie on screen: ended by a button; an attract step
     bool frozen_ = false;
     std::deque<std::pair<MenuKeys, MenuKeys>> script_; // GT3R_GT3MENU_SCRIPT: player 1's and player 2's keys a frame

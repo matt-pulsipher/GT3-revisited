@@ -53,7 +53,7 @@ void ModSetting::slide(double fraction) {
 
 std::vector<ModSetting> mod_options(const IniDocument& ini) {
     std::vector<ModSetting> result;
-    std::set<std::string> uniforms, ids;
+    std::set<std::string> uniforms, ids, sounds;
     if (auto existing = ini.find("shader.parameters"))
         for (const auto& [k, v] : existing->entries)
             uniforms.insert(k);
@@ -63,7 +63,7 @@ std::vector<ModSetting> mod_options(const IniDocument& ini) {
         ModSetting f;
         f.name = *id;
         auto bad = [&] { throw FormatError("Invalid mod setting: " + section.name.substr(0, 64)); };
-        if (result.size() >= 32 || f.name.empty() || f.name.size() > 48 || !ids.insert(f.name).second ||
+        if (result.size() >= 64 || f.name.empty() || f.name.size() > 48 || !ids.insert(f.name).second ||
             f.name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != f.name.npos)
             bad();
         std::map<std::string, std::string> props;
@@ -100,6 +100,10 @@ std::vector<ModSetting> mod_options(const IniDocument& ini) {
             }
             if (f.options.size() < 2) bad();
         } else
+            bad();
+        f.sound = props["sound"];
+        if (!f.sound.empty() && (f.kind != ModSetting::Kind::Slider || f.minimum < 0 || f.maximum > 100 ||
+                                 f.sound.size() > 64 || !sounds.insert(f.sound).second))
             bad();
         f.default_value = props["default"];
         f.value = props.count("value") ? props["value"] : f.default_value;
