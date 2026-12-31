@@ -545,7 +545,10 @@ On dry daytime courses, Full lighting uses the road's direct-sun attribute A
 with or without ray tracing. The track colours already contain scenery shadows.
 Applying the mask only to this highlight avoids darkening those colours twice.
 At course load, `race::road_sun_map` samples the shaded triangles at one metre
-per texel. Where roads overlap, it keeps the lower shaded surface and the shader
+per texel. The RGBA8 map is limited to 128 MiB and 8192 texels per side
+on desktop and mobile. GT4 and Tourist Trophy can increase the spacing to fit
+longer circuits within these limits.
+Where roads overlap, it keeps the lower shaded surface and the shader
 checks the visible surface's height to keep the shade off the bridge above.
 Missing data, point-light courses (A holds a lamp index) and maps beyond the
 size or work limits keep the unmasked highlight.

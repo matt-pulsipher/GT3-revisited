@@ -7,6 +7,10 @@ namespace gt3r::race {
 
 namespace {
 
+// One RGBA8 texture per course. The Nürburgring needs 6103 x 4865 at one metre per texel.
+constexpr int kSunMapSide = 8192;
+constexpr int kSunMapTexels = 128 * 1024 * 1024 / sizeof(u32);
+
 // Tests one triangle; updates `best` when it contains (x, z) below y_max and is higher.
 void test(const course::RoadSegment& s, const course::RoadTriangle& t, float x, float z, float y_max, float& best_y,
           RoadShade& out) {
@@ -96,7 +100,8 @@ RoadSunMap road_sun_map(const course::Road& road, int max_metres_per_texel) {
         map.z = std::floor(z0) - step;
         map.width = int(std::ceil((x1 - map.x) / step)) + 1;
         map.height = int(std::ceil((z1 - map.z) / step)) + 1;
-        if (map.width <= 4096 && map.height <= 4096 && map.width * map.height <= 2048 * 2048) break;
+        if (map.width <= kSunMapSide && map.height <= kSunMapSide && map.width * map.height <= kSunMapTexels)
+            break;
         if (map.metres_per_texel >= max_metres_per_texel) return {};
     }
     map.rgba.resize(size_t(map.width) * size_t(map.height));

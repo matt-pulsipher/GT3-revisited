@@ -2140,10 +2140,15 @@ TEST(race_road_sun_map) {
     road.segments[0].vertex_attrs.assign(3, 0x0000ffff); // no direct shade, regardless of B
     CHECK(road_sun_map(road).rgba.empty());
     road.segments[0].vertex_attrs[0] = 0;
-    road.segments[0].vertices[1].x = 10000; // oversize course
+    // Either the area or one long side can exceed the texture budget.
+    road.segments[0].vertices[1].x = 8192 - 4;
+    road.segments[0].vertices[2].z = 4095; // with the border: 8192 x 4097
+    CHECK(road_sun_map(road).rgba.empty());
+    road.segments[0].vertices[2].z = 4;
+    road.segments[0].vertices[1].x = 20000;
     CHECK(road_sun_map(road).rgba.empty());
     const auto large = road_sun_map(road, 4);
-    CHECK(large.metres_per_texel == 3 && large.width <= 4096 && large.height == 4);
+    CHECK(large.metres_per_texel == 3 && large.width <= 8192 && large.height == 4);
     CHECK(!large.rgba.empty() && (large.rgba[size_t(large.width + 1)] & 255) > 0);
 }
 
