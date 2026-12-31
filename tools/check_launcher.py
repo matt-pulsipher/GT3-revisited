@@ -21,6 +21,30 @@ GAMES = {
 }
 
 
+# Restore and version migration match paths by position. Append new entries only.
+SAVE_PATHS = {
+    "GT3": ["saves", "replays", "config.ini"],
+    "GT4": ["games", "memorycard", "memorycard2", "config.ini", "spec-ii", "campaigns",
+            "replays", "photos", "usb", "gt4r-options.txt"],
+    "TT": ["tt", "replays", "config.ini", "gt4r-options.txt"],
+}
+
+
+def disc_ids(game):
+    # Read the native release tables, including multiple revisions of one serial.
+    path, table = {
+        "GT3": ("src/disc/disc.cpp", "kKnownDiscs"),
+        "GT4": ("src/gt4r/disc/disc.cpp", "kKnownDiscs"),
+        "TT": ("src/tt/release.h", "releases"),
+    }[game]
+    rows = Path(path).read_text(encoding="utf8").split(table + "[] = {", 1)[1].split("};", 1)[0]
+    serials = re.findall(r'^\s*\{\s*"([A-Z]{4}_\d{3}\.\d{2})"', rows, re.M)
+    if game == "GT3":
+        concept = Path("src/disc/region.cpp").read_text(encoding="utf8").split("const char* concept_release(", 1)[1].split("\n}", 1)[0]
+        serials += re.findall(r'serial == "([A-Z]{4}_\d{3}\.\d{2})"', concept)
+    return {s.replace("_", "-").replace(".", "") for s in serials}
+
+
 def check(game, schema, package):
     expected, source, header = GAMES[game]
     native = re.findall(r"inline constexpr int kGameBananaGame = (\d+);", Path(header).read_text(encoding="utf8"))
@@ -31,7 +55,21 @@ def check(game, schema, package):
     validator.validate(manifest)
     if manifest["repo"] != f"matt-pulsipher/{game}-revisited":
         raise ValueError("Unexpected repository")
-    if manifest["mods"] != {"loader": "folder", "stores": {"gamebanana": expected}}:
+    disc, = manifest["inputs"]
+    ids = disc["check"]["ids"]
+    supported = disc_ids(game)
+    if set(ids) != supported or len(ids) != len(supported):
+        raise ValueError(f"Expected one entry per supported disc: {sorted(supported)}, got {ids}")
+    if (disc["id"] != "game" or disc["formats"] != [{"type": "file", "extensions": ["iso", "chd"]}]
+            or manifest["start"]["args"] != ["{input:game}"]):
+        raise ValueError("Easy Setup must pass the selected ISO or CHD as one argument")
+    if manifest["saves"] != ["{data}/" + path for path in SAVE_PATHS[game]]:
+        raise ValueError("Check cloud save coverage and restore order")
+    if manifest.get("retroachievements") is not True:
+        raise ValueError("Missing Casual RetroAchievements support")
+    if manifest["mods"] != {"loader": "folder", "stores": {"gamebanana": expected},
+                            "starts_with": ["mod.ini", "files", "cars", "makers", "courses", "events",
+                                            "textures", "liveries", "wheels", "shaders", "replacements"]}:
         raise ValueError("Unexpected GameBanana store or loader")
     if manifest["folders"]["mods"] != [{"path": "{data}/mods"}]:
         raise ValueError("Unexpected mods folder")
