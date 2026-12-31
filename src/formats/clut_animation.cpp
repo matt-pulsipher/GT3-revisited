@@ -159,8 +159,12 @@ ClutTextures::ClutTextures(ByteSpan tex1, bool region_crop) {
             u32 x, y;
             csm1_position((is4 ? t0.csa * 16 : 0) + i, x, y);
             u32 mark = marks.read_texel(t0.cbp, 1, u32(Psm::CT32), x, y);
-            if (mark) r.source[i] = s32(mark - 1), animated = true;
+            if (mark) r.source[i] = s32(mark - 1), r.animated_entries.push_back(u16(i)), animated = true;
             r.palette[i] = clut_rgba(gs.read_texel(t0.cbp, 1, u32(Psm::CT32), x, y), t0.cpsm);
+            r.cur_pal[i] = t0.tcc ? r.palette[i] : (r.palette[i] | 0xFF000000u);
+        }
+        if (!t0.tcc) {
+            for (u32 i = n; i < 256; ++i) r.cur_pal[i] = 0xFF000000u;
         }
         if (!animated) continue;
         r.index = ti;
@@ -183,7 +187,15 @@ ClutTextures::ClutTextures(ByteSpan tex1, bool region_crop) {
 ClutTextures::ClutTextures(std::vector<Tex1::ClutAnimation> animations, std::vector<Record> records)
     : player_(std::move(animations)), records_(std::move(records)) {
     colours_.assign(player_.animations().size(), {});
-    for (Record& r : records_) r.rgba.clear();
+    for (Record& r : records_) {
+        r.rgba.clear();
+        r.animated_entries.clear();
+        const u32 alpha_or = r.tcc ? 0u : 0xFF000000u;
+        for (u32 i = 0; i < 256; ++i) {
+            r.cur_pal[i] = r.palette[i] | alpha_or;
+            if (r.source[i] >= 0) r.animated_entries.push_back(u16(i));
+        }
+    }
     refresh();
 }
 
@@ -229,10 +241,12 @@ u32 ClutTextures::min_alpha(u32 index) const {
 }
 
 void ClutTextures::palette(const Record& r, u32 (&out)[256]) const {
-    for (u32 i = 0; i < 256; ++i) {
-        u32 c = r.palette[i];
-        if (r.source[i] >= 0) c = clut_rgba(colours_[size_t(r.source[i] >> 16)][size_t(r.source[i] & 0xFFFF)], r.cpsm);
-        out[i] = r.tcc ? c : (c | 0xFF000000u);
+    std::memcpy(out, r.cur_pal, sizeof(out));
+    const u32 alpha_or = r.tcc ? 0u : 0xFF000000u;
+    for (u16 i : r.animated_entries) {
+        const s32 src = r.source[i];
+        const u32 c = clut_rgba(colours_[size_t(src >> 16)][size_t(src & 0xFFFF)], r.cpsm);
+        out[i] = c | alpha_or;
     }
 }
 
@@ -263,17 +277,24 @@ std::vector<u32> ClutTextures::refresh() {
 
 std::vector<const ClutTextures::Record*> ClutTextures::refresh_palettes() {
     const std::vector<Tex1::ClutAnimation>& anims = player_.animations();
-    std::vector<bool> changed(anims.size(), false);
+    std::vector<u8> changed(anims.size(), 0);
     std::vector<u32> now;
+    bool any_changed = false;
     for (size_t ai = 0; ai < anims.size(); ++ai) {
         now.resize(anims[ai].words);
         player_.colours(ai, now.data());
-        if (now != colours_[ai]) colours_[ai] = now, changed[ai] = true;
+        if (now != colours_[ai]) colours_[ai] = now, changed[ai] = 1, any_changed = true;
     }
     std::vector<const Record*> out;
+    if (!any_changed) return out;
     for (const Record& r : records_) {
         bool dirty = false;
-        for (u32 i = 0; i < 256 && !dirty; ++i) dirty = r.source[i] >= 0 && changed[size_t(r.source[i] >> 16)];
+        for (u16 i : r.animated_entries) {
+            if (changed[size_t(r.source[i] >> 16)]) {
+                dirty = true;
+                break;
+            }
+        }
         if (dirty) out.push_back(&r);
     }
     return out;
