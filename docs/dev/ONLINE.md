@@ -656,13 +656,35 @@ package, including headers. A transfer through the relay is limited to **32 MiB*
 Joining by code can give a direct connection. Each guest in a lobby can have a different limit.
 
 `Session::package_limit(owner)` checks the guest's link to the host and the owner's link to
-the host (bit 2 of each player's Roster flags). Lobby downloads always go through the host,
+the host (bit 2 of each player's Roster flags). Player transfers go through the host,
 even when players have a direct link for race data. The sender checks the actual outgoing link
 before queuing chunks, and the receiver checks the incoming link and advertised size before
 allocating the download buffer. A relayed guest can confirm a matching installed course of
-any supported size. If a required course exceeds the link limit and is missing, the guest leaves
-with instructions to install it locally or connect directly. Optional packages over the limit
-use the same fallback as Skip.
+any supported size. A guest can also use GameBanana for a larger package with a known source.
+Without one, the guest must install an oversized course locally or connect directly. The lobby
+skips optional packages that have no available route.
+
+## GameBanana downloads
+
+GT3 sends an optional reliable `PackageSources` message before announcing a change to the
+available sources for a car or course. Each player can advertise up to five packages, one
+course for the host, one car, one livery and two wheels. The sender ID is followed by
+the package hashes, each paired with the numeric submission and file IDs from the original
+download. The host checks the sender ID, forwards the list and sends current lists to new
+guests before their settings and car records. An empty list clears previous hints. Older
+games ignore this message. The ordinary player transfer works without it.
+
+Choosing GameBanana fetches the original file from GT3's catalog. The game stages the
+whole ZIP on a worker and can reuse it for the next prompt. Only packages matching the
+advertised size and SHA-256 go into the session cache. The usual checks and installers
+handle both routes. A different or unavailable file offers player fallback when possible.
+Automatic livery downloads use the player transfer. A GameBanana request always needs
+a choice in the menu.
+
+Successful lobby installs record the submission and file IDs under
+`gamebanana/26834/multiplayer/`, separate from the browser's whole-pack receipts.
+The record includes the local package hash after installation, since a car's or wheel's
+images may have been re-encoded. An edited package no longer advertises that receipt.
 
 ## Mod courses
 
@@ -670,7 +692,7 @@ Both games advertise the selected mod course in the host's Settings, independent
 mod car rule. Every Settings message includes a one-byte mod course flag. When set, the
 next fields carry the SHA-256 of the package (a string), its byte count
 (u32) and its display name (a string). A guest with a matching course confirms it without
-downloading. Otherwise the player can download it from the host or leave the lobby. A local
+downloading. Otherwise the player can download it or leave the lobby. A local
 conflict or a failed check closes the connection with a reason. `GT3R_ONLINE` scripts can
 answer the prompt with `accept=1`.
 
@@ -869,7 +891,7 @@ through the host with the same calls (`offer_package` / `request_package` / `tak
   Late joiners receive the same record.
 - **Selection.** A fitted wheel overrides both axles. Otherwise each axle offers its mod rim,
   front first. The car definition and equipment still determine which rim goes where.
-  The receiver asks once for the missing packages together and checks each separately.
+  The receiver groups missing rims with the same download options and checks each separately.
 - **The package:** `wheels/<label>.ini` written afresh (label, brand, rims, tile, sale, the
   maker's logo and shape) and the files it names. The shared format carries the race and
   menu rims, optional turning rim and two `.png` pictures, up to 6 files in all.

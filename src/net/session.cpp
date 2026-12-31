@@ -332,6 +332,8 @@ void Session::close() {
     punches_.clear();
     links_.clear();
     car_info_.clear();
+    my_sources_.clear();
+    package_sources_.clear();
     flag_log_.clear();
     offers_.clear();
     downloads_.clear();
@@ -1185,6 +1187,7 @@ void Session::drop(Conn& c, const std::string& reason) {
                    players_.end());
     remotes_.erase(u8(pid));
     car_info_.erase(u8(pid));
+    package_sources_.erase(u8(pid));
     for (auto it = links_.begin(); it != links_.end();)
         it = it->first == pid || it->second == pid ? links_.erase(it) : std::next(it);
     for (auto it = relayed_.begin(); it != relayed_.end();)
@@ -1205,6 +1208,52 @@ void Session::drop(Conn& c, const std::string& reason) {
         if (in.asked && in.owner == pid && !in.d.done && !in.d.failed) gone.push_back(hash);
     }
     for (const std::string& hash : gone) package_finished(hash, false, "that player is gone");
+}
+
+namespace {
+// A car, a livery, two wheels and the host's course. Old games ignore the
+// separate message and keep using the ordinary player transfer.
+constexpr size_t kMaxSources = 5;
+Writer source_message(u8 id, const gb::Sources& sources) {
+    Writer w;
+    w.u8_(u8(Msg::PackageSources));
+    w.u8_(id);
+    for (const auto& [hash, source] : sources) {
+        w.str(hash);
+        w.u32_(source.submission);
+        w.u32_(source.file);
+    }
+    return w;
+}
+
+std::optional<gb::Sources> read_sources(Reader& r) {
+    gb::Sources sources;
+    while (r.remaining()) {
+        auto hash = r.str();
+        gb::Source source{int(r.u32_()), int(r.u32_())};
+        if (!r.ok() || !source || hash.size() != 64 || hash.find_first_not_of("0123456789abcdef") != hash.npos ||
+            sources.size() >= kMaxSources || !sources.emplace(hash, source).second) return {};
+    }
+    return sources;
+}
+} // namespace
+
+void Session::set_package_sources(gb::Sources sources) {
+    if (sources.size() > kMaxSources || sources == my_sources_) return;
+    my_sources_ = std::move(sources);
+    if (host_) {
+        package_sources_[0] = my_sources_;
+        broadcast_reliable(source_message(0, my_sources_));
+    } else if (my_id_ >= 0) {
+        if (auto* h = host_conn()) send_reliable(*h, source_message(u8(my_id_), my_sources_));
+    }
+}
+
+gb::Source Session::package_source(u8 owner, const std::string& hash) const {
+    const auto it = package_sources_.find(owner);
+    if (it == package_sources_.end()) return {};
+    const auto file = it->second.find(hash);
+    return file == it->second.end() ? gb::Source{} : file->second;
 }
 
 void Session::handle(Conn& c, ByteSpan msg, double arrived) {
@@ -1369,6 +1418,8 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
             put_u64(w, token_);
             w.str(version_.to_string()); // older games ignore it
             send_reliable(c, w);
+            for (const auto& [pid, sources] : package_sources_)
+                if (!sources.empty()) send_reliable(c, source_message(pid, sources));
             send_reliable(c, settings_msg());
             for (const auto& [pid, info] : car_info_) send_car_info(&c, pid, info);
             roster_dirty_ = true;
@@ -1434,6 +1485,14 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
             return;
         }
         switch (type) {
+        case Msg::PackageSources: {
+            if (r.u8_() != p->id || !r.ok()) break;
+            auto sources = read_sources(r);
+            if (!sources || *sources == package_sources_[p->id]) break;
+            package_sources_[p->id] = std::move(*sources);
+            broadcast_reliable(source_message(p->id, package_sources_[p->id]), &c);
+            break;
+        }
         case Msg::CourseReady: {
             const std::string hash = r.str();
             if (r.ok() && r.at_end() && settings_.course_mod && settings_.course_mod->hash == hash)
@@ -1522,6 +1581,7 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
             push(std::move(e));
             return;
         }
+        if (!my_sources_.empty()) send_reliable(c, source_message(u8(my_id_), my_sources_));
         if (!my_car_info_.empty()) set_car_info(my_car_info_);
         push(kind_event(Event::Kind::Joined));
         LOG_INFO("Online: joined as player %d", my_id_);
@@ -1576,9 +1636,16 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
             else ++i;
         }
         for (auto it = punches_.begin(); it != punches_.end();) it = player(it->first) ? std::next(it) : punches_.erase(it);
+        std::erase_if(package_sources_, [&](const auto& entry) { return !player(entry.first); });
         for (auto it = car_info_.begin(); it != car_info_.end();)
             it = player(it->first) || is_cpu_id(it->first) ? std::next(it) : car_info_.erase(it); // (CPU cars stay)
         push(kind_event(Event::Kind::Roster));
+        break;
+    }
+    case Msg::PackageSources: {
+        const u8 id = r.u8_();
+        if (r.ok() && id < kMaxPlayers)
+            if (auto sources = read_sources(r)) package_sources_[id] = std::move(*sources);
         break;
     }
     case Msg::CarInfo: {

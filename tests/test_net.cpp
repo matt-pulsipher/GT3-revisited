@@ -1417,21 +1417,31 @@ TEST(net_car_info_reaches_everyone) {
     net::Session host, c1, c2;
     if (!host.host(0, "Host", "a", 0)) SKIP("no UDP sockets here");
     std::string addr = "127.0.0.1:" + std::to_string(host.port());
+    const std::string course(64, 'a'), wheel(64, 'b');
+    const gb::Source one{12, 34}, two{56, 78};
+    host.set_package_sources({{course, one}});
     host.set_car_info(Bytes{1, 2, 3});
     c1.join(addr, "One", "b", 0);
+    c1.set_package_sources({{wheel, two}});
     c1.set_car_info(Bytes{4, 5}); // before the Welcome: sent once joined
     bool swapped = pump({&host, &c1}, [&] { return host.car_info(1) && c1.car_info(0); });
     CHECK(swapped);
     if (!swapped) return;
     CHECK(*host.car_info(1) == (Bytes{4, 5}) && *c1.car_info(0) == (Bytes{1, 2, 3}));
+    CHECK(host.package_source(1, wheel) == two && c1.package_source(0, course) == one);
     // A later player gets everyone's.
     c2.join(addr, "Two", "c", 0);
     CHECK(pump({&host, &c1, &c2}, [&] { return c2.car_info(0) && c2.car_info(1) && c1.car_info(2) == nullptr; }));
+    CHECK(c2.package_source(0, course) == one && c2.package_source(1, wheel) == two);
     c2.set_car_info(Bytes{9});
     CHECK(pump({&host, &c1, &c2}, [&] { return c1.car_info(2) && *c1.car_info(2) == Bytes{9}; }));
     // Changes replace the old one.
+    c1.set_package_sources({{course, two}});
     c1.set_car_info(Bytes{7, 7});
     CHECK(pump({&host, &c1, &c2}, [&] { return c2.car_info(1) && *c2.car_info(1) == (Bytes{7, 7}); }));
+    CHECK(!c2.package_source(1, wheel) && c2.package_source(1, course) == two && c2.package_source(0, course) == one);
+    host.set_package_sources({});
+    CHECK(pump({&host, &c1, &c2}, [&] { return !c2.package_source(0, course) && !c1.package_source(0, course); }));
 }
 
 TEST(net_car_info_carries_wheels) {
