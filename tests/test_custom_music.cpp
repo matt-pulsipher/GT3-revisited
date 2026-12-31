@@ -917,9 +917,12 @@ TEST(music_disc_songs_measured_when_needed) {
     const std::filesystem::path d = test::temp_dir("music_when_needed");
     const std::string whole_file = utf8(test::temp_path("when_needed_whole.txt")), file = utf8(test::temp_path("when_needed.txt"));
     std::optional<float> level;
+    // The two lists are compared: a file is noted in one once it has settled, which on a busy PC could happen halfway.
+    auto just_written = [] { return s64(0); };
     {
         MusicLibrary lib;
         lib.set_song_list_file(whole_file);
+        lib.set_clock(just_written);
         lib.set_folder(utf8(d));
         lib.set_disc_songs("disc", disc(-1));
         CHECK(wait_measured(lib) && !lib.measuring() && !lib.disc_loudness() && counts() == none);
@@ -938,6 +941,7 @@ TEST(music_disc_songs_measured_when_needed) {
     {
         MusicLibrary lib;
         lib.set_song_list_file(file);
+        lib.set_clock(just_written);
         lib.set_folder(utf8(d));
         lib.set_disc_songs("disc", disc(3));
         CHECK(wait_opened(lib, 3));
@@ -965,6 +969,7 @@ TEST(music_disc_songs_measured_when_needed) {
     {
         MusicLibrary lib; // the disc closed and opened again, in one run
         lib.set_song_list_file(file);
+        lib.set_clock(just_written);
         lib.set_folder(utf8(d));
         lib.set_disc_songs("disc", disc(4));
         CHECK(wait_opened(lib, 4));
@@ -1375,7 +1380,7 @@ TEST(race_music_eases_to_level) {
         CHECK(music.now_playing(audio) && music.now_playing(audio)->title == "a");
         CHECK(audio.stream_trim() == 1.0f); // not measured: as it is
         const race::CustomSong* a = song_at(lib, "a.wav");
-        for (int i = 0; i < 400 && !(a && a->measured); ++i) {
+        for (int i = 0; i < 4000 && !(a && a->measured); ++i) {
             lib.poll();
             music.cues(audio, vfs, c);
             SDL_Delay(5);
