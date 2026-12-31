@@ -13,8 +13,8 @@ Copy a folder from [examples/mods](../examples/mods) into the game's `mods` dire
 - [Sense of Speed](../examples/mods/sense_of_speed) widens the driving views as the car speeds up. The design is Akbarlosers'.
 - [Car Framing](../examples/mods/car_framing) widens trackside replay shots just enough to keep the whole car in view. The design is Alexun78's.
 - [Collision Sparks](../examples/mods/collision_sparks) adds sparks when GT4 cars hit hard or scrape against other cars or walls.
-- [Extra Sunday Race](../examples/mods/extra_sunday_race) adds a race to GT4's Sunday Cup.
-- [Racing Modification](../examples/mods/racing_modification) adds an option to GT4's GT Auto that turns some road cars into their racing versions.
+- [Extra Sunday Race](https://github.com/matt-pulsipher/GT4-revisited/tree/master/examples/mods/extra_sunday_race) adds a race to GT4's Sunday Cup.
+- [Racing Modification](https://github.com/matt-pulsipher/GT4-revisited/tree/master/examples/mods/racing_modification) adds an option to GT4's GT Auto that turns some road cars into their racing versions.
 - [Race Report](../examples/mods/race_report) exports the last offline result.
 - [Lap Delta](../examples/mods/lap_delta) estimates a live gap from sampled lap progress. It needs a full uninterrupted lap in this run before it can compare times.
 - [Engine Curve Peaks](../examples/mods/engine_peaks) labels the highest plotted power and torque samples in each vehicle database and on GT4's enlarged Engine Curve graph. The catalog may quote a different RPM.
@@ -341,73 +341,6 @@ Only `on_contact` can call `effects.emit`. The supported effect is `"sparks"`. I
 ±500 m/s respectively. Each step offers up to 64 contacts and accepts up to 32 particles per mod. A script error discards
 that mod's requests for the step. Extra sparks share a separate 128-particle pool. When it fills up, new sparks are skipped. Stock sparks,
 leaves, physics and photo film data are unchanged.
-
-### Added races (GT4, experimental)
-
-Use API 2, `type = hud` and `events = on` in `[extension]`. Define `on_events_load()`. GT4 calls it offline whenever the
-menus read their event list. The HUD callback is optional.
-
-`on_events_load()` can run several times in one session. Ask for the same races every time, without random numbers or
-anything else that changes between calls. Otherwise the menus and the race can disagree about the event's list.
-
-| Call | Effect |
-| --- | --- |
-| `events.has_course(label)` | True when the disc or an enabled mod has that course. |
-| `events.add_race(series, {id = name, course = label, laps = n})` | Asks for one more race in one of the disc's events of single races, such as `am_sunday`. `laps` is 1 to 99 and defaults to those of the event's first race. |
-
-```lua
-function on_events_load()
-    if events.has_course("tsukuba") then
-        events.add_race("am_sunday", {id = "tsukuba", course = "tsukuba", laps = 3})
-    end
-end
-```
-
-`id` is required: 1 to 32 characters from `a-z`, `0-9`, `_` and `-`, once per event in each mod. Results are saved under the
-mod's folder name, the event and this `id`. They stay with the race when other mods are added, removed or reordered, and come
-back when yours is turned on again. Keep the folder name and the `id` when you update the mod. A new `id` is a new race.
-
-The new race copies the event's first one, with its entry rules, opponents and prize money, and goes after the last. The disc's
-own races stay as they are. An added race counts for nothing else: completion, unlocks, achievements and the event's prize car
-ask for the disc's own races alone.
-
-Each mod can add up to 32 races. An unknown event or course is skipped with a warning in the log. A script error discards all
-of that mod's races. Custom campaigns ignore them. A suspended race cannot be resumed once a change of mods removes it, puts
-another race in its place or gives it another course.
-
-### GT Auto options (GT4, experimental)
-
-Use API 2, `type = hud` and `gtauto = on` in `[extension]`. Define both functions below. They run offline in Gran Turismo
-mode, outside custom campaigns, and only for GT Auto's own page. The HUD callback is optional.
-
-`on_gtauto_items()` returns a list of up to eight buttons. The page has room for two, counting every mod's. Each has:
-
-| Field | Meaning |
-| --- | --- |
-| `id` | Required. 1 to 32 characters from `a-z`, `0-9`, `_` and `-`, once in each mod. |
-| `label` | Required. Up to 32 characters. |
-| `tooltip`, `icon` | A help line and one of the mod's `[images]`. |
-
-`on_gtauto_select(id, garage)` runs when the player presses one. `garage` has the current car's label in `car`, its name in
-`car_name`, the player's `credits` and `has_car(label)`, which tells whether a car exists. Return nil to do nothing, or a
-table with a `message` to show or a car to offer:
-
-| Field | Meaning |
-| --- | --- |
-| `replace_car` | The new car's label. |
-| `cost` | Credits, 0 to 100,000,000. Defaults to 0. |
-| `paint` | The new car's paint number, from 0. |
-| `title`, `working_message` | One of the mod's `[images]` and a help line for the workshop scene. |
-| `done_message` | A notice once the car is ready. |
-
-The script never changes the game itself, and it cannot add to the question. The game always shows both cars and the price, and
-says that parts, settings and mileage are not kept. It then plays the oil change's scene and loads the new car. Once
-that car is on the screen, the game takes the credits, replaces the car and saves in one step. If either car does not
-appear in about ten seconds, or the save fails, the player goes back to GT Auto with a notice. Nothing is charged or changed.
-
-The new car starts with standard parts and no mileage. GT4 keeps the original as it was handed over and
-puts it back in its place in the garage if the new car's mod is removed. "Cars converted in GT Auto" in GT4's `docs/PLAYING.md` has
-the rules.
 
 ## Runtime limits
 
