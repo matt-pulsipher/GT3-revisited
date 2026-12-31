@@ -863,13 +863,24 @@ TEST(gamebanana_menu_touch_pad_cancel_confirm_and_offline) {
         browser.draw(ui);
         CHECK(browser.clickable(400, 225));
         press(PadButton::Right);
+        // A launcher install made since the catalog opened is detected on the detail page.
+        const auto external = s.mods / "Ocean Sky (2)";
+        fs::create_directories(external);
+        std::ofstream(external / "mod.ini") << ini;
         tap.x = 400;
         tap.y = 225;
         CHECK(browser.clickable(tap.x, tap.y));
         browser.update({}, {tap}, .016);
         settle();
+        CHECK(calls == 5);
+        press(PadButton::Down); // From the submission link to the ZIP
+        press(PadButton::Cross);
+        CHECK(calls == 5 && read(external / "mod.ini") == ini);
+        press(PadButton::Triangle);
+        fs::remove_all(external);
+        press(PadButton::Cross); // Reopen after removal and allow downloading again.
     }
-    CHECK(calls == 5);
+    CHECK(calls == 5); // The profile is cached, the local inventory is refreshed.
     press(PadButton::Cross);
     press(PadButton::Cross); // Default is cancel
     CHECK(!fs::exists(s.mods / "blue-sky"));

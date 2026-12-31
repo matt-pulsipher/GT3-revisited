@@ -230,7 +230,8 @@ The game reads up to 16 parameters. The browser does not run setup scripts.
 
 In Easy Setup, choose your ISO or CHD. The launcher passes it to the game on each
 start, overriding the last disc. GT3 and Gran Turismo Concept share one launcher
-profile. Choose the disc for the game you want to play.
+profile. Choose the disc for the game you want to play. For a modified disc with a
+custom serial, skip Easy Setup and select the image in the game.
 
 Desktop backups and cloud saves cover saves, replays and config.ini in the default
 profile. Keep the default save folder for sync. A custom save folder outside the
