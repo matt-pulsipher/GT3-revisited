@@ -923,6 +923,29 @@ bool RaceScreen::overlay_view() const {
     return live_view() || (!online_ && (replaying_ || demo_replay()));
 }
 
+// The run's kind, targets and live marks for the overlays. (GT3's tests count no cones and it has no timed penalty.)
+overlay::Session RaceScreen::overlay_session() const {
+    overlay::Session s;
+    switch (hud_run()) {
+    case HudRun::Race:
+    case HudRun::Battle: s.kind = "race"; break;
+    case HudRun::License: s.kind = "license"; break;
+    case HudRun::FreePractice: s.kind = "practice"; break;
+    case HudRun::FreeRun:
+    case HudRun::TimeTrial: s.kind = race_laps_ > 0 ? "time_trial" : "free_run"; break; // (as solo_conductor)
+    case HudRun::MachineTime:
+    case HudRun::MachineSpeed: s.kind = "machine_test"; break;
+    }
+    if (!theater_demo_.empty()) s.kind = "unknown"; // (the theater's demonstration keeps only its event's code)
+    if (license_times_.valid())
+        for (size_t i = 0; i < 3; ++i)
+            if (license_times_.ms[i] > 0) s.targets[i] = license_times_.ms[i] / 1000.0;
+    // (a machine test's marks are its own, not the course's)
+    if (const size_t points = track_->split_points().size(); points && !machine_) s.sections = int(points) + 1;
+    s.wrong_way = live_view() && track_->wrong_way();
+    return s;
+}
+
 void RaceScreen::sample_overlay(App& app) {
     if (!app.overlays.broadcast(online_) || !overlay_view() || seeking_) return;
     if (reset_overlays_) {
@@ -944,6 +967,7 @@ void RaceScreen::sample_overlay(App& app) {
     r.elapsed = field_ ? field_->race_time() : race_time_;
     r.started = r.elapsed >= 0 && !rolling_runup() && tt_hold_ <= 0 && !flying_runup();
     r.elapsed = std::max(0., r.elapsed);
+    r.session = overlay_session();
     const auto* race = exact_race_of(*f);
     const auto order = f->standings();
     if (overlay_entries_.size() != size_t(f->opponents() + 1)) {
@@ -979,8 +1003,11 @@ void RaceScreen::sample_overlay(App& app) {
         e.best_lap = lap.best;
         // In runs with record keeping disabled the lap list is empty. The field still
         // times every crossing (including AI and the final lap) to the millisecond.
-        for (const auto& x : f->last_crossings())
-            if (x.car == i && x.crossing.line && x.crossing.split_ms > 0) e.last_lap = double(x.crossing.split_ms) * .001;
+        for (const auto& x : f->last_crossings()) {
+            if (x.car != i || x.crossing.split_ms <= 0) continue;
+            if (x.crossing.line) e.last_lap = double(x.crossing.split_ms) * .001;
+            else if (r.session.sections) e.section = x.crossing.point + 1, e.section_lap = x.crossing.lap + 1, e.section_time = double(x.crossing.split_ms) / 1000.0;
+        }
         const size_t slot = size_t(i + 1 + (i >= 0 && race && race->ghost_car() == 1));
         if (race && slot < race->flow().entries.size()) {
             const auto& laps = race->flow().entries[slot].laps.laps;
