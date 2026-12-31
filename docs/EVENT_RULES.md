@@ -101,7 +101,29 @@ Use these keys in `rules` for the field, `carK` for a single entry or `cornerJ` 
 
 Start with small changes. Targets depend on the vehicle, driving line, test speed and available road. Clearance adjustments use the game's road surface at the aim point and are bounded. A setting cannot guarantee a particular lap time or prevent all incidents.
 
-Use `corner1` through `corner256`. Each needs whole-metre `from_m` and `to_m` values from 0 to 1,000,000, measured from the timing line, and at least one driving key. The range includes `from_m` and excludes `to_m`. Equal endpoints are invalid. A higher start than end crosses the line. Use positions on the circuit and include the approach if you want braking to change. In an overlay, `entry.progress * frame.track_length` shows the approximate position.
+### What counts as a corner?
+
+**A bend can count even if the driver only feathers the throttle.** In GT3, the AI uses the racing line to plan its speed. Each control point marks the start of a straight or a curved segment (an arc). For an arc, the AI uses the radius, grip and banking to calculate a target speed. Braking or lifting is a response to that plan. Neither tells you for sure where an arc starts.
+
+To check the [GT3 track data](formats/course.md#ai-lines-slot-31), look at the first byte of each control point's `flags` on the line you're interested in. A value of `0` starts a straight and `1` starts an arc. A single turn can contain several arcs.
+
+### Choosing where a rule applies
+
+You choose the section by distance from the timing line. The number in `corner1` identifies your rule. You can use it for Turn 7, several bends together or even the straight leading into a turn. You don't need to look up any track data to set the boundaries.
+
+For example, drive or ride a lap and note the distance before the usual braking point and again at the exit. A [race overlay](OVERLAYS.md#race-and-standings) can show approximate metres using `entry.progress * frame.track_length`. If the approach starts at 300 m and the exit is at 500 m, use this section for race 1.
+
+```ini
+[race1.corner1]
+from_m = 300
+to_m = 500
+speed_pct = 95
+brake_pct = 110
+```
+
+From 300 m up to but excluding 500 m, the rule scales the computer drivers' target corner speed to 95% and their planned braking distance to 110%. In GT3 the driver can already be planning for the next arc while on the straight. Include the approach so the rule takes effect before that braking decision. A driver who can take the bend flat out may still have no reason to brake.
+
+Use `corner1` through `corner256`. Each section needs at least one driving key and two different whole-metre endpoints from 0 to 1,000,000. The range includes `from_m` and excludes `to_m`. A higher start than end crosses the timing line. For example, on a 4,000 m circuit, `from_m = 3900` and `to_m = 100` cover the last and first 100 m of the lap.
 
 Omit `car` to affect all computer drivers in that section. Otherwise supply a one-based entry number. The engine takes the race settings first, then the car, then its relief settings after service, then matching corners in numeric order. A later section replaces only the keys it names. Percentages do not multiply together.
 
