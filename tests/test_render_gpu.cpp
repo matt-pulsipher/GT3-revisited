@@ -1,4 +1,5 @@
 // Optional, no disc. Run with GT3R_TEST_GPU=1 (or debug for SDL's GPU checks).
+#include "render/gamma_pass.h"
 #include "render/test_models.h"
 #include "render/view3d.h"
 #include "render/warm_keys.h"
@@ -433,3 +434,66 @@ TEST(render_gpu_still_scene) {
     for (int k = 0; k < 5; ++k) CHECK(!frame());
     CHECK(SDL_WaitForGPUIdle(ctx->device()));
 }
+
+#if GT3R_GLES
+// GT3R_TEST_GPU=gles. A bad shader must fail before the frame is redirected. A good one
+// must brighten the two halves without flipping the picture on the way to the window.
+TEST(render_gpu_gles_gamma) {
+    const char* mode = SDL_getenv("GT3R_TEST_GPU");
+    if (!mode || SDL_strcmp(mode, "gles") != 0) SKIP("needs GT3R_TEST_GPU=gles and OpenGL ES 3");
+    const bool video = SDL_InitSubSystem(SDL_INIT_VIDEO);
+    CHECK(video);
+    if (!video) return;
+    struct QuitVideo {
+        ~QuitVideo() { SDL_QuitSubSystem(SDL_INIT_VIDEO); }
+    } quit;
+    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
+        SDL_CreateWindow("Gamma", 160, 90, SDL_WINDOW_HIDDEN | gt3r_gl_window_flags()), SDL_DestroyWindow);
+    CHECK(window);
+    if (!window) return;
+    GpuOptions gpu;
+    gpu.gles = true;
+    gpu.msaa = 1;
+    gpu.vsync = false;
+    auto ctx = GpuContext::create(window.get(), gpu);
+    CHECK(ctx && ctx->gles());
+    if (!ctx || !ctx->gles()) return;
+    SDL_Renderer* r = ctx->renderer2d();
+
+    // Compiles in isolation, but v_uv from the presentation vertex shader is a vec2.
+    ShaderCode bad{};
+    bad.gles = "#version 300 es\nin highp vec3 v_uv; out highp vec4 color;\n"
+               "void main() { color = vec4(v_uv, 1.0); }\n";
+    bad.gles_blocks = bad.gles_samplers = "";
+    SDL_GPUShader* fs = ctx->create_shader(bad, false, 0, 0);
+    CHECK(fs);
+    if (!fs) return;
+    CHECK(!gles::prepare_present_shader(ctx->device(), fs));
+    CHECK(!SDL_GetRenderTarget(r));
+    SDL_ReleaseGPUShader(ctx->device(), fs);
+
+    GammaPass gamma(*ctx);
+    int w = 0, h = 0;
+    CHECK(SDL_GetRenderOutputSize(r, &w, &h));
+    const bool active = gamma.begin(w, h);
+    CHECK(active);
+    if (!active) return;
+    CHECK(SDL_SetRenderDrawColor(r, 64, 0, 0, 255));
+    CHECK(SDL_RenderClear(r));
+    CHECK(SDL_SetRenderDrawColor(r, 0, 0, 64, 255));
+    const SDL_FRect bottom{0, float(h / 2), float(w), float(h - h / 2)};
+    CHECK(SDL_RenderFillRect(r, &bottom));
+    gamma.end(2.0f);
+    CHECK(!SDL_GetRenderTarget(r));
+    CHECK(!SDL_RenderClipEnabled(r));
+    SDL_Surface* pixels = SDL_RenderReadPixels(r, nullptr);
+    CHECK(pixels);
+    if (!pixels) return;
+    Uint8 red = 0, green = 0, blue = 0, alpha = 0;
+    CHECK(SDL_ReadSurfacePixel(pixels, w / 2, h / 4, &red, &green, &blue, &alpha));
+    CHECK(red >= 127 && red <= 129 && blue == 0);
+    CHECK(SDL_ReadSurfacePixel(pixels, w / 2, 3 * h / 4, &red, &green, &blue, &alpha));
+    CHECK(blue >= 127 && blue <= 129 && red == 0);
+    SDL_DestroySurface(pixels);
+}
+#endif

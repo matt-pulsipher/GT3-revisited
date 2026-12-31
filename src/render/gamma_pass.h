@@ -9,8 +9,8 @@
 //
 // SDL_GPU: SDL's GPU renderer draws the target with gamma.frag as its fragment shader
 // (SDL_GPURenderState), in the frame's own command buffer. OpenGL ES (gpu_gles.h), whose 2D
-// renderer takes no shaders: our own pass into a second target, which the 2D renderer then
-// copies to the window. Without the 3D renderer, and in VR, there is no gamma.
+// renderer takes no shaders: draw directly to the window, falling back to a plain copy if
+// presentation fails. Without the 3D renderer, and in VR, there is no gamma.
 
 #include <SDL3/SDL.h>
 
