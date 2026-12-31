@@ -71,9 +71,9 @@ renderer then composites the view as an ordinary texture
   before the present draws it over the whole window with `gamma.frag`,
   `out = in ^ (1 / gamma)` per channel: on SDL_GPU as the GPU renderer's own fragment shader
   (`SDL_GPURenderState`, in the frame's command buffer, so in order); on OpenGL ES, whose 2D
-  renderer takes no shaders, through our own pass (`gamma.vert`'s triangle) into a second
-  target that the 2D renderer then copies (gpu_gles.cpp draws pipelines without vertex
-  attributes with no vertex buffer bound, as SDL_GPU does). UI text in the target is rasterised
+  renderer takes no shaders, directly to the window via `gles::draw_present_shader`. The
+  GLES program must link before redirecting a frame. If the direct draw cannot start later,
+  SDL copies that frame to the window without gamma. UI text in the target is rasterised
   at the window's pixel size, as on the window (`render::drawing_to_window`), so the frame
   matches one drawn to the window exactly. Screenshots are read before the pass, so they keep
   GT3's colours (`GT3R_SHOT_GAMMA=1`: after it, as shown). There is none in VR (the canvases go to the headset as they are) or without the 3D

@@ -54,9 +54,10 @@ bool GammaPass::create_shaders() {
         return state_ != nullptr;
     }
 #if GT3R_GLES
-    // OpenGL ES: GammaPass::end() renders frame_ directly onto the active framebuffer
-    // via gles::draw_present_shader(), skipping the intermediate target and copy.
-    return true;
+    // Catch compile/link failures before redirecting any frame away from the window.
+    if (gles::prepare_present_shader(ctx_.device(), fs_)) return true;
+    LOG_WARN("Gamma: no OpenGL ES presentation shader: %s", SDL_GetError());
+    return false;
 #else
     // OpenGL ES: a pipeline drawing gamma.vert's one triangle over the output.
     vs_ = ctx_.create_shader(GT3R_SHADER_CODE(gamma_vert), true, 0, 0);
@@ -132,7 +133,7 @@ bool GammaPass::begin(int w, int h) {
     int lw = 0, lh = 0, tw = 0, th = 0;
     SDL_RendererLogicalPresentation mode = SDL_LOGICAL_PRESENTATION_DISABLED, tmode = mode;
     SDL_GetRenderLogicalPresentation(renderer_, &lw, &lh, &mode); // the window's
-    SDL_SetRenderTarget(renderer_, frame_tex_);
+    if (!SDL_SetRenderTarget(renderer_, frame_tex_)) return false;
     SDL_GetRenderLogicalPresentation(renderer_, &tw, &th, &tmode); // (each target keeps its own)
     if (tw != lw || th != lh || tmode != mode) SDL_SetRenderLogicalPresentation(renderer_, lw, lh, mode);
     return true;
@@ -151,12 +152,10 @@ void GammaPass::end(float gamma) {
     const float uniforms[4] = {1.0f / gamma, 0, 0, 0};
     if (ctx_.gles()) {
 #if GT3R_GLES
-        if (gles::draw_present_shader(ctx_.device(), renderer_, fs_, frame_, ctx_.sampler(true, true, true),
-                                      uniforms, sizeof(uniforms))) {
-            SDL_SetRenderClipRect(renderer_, nullptr);
-            SDL_SetRenderLogicalPresentation(renderer_, lw, lh, mode);
-            return;
-        }
+        // A transient failure (e.g. querying the output size) must not lose this frame.
+        if (!gles::draw_present_shader(ctx_.device(), renderer_, fs_, frame_, ctx_.sampler(true, true, true),
+                                       uniforms, sizeof(uniforms)))
+            SDL_RenderTexture(renderer_, frame_tex_, nullptr, nullptr);
 #else
         // The 2D renderer's frame (flushed when the pass runs) into out_, then out_ to the window.
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(ctx_.device());

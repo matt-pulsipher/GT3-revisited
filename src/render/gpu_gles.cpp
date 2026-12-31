@@ -292,6 +292,7 @@ struct SDL_GPUSampler {
 
 struct SDL_GPUShader {
     GLuint shader = 0;
+    GLuint present_program = 0; // linked with the device's presentation vertex shader
     std::vector<std::string> blocks, samplers; // names in slot order
     Uint32 num_uniform_buffers = 0, num_samplers = 0;
 };
@@ -1054,14 +1055,9 @@ GLuint program_for(SDL_GPUDevice* dev, const SDL_GPUShader* vs, const SDL_GPUSha
 
 namespace gt3r::render::gles {
 
-bool draw_present_shader(SDL_GPUDevice* device, SDL_Renderer* renderer, SDL_GPUShader* fs,
-                         SDL_GPUTexture* src_tex, SDL_GPUSampler* src_smp,
-                         const void* frag_uniforms, Uint32 frag_uniforms_size) {
-    if (!g_device || !device || device != g_device || !renderer || !fs || !src_tex || !src_tex->tex) return false;
+bool prepare_present_shader(SDL_GPUDevice* device, SDL_GPUShader* fs) {
+    if (!device || device != g_device || !fs) return false;
     begin_gl(device);
-    int out_w = 0, out_h = 0;
-    if (!SDL_GetCurrentRenderOutputSize(renderer, &out_w, &out_h) || out_w <= 0 || out_h <= 0) return false;
-
     if (!device->present_vs) {
         static constexpr const char kPresentQuadVs[] =
             "#version 300 es\n"
@@ -1083,11 +1079,21 @@ bool draw_present_shader(SDL_GPUDevice* device, SDL_Renderer* renderer, SDL_GPUS
     }
     const GLuint prog = program_for(device, device->present_vs, fs);
     if (!prog) return false;
+    if (!device->present_vao) glGenVertexArrays(1, &device->present_vao);
+    if (!device->present_vb) glGenBuffers(1, &device->present_vb);
+    if (!device->present_vao || !device->present_vb) return SDL_SetError("Cannot create presentation buffers");
+    fs->present_program = prog;
+    return true;
+}
 
-    if (!device->present_vao) {
-        glGenVertexArrays(1, &device->present_vao);
-        glGenBuffers(1, &device->present_vb);
-    }
+bool draw_present_shader(SDL_GPUDevice* device, SDL_Renderer* renderer, SDL_GPUShader* fs,
+                         SDL_GPUTexture* src_tex, SDL_GPUSampler* src_smp,
+                         const void* frag_uniforms, Uint32 frag_uniforms_size) {
+    if (!device || device != g_device || !renderer || !fs || !fs->present_program || !src_tex || !src_tex->tex)
+        return false;
+    begin_gl(device);
+    int out_w = 0, out_h = 0;
+    if (!SDL_GetCurrentRenderOutputSize(renderer, &out_w, &out_h) || out_w <= 0 || out_h <= 0) return false;
 
     const GLint saved_fb = current_framebuffer();
     const bool is_window = (saved_fb == 0);
@@ -1107,13 +1113,16 @@ bool draw_present_shader(SDL_GPUDevice* device, SDL_Renderer* renderer, SDL_GPUS
     glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
     glEnableVertexAttribArray(0);
 
-    Uint32 ubo_size = 0;
     if (frag_uniforms && frag_uniforms_size > 0 && !fs->blocks.empty()) {
-        ubo_size = Uint32((size_t(frag_uniforms_size) + 15) / 16 * 16);
-        std::vector<Uint8> padded(ubo_size, 0);
-        std::memcpy(padded.data(), frag_uniforms, frag_uniforms_size);
+        const size_t ubo_size = (size_t(frag_uniforms_size) + 15) / 16 * 16;
+        std::vector<Uint8> padded;
+        if (ubo_size != frag_uniforms_size) { // Gamma's vec4 is already aligned.
+            padded.resize(ubo_size);
+            std::memcpy(padded.data(), frag_uniforms, frag_uniforms_size);
+            frag_uniforms = padded.data();
+        }
         glBindBuffer(GL_UNIFORM_BUFFER, device->ubo);
-        glBufferData(GL_UNIFORM_BUFFER, GLsizeiptr(ubo_size), padded.data(), GL_STREAM_DRAW);
+        glBufferData(GL_UNIFORM_BUFFER, GLsizeiptr(ubo_size), frag_uniforms, GL_STREAM_DRAW);
         glBindBufferRange(GL_UNIFORM_BUFFER, kFragmentUboBase, device->ubo, 0, GLsizeiptr(ubo_size));
     }
 
@@ -1125,7 +1134,7 @@ bool draw_present_shader(SDL_GPUDevice* device, SDL_Renderer* renderer, SDL_GPUS
     glDepthMask(GL_FALSE);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
-    glUseProgram(prog);
+    glUseProgram(fs->present_program);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(src_tex->target ? src_tex->target : GL_TEXTURE_2D, src_tex->tex);
     glBindSampler(0, src_smp ? src_smp->smp : 0);
