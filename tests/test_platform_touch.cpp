@@ -2602,3 +2602,25 @@ TEST(touch_driving_top_row_apart) {
     t.finger_up(2);
     t.update(0.016, 0);
 }
+
+TEST(input_steering_rows) {
+    CHECK(race_action_name(target("LX")) == "Steering axis");
+    CHECK(race_action_name(target("LX-")) == "Steer left (analog)");
+    CHECK(race_action_name(target("Right")) == "Steer right (digital)");
+    PlayerBindings b;
+    const auto pad = DeviceKind::Pad;
+    CHECK(b.bind(pad, true, target("LX-"), src("pad.leftshoulder"), true));
+    CHECK(b.bind(pad, true, target("LX"), src("pad.rightx"), true));
+    const auto& ctl = b.set(pad, true, BindingSet::Controller);
+    CHECK(sources(ctl, target("LX-")) == std::vector<InputSource>{src("pad.leftshoulder")});
+    CHECK(sources(ctl, target("Left")) == std::vector<InputSource>{src("pad.dpleft")});
+    InputManager in;
+    in.load(IniDocument{});
+    CHECK(in.bind_race(0, target("Left"), src("key.Z"), false));
+    CHECK(in.bind_race(0, target("Square"), src("key.Left"), true));
+    CHECK(in.steering_conflict(0, target("Square"), src("key.Left")) == target("Left"));
+    CHECK(in.steering_conflict(0, target("Square"), src("key.A")) == target("LX-"));
+    in.remove_race_key(0, target("Left"), src("key.Left"));
+    CHECK(sources(in.bindings(0, true, BindingSet::Keyboard), target("Left")) == std::vector<InputSource>{src("key.Z")});
+    CHECK(!in.steering_conflict(0, target("Square"), src("key.Left")));
+}

@@ -343,6 +343,25 @@ bool InputManager::bind_race(int player, const PadTarget& target, const InputSou
     return true;
 }
 
+std::optional<PadTarget> InputManager::steering_conflict(int player, const PadTarget& target, const InputSource& source) const {
+    if (source.kind != InputSource::Kind::Key) return std::nullopt;
+    for (const Binding& b : race_profile(player).bindings) {
+        if (b.source != source || b.target == target) continue;
+        if (b.target.kind == PadTarget::Kind::Axis && b.target.axis == PadAxis::LX) return b.target;
+        if (b.target.kind == PadTarget::Kind::Button && (b.target.button == PadButton::Left || b.target.button == PadButton::Right) &&
+            !wheel_steering(player)) return b.target;
+    }
+    return std::nullopt;
+}
+
+void InputManager::remove_race_key(int player, const PadTarget& target, const InputSource& source) {
+    Player& p = players_[player];
+    auto& keys = p.bindings.keyboard_race;
+    if (!keys || source.kind != InputSource::Kind::Key) return;
+    std::erase_if(keys->bindings, [&](const Binding& b) { return b.target == target && b.source == source; });
+    refresh(p);
+}
+
 void InputManager::clear_race_target(int player, const PadTarget& target, BindingSet set) {
     Player& p = players_[player];
     p.bindings.clear(p.kind, true, target, set);
