@@ -448,6 +448,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
         look.lamp = brake_lamps_.factor(slot); look.brake_now = brake_lamps_.now(slot);
         look.nearest = nearest(slot);
         set_car_lod(look, slot, view, seat);
+        look.shadow_road = track_ ? &track_->query() : nullptr;
         look.cast_shadow = !(passes && passes_frame_.shadow_maps);
         look.headlamp_pool = !(passes && passes_frame_.full);
         return look;
@@ -492,6 +493,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
     auto add_ghost = [&](const sim::VehicleSetup& su) {
         size_t first = items_.size();
         CarLook ghost_look;
+        ghost_look.shadow_road = track_ ? &track_->query() : nullptr;
         ghost_look.instance = 1; // its own morph geometry (the car's is drawn this frame too)
         // Its wheels as any car's not followed by the camera (brake parts, glow, the rims' spinning image); not the
         // showroom rims' turned copies, whose MSAA samples the screen door below would cut into.

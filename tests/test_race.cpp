@@ -516,6 +516,38 @@ TEST(race_focus_loss) {
     CHECK(race::focus_loss(false, false, true) == FocusLoss::None);
 }
 
+TEST(race_car_shadow_kerb) {
+    struct Road : sim::TrackQuery {
+        sim::SurfaceHit surface;
+        sim::SurfaceHit probe(float, float, float) const override { return surface; }
+    } road;
+    sim::VehicleState car;
+    for (size_t i = 0; i < 4; ++i)
+        car.wheels[i].contact = {i % 2 ? 0.8f : -0.8f, 0, i < 2 ? -1.3f : 1.3f};
+    const sim::Vec3 eye{0, 1.5f, 6};
+    road.surface.hit = true;
+    CHECK(near(car_shadow_bias(car, {}, eye, &road), 0.02f));
+
+    // Rome (#894): one side on the pavement, the shadow halfway down
+    // the step at the kerb edge. Check both sides of the road query boundary.
+    car.wheels[0].contact.y = car.wheels[2].contact.y = 0.16f;
+    const sim::Vec3 c{0, 0.08f, 0};
+    for (float y : {0.0f, 0.16f}) {
+        road.surface.height = y;
+        const float pull = car_shadow_bias(car, c, eye, &road);
+        CHECK(c.y + pull * (eye.y - c.y) > 0.16f);
+        CHECK(car_shadow_bias(car, c, {0, 0.3f, 6}, &road) <= 0.15f);
+        CHECK(near(car_shadow_bias(car, c, {0, 1.5f, 100}, &road), 0.02f));
+    }
+    // The same wheel contacts on a bank need no correction.
+    road.surface.height = c.y;
+    road.surface.normal = {0.09950372f, 0.9950372f, 0};
+    CHECK(near(car_shadow_bias(car, c, eye, &road), 0.02f));
+    road.surface.hit = false;
+    CHECK(near(car_shadow_bias(car, c, eye, &road), 0.02f));
+    CHECK(near(car_shadow_bias(car, c, eye, nullptr), 0.02f));
+}
+
 // The car LOD by size on screen (at the chase camera's lens < 30 m, < 80 m, beyond; farther through a longer lens; at most
 // the model's levels), and CarLook::nearest: full detail at every distance.
 TEST(race_car_lod) {
