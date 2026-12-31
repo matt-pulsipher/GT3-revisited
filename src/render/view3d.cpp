@@ -2504,6 +2504,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     for (const DrawItem& item : items) {
         const GpuModel* model = item.model;
         if (!model || !model->valid() || item.cinema_class == 2) continue;
+        if (which == Items::Late && item.cinema_class == 4 && opt.cinema.late_smoke()) continue;
         if ((which == Items::Early && item.late) || (which == Items::Late && !item.late)) continue;
         // The rims' mask shapes go into their mask alone, and the mask has nothing else.
         if (which == Items::SpinMask ? !item.spin_mask_shape || item.late || !ctx_.spin_copies() : item.spin_mask_shape)
