@@ -335,7 +335,7 @@ void Gtm1::run_at(u32 node, const RunParams& p, std::vector<Matrix>& stack, std:
                 size_t join = SIZE_MAX;
                 if (p.every_branch && callback_branches(id) && past + 1 < data.size()) {
                     if (data[past] == 0x09 && past + 2 < data.size()) join = past + 1 + size_t(s16_at(past + 1));
-                    else if (data[past] == 0x08) join = past + 1 + size_t(s32(std::int8_t(data[past + 1])));
+                    else if (data[past] == 0x08) join = past + 1 + size_t(data[past + 1]);
                 }
                 if (join != SIZE_MAX) {
                     const s8 before = when[id];
@@ -366,7 +366,7 @@ void Gtm1::run_at(u32 node, const RunParams& p, std::vector<Matrix>& stack, std:
             pc = f + s16_at(f);
             continue;
         }
-        case 0x08: pc = a + s32(std::int8_t(data[a])); continue;
+        case 0x08: pc = a + size_t(data[a]); continue;
         case 0x09: pc = a + s16_at(a); continue;
         case 0x0A: pc = a + 1 + 12 * size_t(data[a]) + 2; continue; // bbox cull: never culled here
         case 0x0C: stack.push_back(stack.back()); pc = a; continue;

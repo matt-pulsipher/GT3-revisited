@@ -1959,3 +1959,54 @@ TEST(mod_car_tire_picture_per_axle_model) {
         opt.body_mod = {};
     }
 }
+
+// Opcode 0x08 takes an unsigned 8-bit forward offset (0..255); offsets >= 128 must jump forward, not backward.
+TEST(gtm1_unsigned_short_jump) {
+    auto build_with_prog = [](const Bytes& prog) {
+        Bytes pkt = make_packet();
+        Bytes g(0x50, 0);
+        std::memcpy(g.data(), "GTM1", 4);
+        g[0x10] = 1; // nodes
+        g[0x12] = 1; // chunks
+        auto set32 = [&](size_t o, u32 v) {
+            for (int i = 0; i < 4; ++i) g[o + i] = u8(v >> (8 * i));
+        };
+        set32(0x20, 0x40); // node table
+        set32(0x24, 0x44); // chunk table
+        set32(0x40, 0x50); // node 0 program
+        g.insert(g.end(), prog.begin(), prog.end());
+        while (g.size() % 16) g.push_back(0);
+        set32(0x44, u32(g.size())); // chunk 0
+        append_quad_chunk(g, pkt, 1);
+        return g;
+    };
+
+    // Direct 0x08 jump with offset 0x90 (144 > 127) over 143 padding bytes to draw chunk 0.
+    {
+        Bytes prog;
+        prog.push_back(0x08);
+        prog.push_back(0x90);
+        prog.insert(prog.end(), 0x90 - 1, 0x00);
+        prog.insert(prog.end(), {0x04, 0x00, 0x00});
+        const gtm1::Gtm1 g = gtm1::Gtm1::parse(build_with_prog(prog));
+        const std::vector<gtm1::Draw> draws = g.run(0);
+        CHECK(draws.size() == 1 && draws[0].chunk == 0);
+    }
+
+    // Callback switch (0x06) join jump using 0x08 with offset 0x90 under every_branch = true.
+    {
+        // 0x06 id=2 (headlamp: callback_branches(2) is true), n=1, rel[0]=+4 (points to 0x04 0x00 after 0x08 0x90)
+        // Layout: [0]=06, [1..2]=02 00, [3]=01, [4..5]=rel[0], [6]=08, [7]=90 (join = 7 + 0x90 = 0x97)
+        // Branch 0 at [8]: 04 00, then 0x08 0x8C jumping to 0x97 (0x0B + 0x8C = 0x97); at 0x97: 04 00 00.
+        Bytes prog = {0x06, 0x02, 0x00, 0x01, 0x04, 0x00, 0x08, 0x90, 0x04, 0x00, 0x08, 0x8C};
+        prog.resize(0x97, 0x00);
+        prog.insert(prog.end(), {0x04, 0x00, 0x00});
+        const gtm1::Gtm1 g = gtm1::Gtm1::parse(build_with_prog(prog));
+        gtm1::CarCallback cb;
+        gtm1::RunParams rp;
+        rp.callback = &cb;
+        rp.every_branch = true;
+        const std::vector<gtm1::Draw> draws = g.run(0, rp);
+        CHECK(draws.size() == 2 && draws[0].chunk == 0 && draws[1].chunk == 0);
+    }
+}
