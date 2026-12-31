@@ -3,29 +3,32 @@
 #include "overlay/overlay.h"
 #include "vfs/vfs.h"
 
+#include <algorithm>
+
 namespace gt3r::overlay {
 
 // The game names each permission. A mod can label its own options, but cannot
 // rename camera access or saving a file to something less specific.
 struct MenuLabels {
-    const char* section;
-    const char* action;
+    std::string section;
+    std::string action;
 };
 
 inline MenuLabels menu_labels(const auto& feature) {
     if (feature.hook == Hook::EngineCurve) return {"Engine Curve", "Show on Engine Curve"};
-    // (One switch covers both camera permissions: cuts between shots and a view's lens and eye.)
-    const bool cameras = feature.director || feature.camera;
-    if (feature.effects) {
-        if (cameras && feature.results) return {"Cameras, effects and results", "Allow cameras, effects and saving results"};
-        if (cameras) return {"Cameras and effects", "Allow camera changes and effects"};
-        if (feature.results) return {"Effects and results", "Allow effects and save results"};
-        return {"Race effects", "Allow particle effects"};
+    // One switch allows everything the mod asks for, so it names all of it.
+    std::vector<std::string_view> topics, changes;
+    MenuLabels only{"Race display", "Show during races"};
+    for (const Permission& p : permission_list()) {
+        if (!(feature.*p.on) || std::find(topics.begin(), topics.end(), p.topic) != topics.end()) continue;
+        topics.push_back(p.topic), changes.push_back(p.change);
+        only = {p.section, p.action};
     }
-    if (cameras && feature.results) return {"Cameras and results", "Allow camera changes and save results"};
-    if (cameras) return {"Race cameras", "Allow camera changes"};
-    if (feature.results) return {"Race results", "Save race results"};
-    return {"Race display", "Show during races"};
+    if (topics.size() < 2) return only;
+    std::string section = joined(topics);
+    std::string action = "Allow " + (topics.size() > 2 ? section : joined(changes)); // (longer lists do not fit the row)
+    if (section[0] >= 'a' && section[0] <= 'z') section[0] = char(section[0] - 'a' + 'A');
+    return {std::move(section), std::move(action)};
 }
 
 inline constexpr const char* trust_notice = "This mod runs code. Only turn it on if you trust the author.";

@@ -16,6 +16,7 @@ Copy a folder from [examples/mods](../examples/mods) into the game's `mods` dire
 - [Car Framing](../examples/mods/car_framing) widens trackside replay shots just enough to keep the whole car in view. The design is Alexun78's.
 - [Collision Sparks](../examples/mods/collision_sparks) adds sparks when GT4 cars hit hard or scrape against other cars or walls.
 - [Race Radio](../examples/mods/race_radio) speaks at the start, on low fuel, on the last lap and for a podium, and writes the message in the player's language. Its voice is synthetic.
+- [Racing Modification](https://github.com/matt-pulsipher/GT4-revisited/tree/master/examples/mods/racing_modification) adds an option to GT4's GT Auto that turns some road cars into their racing versions.
 - [Race Report](../examples/mods/race_report) exports the last offline result.
 - [Lap Delta](../examples/mods/lap_delta) estimates a live gap from sampled lap progress. It needs a full uninterrupted lap in this run before it can compare times.
 - [Section Times](../examples/mods/section_times) lists the game's section times against your best lap of the race. In a license test it shows the time left for each medal.
@@ -35,11 +36,15 @@ Turn on the named permission switch and choose **Save changes**. You can also op
 | Race Director, Sense of Speed, Car Framing | Allow camera changes |
 | Race Report | Save race results |
 | Collision Sparks (GT4) | Allow particle effects |
+| Racing Modification (GT4) | Allow GT Auto changes |
 | A mod that requests camera changes and reports | Allow camera changes and save results |
+| A mod that requests GT Auto, camera changes and reports | Allow GT Auto, cameras and results |
+
+One switch allows everything the mod requests. Its name and the text beside it list each permission.
 
 A mod with other content, such as cars or events, has a separate **Enable** or **Status** control. You can use that content while leaving the optional feature off. Turning off the whole pack stops both.
 
-Approval belongs to this disc, folder and script contents. Changing the script, moving to API 2 or changing the director, camera, effects or results permissions requires fresh approval. Reopen the game after editing files.
+Approval belongs to this disc, folder and script contents. Changing the script, moving to API 2 or changing the director, camera, effects, gtauto or results permissions requires fresh approval. Reopen the game after editing files.
 
 If a script fails, the game discards its drawing for that frame, stops that script and reports the error on the mod's page and in the log. Other overlays can keep drawing. The error stays visible when the game rescans your mods. Toggle the script off and on to retry it, or restart the game. For a display issue, first try disabling the mod. Report issues with a specific script to its author. For an engine issue include the game version, disc, log and a minimal example.
 
@@ -53,7 +58,7 @@ The host sets **Race display mods** under **Race rules** in the lobby. Everyone 
 | **Player only** | The player's instruments, race position, timing and lap progress. Shift Gauge and Lap Delta work. The opponents table is empty. API 2 returns only the local entry with ID 1, without gaps, passing events or other entry IDs. |
 | **Full** | Opponent data, running order, telemetry and events. Proximity Radar and TV Timing can use the full field. |
 
-A room grants access to data. It never distributes or enables scripts. Each player still installs and approves their own mods. The policy applies to all Lua HUD scripts, independent of car or bike rules. It stays fixed for the race and access ends if the connection is lost. The game keeps menu overlays off while connected. Even Full keeps camera direction, camera lens changes, contact effects, results export and event rules disabled online.
+A room grants access to data. It never distributes or enables scripts. Each player still installs and approves their own mods. The policy applies to all Lua HUD scripts, independent of car or bike rules. It stays fixed for the race and access ends if the connection is lost. The game keeps menu overlays off while connected. Even Full keeps camera direction, camera lens changes, contact effects, GT Auto options, results export and event rules disabled online.
 
 This rule governs the shared overlay API. It cannot control a separate radar built into a custom game client.
 

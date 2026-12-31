@@ -31,20 +31,14 @@ Manifest manifest(const IniDocument& ini) {
     else if (type != "hud") return fail("Expected type = hud or engine_curve.");
     if (m.broadcast) {
         if (m.hook != Hook::Hud) return fail("API 2 requires type = hud.");
-        const auto director = ini.get("extension", "director").value_or("off");
-        const auto results = ini.get("extension", "results").value_or("off");
-        const auto camera = ini.get("extension", "camera").value_or("off");
-        const auto effects = ini.get("extension", "effects").value_or("off");
+        for (const Permission& p : permission_list()) {
+            const auto value = ini.get("extension", p.key).value_or("off");
+            if (value != "on" && value != "off") return fail(std::string("Use on or off for ") + p.key + ".");
+            m.*p.on = value == "on";
+        }
         const auto after_finish = ini.get("extension", "after_finish").value_or("off");
-        if ((director != "on" && director != "off") || (results != "on" && results != "off") ||
-            (camera != "on" && camera != "off") || (effects != "on" && effects != "off") ||
-            (after_finish != "on" && after_finish != "off"))
-            return fail("Use on or off for director, camera, effects, results and after_finish.");
+        if (after_finish != "on" && after_finish != "off") return fail("Use on or off for after_finish.");
         m.after_finish = after_finish == "on";
-        m.director = director == "on";
-        m.results = results == "on";
-        m.camera = camera == "on";
-        m.effects = effects == "on";
         if (const auto* images = ini.find("images")) {
             for (const auto& [name, file] : images->entries) {
                 if (m.images.size() >= 16 || !identifier(name) || !file.ends_with(".png") ||
@@ -75,20 +69,44 @@ Manifest manifest(const IniDocument& ini) {
     return m;
 }
 
-const char* Extension::permissions() const {
-    if (hook == Hook::EngineCurve) return "Adds details to the power and torque graph.";
-    if (effects) {
-        if ((camera || director) && results) return "Can add effects, change cameras and replace your saved race report offline.";
-        if (camera || director) return "Can add effects and change cameras offline.";
-        if (results) return "Can add effects offline and replace your saved race report.";
-        return "Can read contacts and add particle effects in offline races and replays.";
+std::span<const Permission> permission_list() {
+    // In the order the player reads them. The camera permissions share a switch, so they share their name.
+    static constexpr Permission list[] = {
+        {&Permissions::gtauto, "gtauto", "GT Auto hooks", "Allow GT Auto changes",
+         "Can offer to replace your current car for credits in GT Auto offline. Can also show race information.", "GT Auto",
+         "GT Auto changes", "offer to replace your current car for credits in GT Auto"},
+        {&Permissions::director, "director", "Race cameras", "Allow camera changes",
+         "Can switch views while you watch an offline race or replay.", "cameras", "camera changes", "switch views"},
+        {&Permissions::camera, "camera", "Race cameras", "Allow camera changes",
+         "Can change the camera's lens and position slightly in offline races and replays.", "cameras", "camera changes",
+         "change the camera's lens and position"},
+        {&Permissions::effects, "effects", "Race effects", "Allow particle effects",
+         "Can read contacts and add particle effects in offline races and replays.", "effects", "particle effects",
+         "add particle effects"},
+        {&Permissions::results, "results", "Race results", "Save race results",
+         "Saves offline results to race-results.json, replacing the last report.", "results", "save results",
+         "replace your saved race report"},
+    };
+    return list;
+}
+
+std::string joined(std::span<const std::string_view> parts) {
+    std::string out;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        if (i) out += i + 1 == parts.size() ? " and " : ", ";
+        out += parts[i];
     }
-    if (camera && results) return "Can change the camera offline and replace your saved race report.";
-    if (camera && director) return "Can switch views and change the camera's lens and position offline.";
-    if (camera) return "Can change the camera's lens and position slightly in offline races and replays.";
-    if (director && results) return "Can switch views offline and replace your saved race report.";
-    if (director) return "Can switch views while you watch an offline race or replay.";
-    if (results) return "Saves offline results to race-results.json, replacing the last report.";
+    return out;
+}
+
+std::string Extension::permissions() const {
+    if (hook == Hook::EngineCurve) return "Adds details to the power and torque graph.";
+    std::vector<std::string_view> abilities;
+    const char* only = nullptr;
+    for (const Permission& p : permission_list())
+        if (this->*p.on) abilities.push_back(p.ability), only = p.summary;
+    if (abilities.size() > 1) return "Can " + joined(abilities) + " offline. Can also show race information.";
+    if (only) return only;
     if (broadcast) return "Shows race information while you drive, watch or replay a race.";
     return "Shows information on your screen during a race.";
 }

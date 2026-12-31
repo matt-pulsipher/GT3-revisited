@@ -89,6 +89,9 @@ struct Vm {
     std::vector<Emission>* emissions = nullptr;
     const Contact* contact = nullptr;
     int remaining = 0;
+    const GameBindings* bindings = nullptr;
+    OfflineCall* pending = nullptr;
+    OfflineCall* running = nullptr;
     const RaceFeed* feed = nullptr;
     std::shared_ptr<const CarSheet> car; // what the table at kCarTable was made from
     std::shared_ptr<const CourseSheet> course; // and the one at kCourseTable
@@ -105,7 +108,7 @@ struct Vm {
     u64 deadline = 0;
     size_t text_bytes = 0;
 
-    Vm(const Extension& m, std::vector<Command>& out) : mod(m), commands(out) {}
+    Vm(const Extension& m, std::vector<Command>& out, const GameBindings* game) : mod(m), commands(out), bindings(game) {}
     ~Vm() { if (state) lua_close(state); }
 
     static void* alloc(void* data, void* ptr, size_t old, size_t size) {
@@ -821,11 +824,13 @@ struct Vm {
         if (luaL_loadbufferx(l, reinterpret_cast<const char*>(mod.source.data()), mod.source.size(), "@overlay", "t") != LUA_OK)
             return lua_error(l);
         lua_call(l, 0, 0);
-        // Camera and effects mods may also draw with on_hud.
+        // Camera, effects and GT Auto mods may also draw with on_hud.
         const char* callback = mod.hook == Hook::Hud ? "on_hud" : "on_engine_curve";
         lua_getglobal(l, callback);
-        if (!lua_isfunction(l, -1) && !mod.camera && !mod.effects) return luaL_error(l, "expected function %s", callback);
+        if (!lua_isfunction(l, -1) && !mod.camera && !mod.effects && !mod.gtauto)
+            return luaL_error(l, "expected function %s", callback);
         lua_rawsetp(l, LUA_REGISTRYINDEX, &kMainCallback);
+        if (get(l).bindings) get(l).bindings->bind(l, mod);
         if (mod.effects) {
             lua_getglobal(l, "on_contact");
             if (!lua_isfunction(l, -1)) return luaL_error(l, "expected function on_contact");
@@ -848,6 +853,10 @@ struct Vm {
 
     static int invoke(lua_State* l) {
         auto& vm = get(l);
+        if (vm.pending) {
+            vm.running = vm.pending;
+            return vm.running->invoke(l, vm.mod);
+        }
         if (!vm.contacts.empty()) {
             for (const Contact& c : vm.contacts) {
                 lua_rawgetp(l, LUA_REGISTRYINDEX, &kContactCallback);
@@ -944,7 +953,9 @@ struct Host::Instance : Extension {
     bool stopped = false;
 };
 
-Host::Host() = default;
+OfflineCall* current_call(lua_State* l) { return Vm::get(l).running; }
+
+Host::Host(const GameBindings* bindings) : bindings_(bindings) {}
 Host::~Host() = default;
 
 void Host::set_language(std::string_view code) {
@@ -979,12 +990,10 @@ void Host::reload(const Vfs* vfs, const IniDocument& config, std::string_view di
         e.id = m.id;
         e.hook = m.overlay->hook;
         e.broadcast = m.overlay->broadcast;
-        e.director = m.overlay->director;
-        e.results = m.overlay->results;
-        e.camera = m.overlay->camera;
-        e.effects = m.overlay->effects;
+        static_cast<Permissions&>(e) = *m.overlay;
         e.after_finish = m.overlay->after_finish;
         e.error = m.overlay->error;
+        if (!bindings_ && e.gtauto) e.error = "This game does not support the requested menu hooks.";
         if (!e.error.empty()) continue;
         const auto file = File::open(m.root + "/" + m.overlay->script);
         if (!file || !file->size() || file->size() > kMaxSource) {
@@ -1001,9 +1010,12 @@ void Host::reload(const Vfs* vfs, const IniDocument& config, std::string_view di
         // An API 1 approval can never turn into a camera or file permission through
         // an edit to mod.ini. Reskinning a PNG doesn't change the executable permissions.
         if (e.broadcast) {
-            // (A camera mod's key differs, so its approval never carries over from a script without it.)
-            const std::string key = std::string("hud2:") + (e.director ? "1" : "0") + (e.results ? "1:" : "0:") +
-                                    (e.camera ? "camera:" : "") + (e.effects ? "effects:" : "") + e.digest;
+            // Every permission is in the key, so an approval never carries over to one that was not there. The first two
+            // have places of their own, as the approvals already given do.
+            std::string key = std::string("hud2:") + (e.director ? "1" : "0") + (e.results ? "1:" : "0:");
+            for (const Permission& p : permission_list())
+                if (e.*p.on && p.on != &Permissions::director && p.on != &Permissions::results) key += std::string(p.key) + ":";
+            key += e.digest;
             e.digest = sha256_hex({reinterpret_cast<const u8*>(key.data()), key.size()});
         }
         e.section = section_for(key, m.id);
@@ -1088,12 +1100,46 @@ bool Host::effects_active() const {
            std::any_of(mods_.begin(), mods_.end(), [](const auto& m) { return m->effects && m->active; });
 }
 
+bool Host::offline_active(bool Permissions::*permission) const {
+    return bindings_ && access(Hook::Hud, false) == net::HudPolicy::Full &&
+           std::any_of(mods_.begin(), mods_.end(), [permission](const auto& m) { return (*m).*permission && m->active; });
+}
+
+void Host::run_offline(bool Permissions::*permission, OfflineCall& call, std::string_view only) {
+    if (!offline_active(permission)) return;
+    for (auto& e : mods_) {
+        if (!((*e).*permission) || !e->active || (!only.empty() && e->id != only)) continue;
+        if (!e->vm) e->vm = std::make_unique<Vm>(*e, commands_, bindings_);
+        const auto start = commands_.size();
+        Vm& vm = *e->vm;
+        vm.feed = nullptr;
+        vm.pending = &call;
+        e->error = vm.call(nullptr, nullptr);
+        vm.pending = vm.running = nullptr;
+        commands_.resize(start);
+        call.finish(e->error.empty());
+        if (!e->error.empty()) {
+            e->active = false;
+            e->stopped = true;
+            e->vm.reset();
+            LOG_WARN("Overlay %s stopped: %s", e->id.c_str(), e->error.c_str());
+        }
+    }
+}
+
+std::shared_ptr<const PngImage> Host::find_image(std::string_view mod, std::string_view name) const {
+    for (const auto& e : mods_)
+        if (e->id == mod)
+            if (const auto it = e->images.find(name); it != e->images.end()) return it->second;
+    return nullptr;
+}
+
 std::span<const Emission> Host::contacts(std::span<const Contact> step) {
     emissions_.clear();
     if (step.empty() || !effects_active()) return {};
     for (auto& e : mods_) {
         if (!e->effects || !e->active) continue;
-        if (!e->vm) e->vm = std::make_unique<Vm>(*e, commands_);
+        if (!e->vm) e->vm = std::make_unique<Vm>(*e, commands_, bindings_);
         const auto start = commands_.size(), before = emissions_.size();
         Vm& vm = *e->vm;
         vm.feed = nullptr;
@@ -1208,7 +1254,7 @@ bool Host::camera(const Camera& in, CameraPose& out) {
         if (!e->camera || !e->active) continue;
         if (!e->vm) {
             LOG_INFO("Starting Lua overlay '%s' (%.12s)", e->id.c_str(), e->digest.c_str());
-            e->vm = std::make_unique<Vm>(*e, commands_);
+            e->vm = std::make_unique<Vm>(*e, commands_, bindings_);
         }
         const auto start = commands_.size();
         e->vm->opponents_available = true;
@@ -1298,7 +1344,7 @@ std::span<const Command> Host::run(Hook hook, const Hud* hud, const Graph* graph
         if (!shown && !(finish_event && e->broadcast)) continue;
         if (!e->vm) {
             LOG_INFO("Starting Lua overlay '%s' (%.12s)", e->id.c_str(), e->digest.c_str());
-            e->vm = std::make_unique<Vm>(*e, commands_);
+            e->vm = std::make_unique<Vm>(*e, commands_, bindings_);
         }
         const auto start = commands_.size();
         e->vm->opponents_available = policy == net::HudPolicy::Full;

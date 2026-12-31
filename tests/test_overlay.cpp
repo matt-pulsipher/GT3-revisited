@@ -59,7 +59,7 @@ struct Game {
 
 TEST(overlay_player_controls_match_the_requested_features) {
     overlay::Extension e;
-    auto action = [&] { return std::string_view(overlay::menu_labels(e).action); };
+    auto action = [&] { return overlay::menu_labels(e).action; };
     CHECK(action() == "Show during races");
     e.broadcast = true;
     CHECK(action() == "Show during races");
@@ -90,6 +90,40 @@ TEST(overlay_player_controls_match_the_requested_features) {
     mod.pcsx2_registered = false;
     mod.textures.emplace_back(0, "paint");
     CHECK(!overlay::standalone(mod));
+}
+
+// One switch allows all a mod asks for: the switch, the mod's page and the notice name each permission.
+TEST(overlay_permissions_are_all_listed) {
+    overlay::Extension e;
+    e.broadcast = true;
+    e.gtauto = e.results = e.camera = true;
+    CHECK(overlay::menu_labels(e).section == "GT Auto, cameras and results");
+    CHECK(overlay::menu_labels(e).action == "Allow GT Auto, cameras and results");
+    CHECK(e.permissions() == "Can offer to replace your current car for credits in GT Auto, change the camera's lens and position and replace your saved race "
+                             "report offline. Can also show race information.");
+    e.results = false;
+    CHECK(overlay::menu_labels(e).action == "Allow GT Auto changes and camera changes");
+    e.camera = false;
+    CHECK(overlay::menu_labels(e).action == "Allow GT Auto changes");
+    CHECK(e.permissions() == "Can offer to replace your current car for credits in GT Auto offline. Can also show race information.");
+    // Any mix: nothing asked for is left out, nothing else is named.
+    const auto list = overlay::permission_list();
+    for (unsigned mix = 0; mix < 1u << list.size(); ++mix) {
+        overlay::Extension m;
+        m.broadcast = true;
+        for (size_t i = 0; i < list.size(); ++i) m.*list[i].on = (mix >> i & 1) != 0;
+        const auto labels = overlay::menu_labels(m);
+        const std::string notice = m.permissions();
+        const bool several = (mix & (mix - 1)) != 0;
+        for (const auto& p : list) {
+            const std::string topic = std::string(p.topic).substr(1); // (its first letter may be a capital)
+            bool asked = false;
+            for (const auto& q : list) asked |= std::string_view(q.topic) == p.topic && m.*q.on;
+            if (several) CHECK((notice.find(p.ability) != notice.npos) == m.*p.on);
+            else if (m.*p.on) CHECK(notice == p.summary);
+            if (several || !asked) CHECK((labels.section.find(topic) != labels.section.npos) == asked);
+        }
+    }
 }
 
 TEST(overlay_manifest) {
@@ -1934,4 +1968,11 @@ TEST(overlay_contact_callback_scope) {
     m.host.observe({});
     m.host.draw(overlay::Hud{});
     CHECK(m.host.find("hud")->active && !m.host.find("outside")->active);
+}
+
+TEST(overlay_menu_hooks_require_game_support) {
+    Mods m;
+    m.add("menu", "function on_hud() end", "[extension]\napi=2\ntype=hud\ngtauto=on\n");
+    m.load();
+    CHECK(!m.host.find("menu")->available());
 }

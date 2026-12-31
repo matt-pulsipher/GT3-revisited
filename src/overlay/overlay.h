@@ -17,6 +17,8 @@
 #include <string_view>
 #include <vector>
 
+struct lua_State;
+
 namespace gt3r {
 class IniDocument;
 class Vfs;
@@ -28,8 +30,24 @@ class SoundQueue;
 
 enum class Hook { Hud, EngineCurve };
 
-struct Manifest {
-    bool broadcast = false, director = false, results = false, camera = false, effects = false;
+// What an API 2 script may do besides drawing race information.
+struct Permissions {
+    bool director = false, results = false, camera = false, effects = false, gtauto = false;
+};
+
+// A new permission needs its flag above and a row in permission_list (manifest.cpp). The key in [extension], the approval
+// and the texts the player reads come from there.
+struct Permission {
+    bool Permissions::*on;
+    const char* key;
+    const char *section, *action, *summary; // for a mod that asks for this alone
+    const char *topic, *change, *ability;   // in a list with others: "Cameras and ...", "Allow camera changes and ...", "Can switch views and ..."
+};
+std::span<const Permission> permission_list();
+std::string joined(std::span<const std::string_view> parts); // "a, b and c"
+
+struct Manifest : Permissions {
+    bool broadcast = false;
     bool after_finish = false; // keeps drawing for a while under the results (no extra access)
     std::map<std::string, std::string> images, sounds;
     Hook hook = Hook::Hud;
@@ -167,17 +185,17 @@ struct Command {
     std::shared_ptr<const PngImage> image = {};
 };
 
-struct Extension {
+struct Extension : Permissions {
     std::string id, section, digest, error;
     Hook hook = Hook::Hud;
     bool approved = false, active = false;
-    bool broadcast = false, director = false, results = false, camera = false, effects = false;
+    bool broadcast = false;
     std::map<std::string, std::shared_ptr<const PngImage>, std::less<>> images;
     std::map<std::string, std::string, std::less<>> sounds; // name -> host path
     std::string language = "en";
     bool muted = false; // the player turned this mod's sounds off
     bool after_finish = false;
-    const char* permissions() const;
+    std::string permissions() const; // everything the player allows, in words
     std::vector<ModSetting> settings;
     Bytes source;
     bool available() const { return !digest.empty(); }
@@ -185,10 +203,25 @@ struct Extension {
     void mute(IniDocument& config, bool on) const;
 };
 
+// Game code supplies its own Lua bindings. Callbacks are bound inside the VM's protected initialization.
+struct GameBindings {
+    void (*bind)(lua_State*, const Permissions&);
+};
+
+// A synchronous offline call. Only invoke() runs under Lua, so keep destructors outside it.
+// A failed mod loses just its own output. No call context survives the invocation.
+struct OfflineCall {
+    virtual int invoke(lua_State*, const Extension&) = 0;
+    virtual void finish(bool success) = 0;
+protected:
+    ~OfflineCall() = default;
+};
+OfflineCall* current_call(lua_State*);
+
 class Host {
 public:
-    Host();
-    ~Host();
+    explicit Host(const GameBindings* bindings = nullptr);
+    virtual ~Host();
     // Load metadata only. A script starts on the first eligible draw, never at mod installation.
     void reload(const Vfs* vfs, const IniDocument& config, std::string_view disc = {});
     const Extension* find(std::string_view id) const;
@@ -206,6 +239,7 @@ public:
     // Offline only. Submit the whole step together so callbacks share a resource budget.
     bool effects_active() const;
     std::span<const Emission> contacts(std::span<const Contact> step);
+    std::shared_ptr<const PngImage> find_image(std::string_view mod, std::string_view name) const;
     void begin_race(std::string_view data_dir = {});
     void observe(Race sample);
     unsigned hidden() const { return hidden_; }
@@ -216,7 +250,12 @@ public:
     std::span<const Command> draw(const Hud& hud, SoundQueue* sounds = nullptr);
     std::span<const Command> draw(const Graph& graph);
 
+protected:
+    bool offline_active(bool Permissions::*permission) const;
+    void run_offline(bool Permissions::*permission, OfflineCall& call, std::string_view only = {});
+
 private:
+    const GameBindings* bindings_;
     struct Instance;
     std::vector<std::unique_ptr<Instance>> mods_;
     std::vector<Command> commands_;
