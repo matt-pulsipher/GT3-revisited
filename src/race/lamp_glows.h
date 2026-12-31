@@ -132,6 +132,11 @@ public:
               const render::Frustum& fr, const Blocked& blocked, OcclusionHistory* hist = nullptr) const;
 
 private:
+    struct Kept {
+        const Lamp* lamp;
+        render::Vec3 v; // view space
+        float px, py;
+    };
     std::vector<std::vector<Lamp>> lists_; // GTFX lists, one per slot 1 node
     size_t count_ = 0;
     std::array<LampType, 8> types_{};
@@ -139,6 +144,7 @@ private:
     Flare flare_;
     render::SpriteTexture glow_; // stand-in when race/flare.bin is missing
     double time_ = 0;
+    mutable std::vector<Kept> kept_;
 };
 
 // Car lamp glows (GT3's car lamp pass; on courses with Env0 flag 0x8000,

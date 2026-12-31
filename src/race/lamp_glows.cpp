@@ -95,19 +95,25 @@ float directional_power(float d, int n) {
 template <class Pos>
 void add_projected(const Flare::Mesh& m, render::ScreenBatch& b, const render::Frustum& fr, const SDL_FRect& rect,
                    const std::array<float, 3>& col, float vis, float depth, const Pos& pos) {
-    std::vector<render::ScreenBatch::Vertex> verts;
-    verts.reserve(m.verts.size());
-    for (const Flare::Vertex& v : m.verts) {
+    render::ScreenBatch::Vertex sv_stack[64];
+    u32 idx_stack[128];
+    std::vector<render::ScreenBatch::Vertex> sv_heap;
+    std::vector<u32> idx_heap;
+    const size_t nv = m.verts.size(), ni = m.tris.size();
+    render::ScreenBatch::Vertex* verts = nv <= 64 ? sv_stack : (sv_heap.resize(nv), sv_heap.data());
+    u32* idx = ni <= 128 ? idx_stack : (idx_heap.resize(ni), idx_heap.data());
+    for (size_t k = 0; k < nv; ++k) {
+        const Flare::Vertex& v = m.verts[k];
         const std::array<float, 3> p = pos(v);
         const std::array<u8, 4> c = Flare::gs_color(v, col, vis);
-        render::ScreenBatch::Vertex sv;
+        render::ScreenBatch::Vertex& sv = verts[k];
         sv.x = fr.screen_x(p[0], p[2], rect.x, rect.w), sv.y = fr.screen_y(p[1], p[2], rect.y, rect.h);
+        sv.u = 0, sv.v = 0;
         for (int i = 0; i < 4; ++i) sv.rgba[i] = float(c[size_t(i)]) / 255.0f;
         sv.depth = depth;
-        verts.push_back(sv);
     }
-    std::vector<u32> idx(m.tris.begin(), m.tris.end());
-    b.add(nullptr, verts.data(), verts.size(), idx.data(), idx.size(), 2);
+    for (size_t k = 0; k < ni; ++k) idx[k] = u32(m.tris[k]);
+    b.add(nullptr, verts, nv, idx, ni, 2);
 }
 
 } // namespace
@@ -290,12 +296,9 @@ void LampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const render:
     // The lamps the original keeps this frame: the lists of the nodes visible from the
     // camera, in that order (every list without visibility data), at most 100 that pass the
     // screen test, whether or not they face the camera.
-    struct Kept {
-        const Lamp* lamp;
-        render::Vec3 v; // view space
-        float px, py;
-    };
-    std::vector<Kept> kept;
+    auto& kept = kept_;
+    kept.clear();
+    if (kept.capacity() < 100) kept.reserve(100);
     auto visit = [&](const std::vector<Lamp>& list) {
         for (const Lamp& l : list) {
             if (kept.size() >= 100) return;

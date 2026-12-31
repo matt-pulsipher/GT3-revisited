@@ -90,6 +90,7 @@ bool TyreSmoke::load(render::GpuContext& ctx, ByteSpan e, ByteSpan tex, const Lo
     m.meshes.push_back(std::move(mesh));
     m.compute_bounds();
     verts_ = m.meshes[0].vertices;
+    order_.reserve(puffs_.size());
     gpu_ = std::make_unique<render::GpuModel>(ctx, m);
     if (whole_) { // the mirror draws the puffs straight into its picture with ALPHA 0x44 (Env0 +0x918)
         m.meshes[0].primitives[0].flags =
@@ -167,17 +168,21 @@ void TyreSmoke::update(double dt) {
 void TyreSmoke::add_items(std::vector<render::DrawItem>& items, const render::Vec3& eye, const render::Vec3& right,
                           const render::Vec3& up, const View& view, bool mirror) {
     if (!gpu_) return;
-    std::vector<u32> order;
-    for (u32 i = 0; i < puffs_.size(); ++i)
-        if (puffs_[i].live && visible(view, render::dot(puffs_[i].pos - eye, view.forward), puffs_[i].size))
-            order.push_back(i);
-    if (order.empty()) return;
-    std::sort(order.begin(), order.end(), [&](u32 a, u32 b) {
-        return render::length(puffs_[a].pos - eye) > render::length(puffs_[b].pos - eye);
+    order_.clear();
+    for (u32 i = 0; i < puffs_.size(); ++i) {
+        const Puff& p = puffs_[i];
+        if (!p.live) continue;
+        const render::Vec3 d = p.pos - eye;
+        if (!visible(view, render::dot(d, view.forward), p.size)) continue;
+        order_.push_back({render::dot(d, d), i});
+    }
+    if (order_.empty()) return;
+    std::sort(order_.begin(), order_.end(), [](const std::pair<float, u32>& a, const std::pair<float, u32>& b) {
+        return a.first != b.first ? a.first > b.first : a.second < b.second;
     });
-    std::fill(verts_.begin(), verts_.end(), scene::Vertex{});
-    for (size_t q = 0; q < order.size(); ++q) {
-        const Puff& p = puffs_[order[q]];
+    std::fill(verts_.begin() + ptrdiff_t(order_.size() * kVerts), verts_.end(), scene::Vertex{});
+    for (size_t q = 0; q < order_.size(); ++q) {
+        const Puff& p = puffs_[order_[q].second];
         const Class& k = classes_[size_t(p.cls)];
         float a = std::min(1.0f, 1.99f * p.strength * p.weight * k.opacity * fog_share(view, render::dot(p.pos - eye, view.forward)));
         u32 rgb = u32(std::clamp(p.rgb[0], 0.0f, 1.0f) * 255) | u32(std::clamp(p.rgb[1], 0.0f, 1.0f) * 255) << 8 |
@@ -194,14 +199,14 @@ void TyreSmoke::add_items(std::vector<render::DrawItem>& items, const render::Ve
         const float cx[4] = {-1, 1, 1, -1}, cy[4] = {-1, -1, 1, 1};
         for (int c = 0; c < 4; ++c)
             quad[c] = {p.pos + ax * cx[c] + ay * cy[c], cx[c] < 0 ? u0 : u1, cy[c] < 0 ? 0.9922f : 0.0078f, a};
-        auto put = [&](int fan, const std::vector<V>& poly) {
+        auto put = [&](int fan, const V* poly, int count) {
             for (int i = 0; i < 5; ++i) {
-                const V& s = poly.empty() ? quad[0] : poly[size_t(std::min(i, int(poly.size()) - 1))];
+                const V& s = count == 0 ? quad[0] : poly[std::min(i, count - 1)];
                 scene::Vertex& v = verts_[q * kVerts + size_t(fan * 5 + i)];
                 v.pos[0] = s.pos.x, v.pos[1] = s.pos.y, v.pos[2] = s.pos.z;
-                v.normal[1] = 1;
+                v.normal[0] = 0, v.normal[1] = 1, v.normal[2] = 0;
                 v.uv[0] = s.u, v.uv[1] = s.v;
-                v.color = poly.empty() ? 0u : rgb | u32(std::clamp(s.a, 0.0f, 1.0f) * 255) << 24;
+                v.color = count == 0 ? 0u : rgb | u32(std::clamp(s.a, 0.0f, 1.0f) * 255) << 24;
             }
         };
         // GT3: puffs up to 3 m that cross the ground plane are split along it; the part below
@@ -211,27 +216,33 @@ void TyreSmoke::add_items(std::vector<render::DrawItem>& items, const render::Ve
         for (const V& c : quad) (c.pos.y >= g ? above : below) = true;
         crosses = above && below;
         if (p.size > 3.0f || !crosses || whole_ || mirror) {
-            put(0, {quad[0], quad[1], quad[2], quad[3]});
-            put(1, {});
+            put(0, quad, 4);
+            put(1, nullptr, 0);
             continue;
         }
-        std::vector<V> up_poly, down_poly;
+        V up_poly[5], down_poly[5];
+        int up_n = 0, down_n = 0;
         for (int i = 0; i < 4; ++i) {
             const V& A = quad[i];
             const V& B = quad[(i + 1) % 4];
             float da = A.pos.y - g, db = B.pos.y - g;
-            (da >= 0 ? up_poly : down_poly).push_back(A);
+            if (da >= 0) {
+                if (up_n < 5) up_poly[up_n++] = A;
+            } else {
+                if (down_n < 5) down_poly[down_n++] = A;
+            }
             if ((da >= 0) != (db >= 0)) {
                 float t = da / (da - db);
                 V m{A.pos + (B.pos - A.pos) * t, A.u + (B.u - A.u) * t, A.v + (B.v - A.v) * t, a};
-                up_poly.push_back(m);
-                down_poly.push_back(m);
+                if (up_n < 5) up_poly[up_n++] = m;
+                if (down_n < 5) down_poly[down_n++] = m;
             }
         }
-        for (V& d : down_poly) // fade from the line (alpha a) to 0 one puff-size below it
-            d.a = a * std::clamp(1.0f + (d.pos.y - g) / std::max(p.size, 1e-3f), 0.0f, 1.0f);
-        put(0, up_poly);
-        put(1, down_poly);
+        const float inv_sz = 1.0f / std::max(p.size, 1e-3f);
+        for (int i = 0; i < down_n; ++i) // fade from the line (alpha a) to 0 one puff-size below it
+            down_poly[i].a = a * std::clamp(1.0f + (down_poly[i].pos.y - g) * inv_sz, 0.0f, 1.0f);
+        put(0, up_poly, up_n);
+        put(1, down_poly, down_n);
     }
     render::GpuModel* gpu = mirror && gpu_blend_ ? gpu_blend_.get() : gpu_.get();
     gpu->update_vertices(verts_);
