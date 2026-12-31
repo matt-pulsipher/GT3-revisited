@@ -6,6 +6,7 @@
 #include "base/ee_math.h"
 #include "test_framework.h"
 
+#include <algorithm>
 #include <cmath>
 #include <random>
 #include <vector>
@@ -68,6 +69,77 @@ u32 operand(std::mt19937& rng, u32 near) {
     default: return (r & 0x80000000u) | (near & 0x7FFFFFFFu) | (rng() & 1);
     }
 }
+
+namespace reference {
+// The EE's multiplier tree and divider written out whole (ee_float.cpp has the rules they follow and works out only what the
+// result needs).
+inline void full_add(u64 a, u64 b, u64 c, u64& s, u64& k) { s = a ^ b ^ c, k = ((a & b) | (a & c) | (b & c)) << 1; }
+inline void compress42(u64 a, u64 b, u64 c, u64 d, u64& s, u64& k) {
+    u64 s1, c1;
+    full_add(b, c, d, s1, c1);
+    full_add(s1, a, c1, s, k);
+}
+u64 booth_tree_product(u64 x, u64 y) {
+    u64 r[13];
+    u64 plus_one = 0;
+    for (int i = 0; i < 13; ++i) {
+        const int lo = i ? int((y >> (2 * i - 1)) & 1) : 0;
+        const int d = -2 * int((y >> (2 * i + 1)) & 1) + int((y >> (2 * i)) & 1) + lo;
+        const u64 m = x * u64(d < 0 ? -d : d);
+        r[i] = (d < 0 ? ~m : m) << (2 * i);
+        if (d < 0) plus_one |= u64(1) << (2 * i);
+    }
+    for (int i = 0; i < 12; ++i) r[i + 1] |= plus_one & (u64(1) << (2 * i));
+    u64 s0, c0, s1, c1, s2, c2, s3, c3, s4, c4, s, c;
+    compress42(r[0], r[1], r[2], r[3], s0, c0);
+    compress42(r[4], r[5], r[6], r[7], s1, c1);
+    compress42(r[8], r[9], r[10], r[11], s2, c2);
+    compress42(s0, c0, s1, c1, s3, c3);
+    full_add(s2, c2, r[12], s4, c4);
+    compress42(s3, c3, s4, c4, s, c);
+    constexpr u64 kMask = (u64(1) << 48) - 1;
+    return ((((s & kMask) >> 16) + ((c & kMask) >> 16)) << 16) & kMask;
+}
+u32 srt_quotient(u32 x, u32 y) {
+    const u64 d = u64(y) << 1, nd = ~d; // 25 fraction bits; -d as ~d plus a carry-in
+    u64 s = x, c = 0, vs = s, vc = 0;   // x / 2
+    s64 q = 0;
+    for (int j = 0; j < 25; ++j) {
+        const u64 s2 = s << 1, c2 = c << 1, x2 = s2 ^ c2, a2 = s2 & c2;
+        const u32 top = u32((vs >> 23) + (vc >> 23)) & 7, low = u32((vs | vc) >> 22) & 1;
+        const u64 zero = 0 - u64((0xC001u >> (top * 2 + low)) & 1), neg = 0 - u64(top >> 2); // 0: top 0 with low 0, or top 7
+        const u64 plus = ~zero & ~neg, minus = ~zero & neg;
+        s = (x2 & zero) | ((x2 ^ nd) & plus) | ((x2 ^ d) & minus);
+        c = ((a2 << 1) & zero) | ((((a2 | (x2 & nd)) << 1) | 1) & plus) | (((a2 | (x2 & d)) << 1) & minus);
+        vs = (s2 & zero) | (s & ~zero), vc = (c2 & zero) | (c & ~zero);
+        q = q * 2 + s64(plus & 1) - s64(minus & 1);
+    }
+    return u32(u64(q) >> ((q >> 24) ? 1 : 0)) & 0xFFFFFFu;
+}
+u32 srt_root(u32 x, bool odd) {
+    constexpr u64 kAdder = ~u64(1); // the multiple's bits at the adder (not its 26th fraction bit)
+    u64 s = u64(x) << int(odd), c = 0, vs = s, vc = 0, root = 0; // x' / 2 and s at 26 fraction bits
+    for (int j = 0; j < 25; ++j) {
+        const u64 s2 = s << 1, c2 = c << 1, x2 = s2 ^ c2, a2 = s2 & c2;
+        const u64 step = u64(1) << (24 - j); // 2^-(j+2)
+        const u64 mp = ~(root + step) & kAdder, mn = (root - step) & kAdder; // -(s + step): complement plus a carry-in
+        const u32 top = u32((vs >> 24) + (vc >> 24)) & 7, low = u32((vs | vc) >> 23) & 1;
+        const u64 zero = 0 - u64((0xC001u >> (top * 2 + low)) & 1), neg = 0 - u64(top >> 2);
+        const u64 plus = ~zero & ~neg, minus = ~zero & neg;
+        s = (x2 & zero) | ((x2 ^ mp) & plus) | ((x2 ^ mn) & minus);
+        c = ((a2 << 1) & zero) | ((((a2 | (x2 & mp)) << 1) | 2) & plus) | (((a2 | (x2 & mn)) << 1) & minus);
+        vs = (s2 & zero) | (s & ~zero), vc = (c2 & zero) | (c & ~zero);
+        root += (2 * step) & plus, root -= (2 * step) & minus;
+    }
+    return u32(root >> 2) & 0xFFFFFFu;
+}
+
+// The mantissa of a's product, quotient or root (24 bits), a and b with their leading ones.
+u32 product(u32 x, u32 y) {
+    const u64 p = booth_tree_product(x, y);
+    return u32(p >> (23 + (p >> 47))) & 0xFFFFFFu;
+}
+} // namespace reference
 
 } // namespace
 
@@ -184,6 +256,29 @@ TEST(ee_float_ps2_known_results) {
     ee::Flags g;
     CHECK(ee::div(0x00000000u, 0x80000000u, &g) == 0xFFFFFFFFu && g.invalid);
     CHECK(ee::div(0x80000000u, 0x3F800000u) == 0x80000000u && ee::sqrt(0x80000000u) == 0);
+}
+
+// The digits left out change nothing: every square root's mantissa (of an even and an odd power), and products and quotients
+// of random mantissas, some with low bits 0 (constants) and some next to an exact result, against the units written out.
+TEST(ee_float_digits_match_reference) {
+    constexpr u32 kOne = 0x3F800000u, kTwo = 0x40000000u, kM = 0x7FFFFFu, kTop = 0x800000u;
+    int bad = 0;
+    for (u32 m = 0; m <= kM; ++m) {
+        bad += (ee::sqrt(kOne | m) & kM) != (reference::srt_root(kTop | m, false) & kM);
+        bad += (ee::sqrt(kTwo | m) & kM) != (reference::srt_root(kTop | m, true) & kM);
+    }
+    CHECK(bad == 0);
+    std::mt19937 rng(29);
+    for (int i = 0; i < 3000000; ++i) {
+        u32 x = (rng() & kM) | kTop, y = (rng() & kM) | kTop;
+        if (i % 4 == 1) y &= 0xFFFFFFu << (rng() % 24) | kTop;
+        if (i % 4 == 2) x &= 0xFFFFFFu << (rng() % 24) | kTop;
+        if (i % 4 == 3) x = std::min((reference::product(x, y) + rng() % 3) | kTop, kTop | kM); // (next to a multiple of y)
+        const u32 a = kOne | (x & kM), b = kOne | (y & kM);
+        bad += (ee::mul(a, b) & kM) != (reference::product(x, y) & kM);
+        if ((u64(x) << 24) % y != 0) bad += (ee::div(a, b) & kM) != (reference::srt_quotient(x, y) & kM); // (an exact one is chopped)
+    }
+    CHECK(bad == 0);
 }
 
 TEST(ee_float_fast_paths_match) {
