@@ -57,7 +57,9 @@ PS2.
   or a controller
 - Wheels with force feedback, DualSense adaptive triggers, Xbox impulse
   triggers, and every control remappable
-- Quick race: any event with any car, nothing to unlock. In a custom race you
+- Quick race: any event with any car, nothing to unlock. For races, choose
+  **Standing** from the grid, **Rolling** with a five-second run-up, or
+  **Default** for the event's original start. In a custom race you
   pick the track, the laps, up to 31 opponents with their cars, colors and
   skill, and your grid slot. Any car can race on any tires it has: stock,
   sports, a racing compound, simulation or the arcade's racing and drift sets.

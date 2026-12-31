@@ -122,6 +122,9 @@ void RaceScreen::resolve_suspended_launch() {
     const sim::exact::RaceRecord& rec = box.record;
     const race::suspend::ShellState shell = race::suspend::shell_from_launch_metadata(*box.launch);
     const size_t player = std::min<size_t>(box.context.player_entry_index, rec.entries.size() - 1);
+    // Keep the original Quick race start on retry without extending the checkpoint format.
+    if (launch_.request.practice && rec.kind == sim::exact::Conductor::SinglePlayer)
+        launch_.request.start_choice = recorded_start(rec.start_type, rec.rules[0]);
     preset_.course = rec.course;
     list_course(preset_.course);
     const std::string exact_car = db_.label(rec.entries[player].eq.car);
