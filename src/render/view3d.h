@@ -137,6 +137,9 @@ struct DrawOptions {
     // Large scenes (race): skip meshes whose bounding sphere is outside the
     // view frustum or further than `draw_distance` (0 = unlimited) from the eye.
     bool frustum_cull = false;
+    // Skip the primitives lying between the picture's samples (box_between_samples): they draw nothing. For a small
+    // picture, where most parts of a car some way off do. render_offscreen only.
+    bool sample_cull = false;
     float draw_distance = 0;
     // Draw blended primitives back to front (by mesh bounding-sphere centre)
     // instead of in model order.
@@ -525,6 +528,11 @@ struct DrawItem {
 // GT3's far plane (DrawOptions::far_clip) as an item's depth from the eye: 1 / (modelview_scale x
 // depth_scale) times as far (the backdrop's 0.01 puts it 100 times as far); 0 for none.
 float item_far(const DrawItem& item, const DrawOptions& opt);
+
+// Whether a box (its centre, half its sides) lies wholly between the samples of a w x h picture drawn by `mvp`, on one
+// axis at least: `samples` a pixel at the standard places (one: the middle of the pixel; else on each axis one every
+// 1 / samples of it). A sixteenth of a pixel to spare for the GPU's rounding of the corners.
+bool box_between_samples(const Mat4& mvp, const Vec3& center, const Vec3& half, int w, int h, int samples);
 
 class View3D {
 public:
@@ -983,6 +991,7 @@ private:
         int w = 0, h = 0, samples = 0;
     };
     Offscreen offscreen_[4];
+    int offscreen_w_ = 0, offscreen_h_ = 0; // the size of the one being drawn (render_offscreen); else 0
     Offscreen direct_; // draw_to's multisampled colour and depth (no colour of its own)
     void offscreen_targets(const Offscreen& o, SDL_GPUTexture* target, const DrawOptions& opt, SDL_GPUColorTargetInfo& ct,
                            SDL_GPUDepthStencilTargetInfo& dt) const;

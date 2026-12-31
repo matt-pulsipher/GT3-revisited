@@ -1092,3 +1092,65 @@ TEST(render_region_uv_border_and_anisotropy) {
     CHECK(std::strstr(render::shaders::model_frag_plain_msl, "gradient2d(") != nullptr);
     CHECK(std::strstr(render::shaders::model_frag_msl, "gradient2d(") != nullptr);
 }
+
+// DrawOptions::sample_cull: a box said to lie between a picture's samples has none on any triangle within it.
+TEST(render_box_between_samples) {
+    // The standard sample places, in sixteenths of a pixel (Vulkan's, Metal's and Direct3D's).
+    const std::vector<std::vector<std::array<int, 2>>> places = {
+        {{8, 8}},
+        {{12, 12}, {4, 4}},
+        {{6, 2}, {14, 6}, {2, 10}, {10, 14}},
+        {{9, 5}, {7, 11}, {13, 9}, {5, 3}, {3, 13}, {1, 7}, {11, 15}, {15, 1}}};
+    const int w = 128, h = 64;
+    const Mat4 view = look_at({0, 3, 0}, {0, 0, -20}, {0, 1, 0}), vp = perspective(0.9f, 2.0f, 0.1f, 2000.0f) * view;
+    std::mt19937 rng(7);
+    auto real = [&](float a, float b) { return a + (b - a) * float(rng() % 100000) / 100000.0f; };
+    int between = 0, over = 0;
+    for (int n = 0; n < 40000; ++n) {
+        const float far = real(2, 400);
+        const Vec3 c{real(-0.6f, 0.6f) * far, real(-0.3f, 0.3f) * far, -far};
+        const Vec3 half{real(0, 0.6f), real(0, 0.6f), real(0, 0.6f)};
+        const size_t set = size_t(rng() % 4);
+        if (!box_between_samples(vp, c, half, w, h, 1 << set)) {
+            ++over;
+            continue;
+        }
+        ++between;
+        // Its corners' triangles, on the picture.
+        float p[8][2];
+        for (int i = 0; i < 8; ++i) {
+            const float x = c.x + ((i & 1) ? half.x : -half.x), y = c.y + ((i & 2) ? half.y : -half.y), z = c.z + ((i & 4) ? half.z : -half.z);
+            const float cw = vp.at(3, 0) * x + vp.at(3, 1) * y + vp.at(3, 2) * z + vp.at(3, 3);
+            CHECK(cw > 0);
+            p[i][0] = ((vp.at(0, 0) * x + vp.at(0, 1) * y + vp.at(0, 2) * z + vp.at(0, 3)) / cw * 0.5f + 0.5f) * float(w);
+            p[i][1] = (0.5f - (vp.at(1, 0) * x + vp.at(1, 1) * y + vp.at(1, 2) * z + vp.at(1, 3)) / cw * 0.5f) * float(h);
+        }
+        for (int a = 0; a < 8; ++a)
+            for (int b = a + 1; b < 8; ++b)
+                for (int d = b + 1; d < 8; ++d) {
+                    const float* t[3] = {p[a], p[b], p[d]};
+                    const int x0 = int(std::floor(std::min({t[0][0], t[1][0], t[2][0]}))), x1 = int(std::floor(std::max({t[0][0], t[1][0], t[2][0]})));
+                    const int y0 = int(std::floor(std::min({t[0][1], t[1][1], t[2][1]}))), y1 = int(std::floor(std::max({t[0][1], t[1][1], t[2][1]})));
+                    for (int y = y0; y <= y1; ++y)
+                        for (int x = x0; x <= x1; ++x)
+                            for (const auto& s : places[set]) {
+                                const float sx = float(x) + float(s[0]) / 16, sy = float(y) + float(s[1]) / 16;
+                                int left = 0, right = 0;
+                                for (int e = 0; e < 3; ++e) {
+                                    const float* u = t[e];
+                                    const float* v = t[(e + 1) % 3];
+                                    const float side = (v[0] - u[0]) * (sy - u[1]) - (v[1] - u[1]) * (sx - u[0]);
+                                    left += side > 0, right += side < 0;
+                                }
+                                if ((left == 0) != (right == 0)) {
+                                    CHECK(!"a sample on a triangle of a box said to lie between them");
+                                    return;
+                                }
+                            }
+                }
+    }
+    CHECK(between > 1000 && over > 1000);
+    // By the eye or behind it: never said to.
+    CHECK(!box_between_samples(vp, {0, 3, 0}, {0.01f, 0.01f, 0.01f}, w, h, 1));
+    CHECK(!box_between_samples(vp, {0, 3, 20}, {0.01f, 0.01f, 0.01f}, w, h, 1));
+}

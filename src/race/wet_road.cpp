@@ -232,6 +232,7 @@ render::DrawOptions WetRoad::buffer_options(const render::DrawOptions& main) con
     o.fixed_width = o.fixed_height = 0;
     o.cull = render::CullMode::None; // pre-mirrored scenery and mirrored cars
     o.quantize_rgb5 = false;
+    o.sample_cull = true; // (most parts of the cars further off)
     // The buffer's fog: Env0 +0xC40 (the +0x60 layout; b >= 1 = none).
     o.fog = p_.fog_b < 1.0f;
     o.fog_gt3 = true;
@@ -331,7 +332,7 @@ bool WetRoad::mask_visible(const render::Mat4& view, const render::Mat4& proj, c
 
 void WetRoad::add_frame_items(std::vector<render::DrawItem>& items, const render::Mat4& view, const render::Frustum& fr,
                               SDL_GPUTexture* buffer) {
-    if (!reflection_ || !buffer) return;
+    if (!reflection_) return;
     FrameQuads& q = frame_quads(fr);
     render::Mat4 cam = render::inverse(view); // camera -> world
     if (mask_) { // (without slot 13 the frame alpha the scenery left is the weight)
@@ -339,12 +340,14 @@ void WetRoad::add_frame_items(std::vector<render::DrawItem>& items, const render
         clr.in_order = clr.frame_alpha = true;
         clr.wet_stencil = 1;
         items.push_back(clr);
+        if (!buffer) return;
         render::DrawItem mk{mask_.get(), {}, 0};
         mk.in_order = mk.frame_alpha = mk.guard_band = true;
         mk.wet_stencil = 2;
         mk.nodes = mask_vis_.visible(cam.at(0, 3), cam.at(1, 3), cam.at(2, 3)); // (the camera's position)
         items.push_back(mk);
     }
+    if (!buffer) return;
     render::DrawItem comp{q.frame.get(), cam, 0};
     comp.in_order = true;
     comp.texture = buffer;
