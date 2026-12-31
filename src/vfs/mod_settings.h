@@ -18,7 +18,7 @@ struct ModSetting {
     std::string default_value{};
     enum class Kind { Number, Toggle, Slider, Choice };
     Kind kind = Kind::Number;
-    std::string label{}, shader{};
+    std::string label{}, shader{}, sound{};
     std::vector<std::string> options{};
     double minimum = 0, maximum = 1, step = 1;
     bool custom() const { return kind != Kind::Number; }

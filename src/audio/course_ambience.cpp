@@ -125,8 +125,9 @@ bool CourseAmbiencePlayer::load(const std::vector<std::shared_ptr<const sound::I
                                 const std::vector<sound::SoundEffect>& effects) {
     auto set = [&](LoopEffect& fx, const char* name, int sel) {
         int b = 0, r = 0;
-        if (!name || !LoopEffect::resolve(effects, name, sel, b, r) || size_t(b) >= banks.size()) return false;
-        fx.set(banks[size_t(b)], r);
+        float gain = 1;
+        if (!name || !LoopEffect::resolve(effects, name, sel, b, r, &gain) || size_t(b) >= banks.size()) return false;
+        fx.set(banks[size_t(b)], r, gain);
         return fx.valid();
     };
     bool ok = true;

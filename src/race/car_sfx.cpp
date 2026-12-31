@@ -123,10 +123,11 @@ bool CarSfx::bind(const std::vector<std::shared_ptr<const sound::InstBank>>& ban
     bool all = true;
     for (int l = 0; l < kTyreLoops; ++l) {
         int bank = -1, region = -1;
-        bool ok = LoopEffect::resolve(index, tyre_loop_effect(TyreLoop(l)), 0, bank, region) && bank >= 0 &&
+        float gain = 1;
+        bool ok = LoopEffect::resolve(index, tyre_loop_effect(TyreLoop(l)), 0, bank, region, &gain) && bank >= 0 &&
                   size_t(bank) < banks.size() && banks[size_t(bank)];
         all = all && ok;
-        for (auto& wheel : loops_) wheel[size_t(l)].set(ok ? banks[size_t(bank)] : nullptr, region);
+        for (auto& wheel : loops_) wheel[size_t(l)].set(ok ? banks[size_t(bank)] : nullptr, region, gain);
     }
     return all;
 }
@@ -169,10 +170,12 @@ void CarSfx::update(RaceSfx& sfx, VoiceMixer& mixer, const Step& st) {
         float left = p.left, right = p.right;
         surround_signs(mixer, mood_cue_, p, left, right);
         int bank = -1, region = -1;
-        if (const char* name = mood_effect(st.state->special.mood_new); name && LoopEffect::resolve(sfx.index(), name, 0, bank, region)) {
+        float gain = 1;
+        if (const char* name = mood_effect(st.state->special.mood_new);
+            name && LoopEffect::resolve(sfx.index(), name, 0, bank, region, &gain)) {
             mood_.stop(mixer);
             const auto& banks = sfx.banks();
-            mood_.set(bank >= 0 && size_t(bank) < banks.size() ? banks[size_t(bank)] : nullptr, region);
+            mood_.set(bank >= 0 && size_t(bank) < banks.size() ? banks[size_t(bank)] : nullptr, region, gain);
             mood_.restart(mixer, left, right, 1.0f, p.priority);
         } else {
             mood_.follow(mixer, left, right, 1.0f, p.priority);
@@ -235,10 +238,11 @@ bool CarExtraSounds::bind(const std::vector<std::shared_ptr<const sound::InstBan
     const char* names[kLoops] = {car_sound::kWhine, car_sound::kTurboSpool, car_sound::kInCar};
     for (size_t l = 0; l < size_t(kLoops); ++l) {
         int bank = -1, region = -1;
-        bool ok = LoopEffect::resolve(index, names[l], 0, bank, region) && bank >= 0 && size_t(bank) < banks.size() &&
+        float gain = 1;
+        bool ok = LoopEffect::resolve(index, names[l], 0, bank, region, &gain) && bank >= 0 && size_t(bank) < banks.size() &&
                   banks[size_t(bank)];
         all = all && ok;
-        loops_[l].set(ok ? banks[size_t(bank)] : nullptr, region);
+        loops_[l].set(ok ? banks[size_t(bank)] : nullptr, region, gain);
     }
     return all;
 }

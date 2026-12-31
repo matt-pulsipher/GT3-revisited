@@ -405,12 +405,15 @@ TEST(mod_settings_invalid_schema_and_injection) {
          {"type = command\ndefault = on", "type = toggle\ndefault = yes", "type = choice\noptions = A, A\ndefault = A",
           "type = choice\noptions = A, B\ndefault = C", "type = slider\nmin = 0\nmax = 1\nstep = 0\ndefault = 0",
           "type = slider\nmin = 0\nmax = 1\nstep = 0.1\ndefault = nan", "type = toggle\ndefault = on\nvalue = off\nvalue = on",
+          "type = toggle\ndefault = on\nsound = turbine2", "type = slider\nmin = 0\nmax = 101\ndefault = 0\nsound = cursor",
           "type = toggle\ndefault = on\nshader = strength"}) {
         CHECK(refused([&] { mod_options(IniDocument::parse(ini + "[setting.a]\n" + prop)); }));
     }
     std::string many;
-    for (int i = 0; i < 33; ++i)
+    for (int i = 0; i < 64; ++i)
         many += "[setting.a" + std::to_string(i) + "]\ntype=toggle\ndefault=on\n";
+    CHECK(mod_options(IniDocument::parse(many)).size() == 64);
+    many += "[setting.extra]\ntype=toggle\ndefault=on\n";
     CHECK(refused([&] { mod_options(IniDocument::parse(many)); }));
 }
 

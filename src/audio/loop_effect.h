@@ -19,7 +19,7 @@ namespace gt3r {
 
 class LoopEffect {
 public:
-    void set(std::shared_ptr<const sound::InstBank> bank, int region);
+    void set(std::shared_ptr<const sound::InstBank> bank, int region, float gain = 1);
     bool valid() const { return bank_ && region_ >= 0; }
 
     // l, r: side gains (1 = the region's full volume, negative inverts); pitch: multiplier;
@@ -38,7 +38,7 @@ public:
     // Region of a named se.inf effect: sel 0/1 = its first region, 2 = its
     // last (the right half of the stereo pairs), as the game selects them.
     static bool resolve(const std::vector<sound::SoundEffect>& effects, const std::string& name, int sel, int& bank,
-                        int& region);
+                        int& region, float* gain = nullptr);
 
 private:
     void send(VoiceMixer& mixer, float l, float r, float pitch, int priority, bool key);
@@ -46,6 +46,7 @@ private:
     std::shared_ptr<const sound::InstBank> bank_;
     int region_ = -1;
     VoiceId voice_;
+    float gain_ = 1;
 };
 
 } // namespace gt3r
