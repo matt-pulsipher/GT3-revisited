@@ -63,4 +63,71 @@ RoadShade road_shade(const course::Road& road, float x, float z, float y_max, bo
     return out;
 }
 
+RoadSunMap road_sun_map(const course::Road& road) {
+    // On point-light courses A indexes a lamp. Skip incomplete triangles and
+    // those in full sun: they have no shade to cast onto the road highlight.
+    if ((road.header_flag >> 8) != 0) return {};
+    auto shaded = [](const course::RoadSegment& s, const course::RoadTriangle& t) {
+        const auto last = std::max({t.a, t.b, t.c});
+        if (last >= s.vertices.size() || last >= s.vertex_attrs.size()) return false;
+        auto lit = [&](u16 i) { return (s.vertex_attrs[i] & 0xffff) == 0xffff; };
+        return !lit(t.a) || !lit(t.b) || !lit(t.c);
+    };
+    // Bound world coordinates before converting to texels and signed centimetres.
+    constexpr float limit = 100000;
+    float x0 = limit, z0 = limit, x1 = -limit, z1 = -limit;
+    for (const auto& s : road.segments)
+        for (const auto& t : s.triangles) {
+            if (!shaded(s, t)) continue;
+            for (auto i : {t.a, t.b, t.c}) {
+                const auto& v = s.vertices[i];
+                if (!(std::fabs(v.x) < limit && std::fabs(v.z) < limit && std::fabs(v.y) < 327.0f)) return {};
+                x0 = std::min(x0, v.x), z0 = std::min(z0, v.z);
+                x1 = std::max(x1, v.x), z1 = std::max(z1, v.z);
+            }
+        }
+    if (x1 <= x0 || z1 <= z0) return {};
+    RoadSunMap map;
+    map.x = std::floor(x0) - 1;
+    map.z = std::floor(z0) - 1;
+    map.width = int(std::ceil(x1) - map.x) + 1;
+    map.height = int(std::ceil(z1) - map.z) + 1;
+    // Bound both the allocation and the raster work on custom courses.
+    if (map.width > 4096 || map.height > 4096 || map.width * map.height > 2048 * 2048) return {};
+    map.rgba.resize(size_t(map.width) * size_t(map.height));
+    int budget = 16 * 1024 * 1024;
+    for (const auto& s : road.segments)
+        for (const auto& t : s.triangles) {
+            if (!shaded(s, t)) continue;
+            const auto &a = s.vertices[t.a], &b = s.vertices[t.b], &c = s.vertices[t.c];
+            const int left = int(std::min({a.x, b.x, c.x}) - map.x);
+            const int right = int(std::max({a.x, b.x, c.x}) - map.x);
+            const int top = int(std::min({a.z, b.z, c.z}) - map.z);
+            const int bottom = int(std::max({a.z, b.z, c.z}) - map.z);
+            budget -= (right - left + 1) * (bottom - top + 1);
+            if (budget < 0) return {};
+            for (int z = top; z <= bottom; ++z)
+                for (int x = left; x <= right; ++x) {
+                    float y = 0;
+                    RoadShade sample;
+                    test(s, t, map.x + float(x) + 0.5f, map.z + float(z) + 0.5f, 328.0f, y, sample);
+                    if (!sample.hit) continue;
+                    const u32 shade = u32(std::round(255 * std::clamp(1 - sample.a, 0.0f, 1.0f)));
+                    if (!shade) continue;
+                    const u32 h = u32(std::round(y * 100) + 32768);
+                    u32& pixel = map.rgba[size_t(z * map.width + x)];
+                    if (pixel) {
+                        // Overlapping strips of the same road use the top surface,
+                        // like road_shade. Between decks keep the lower road.
+                        // Within one centimetre keep the stronger shade.
+                        const int delta_cm = int(h) - int((pixel >> 8) & 0xffff);
+                        if (delta_cm >= 100 || (delta_cm < 0 && delta_cm > -100)) continue;
+                        if (delta_cm == 0 && shade <= (pixel & 255)) continue;
+                    }
+                    pixel = shade | (h << 8) | 0xff000000u;
+                }
+        }
+    return map;
+}
+
 } // namespace gt3r::race

@@ -1640,6 +1640,12 @@ size_t RaceScreen::add_wet_road(const render::Vec3& eye, const render::Mat4& vie
     return frame.size();
 }
 
+bool RaceScreen::night_for_passes() const {
+    const SunParams& e = sun_.params();
+    return race::night_course(lamps_.count(), car_lamps_.active() || point_lights_.active(), e.enabled,
+                              e.light_diffuse.data(), e.light_ambient.data());
+}
+
 void RaceScreen::decide_passes(App& app, bool flat_view) {
     PassesFrame& p = passes_frame_;
     p = {};
@@ -1650,10 +1656,7 @@ void RaceScreen::decide_passes(App& app, bool flat_view) {
     p.full = passes_.full();
     p.spray = passes_.volumetric_spray && vol_spray_.loaded();
     p.cars = p.full || p.spray;
-    // GT3's courses at night: the cars' lamps lit (Env0), or the course's point lights.
-    const SunParams& e = sun_.params();
-    p.night = race::night_course(lamps_.count(), car_lamps_.active() || point_lights_.active(), e.enabled,
-                                 e.light_diffuse.data(), e.light_ambient.data());
+    p.night = night_for_passes();
     p.shadow_maps = p.full && !p.night && shadows_on_ && shadow_params().enabled;
 }
 
@@ -1674,6 +1677,11 @@ void RaceScreen::apply_passes(render::DrawOptions& o, const render::Vec3& focus,
     passes_.apply(c);
     c.tier4 = p.spray;
     c.night_course = p.night;
+    if (p.full && !p.night && road_sun_.gpu()) {
+        c.road_sun = road_sun_.gpu();
+        c.road_sun_x = road_sun_x_;
+        c.road_sun_z = road_sun_z_;
+    }
     c.on_board = on_board;
     // The replays' depth of field (apply_depth_of_field) drawn by the passes' bokeh one with Full.
     c.bokeh_dof = p.full && o.dof.on;

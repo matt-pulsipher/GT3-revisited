@@ -139,6 +139,7 @@ struct LightingUBO {
     float car_occ[6][4];
     float src_uv_scale[4];
     float rt_info[4];
+    float road_sun[4];
 };
 
 constexpr int kMaxRtLights = 16;
@@ -569,8 +570,8 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     vs_shadow_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_shadow_vert), true, 0, 1);
     fs_shadow_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_shadow_frag), false, 1, 1);
     fs_shadow_eval_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_shadow_eval_frag), false, 5, 1);
-    fs_lighting_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_lighting_frag), false, 10, 1);
-    fs_lighting_nort_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_lighting_nort_frag), false, 10, 1);
+    fs_lighting_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_lighting_frag), false, 11, 1);
+    fs_lighting_nort_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_lighting_nort_frag), false, 11, 1);
     fs_ssgi_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_ssgi_frag), false, 4, 1);
     fs_gtao_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_gtao_frag), false, 2, 1);
     vs_veil_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_veil_vert), true, 0, 1);
@@ -2208,13 +2209,18 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         SDL_GPUTexture* alb_b = aux_alb_ ? aux_alb_ : ctx_.white_texture();
         SDL_GPUTexture* env_b = opt.env_cube ? opt.env_cube : dummy_cube_;
 
-        SDL_GPUTextureSamplerBinding tbs[10]{
+        SDL_GPUTextureSamplerBinding tbs[11]{
             {scene_src, lin_clamp}, {dn_b, lin_clamp}, {vm_b, lin_clamp}, {alb_b, lin_clamp},
             {shadow_tex, lin_clamp}, {env_b, cube_samp}, {depth_b, nearest_clamp_}, {light_mask_b, nearest_clamp_},
-            {rt_light_vis_b, nearest_clamp_}, {rt_refl_b, lin_clamp}};
-        SDL_BindGPUFragmentSamplers(p, 0, tbs, 10);
+            {rt_light_vis_b, nearest_clamp_}, {rt_refl_b, lin_clamp}, {ci.road_sun ? ci.road_sun : dummy_black_, lin_clamp}};
+        SDL_BindGPUFragmentSamplers(p, 0, tbs, 11);
 
         LightingUBO u{};
+        if (ci.road_sun) {
+            u.road_sun[0] = ci.road_sun_x;
+            u.road_sun[1] = ci.road_sun_z;
+            u.road_sun[2] = 1.0f;
+        }
         u.inv_view = inv_view;
         u.proj = proj;
         const int n_cars_occ = std::clamp(ci.car_shade_count, 0, 6);
