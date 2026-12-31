@@ -128,7 +128,8 @@ struct CinemaOptions {
     bool wet_road = false;
     bool night_course = false;
     SDL_GPUTexture* road_sun = nullptr; // race-owned RoadSunMap, daylight only
-    float road_sun_x = 0, road_sun_z = 0; // world corner, one metre per texel
+    float road_sun_x = 0, road_sun_z = 0; // world corner
+    float road_sun_scale = 1; // texels per metre
     bool on_board = false; // an on-board camera: motion blur's shutter shorter and its streaks capped lower
     bool has_shadow_dir = false;
     Vec3 shadow_dir{0.4f, 0.8f, 0.4f}; // toward the sun, from the course's own shadows, so the cars' fall the same way

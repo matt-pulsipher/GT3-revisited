@@ -2142,6 +2142,9 @@ TEST(race_road_sun_map) {
     road.segments[0].vertex_attrs[0] = 0;
     road.segments[0].vertices[1].x = 10000; // oversize course
     CHECK(road_sun_map(road).rgba.empty());
+    const auto large = road_sun_map(road, 4);
+    CHECK(large.metres_per_texel == 3 && large.width <= 4096 && large.height == 4);
+    CHECK(!large.rgba.empty() && (large.rgba[size_t(large.width + 1)] & 255) > 0);
 }
 
 TEST(race_road_sun_map_disc) {

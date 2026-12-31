@@ -2219,7 +2219,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         if (ci.road_sun) {
             u.road_sun[0] = ci.road_sun_x;
             u.road_sun[1] = ci.road_sun_z;
-            u.road_sun[2] = 1.0f;
+            u.road_sun[2] = ci.road_sun_scale;
         }
         u.inv_view = inv_view;
         u.proj = proj;

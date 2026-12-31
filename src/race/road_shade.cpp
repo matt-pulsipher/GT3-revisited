@@ -63,7 +63,7 @@ RoadShade road_shade(const course::Road& road, float x, float z, float y_max, bo
     return out;
 }
 
-RoadSunMap road_sun_map(const course::Road& road) {
+RoadSunMap road_sun_map(const course::Road& road, int max_metres_per_texel) {
     // On point-light courses A indexes a lamp. Skip incomplete triangles and
     // those in full sun: they have no shade to cast onto the road highlight.
     if ((road.header_flag >> 8) != 0) return {};
@@ -88,29 +88,35 @@ RoadSunMap road_sun_map(const course::Road& road) {
         }
     if (x1 <= x0 || z1 <= z0) return {};
     RoadSunMap map;
-    map.x = std::floor(x0) - 1;
-    map.z = std::floor(z0) - 1;
-    map.width = int(std::ceil(x1) - map.x) + 1;
-    map.height = int(std::ceil(z1) - map.z) + 1;
-    // Bound both the allocation and the raster work on custom courses.
-    if (map.width > 4096 || map.height > 4096 || map.width * map.height > 2048 * 2048) return {};
+    // Use the finest spacing that fits. Bound memory and work on custom courses.
+    float step = 1;
+    for (;; ++map.metres_per_texel) {
+        step = float(map.metres_per_texel);
+        map.x = std::floor(x0) - step;
+        map.z = std::floor(z0) - step;
+        map.width = int(std::ceil((x1 - map.x) / step)) + 1;
+        map.height = int(std::ceil((z1 - map.z) / step)) + 1;
+        if (map.width <= 4096 && map.height <= 4096 && map.width * map.height <= 2048 * 2048) break;
+        if (map.metres_per_texel >= max_metres_per_texel) return {};
+    }
     map.rgba.resize(size_t(map.width) * size_t(map.height));
     int budget = 16 * 1024 * 1024;
     for (const auto& s : road.segments)
         for (const auto& t : s.triangles) {
             if (!shaded(s, t)) continue;
             const auto &a = s.vertices[t.a], &b = s.vertices[t.b], &c = s.vertices[t.c];
-            const int left = int(std::min({a.x, b.x, c.x}) - map.x);
-            const int right = int(std::max({a.x, b.x, c.x}) - map.x);
-            const int top = int(std::min({a.z, b.z, c.z}) - map.z);
-            const int bottom = int(std::max({a.z, b.z, c.z}) - map.z);
+            const int left = int((std::min({a.x, b.x, c.x}) - map.x) / step);
+            const int right = int((std::max({a.x, b.x, c.x}) - map.x) / step);
+            const int top = int((std::min({a.z, b.z, c.z}) - map.z) / step);
+            const int bottom = int((std::max({a.z, b.z, c.z}) - map.z) / step);
             budget -= (right - left + 1) * (bottom - top + 1);
             if (budget < 0) return {};
             for (int z = top; z <= bottom; ++z)
                 for (int x = left; x <= right; ++x) {
                     float y = 0;
                     RoadShade sample;
-                    test(s, t, map.x + float(x) + 0.5f, map.z + float(z) + 0.5f, 328.0f, y, sample);
+                    test(s, t, map.x + (float(x) + 0.5f) * step, map.z + (float(z) + 0.5f) * step,
+                         328.0f, y, sample);
                     if (!sample.hit) continue;
                     const u32 shade = u32(std::round(255 * std::clamp(1 - sample.a, 0.0f, 1.0f)));
                     if (!shade) continue;
