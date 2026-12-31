@@ -853,6 +853,121 @@ TEST(overlay_race_feed_events_and_intervals) {
     CHECK(json::Value::parse(feed.summary())["results"][size_t(0)]["lap_times"].size() == 0);
 }
 
+TEST(overlay_section_events) {
+    overlay::RaceFeed feed;
+    auto r = sample_race();
+    r.session.sections = 3;
+    auto& me = r.standings[1];
+    auto step = [&](double t, int section = 0, double at = -1, int lap = 1) {
+        r.elapsed = t;
+        me.section = section, me.section_lap = section ? lap : 0, me.section_time = at;
+        feed.observe(r, true);
+    };
+    auto sections = [&] {
+        return std::count_if(feed.events().begin(), feed.events().end(), [](const auto& e) { return std::string_view(e.type) == "section"; });
+    };
+    step(0);
+    step(27.3, 1, 27.233);
+    step(27.3, 1, 27.233); // the same step sampled again
+    step(27.4);
+    CHECK(sections() == 1);
+    const auto& e = feed.events().back();
+    CHECK(e.id == 2 && e.section == 1 && e.lap == 1 && e.lap_time == 27.233);
+    feed.consume();
+    step(20); // a rewind, then the same crossing once more
+    step(27.3, 1, 27.233);
+    CHECK(sections() == 1);
+    feed.consume();
+    step(27.4);
+    step(49.5, 2, 49.466);
+    me.laps = 1, me.last_lap = 65;
+    step(65);
+    CHECK(sections() == 1 && std::string_view(feed.events().back().type) == "lap");
+    feed.consume();
+    r.mode = overlay::Mode::Replay;
+    step(65);
+    step(300, 1, 27); // a seek landing on a split point
+    CHECK(sections() == 0);
+    // Player only: the local entry's own times, nobody else's.
+    r = sample_race();
+    r.online = true;
+    feed.observe(r, false);
+    for (auto& car : r.standings) car.section = car.section_lap = 1, car.section_time = 20 + car.id;
+    r.elapsed = 22;
+    feed.observe(r, false);
+    CHECK(sections() == 1 && feed.events().back().id == 1 && feed.events().back().lap_time == 22);
+}
+
+TEST(overlay_session_fields) {
+    Mods m;
+    m.add("s", R"(
+        function on_hud(f)
+            local s, e = f.session, f.events[#f.events]
+            if f.elapsed == 0 then
+                assert(s.kind=="unknown" and not s.targets and not s.cones and not s.cones_total)
+                assert(not s.sections and s.wrong_way==false and s.penalty_left==nil)
+            else
+                assert(s.kind=="license" and s.targets.gold==60.5 and s.targets.silver==62 and s.targets.bronze==nil)
+                assert(s.cones==0 and s.cones_total==100 and s.sections==3 and s.wrong_way and s.penalty_left==0)
+                assert(e.type=="section" and e.id==2 and e.section==1 and e.lap==1 and e.lap_time==27.25)
+            end
+            draw.rect(0,0,1,1)
+        end)", "[extension]\napi=2\ntype=hud\n");
+    m.add("old", "function on_hud(f) assert(f.session==nil and f.events==nil) draw.rect(0,0,1,1) end");
+    m.load();
+    m.allow("s");
+    m.allow("old");
+    m.host.begin_race();
+    auto r = sample_race();
+    m.host.observe(r);
+    CHECK(m.host.draw(overlay::Hud{}).size() == 2);
+    r.elapsed = 28;
+    r.session = {"license", {60.5, 62, -1}, 0, 100, 3, true, 0};
+    auto& me = r.standings[1];
+    me.section = me.section_lap = 1, me.section_time = 27.25;
+    m.host.observe(r);
+    CHECK(m.host.draw(overlay::Hud{}).size() == 2);
+    CHECK(m.host.find("s")->error.empty() && m.host.find("old")->error.empty());
+}
+
+TEST(overlay_section_times_example) {
+    Mods m;
+    std::filesystem::copy(std::filesystem::path(GT3R_SOURCE_DIR) / "examples/mods/section_times", m.root / "section_times", std::filesystem::copy_options::recursive);
+    m.load();
+    m.allow("section_times");
+    m.host.begin_race();
+    overlay::Hud h;
+    h.width = 640, h.height = 360;
+    auto r = sample_race();
+    r.session.kind = "race", r.session.sections = 3;
+    auto& me = r.standings[1];
+    std::span<const overlay::Command> out;
+    auto step = [&](double t, int section = 0, double at = -1) {
+        r.elapsed = t;
+        me.section = section, me.section_lap = section ? me.laps + 1 : 0, me.section_time = at;
+        m.host.observe(r);
+        out = m.host.draw(h);
+    };
+    auto shows = [&](std::string_view text) { return std::any_of(out.begin(), out.end(), [&](const auto& c) { return c.text == text; }); };
+    step(0);
+    CHECK(out.size() == 9 && shows("S3") && shows("--"));
+    step(27.3, 1, 27.233);
+    step(49.5, 2, 49.466);
+    CHECK(shows("27.233") && shows("22.233"));
+    me.laps = 1, me.last_lap = 65;
+    step(65);
+    CHECK(shows("15.534"));
+    step(92, 1, 26.9);
+    CHECK(shows("26.900") && shows("-0.333"));
+    step(80); // a rewind
+    CHECK(!shows("26.900"));
+    r.session = {"license", {77, 81.11, 86.7}, -1, 0, 0, false, 0};
+    h.lap_time = 78;
+    step(81);
+    CHECK(shows("GOLD") && shows("1'17.000") && shows("--") && shows("3.110") && shows("8.700"));
+    CHECK(m.host.find("section_times")->error.empty());
+}
+
 TEST(overlay_broadcast_images_cuts_results_and_approval) {
     Mods m;
     const char* code = R"(

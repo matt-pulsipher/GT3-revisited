@@ -18,6 +18,7 @@ Copy a folder from [examples/mods](../examples/mods) into the game's `mods` dire
 - [Race Radio](../examples/mods/race_radio) speaks at the start, on low fuel, on the last lap and for a podium, and writes the message in the player's language. Its voice is synthetic.
 - [Race Report](../examples/mods/race_report) exports the last offline result.
 - [Lap Delta](../examples/mods/lap_delta) estimates a live gap from sampled lap progress. It needs a full uninterrupted lap in this run before it can compare times.
+- [Section Times](../examples/mods/section_times) lists the game's section times against your best lap of the race. In a license test it shows the time left for each medal.
 - [Engine Curve Peaks](../examples/mods/engine_peaks) labels the highest plotted power and torque samples in each vehicle database and on GT4's enlarged Engine Curve graph. The catalog may quote a different RPM.
 
 **Only turn on mods from authors you trust.** These mods run code. Installing a ZIP leaves that code off.
@@ -29,7 +30,7 @@ Turn on the named permission switch and choose **Save changes**. You can also op
 
 | Example | Switch |
 | --- | --- |
-| TV Timing, Proximity Radar, Lap Delta, Shift Gauge, Shift Point, Course Map, Race Radio | Show during races |
+| TV Timing, Proximity Radar, Lap Delta, Section Times, Shift Gauge, Shift Point, Course Map, Race Radio | Show during races |
 | Engine Curve Peaks | Show on Engine Curve |
 | Race Director, Sense of Speed, Car Framing | Allow camera changes |
 | Race Report | Save race results |
@@ -202,8 +203,18 @@ Time is in seconds, distance in metres and speed in metres per second. Entry num
 | `position_final` | True once the finished player cannot move down any more: their time, event penalties included, has passed, and every car still running is ranked behind them with fewer laps. It can stay false until the results. Always false online, where finish times arrive from other machines. |
 | `focus` | ID of the followed entry. This can change between cuts. |
 | `standings` | Entries in race order. Retired online players can disappear. `player.id` and `opponents[i].id` also identify entries when available. |
+| `session` | What the player is driving, its targets and the player's live marks. See below. |
 | `events` | Ordered changes since the previous HUD draw. See below. |
 | `can_direct`, `cameras` | Whether this script can request a cut now, and the size of the course camera table. |
+
+| Fields in `f.session` | Meaning |
+| --- | --- |
+| `kind` | `"race"`, `"license"`, `"mission"` (GT4), `"challenge"` (TT), `"time_trial"`, `"free_run"`, `"practice"` (free practice and qualifying), `"machine_test"`, or `"unknown"` when the game doesn't tell. |
+| `targets` | Table with the `gold`, `silver` and `bronze` times in seconds, as on the disc. Nil when the event has none, and a medal without a time is nil. |
+| `cones`, `cones_total` | Cones knocked down so far and the number asked for, in the GT4 tests that count them. Nil elsewhere. `cones` is nil in a replay. |
+| `sections` | Timed parts of a lap, one more than the course's split points. Nil when the game times no sections here: a course without split points, a mission, a GT4 test with other cars unless it is a pace car test, a machine test, or a TT test without split notices. |
+| `wrong_way` | True while the game shows its wrong-way sign to the player. False in replays. |
+| `penalty_left` | Whole seconds of slowdown the player still has to serve in GT4, 0 when there is none. Nil in GT3, TT and replays. This is unrelated to `penalty_s` in the standings, which is time added to the result. |
 
 | Fields in `f.standings[i]` | Meaning |
 | --- | --- |
@@ -230,6 +241,7 @@ Each element in `f.events` has `type` and `time`. Entry events add `id`. A draw 
 | --- | --- |
 | `start` | The race starts. No entry ID. |
 | `lap` | An entry completes a lap. `lap` is the completed number, `lap_time` the recorded time if available. |
+| `section` | The game times an entry at a split point. `section` counts from 1, `lap` is the lap being driven and `lap_time` the time since the line, to the millisecond the game shows. |
 | `pass` | Two continuing entries exchange order. `id` moves ahead of `other`. This can include a pit-lane position change. |
 | `contact` | A new impact is observed. `other` identifies the second entry when known. |
 | `off_track` | An entry leaves the track. |
@@ -316,6 +328,8 @@ end
 ```
 
 [Course Map](../examples/mods/course_map) draws the line as a map with the sectors and the pit entry on it.
+
+Section times are cumulative, like the game's own T1 and T2. The last section ends at the line, so it has no `section` event: its time is the `lap` event's `lap_time` minus the last `section` event's. In a GT3 license test of several laps the times run from the start of the test. A car that reverses over a split point and crosses it again is timed again. After a rewind or a seek the crossings ahead come again, so drop the current lap's times when `elapsed` goes back. [Section Times](../examples/mods/section_times) is a complete example.
 
 ### Drawing over the stock HUD
 

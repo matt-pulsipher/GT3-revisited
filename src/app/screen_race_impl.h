@@ -1648,6 +1648,7 @@ private:
     bool overlay_manual_ = false, overlay_follow_ = false;
     bool can_direct_overlay() const;
     bool overlay_view() const;
+    overlay::Session overlay_session() const;
     void sample_overlay(App& app);
     std::span<const overlay::Command> prepare_overlays(App& app, Ui& ui, HudData& d);
     EngineSound engine_;

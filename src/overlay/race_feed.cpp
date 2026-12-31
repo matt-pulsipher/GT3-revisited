@@ -82,8 +82,8 @@ void RaceFeed::observe(Race next, bool full) {
         seen_ = false;
     }
     full_ = full;
-    auto post = [&](const char* type, int id = 0, int other = 0, int lap = 0, double time = -1) {
-        if (events_.size() < 256) events_.push_back({type, next.elapsed, id, other, lap, time});
+    auto post = [&](const char* type, int id = 0, int other = 0, int lap = 0, double time = -1, int section = 0) {
+        if (events_.size() < 256) events_.push_back({type, next.elapsed, id, other, lap, time, section});
     };
     if (next.started && (!seen_ || !race_.started) && !jump && (next.mode != Mode::Replay || next.elapsed < 2))
         post("start");
@@ -133,6 +133,10 @@ void RaceFeed::observe(Race next, bool full) {
         if (!prev) continue;
         const Entry& old = *prev;
         if (e.last_lap < 0 && e.laps == old.laps) e.last_lap = old.last_lap;
+        // (the same step can be sampled twice)
+        if (e.section > 0 && e.section_time >= 0 &&
+            (e.section != old.section || e.section_lap != old.section_lap || e.section_time != old.section_time))
+            post("section", e.id, 0, e.section_lap, e.section_time, e.section);
         if (e.laps > old.laps) {
             post("lap", e.id, 0, e.laps, e.last_lap);
             if (e.laps <= 10000) {

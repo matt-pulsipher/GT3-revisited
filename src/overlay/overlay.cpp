@@ -317,8 +317,28 @@ struct Vm {
     static void optional(lua_State* l, const char* name, double n) {
         if (n >= 0 && std::isfinite(n)) field(l, name, n);
     }
+    static void session(lua_State* l, const Session& s) {
+        lua_createtable(l, 0, 7);
+        string(l, "kind", s.kind);
+        if (s.targets[0] > 0 || s.targets[1] > 0 || s.targets[2] > 0) {
+            lua_createtable(l, 0, 3);
+            static constexpr const char* medals[] = {"gold", "silver", "bronze"};
+            for (size_t i = 0; i < 3; ++i)
+                if (s.targets[i] > 0) field(l, medals[i], s.targets[i]);
+            lua_setfield(l, -2, "targets");
+        }
+        if (s.cones_total > 0) {
+            integer(l, "cones_total", s.cones_total);
+            if (s.cones >= 0) integer(l, "cones", s.cones);
+        }
+        if (s.sections > 0) integer(l, "sections", s.sections);
+        flag(l, "wrong_way", s.wrong_way);
+        if (s.penalty_left >= 0) integer(l, "penalty_left", s.penalty_left);
+        lua_setfield(l, -2, "session");
+    }
     static void race_data(lua_State* l, const RaceFeed& feed) {
         const Race& r = feed.race();
+        session(l, r.session);
         string(l, "mode", r.mode == Mode::Replay ? "replay" : r.mode == Mode::Watch ? "watch" : "drive");
         string(l, "course", r.course);
         field(l, "elapsed", r.elapsed);
@@ -388,12 +408,13 @@ struct Vm {
         lua_createtable(l, int(feed.events().size()), 0);
         i = 0;
         for (const Event& e : feed.events()) {
-            lua_createtable(l, 0, 6);
+            lua_createtable(l, 0, 7);
             string(l, "type", e.type);
             field(l, "time", e.time);
             if (e.id) integer(l, "id", e.id);
             if (e.other) integer(l, "other", e.other);
             if (e.lap) integer(l, "lap", e.lap);
+            if (e.section) integer(l, "section", e.section);
             optional(l, "lap_time", e.lap_time);
             lua_rawseti(l, -2, ++i);
         }
