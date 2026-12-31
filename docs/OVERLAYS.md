@@ -249,7 +249,9 @@ Each element in `f.events` has `type` and `time`. Entry events add `id`. A draw 
 | `ratios` | Engine turns for each wheel turn, final drive included, from first gear. `#f.car.ratios` is the number of gears. A stepless gearbox moves between the first and the last value. |
 | `reverse` | The same for reverse. |
 
-The game passes the same table on every draw of a race. Compare it with the one you kept (`f.car ~= known`) to do slow calculations once. Don't change it.
+The game passes the same table on every draw of a race. Compare it with the one you kept (`f.car ~= known`) to do slow calculations once.
+
+The table is your script's own copy. Changing it never changes the car or what other mods see, but the change stays in your copy: a gear ratio you edit is still edited on the next draw. Copy the values you want to alter into a table of your own. Each race, restarts included, starts the script again with a new table of the car as it is set up then.
 
 These frame fields come and go with `f.car`:
 

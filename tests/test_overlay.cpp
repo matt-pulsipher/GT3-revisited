@@ -526,6 +526,85 @@ TEST(overlay_car_data) {
     for (const auto* id : {"car", "plain"}) CHECK(m.host.find(id)->error.empty());
 }
 
+// A script's edit of f.car stays in its own table until the race ends. The next race has its own set-up's values.
+TEST(overlay_car_data_next_race) {
+    Mods m;
+    m.add("editor", R"(
+        function on_hud(f)
+            draw.text(0, 0, "editor " .. f.car.ratios[1] .. " " .. #f.car.ratios)
+            f.car.ratios[1] = 99
+        end)", car_ini);
+    m.add("reader", "function on_hud(f) draw.text(0, 0, 'reader ' .. f.car.ratios[1] .. ' ' .. #f.car.ratios) end", car_ini);
+    m.load();
+    m.allow("editor");
+    m.allow("reader");
+    const auto first = sample_car();
+    auto second = sample_car();
+    second->ratios = {12, 9, 7, 6};
+    overlay::Hud h;
+    const auto has = [&](std::string_view text) {
+        const auto c = m.host.draw(h);
+        return std::any_of(c.begin(), c.end(), [&](const auto& cmd) { return cmd.text == text; });
+    };
+    const auto race = [&](const std::shared_ptr<overlay::CarSheet>& car) {
+        m.host.begin_race();
+        m.host.observe({});
+        h.car = car;
+    };
+    race(first);
+    CHECK(has("editor 15.0 3"));
+    CHECK(has("editor 99 3")); // (kept: the same table)
+    CHECK(has("reader 15.0 3")); // (another mod's copy)
+    CHECK(first->ratios[0] == 15); // (the host's sheet)
+    race(second);
+    CHECK(has("editor 12.0 4"));
+    CHECK(has("reader 12.0 4"));
+    race(second); // a restart with the same set-up
+    CHECK(has("editor 12.0 4"));
+    for (const auto* id : {"editor", "reader"}) CHECK(m.host.find(id)->error.empty());
+}
+
+TEST(overlay_car_data_online_policy) {
+    using net::HudPolicy;
+    Mods m;
+    m.add("car", R"(
+        function on_hud(f)
+            assert(f.online and f.car.mass == 690 and f.tcs == "on")
+            for _, o in ipairs(f.opponents) do assert(o.car == nil and o.mass == nil and o.ratios == nil) end
+            for _, s in ipairs(f.standings) do assert(s.car == nil and s.mass == nil and s.ratios == nil) end
+            draw.text(0, 0, (f.opponents_available and "full " or "player ") .. #f.opponents)
+        end)", car_ini);
+    m.load();
+    m.allow("car");
+    auto& s = net::online();
+    s.close();
+    if (!s.host(0, "Host", "test", 0)) SKIP("no UDP sockets here");
+    overlay::Hud h;
+    h.online = true;
+    h.car = sample_car();
+    h.tcs = 1;
+    h.opponents.push_back({4, 0});
+    overlay::Race r;
+    r.online = true;
+    for (auto policy : {HudPolicy::Off, HudPolicy::Player, HudPolicy::Full}) {
+        net::Settings cfg;
+        cfg.hud_overlays = policy;
+        s.set_settings(cfg);
+        s.load();
+        s.loaded();
+        s.go(1);
+        m.host.begin_race();
+        m.host.observe(r);
+        const auto out = m.host.draw(h);
+        if (policy == HudPolicy::Off) CHECK(out.empty());
+        else CHECK(out.size() == 1 && out.front().text == (policy == HudPolicy::Full ? "full 1" : "player 0"));
+        s.lobby();
+    }
+    s.close();
+    CHECK(m.host.draw(h).empty());
+    CHECK(m.host.find("car")->error.empty());
+}
+
 TEST(overlay_shift_point_example) {
     Mods m;
     std::filesystem::copy(std::filesystem::path(GT3R_SOURCE_DIR) / "examples/mods/shift_point", m.root / "shift_point",
