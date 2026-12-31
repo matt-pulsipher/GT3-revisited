@@ -51,7 +51,7 @@ public:
 
 private:
     static constexpr size_t kShapes = 8;
-    std::vector<scene::Vertex> verts_; // kShapes x kPool quads: shape k's from k x kPool
+    std::vector<scene::Vertex> verts_; // kPool quads packed contiguously by shape
     std::unique_ptr<render::GpuModel> gpu_;
 };
 

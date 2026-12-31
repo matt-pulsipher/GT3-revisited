@@ -44,10 +44,21 @@ public:
     // Rewrites the vertex buffer (same layout and count as at construction, meshes in
     // order), e.g. camera-facing billboards. Returns false on a size mismatch.
     bool update_vertices(const std::vector<scene::Vertex>& all);
-    // Rewrites a contiguous slice `[first_vertex, first_vertex + count)` of the vertex buffer.
-    // Set `discard_rest` when rewriting from vertex 0 and unused tail vertices are not drawn,
-    // allowing the GPU driver to cycle the buffer instead of synchronizing.
+    // One contiguous slice `[first_vertex, first_vertex + count)` of the vertex buffer.
+    struct VertexRange {
+        const scene::Vertex* data = nullptr;
+        u32 first_vertex = 0;
+        u32 count = 0;
+    };
+    // Rewrites one or more slices of the vertex buffer in a single staging map, copy pass,
+    // and command buffer submission. Set `discard_rest` when no vertices outside `ranges`
+    // will be drawn, allowing the driver to cycle the buffer on the first copy instead of
+    // synchronizing with prior draws. Preserves `scene_still()` unchanged-data skipping.
+    bool update_vertex_ranges(const VertexRange* ranges, size_t range_count, bool discard_rest = false);
+    // Convenience wrapper for a single contiguous slice.
     bool update_vertex_range(const scene::Vertex* data, u32 first_vertex, u32 count, bool discard_rest = false);
+    // Updates the active index slice drawn for one primitive without rebuilding the index buffer.
+    void set_primitive_range(size_t mesh_index, size_t prim_index, u32 first_index, u32 index_count);
     // Updates the active index count drawn for one primitive without rebuilding the index buffer.
     void set_primitive_index_count(size_t mesh_index, size_t prim_index, u32 index_count);
     // Updates a mesh's bounding sphere after in-place vertex deformation (e.g. skeletal skinning).
@@ -240,6 +251,7 @@ private:
     // that there is nothing to upload and the model has not changed. Otherwise the change is counted (note_gpu_change).
     bool same_update(const std::vector<scene::Vertex>& vertices, const std::vector<u32>* indices = nullptr,
                      const std::vector<MeshInfo>* before = nullptr);
+    bool same_range_update(const VertexRange* ranges, size_t range_count);
     // Fills node_start_ / node_meshes_ from meshes_.
     void index_nodes();
     // update_geometry's and update_geometry_raw's upload of the new meshes_' vertices and u32 indices. `before` is the
