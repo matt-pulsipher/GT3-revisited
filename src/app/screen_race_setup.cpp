@@ -1353,6 +1353,7 @@ ReplayBattle RaceScreen::live_battle(App& app) const {
 
 void RaceScreen::reset_run_state() {
     reset_overlays_ = true;
+    overlay_sounds_.clear();
     overlay_entries_.clear();
     overlay_manual_ = overlay_follow_ = false;
     script_time_ = 0;

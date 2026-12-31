@@ -9,6 +9,20 @@
 namespace gt3r::overlay {
 namespace {
 std::string quoted_text(const std::string& s) { return json::Value::of_string(s).dump(); }
+
+// Nobody can still move the finished player down. A later arrival takes more time than has passed, penalties
+// included, so it ranks behind a time already passed on the same laps. A car still running that is ranked ahead, or
+// has as many laps as the player (it gets another at the line: timed races, a lapped player), has to arrive first.
+// Online, the order follows times the other machines report at any moment.
+bool position_is_final(const Race& race) {
+    const auto player = std::find_if(race.standings.begin(), race.standings.end(), [](const Entry& e) { return e.player; });
+    if (race.online || player == race.standings.end() || !player->finished || player->finish_time < 0 ||
+        race.elapsed <= player->finish_time)
+        return false;
+    for (auto e = race.standings.begin(); e != race.standings.end(); ++e)
+        if (e != player && !e->finished && (e < player || e->laps >= player->laps)) return false;
+    return true;
+}
 } // namespace
 
 void Entry::offer_shot(int camera, double start, double end, double at, double track_length) {
@@ -41,6 +55,7 @@ double RaceFeed::History::crossing(double d) const {
 }
 
 void RaceFeed::observe(Race next, bool full) {
+    next.position_final = position_is_final(next); // (needs every entry)
     if (!full) {
         // Filter before deriving gaps, passes or lap history. A local slot number can itself
         // reveal field size. Player position is already part of the stock driving HUD.

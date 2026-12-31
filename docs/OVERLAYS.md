@@ -13,6 +13,7 @@ Copy a folder from [examples/mods](../examples/mods) into the game's `mods` dire
 - [Sense of Speed](../examples/mods/sense_of_speed) widens the driving views as the car speeds up. The design is Akbarlosers'.
 - [Car Framing](../examples/mods/car_framing) widens trackside replay shots just enough to keep the whole car in view. The design is Alexun78's.
 - [Collision Sparks](../examples/mods/collision_sparks) adds sparks when GT4 cars hit hard or scrape against other cars or walls.
+- [Race Radio](../examples/mods/race_radio) speaks at the start, on low fuel, on the last lap and for a podium, and writes the message in the player's language. Its voice is synthetic.
 - [Race Report](../examples/mods/race_report) exports the last offline result.
 - [Lap Delta](../examples/mods/lap_delta) estimates a live gap from sampled lap progress. It needs a full uninterrupted lap in this run before it can compare times.
 - [Engine Curve Peaks](../examples/mods/engine_peaks) labels the highest plotted power and torque samples in each vehicle database and on GT4's enlarged Engine Curve graph. The catalog may quote a different RPM.
@@ -26,7 +27,7 @@ Turn on the named permission switch and choose **Save changes**. You can also op
 
 | Example | Switch |
 | --- | --- |
-| TV Timing, Proximity Radar, Lap Delta, Shift Gauge | Show during races |
+| TV Timing, Proximity Radar, Lap Delta, Shift Gauge, Race Radio | Show during races |
 | Engine Curve Peaks | Show on Engine Curve |
 | Race Director, Sense of Speed, Car Framing | Allow camera changes |
 | Race Report | Save race results |
@@ -116,7 +117,7 @@ Use [API 2](#api-2-for-race-broadcasts) for timing towers, race events, images, 
 
 ## API 1
 
-The global `game` is `"gt3r"`, `"gt4r"` or `"ttr"`. The `settings` table holds the mod's values. Each overlay runs in its own Lua state. Locals outside the callback persist between draws. A race start or retry clears HUD state. Changing an overlay's settings resets that overlay. A rescan preserves unchanged scripts. The game doesn't save script state in replays, suspended races or careers.
+The global `game` is `"gt3r"`, `"gt4r"` or `"ttr"`. The global `language` is the language the player chose in the game: `"en"`, `"es"`, `"fr"`, `"de"`, `"it"`, `"pt"`, `"ja"`, `"ko"` or `"zh"`. A script starts again when it changes. The `settings` table holds the mod's values. Each overlay runs in its own Lua state. Locals outside the callback persist between draws. A race start or retry clears HUD state. Changing an overlay's settings resets that overlay. A rescan preserves unchanged scripts. The game doesn't save script state in replays, suspended races or careers.
 
 ### on_hud(frame)
 
@@ -196,6 +197,7 @@ Time is in seconds, distance in metres and speed in metres per second. Entry num
 | `started`, `complete`, `elapsed` | Race start, local finish and the race clock. The clock can run backwards on a replay seek. |
 | `track_length`, `total_laps` | Circuit length and scheduled laps. Zero means unavailable or open-ended. |
 | `time_limit` | Scheduled race duration in seconds. Zero means no timed finish. For a countdown use `math.max(0, math.ceil(frame.time_limit - frame.elapsed))`. The race can continue until a finish-line crossing. |
+| `position_final` | True once the finished player cannot move down any more: their time, event penalties included, has passed, and every car still running is ranked behind them with fewer laps. It can stay false until the results. Always false online, where finish times arrive from other machines. |
 | `focus` | ID of the followed entry. This can change between cuts. |
 | `standings` | Entries in race order. Retired online players can disappear. `player.id` and `opponents[i].id` also identify entries when available. |
 | `events` | Ordered changes since the previous HUD draw. See below. |
@@ -231,7 +233,22 @@ Each element in `f.events` has `type` and `time`. Entry events add `id`. A draw 
 | `off_track` | An entry leaves the track. |
 | `pit_in`, `service`, `pit_out` | Pit entry, a counted stop, and exit. |
 | `driver_change`, `penalty` | A replacement takes over or the time penalty increases. Read the updated row for its value. |
-| `finish` | The entry finishes. A later arrival can change its classified place. |
+| `finish` | The entry finishes. A later arrival can change its classified place; for the player, wait for `position_final`. |
+
+### The player's finish
+
+GT4's results take the race display's place as the player crosses the line, and HUDs go with it. Every API 2 HUD still gets the player's `finish` event: in a live race `on_hud` runs for it once, even when nothing it draws is shown. `sound.play` works in that call, and the sounds play out under the results. Nothing is drawn, hidden or cut by it.
+
+A HUD with captions can ask to stay:
+
+```ini
+[extension]
+api = 2
+type = hud
+after_finish = on
+```
+
+It then keeps running and drawing for three seconds under the results and fades out. This gives no extra access, so it doesn't change the approval. GT3R already keeps API 2 HUDs running after the finish. Replays have no extra call, and license tests end their HUDs as before.
 
 ### Drawing over the stock HUD
 
@@ -247,6 +264,36 @@ flag = flag.png
 ```
 
 Call `draw.image("flag",x,y,width,height,color)` using the upper left corner and optional tint. The engine loads these files when enabling the mod. The script has no file handle or path lookup.
+
+### Sounds
+
+Put MP3, Ogg Vorbis or WAV files beside `mod.ini` and register them by name, up to 512. The table `sound` exists only in a mod with `[sounds]`. GT3R and GT4R play them.
+
+```ini
+[sounds]
+box_en = box_en.mp3
+box_es = box_es.mp3
+```
+
+| Call | Effect |
+| --- | --- |
+| `sound.play(name, volume)` | Asks for a sound. `volume` is 0 to 1 and defaults to 1. False when it won't be heard. |
+| `sound.play({name, ...}, volume)` | Asks for a phrase of 1 to 16 files, taken or refused whole. |
+| `sound.busy()` | True while a sound of this mod plays or waits for its turn. |
+| `sound.stop()` | Ends what this mod plays and drops what it has waiting. |
+
+All mods share one voice and sounds play one at a time. Nothing comes between the files of a phrase, and mods with several phrases waiting take turns. A mod can have 16 files waiting besides the one playing. `sound.play` returns false when there is no room, when the game doesn't play sounds or when the player turned off **Play sounds** in the mod's settings. Another mod may be speaking while `sound.busy()` is false; the sound then waits its turn. The game mixes each file to mono, plays at most 30 seconds of it and applies the player's sound effects volume. A script error discards that draw's requests. A restart stops everything. Sounds already asked for go on under the results.
+
+```lua
+local said = false
+function on_hud(f)
+    local me
+    for _, e in ipairs(f.standings) do if e.player then me = e end end
+    if me and me.fuel and me.fuel < 5 and not said and not sound.busy() then
+        said = sound.play(language == "es" and "box_es" or "box_en")
+    end
+end
+```
 
 ### Offline camera direction
 

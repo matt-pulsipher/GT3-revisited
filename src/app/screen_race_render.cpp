@@ -1061,7 +1061,7 @@ std::span<const overlay::Command> RaceScreen::prepare_overlays(App& app, Ui& ui,
             frame.opponents.back().id = i + 2;
         }
     }
-    const auto commands = app.overlays.draw(frame);
+    const auto commands = app.overlays.draw(frame, &overlay_sounds_);
     if (const overlay::Cut cut = app.overlays.cut(); cut.id && can_direct_overlay()) {
         overlay_follow_ = true;
         if (field_) follow(cut.id - 1, -1, 1);

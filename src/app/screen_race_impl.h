@@ -15,6 +15,7 @@
 #include "app/screen_registry.h"
 #include "app/screen_online.h"
 #include "app/screen_race.h"
+#include "overlay/sound_queue.h"
 #include "app/video_export.h"
 #include "menu/flow/game_hooks.h"
 #include "menu/flow/options.h"
@@ -1640,6 +1641,7 @@ private:
     Hud hud_;
     bool reset_overlays_ = true;
     std::vector<overlay::Entry> overlay_entries_;
+    overlay::SoundQueue overlay_sounds_; // the overlays' sound.play
     bool overlay_manual_ = false, overlay_follow_ = false;
     bool can_direct_overlay() const;
     bool overlay_view() const;

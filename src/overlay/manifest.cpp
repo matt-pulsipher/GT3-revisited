@@ -35,9 +35,12 @@ Manifest manifest(const IniDocument& ini) {
         const auto results = ini.get("extension", "results").value_or("off");
         const auto camera = ini.get("extension", "camera").value_or("off");
         const auto effects = ini.get("extension", "effects").value_or("off");
+        const auto after_finish = ini.get("extension", "after_finish").value_or("off");
         if ((director != "on" && director != "off") || (results != "on" && results != "off") ||
-            (camera != "on" && camera != "off") || (effects != "on" && effects != "off"))
-            return fail("Use on or off for director, camera, effects and results.");
+            (camera != "on" && camera != "off") || (effects != "on" && effects != "off") ||
+            (after_finish != "on" && after_finish != "off"))
+            return fail("Use on or off for director, camera, effects, results and after_finish.");
+        m.after_finish = after_finish == "on";
         m.director = director == "on";
         m.results = results == "on";
         m.camera = camera == "on";
@@ -48,6 +51,16 @@ Manifest manifest(const IniDocument& ini) {
                     !identifier(std::string_view(file).substr(0, file.size() - 4)))
                     return fail("Use at most 16 named PNGs in the mod folder.");
                 m.images.emplace(name, file);
+            }
+        }
+        if (const auto* sounds = ini.find("sounds")) {
+            for (const auto& [name, file] : sounds->entries) {
+                const size_t dot = file.rfind('.');
+                const std::string_view kind = dot == std::string::npos ? std::string_view{} : std::string_view(file).substr(dot);
+                if (m.sounds.size() >= kMaxSounds || !identifier(name) || (kind != ".mp3" && kind != ".ogg" && kind != ".wav") ||
+                    !identifier(std::string_view(file).substr(0, dot)))
+                    return fail("Use at most 512 named MP3, OGG or WAV files in the mod folder.");
+                m.sounds.emplace(name, file);
             }
         }
     }
@@ -83,6 +96,11 @@ const char* Extension::permissions() const {
 void Extension::allow(IniDocument& config, bool on) const {
     if (on && available()) config.set(section, "approved", digest);
     else config.remove(section, "approved");
+}
+
+void Extension::mute(IniDocument& config, bool on) const {
+    if (on) config.set(section, "muted", "on");
+    else config.remove(section, "muted");
 }
 
 } // namespace gt3r::overlay
