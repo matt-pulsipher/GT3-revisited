@@ -47,11 +47,12 @@ public:
 
     // Queues `phrase` for `mod`. False, with nothing queued, when it does not fit in room(mod).
     bool add(std::string_view mod, std::vector<SoundRequest> phrase);
-    size_t room(std::string_view mod) const;
+    // pending_only previews the result of dropping unstarted phrases in room/busy, and commits it in stop.
+    size_t room(std::string_view mod, bool pending_only = false) const;
     // Something of `mod` plays or waits.
-    bool busy(std::string_view mod) const;
+    bool busy(std::string_view mod, bool pending_only = false) const;
     // Ends and drops what `mod` asked for.
-    void stop(std::string_view mod);
+    void stop(std::string_view mod, bool pending_only = false);
     // Ends and drops everything. Never waits for a file.
     void clear();
     // Each picture: the next sound starts once the one before it has ended.
@@ -74,7 +75,7 @@ private:
         bool started = false;
     };
     bool sounding() const { return mixer_ && mixer_->playing(voice_); }
-    size_t room_locked(std::string_view mod) const;
+    size_t room_locked(std::string_view mod, bool pending_only = false) const;
     Clip* next_to_decode();
     void release_beyond_ahead();
     void decode();

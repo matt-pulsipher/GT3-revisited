@@ -874,6 +874,39 @@ TEST(overlay_sound_mods_take_turns_and_stop_their_own) {
     CHECK(!s.queue.busy("two"));
 }
 
+TEST(overlay_sound_clear_keeps_current_phrase_and_other_mods) {
+    Mods m;
+    m.add("radio", R"(function on_hud()
+        sound.clear()
+        assert(sound.busy() and sound.play("c"))
+        sound.clear()
+        assert(sound.play("d"))
+    end)", sounds_ini);
+    m.load();
+    m.allow("radio");
+    m.host.observe(sample_race());
+    Speaker s;
+    s.queue.add("radio", {{"a.wav"}, {"b.wav"}});
+    CHECK(s.next() == "a");
+    for (int i = 0; i < 15; ++i) CHECK(s.queue.add("radio", {{"old.wav"}}));
+    s.queue.add("other", {{"other.wav"}});
+    m.host.draw(overlay::Hud{}, &s.queue);
+    CHECK(m.host.find("radio")->error.empty());
+    CHECK(s.rest() == "b other d ");
+}
+
+TEST(overlay_sound_clear_is_atomic_on_script_error) {
+    Mods m;
+    m.add("radio", "function on_hud() sound.clear() assert(not sound.busy()) error('stop') end", sounds_ini);
+    m.load();
+    m.allow("radio");
+    m.host.observe(sample_race());
+    Speaker s;
+    s.queue.add("radio", {{"old.wav"}});
+    m.host.draw(overlay::Hud{}, &s.queue);
+    CHECK(!m.host.find("radio")->active && s.rest() == "old ");
+}
+
 TEST(overlay_sound_mod_can_be_muted) {
     Mods m;
     const char* script = R"(

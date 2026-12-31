@@ -96,7 +96,7 @@ struct Vm {
     const SoundQueue* sound_queue = nullptr; // on_hud of a game that plays sounds
     std::vector<std::vector<SoundRequest>> phrases;
     size_t asked = 0; // files in `phrases`
-    bool stop_sounds = false;
+    bool stop_sounds = false, clear_pending = false;
     bool opponents_available = false;
     size_t used = 0, growth = 0, start = 0;
     int ticks = 0;
@@ -460,7 +460,7 @@ struct Vm {
         }
         bool room = vm.sound_queue && !vm.mod.muted;
         if (room) {
-            const size_t free = vm.stop_sounds ? kMaxSoundsWaiting : vm.sound_queue->room(vm.mod.id);
+            const size_t free = vm.stop_sounds ? kMaxSoundsWaiting : vm.sound_queue->room(vm.mod.id, vm.clear_pending);
             room = vm.asked + count <= free;
         }
         if (room) {
@@ -473,9 +473,17 @@ struct Vm {
     }
     static int busy_fn(lua_State* l) {
         auto& vm = get(l);
-        const bool queued = vm.sound_queue && !vm.mod.muted && !vm.stop_sounds && vm.sound_queue->busy(vm.mod.id);
+        const bool queued = vm.sound_queue && !vm.mod.muted && !vm.stop_sounds && vm.sound_queue->busy(vm.mod.id, vm.clear_pending);
         lua_pushboolean(l, queued || vm.asked);
         return 1;
+    }
+    static int clear_fn(lua_State* l) {
+        auto& vm = get(l);
+        if (!vm.hud) return luaL_error(l, "sound.clear outside on_hud");
+        vm.phrases.clear();
+        vm.asked = 0;
+        vm.clear_pending = true;
+        return 0;
     }
     static int stop_fn(lua_State* l) {
         auto& vm = get(l);
@@ -652,6 +660,8 @@ struct Vm {
             lua_setfield(l, -2, "play");
             lua_pushcfunction(l, busy_fn);
             lua_setfield(l, -2, "busy");
+            lua_pushcfunction(l, clear_fn);
+            lua_setfield(l, -2, "clear");
             lua_pushcfunction(l, stop_fn);
             lua_setfield(l, -2, "stop");
             lua_setglobal(l, "sound");
@@ -764,7 +774,7 @@ struct Vm {
         hidden = 0;
         phrases.clear();
         asked = 0;
-        stop_sounds = false;
+        stop_sounds = clear_pending = false;
         save_results = false;
         if (!state) {
             growth = 2 * kHeap;
@@ -1194,6 +1204,7 @@ std::span<const Command> Host::run(Hook hook, const Hud* hud, const Graph* graph
             save_results_ |= e->vm->save_results;
             if (sounds) {
                 if (e->vm->stop_sounds) sounds->stop(e->id);
+                else if (e->vm->clear_pending) sounds->stop(e->id, true);
                 for (auto& phrase : e->vm->phrases) sounds->add(e->id, std::move(phrase));
             }
         }

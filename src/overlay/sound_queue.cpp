@@ -45,16 +45,16 @@ SoundQueue::~SoundQueue() {
     if (worker_.joinable()) worker_.join();
 }
 
-size_t SoundQueue::room_locked(std::string_view mod) const {
+size_t SoundQueue::room_locked(std::string_view mod, bool pending_only) const {
     size_t waiting = 0;
     for (const auto& p : phrases_)
-        if (p.mod == mod) waiting += p.clips.size();
+        if (p.mod == mod && (!pending_only || p.started)) waiting += p.clips.size();
     return kMaxSoundsWaiting - std::min(waiting, kMaxSoundsWaiting);
 }
 
-size_t SoundQueue::room(std::string_view mod) const {
+size_t SoundQueue::room(std::string_view mod, bool pending_only) const {
     const std::lock_guard lock(mutex_);
-    return room_locked(mod);
+    return room_locked(mod, pending_only);
 }
 
 bool SoundQueue::add(std::string_view mod, std::vector<SoundRequest> phrase) {
@@ -78,16 +78,16 @@ bool SoundQueue::add(std::string_view mod, std::vector<SoundRequest> phrase) {
     return true;
 }
 
-bool SoundQueue::busy(std::string_view mod) const {
+bool SoundQueue::busy(std::string_view mod, bool pending_only) const {
     const std::lock_guard lock(mutex_);
     return (sounding() && voice_mod_ == mod) ||
-           std::any_of(phrases_.begin(), phrases_.end(), [&](const Phrase& p) { return p.mod == mod; });
+           std::any_of(phrases_.begin(), phrases_.end(), [&](const Phrase& p) { return p.mod == mod && (!pending_only || p.started); });
 }
 
-void SoundQueue::stop(std::string_view mod) {
+void SoundQueue::stop(std::string_view mod, bool pending_only) {
     const std::lock_guard lock(mutex_);
-    std::erase_if(phrases_, [&](const Phrase& p) { return p.mod == mod; });
-    if (mixer_ && voice_mod_ == mod) {
+    std::erase_if(phrases_, [&](const Phrase& p) { return p.mod == mod && (!pending_only || !p.started); });
+    if (!pending_only && mixer_ && voice_mod_ == mod) {
         mixer_->stop(voice_);
         voice_ = {};
     }

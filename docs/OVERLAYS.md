@@ -280,6 +280,7 @@ box_es = box_es.mp3
 | `sound.play(name, volume)` | Asks for a sound. `volume` is 0 to 1 and defaults to 1. False when it won't be heard. |
 | `sound.play({name, ...}, volume)` | Asks for a phrase of 1 to 16 files, taken or refused whole. |
 | `sound.busy()` | True while a sound of this mod plays or waits for its turn. |
+| `sound.clear()` | Drops this mod’s unstarted phrases, including earlier requests this draw. A phrase already playing finishes. |
 | `sound.stop()` | Ends what this mod plays and drops what it has waiting. |
 
 All mods share one voice and sounds play one at a time. Nothing comes between the files of a phrase, and mods with several phrases waiting take turns. A mod can have 16 files waiting besides the one playing. `sound.play` returns false when there is no room, when the game doesn't play sounds or when the player turned off **Play sounds** in the mod's settings. Another mod may be speaking while `sound.busy()` is false; the sound then waits its turn. The game mixes each file to mono, plays at most 30 seconds of it and applies the player's sound effects volume. A script error discards that draw's requests. A restart stops everything. Sounds already asked for go on under the results.
