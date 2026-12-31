@@ -1670,9 +1670,10 @@ too: `race_hash` takes GT3's eight places of the order, or every car of a bigger
   metre between the two, now and where both aim. Six cars or fewer drive as GT3's.
 - **Pit boxes.** A stop line has boxes for six cars, counted back from its end by the car's index. The cars past them
   share the boxes behind the player's, in turn (GT3's count gives them points before the boxes, and no stop).
-  In fields larger than six, a wheel on the marked pit surface or a car on the stop line (driver kind 3)
-  disables car contact for that car. A pit request alone leaves contact on. Wall contact still works.
-  On exit the collision step waits until the car's outline clears every other car before restoring contact.
+  In fields larger than six, all four wheels must be on marked pit pavement to disable car contact on entry.
+  A car on the stop line (driver kind 3) is also protected, even when lifted for service. A pit request alone
+  leaves contact on. Wall contact still works. On exit, contact resumes once the last wheel leaves the
+  marked pavement and the car's outline clears every other car.
   The snapshot keeps that state in the body's contact byte (0 disabled, 1 enabled, 2 clearing the pits).
   Race record version 13 selects this rule and can also carry event rules. Earlier records keep their original contacts.
   When two cars overlap at a shared box and at least one is stopped for service, the view keeps the watched car,

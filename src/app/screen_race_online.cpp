@@ -373,7 +373,7 @@ void RaceScreen::online_after_step() {
     // states correct it)
     net_.inputs[0] = {u8(f.flags & ~sim::exact::kPadClutch), f.kind, f.shift, f.steer, f.throttle, f.brake, f.back, f.third};
     net_.input_count = std::min(net_.input_count + 1, net::kInputHistory);
-    ns.send_state(make_snapshot(race->cars()[0], *entry, ++net_.state_tick, field_->race_time(), track_->laps_completed(),
+    ns.send_state(make_snapshot(*race, 0, *entry, ++net_.state_tick, field_->race_time(), track_->laps_completed(),
                                 net_.inputs, net_.input_count));
     // Hits our machine saw: their owners apply them if their machines missed them.
     for (const RaceField::RemoteHit& h : field_->take_remote_hits())
@@ -411,7 +411,7 @@ void RaceScreen::online_cpu_cars(const sim::exact::ExactRace& race) {
         if ((net_.state_tick + u32(i)) % 2 == 0) {
             net::CarEntry e = car_entry(c, true, true);
             e.control = 1;
-            net::CarSnapshot snap = make_snapshot(c, e, ++net_.cpu_tick[i], field_->race_time(),
+            net::CarSnapshot snap = make_snapshot(race, 1 + i, e, ++net_.cpu_tick[i], field_->race_time(),
                                                   std::max(0, int(c.laps) - int(c.lap_base) - 1), nullptr, 0);
             snap.player = u8(net_.player[i]);
             ns.send_cpu_state(snap);

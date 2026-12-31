@@ -380,7 +380,14 @@ TEST(big_field_pit_rules) {
         player.driver_kind = 2;
         CHECK(!f.field->pit_ghost(-1)); // requested and approaching, still on track
         player.x535 |= 0x10;
+        for (auto& g : player.g) g.flags = 0, g.miss = 0;
+        for (auto& g : player.g) {
+            CHECK(!f.field->pit_ghost(-1));
+            g.flags = 3; // wet pit pavement
+        }
         CHECK(f.field->pit_ghost(-1) == (opponents > 5));
+        player.g[2].miss = 1; // a missed query can retain the previous flags
+        CHECK(!f.field->pit_ghost(-1));
         player.x535 = 0;
         player.driver_kind = 3;
         CHECK(f.field->pit_ghost(-1) == (opponents > 5));
@@ -413,6 +420,7 @@ TEST(big_field_pit_rules) {
         const auto* setup = race::exact_setup_of(*f.field);
         ex::ExactRace old(legacy.setup(*setup->data, *setup->db, setup->course));
         old.cars()[0].x535 |= 0x10;
+        for (auto& g : old.cars()[0].g) g.flags = 1, g.miss = 0;
         CHECK(!old.in_ghost_zone(0));
         auto state = ex::capture_exact_snapshot(*f.race);
         state.bodies[1].enabled = false;
@@ -430,17 +438,33 @@ TEST(big_field_pit_online) {
     ex::Car remote = f.race->cars()[6];
     pose.car = &remote;
     auto& player = const_cast<ex::Car&>(f.race->cars()[0]);
+    const auto snapshot = [&] { return race::make_snapshot(*f.race, 0, {}, 0, 0, 0, nullptr, 0); };
     player.x535 |= 0x10;
+    for (auto& g : player.g) g.flags = 1, g.miss = 0;
+    player.g[3].flags = 0;
+    CHECK(!snapshot().pit_surface);
+    player.g[3].flags = 1;
+    CHECK(snapshot().pit_surface);
     const auto before = player.vel.x;
     f.field->apply_player_impulse(0, 0, 12000, 0);
     CHECK(before == player.vel.x);
     player.x535 &= 0xEF;
+    remote.x535 |= 0x10;
+    for (auto& g : remote.g) g.flags = 0, g.miss = 0;
+    remote.g[0].flags = 1;
+    f.field->set_remote_pose(5, pose);
+    CHECK(!f.field->pit_ghost(5)); // prediction alone has just one wheel in
     pose.pit_surface = true;
     f.field->set_remote_pose(5, pose);
     CHECK(f.field->pit_ghost(5) && !f.field->opponent_ghost(5));
     run(f, 1);
     CHECK(f.race->bodies()[6].pit_ghost && !f.race->bodies()[6].enabled);
     pose.pit_surface = false;
+    f.field->set_remote_pose(5, pose);
+    run(f, 1);
+    CHECK(f.race->bodies()[6].pit_ghost); // the same wheel on exit keeps contact off
+    remote.x535 &= 0xEF;
+    remote.g[0].flags = 0;
     f.field->set_remote_pose(5, pose);
     run(f, 1);
     CHECK(!f.field->pit_ghost(5) && f.race->bodies()[6].enabled);
@@ -468,16 +492,22 @@ TEST(big_field_pit_stops) {
         for (ex::Wheel& w : c.w) w.x28 = 1;
     }
     bool shared = false;
-    int contacts = 0;
-    const auto in_lane = [](const ex::Car& c) { return (c.x535 & 0x10) || c.hold; };
+    int contacts = 0, boundary = 0;
+    std::array<bool, 32> protected_car{};
     for (int k = 0; k < hz * 220; ++k) {
+        // Collision uses the wheel queries from the previous step. A partial entry is still solid.
+        for (size_t i = 0; i < cars.size(); ++i) protected_car[i] = f.race->in_ghost_zone(i) || cars[i].hold;
         run(f, 1);
         if (!shared && race::exact_hidden_pit_opponents(*f.field, -1).any()) shared = true;
-        for (const auto& hit : f.race->car_contacts())
-            if (in_lane(cars[size_t(hit.struck)]) || in_lane(cars[size_t(hit.striker)])) ++contacts;
+        for (const auto& hit : f.race->car_contacts()) {
+            const auto a = size_t(hit.struck), b = size_t(hit.striker);
+            if (protected_car[a] || protected_car[b]) ++contacts;
+            if ((cars[a].x535 | cars[b].x535) & 0x10) ++boundary;
+        }
         for (size_t i = 1; i < cars.size(); ++i) stopped[i] = stopped[i] || cars[i].hold != 0;
     }
-    std::printf("  %d pit contacts, %td stops\n", contacts, std::count(stopped.begin(), stopped.end(), true));
+    std::printf("  %d protected contacts, %d touching pit pavement, %td stops\n", contacts, boundary,
+                std::count(stopped.begin(), stopped.end(), true));
     CHECK(shared);
     CHECK(contacts == 0);
     for (size_t i = 1; i < cars.size(); ++i) {

@@ -107,7 +107,7 @@ about 2.5 Mbit/s; the relay's racing guard is 3 Mbit/s.
 |---|---|
 | player, tick | u8, u32 (the owner's step; newer replaces older) |
 | race clock | s32, 1/3000 s (negative in the countdown) |
-| flags, laps | u8 (bit 0 rev limiter, bit 1 respawn, bit 2 pit surface, bits 3–7 remaining service rounded up to tens of ticks), u8 |
+| flags, laps | u8 (bit 0 rev limiter, bit 1 respawn, bit 2 pit ghost zone, bits 3–7 remaining service rounded up to tens of ticks), u8 |
 | entry | u8 pedal style (3 bits), steering-wheel type (3), ASM, TCS; u8 control source (2 bits), driver kind (4) |
 | position, velocity | 3 × f32 each, the record's floats bit for bit (physics frame, Z up) |
 | heading, pitch, roll, yaw rate | f32 each, bit for bit |
@@ -970,10 +970,11 @@ velocity by J / m, the yaw rate by (r × J) / (10 I_z), as the collision step's 
 does) only when its own machine saw no contact with us within 0.2 s and the car is not a
 ghost to it. Impulses are capped at 60,000 N·s.
 
-In fields over six, cars on the pit surface or stop line pass through one another. The owner's
-surface flag covers gaps between local ground queries, including dead reckoning. A delayed contact
-is ignored if either car is in the pits or still overlapping at the exit. This rule leaves the
-car opaque. At a shared box, the service countdown helps choose which overlapping car to show.
+In fields over six, a car enters the pit ghost zone with all four wheels on marked pavement or
+on the stop line. It stays protected until its last wheel leaves and its outline is clear. The
+owner sends the zone state to cover gaps in local ground queries, including dead reckoning.
+A delayed hit is ignored if either car is protected. The car stays opaque. At a shared box,
+the service countdown helps choose which overlapping car to show.
 
 ### Ghosting
 A remote car is a ghost (drawn at 50 %, no contact) when:

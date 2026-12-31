@@ -259,12 +259,7 @@ public:
     const PassByState& pass_by() const { return pass_; } // 0x1F59B0's (conductor + 0xBA34), as the last step left them
     const Proximity& proximity() const { return prox_; }
     bool pit_ghosting() const { return pit_ghosting_; }
-    bool in_ghost_zone(size_t i) const {
-        if (!pit_ghosting_) return false;
-        // Posed cars skip the local service countdown. Only their owner's stop can hold them here.
-        if (posed_[i]) return bodies_[i].pit_lane;
-        return (cars_[i].x535 & 0x10) || cars_[i].driver_kind == 3;
-    }
+    bool in_ghost_zone(size_t i) const;
     const std::vector<collide::exact::Body>& bodies() const { return bodies_; }
     std::vector<collide::exact::Body>& bodies() { return bodies_; }
     const Vu0Random& random() const { return rng_; }

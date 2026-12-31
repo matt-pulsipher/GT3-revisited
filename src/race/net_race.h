@@ -156,7 +156,7 @@ net::CarEntry car_entry(const sim::exact::Car& c, bool asm_on, bool tcs_on);
 
 // The local car's snapshot after a step. race_time: the race clock (s, negative in the countdown); `inputs`: this step's
 // frame first, then older ones (up to net::kInputHistory are sent).
-net::CarSnapshot make_snapshot(const sim::exact::Car& c, const net::CarEntry& entry, u32 tick, double race_time, int laps,
+net::CarSnapshot make_snapshot(const sim::exact::ExactRace& race, size_t i, const net::CarEntry& entry, u32 tick, double race_time, int laps,
                                const net::PadInput* inputs, int n, bool respawned = false);
 // Fills in what the wire leaves out: the race time, the CoG and velocity in the course frame (the heading's rotation as the
 // orientation), the speed, the collision body's pose, the brake lamp.
