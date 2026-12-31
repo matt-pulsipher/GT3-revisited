@@ -106,6 +106,18 @@ bool WetRoad::load(render::GpuContext& ctx, const Vfs& vfs, const scene::Model& 
 }
 
 void WetRoad::finish(render::GpuContext& ctx, const Vfs& vfs) {
+    mask_spheres_.clear();
+    if (mask_) {
+        const auto& meshes = mask_->meshes();
+        mask_spheres_.reserve(meshes.size());
+        for (const auto& m : meshes) {
+            const render::Vec3 c = m.transform.transform_point(m.center);
+            const float sx = render::length({m.transform.at(0, 0), m.transform.at(1, 0), m.transform.at(2, 0)});
+            const float sy = render::length({m.transform.at(0, 1), m.transform.at(1, 1), m.transform.at(2, 1)});
+            const float sz = render::length({m.transform.at(0, 2), m.transform.at(1, 2), m.transform.at(2, 2)});
+            mask_spheres_.push_back({c, m.radius * std::max({sx, sy, sz})});
+        }
+    }
     // Blur passes: the buffer onto itself through an NDC quad (identity view and projection),
     // source shifted by -0.5 / +0.5 texel (GT3's sprites: UV 0 / 1 at the GS's pixels).
     for (int k = 0; k < 2; ++k) {
@@ -299,25 +311,21 @@ bool WetRoad::mask_visible(const render::Mat4& view, const render::Mat4& proj, c
         if (l > 0)
             for (int i = 0; i < 4; ++i) planes[k][i] /= l;
     }
-    auto in_frustum = [&](const render::GpuModel::MeshInfo& m) {
-        const render::Vec3 c = m.transform.transform_point(m.center);
-        const float sx = render::length({m.transform.at(0, 0), m.transform.at(1, 0), m.transform.at(2, 0)});
-        const float sy = render::length({m.transform.at(0, 1), m.transform.at(1, 1), m.transform.at(2, 1)});
-        const float sz = render::length({m.transform.at(0, 2), m.transform.at(1, 2), m.transform.at(2, 2)});
-        const float r = m.radius * std::max({sx, sy, sz});
+    auto in_frustum = [&](const MaskSphere& ms) {
         for (int k = 0; k < 6; ++k)
-            if (planes[k][0] * c.x + planes[k][1] * c.y + planes[k][2] * c.z + planes[k][3] < -r) return false;
+            if (planes[k][0] * ms.center.x + planes[k][1] * ms.center.y + planes[k][2] * ms.center.z + planes[k][3] <
+                -ms.radius)
+                return false;
         return true;
     };
-    const auto& meshes = mask_->meshes();
     if (!nodes) {
-        for (const auto& m : meshes)
-            if (in_frustum(m)) return true;
+        for (const MaskSphere& ms : mask_spheres_)
+            if (in_frustum(ms)) return true;
         return false;
     }
     for (u16 n : *nodes)
         for (u32 mi : mask_->node_meshes(n))
-            if (mi < meshes.size() && in_frustum(meshes[mi])) return true;
+            if (mi < mask_spheres_.size() && in_frustum(mask_spheres_[mi])) return true;
     return false;
 }
 

@@ -104,6 +104,11 @@ private:
     WetRoadParams p_;
     ClutAnimations cluts_;
     std::unique_ptr<render::GpuModel> reflection_, mask_;
+    struct MaskSphere {
+        render::Vec3 center;
+        float radius = 0;
+    };
+    std::vector<MaskSphere> mask_spheres_; // pre-transformed world bounding spheres of mask_->meshes()
     course::Visibility reflection_vis_, mask_vis_; // slots 10 and 14
     FrameQuads quads_[2];                       // the frame's alpha clear and composite, per view frustum
     u64 quad_uses_ = 0;
