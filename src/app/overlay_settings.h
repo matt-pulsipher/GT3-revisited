@@ -27,7 +27,7 @@ inline MenuLabels menu_labels(const auto& feature) {
     if (topics.size() < 2) return only;
     std::string section = joined(topics);
     std::string action = "Allow " + (topics.size() > 2 ? section : joined(changes)); // (longer lists do not fit the row)
-    section[0] = char(section[0] - 'a' + 'A');
+    if (section[0] >= 'a' && section[0] <= 'z') section[0] = char(section[0] - 'a' + 'A');
     return {std::move(section), std::move(action)};
 }
 

@@ -27,7 +27,7 @@ enum class Hook { Hud, EngineCurve };
 
 // What an API 2 script may do besides drawing race information.
 struct Permissions {
-    bool director = false, results = false, camera = false, effects = false, events = false;
+    bool director = false, results = false, camera = false, effects = false, events = false, gtauto = false;
 };
 
 // A new permission needs its flag above and a row in permission_list (manifest.cpp). The key in [extension], the approval
@@ -138,6 +138,23 @@ struct EventRaceAddition {
     int laps = 0; // 0: the event's first race's
 };
 
+// A button an approved script puts on GT Auto's page.
+struct GtAutoItem {
+    std::string mod, id, label, tooltip;
+    std::string icon; // one of the mod's images
+};
+
+// What a script answers to its button: a message, or a car to replace the current one with. The game asks the player in its
+// own words (both cars, the price, what becomes of the old car).
+struct GtAutoRequest {
+    std::string message;
+    std::string replace_car;
+    std::string title; // one of the mod's images: the scene's title
+    std::string working_message, done_message;
+    s64 cost = 0;
+    int paint = 0;
+};
+
 struct Command {
     enum Kind { Line, Rect, Circle, Text, Sprite, Image } kind;
     float x, y, w, h, angle; // line: w,h are the endpoint, angle is the stroke width
@@ -181,6 +198,13 @@ public:
     // Offline only. The races the approved scripts add, in the mods' order; a script that fails adds none.
     bool events_active() const;
     std::vector<EventRaceAddition> collect_event_races(const std::function<bool(std::string_view)>& has_course);
+    // Offline only. GT Auto's added buttons, in the mods' order, and what the script answers to one of them. A script that fails
+    // adds none and asks for nothing.
+    bool gtauto_active() const;
+    std::vector<GtAutoItem> collect_gtauto_items();
+    GtAutoRequest select_gtauto_item(std::string_view mod, std::string_view item, std::string_view car, std::string_view car_name,
+                                     s64 credits, const std::function<bool(std::string_view)>& has_car);
+    std::shared_ptr<const PngImage> find_image(std::string_view mod, std::string_view name) const;
     void begin_race(std::string_view data_dir = {});
     void observe(Race sample);
     unsigned hidden() const { return hidden_; }
