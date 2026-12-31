@@ -228,6 +228,20 @@ The game reads up to 16 parameters. The browser does not run setup scripts.
 
 ### Using RecompLauncher
 
+In Easy Setup, choose your ISO or CHD. The launcher passes it to the game on each
+start, overriding the last disc. GT3 and Gran Turismo Concept share one launcher
+profile. Choose the disc for the game you want to play.
+
+Desktop backups and cloud saves cover saves, replays and config.ini in the default
+profile. Keep the default save folder for sync. A custom save folder outside the
+profile needs its own backup. After switching versions, check your progress before
+removing the old version.
+
+On desktop from RecompLauncher 0.95 Beta 3, install **GameBanana** under **Settings →
+Plugins → Get Plugins** to browse and update mods. Android only lists installed mods.
+If you enable automatic updates, let the launcher manage those mods and avoid
+installing the same submission in the game.
+
 RecompLauncher uses its folder loader and the same `{data}/mods` directory as
 the game in the selected profile. The launcher sets `RECOMPLAUNCHER_DATA`.
 With `RECOMPLAUNCHER=1` the launcher manages game updates and Browse Mods remains
@@ -255,7 +269,9 @@ before offering a shader for another game.
 
 For both installers use one top-level folder, for example
 `my_effect/mod.ini` and `my_effect/shaders/effect.glsl`. Keep the readme inside
-that folder. The launcher can strip one enclosing directory. The in-game importer
+that folder. The launcher finds the shallowest folder containing
+`mod.ini` or a supported content folder such as `shaders/`. Keep one mod per
+archive so the launcher can identify it unambiguously. The in-game importer
 also accepts supported manifestless layouts, and may derive the folder from the
 ZIP basename. Keep that basename stable. Use a separate ZIP per variant. Avoid
 executables, native plug-ins, links, absolute paths and external folder references.
