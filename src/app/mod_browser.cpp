@@ -183,7 +183,10 @@ struct ModBrowser::State {
                 auto label = f.name + "   " + size_label(f.size);
                 if (!f.version.empty()) label += "   v" + f.version;
                 std::string action = f.blocked.empty() ? "Download & review" : f.blocked;
-                if (it != installed.end() && it->second.file == f.id) action = "Installed";
+                if (it != installed.end() && !it->second.conflict.empty())
+                    action = it->second.file ? "Check local changes" : "Possible external install";
+                else if (it != installed.end() && it->second.file == f.id)
+                    action = "Installed";
                 rows.push_back({Download, label, action, int(i)});
             }
             if (detail.files.empty()) message = "No files available. See the submission.";
@@ -428,6 +431,12 @@ struct ModBrowser::State {
             if (!SDL_OpenURL(detail.page().c_str())) message = detail.page();
             return;
         case Download:
+            // Details refreshed the inventory. Avoid downloading a file we already know
+            // cannot be installed. Staging and commit still recheck for changes on disk.
+            if (auto it = installed.find(detail.id); it != installed.end() && !it->second.conflict.empty()) {
+                message = it->second.conflict + ". Check Mods or the original installer, then reopen.";
+                return;
+            }
             if (row.value == "Installed" || !detail.files[row.index].blocked.empty()) {
                 message = row.value + ". See the submission.";
                 return;
