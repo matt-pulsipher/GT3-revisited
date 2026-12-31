@@ -656,3 +656,38 @@ TEST(menu_text_item_inset_disc) {
         CHECK(columns("sw_12#1", 4, false) == columns("sw_12#1", 4, true));
     }
 }
+
+// Issue 849: on a 16:10 screen the pause window's 4:3 frame meets the dims beside it at a fractional
+// pixel; each column must be dimmed once, by the window's whole-pixel clip or by a side dim. Disc-free.
+TEST(menu_dims_beside_a_page_meet_its_clip) {
+    // In pixels: a fill covers the columns whose centres it holds; the clip is SDL's floor / ceil of
+    // the clip rect times the scale (UpdatePixelClipRect).
+    auto cover = [](float x0, float x1, std::vector<int>& hits) {
+        for (int i = 0; i < int(hits.size()); ++i)
+            if (i + 0.5f >= x0 && i + 0.5f < x1) ++hits[size_t(i)];
+    };
+    const struct {
+        int pw, ph; // the window's pixels
+        float ui_h; // the layout's height (360, or the window's own)
+    } screens[] = {{1280, 800, 360}, {1920, 1200, 360}, {2560, 1600, 360}, {1280, 720, 360},
+                   {2340, 1080, 360}, {1280, 800, 800}, {1366, 768, 360}, {2880, 1800, 360}};
+    for (const auto& sc : screens) {
+        const float s = float(sc.ph) / sc.ui_h;
+        const float W = float(sc.pw) / s, H = sc.ui_h;
+        const SDL_FRect dst{(W - H * 4 / 3) / 2, 0, H * 4 / 3, H}; // Ui::picture43
+        const SDL_Rect clip = destination_clip(dst);
+        const BesideClip side = beside_clip(dst, s);
+        std::vector<int> hits(size_t(sc.pw), 0);
+        if (side.left > 0) cover(0, side.left * s, hits);
+        const float c0 = std::floor(float(clip.x) * s);
+        cover(c0, c0 + std::ceil(float(clip.w) * s), hits); // the window's own dim (bg1, wider than the frame)
+        if (side.right < W) cover(side.right * s, W * s, hits);
+        CHECK(std::all_of(hits.begin(), hits.end(), [](int n) { return n == 1; }));
+    }
+    // 1280 x 800 (the report): the layout 576 x 360, the frame at 48; the clip from pixel 106 (106.67
+    // scaled), so the left dim stops there (it ran to 106.67, dimming column 106 twice).
+    const float s = 800 / 360.0f;
+    const SDL_FRect deck{48, 0, 480, 360};
+    CHECK(std::fabs(beside_clip(deck, s).left * s - 106) < 1e-3f);
+    CHECK(std::fabs(beside_clip(deck, s).right * s - 1173) < 1e-3f);
+}

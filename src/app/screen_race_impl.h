@@ -797,6 +797,7 @@ private:
     // changed the menu (the caller's update stops there).
     bool menu_pointer(App& app);
     void online_pause_note(Ui& ui);
+    void dim_beside_menu(Ui& ui, const SDL_FRect& dst);
     // An online race: the names over the cars in the view drawn into `rect`, and the list of the players.
     void draw_online_field(Ui& ui, const SDL_FRect& rect);
     void render_pause(Ui& ui);

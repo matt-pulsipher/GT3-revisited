@@ -128,15 +128,39 @@ void MenuRenderer::set_scene(const MenuScene* scene) {
     scene_ = scene, scene_load_ = load;
 }
 
+SDL_Rect destination_clip(const SDL_FRect& dst) {
+    return {int(dst.x), int(dst.y), int(dst.w + 0.5f), int(dst.h + 0.5f)};
+}
+
+BesideClip beside_clip(const SDL_FRect& dst, float pixel_scale_x) {
+    const SDL_Rect c = destination_clip(dst);
+    const float s = pixel_scale_x > 0 ? pixel_scale_x : 1;
+    const float x0 = std::floor(float(c.x) * s); // (as the renderer's pixel clip)
+    const float x1 = x0 + std::ceil(float(c.w) * s);
+    return {x0 / s, x1 / s};
+}
+
+float render_pixel_scale_x(SDL_Renderer* r) {
+    float sx = 1, sy = 1;
+    SDL_GetRenderScale(r, &sx, &sy);
+    int lw = 0, lh = 0;
+    SDL_RendererLogicalPresentation mode = SDL_LOGICAL_PRESENTATION_DISABLED;
+    SDL_FRect rect{};
+    if (SDL_GetRenderLogicalPresentation(r, &lw, &lh, &mode) && mode != SDL_LOGICAL_PRESENTATION_DISABLED && lw > 0 &&
+        SDL_GetRenderLogicalPresentationRect(r, &rect) && rect.w > 0)
+        sx *= rect.w / float(lw);
+    return sx;
+}
+
 namespace {
 
-// While a page draws: the renderer clipped to its destination (whole pixels), alpha blending; the earlier clip back after.
+// While a page draws: the renderer clipped to its destination (destination_clip), alpha blending; the earlier clip back after.
 struct DestinationClip {
     SDL_Renderer* r;
     SDL_Rect clip, old{};
     bool had;
     DestinationClip(SDL_Renderer* renderer, const SDL_FRect& dst)
-        : r(renderer), clip{int(dst.x), int(dst.y), int(dst.w + 0.5f), int(dst.h + 0.5f)}, had(SDL_RenderClipEnabled(renderer)) {
+        : r(renderer), clip(destination_clip(dst)), had(SDL_RenderClipEnabled(renderer)) {
         SDL_GetRenderClipRect(r, &old);
         SDL_SetRenderClipRect(r, &clip);
         SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
