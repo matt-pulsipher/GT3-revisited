@@ -834,6 +834,16 @@ skidpad_g = 0.88               ; 300 ft skidpad, kept for reference (also: zero_
 0x1D = 120                     ; 0x30:u16 = 1000, 0x44:f32 = 2.1 (docs/formats/database.md)
 ```
 
+For the car name logo in `[dealer]`, use a transparent PNG with a **3.2:1**
+canvas. The 256 × 80 example and the dealer's 320 × 100 logo area have
+the same proportions. For sharper artwork on high-resolution displays,
+export at 1024 × 320 from a high-resolution source. The menu PNG decoder
+accepts up to 8192 pixels per side.
+
+Keep the lettering in proportion and add transparent padding to fit the
+canvas. For example, when adapting a 252 × 90 logo from GT4, add 18 pixels
+on each side to make it 288 × 90. A 768 × 240 logo already fits GT3.
+
 In arcade mode, a mod car appears at the end of its class's car list. It is
 drawn in the turning showroom, with its own specs and its `[paints]` colors,
 and races against that class's opponents. The icon strip shows its
