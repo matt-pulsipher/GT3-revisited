@@ -52,6 +52,16 @@ struct CarSheet {
     std::vector<float> ratios; // engine turns per wheel turn, first gear on; a stepless gearbox's lowest and highest
     float reverse = 0;
 };
+// The course as this race runs it. Distances are metres along the lap from the start line, as the cars' are; below 0: none.
+struct CourseSheet {
+    struct Point { float x, y, z, width; }; // the road's middle, y up
+    bool loop = true;
+    float start = -1, finish = -1; // a race over a part of the road
+    std::vector<float> sectors;    // the lines between them
+    float pit_entry = -1, pit_exit = -1;
+    float line_start = 0, line_step = 0; // point i is at line_start + i x line_step
+    std::vector<Point> line;
+};
 struct Hud {
     float width = 0, height = 0;
     double time = 0; // simulation seconds
@@ -75,6 +85,7 @@ struct Hud {
     std::optional<float> nitrous;      // the share left
     std::optional<float> lateral_g;    // + pushes the driver to the right
     const char* gauges = nullptr;      // the stock instruments' layout
+    std::shared_ptr<const CourseSheet> course; // broadcast scripts only, replays too
 };
 struct Graph {
     struct Point { float x, y; }; // fractions of the graph, y up

@@ -182,6 +182,7 @@ struct Track::Impl {
     // Checkpoint gates: travel direction (= -stored dir) and half width.
     std::vector<sim::Vec3> gdir;
     std::vector<float> ghalf;
+    std::vector<float> gwidth; // of the road itself (0 not found)
 
     int game_cell(float x, float z) const {
         int ix, iz;
@@ -392,6 +393,7 @@ Track::Track(course::Road road, course::AiLines ai, std::string label)
     // (tarmac, kerb, dirt, paving...; not grass, gravel, sand or pit lane)
     // around it. Moving along the line keeps the gate itself unchanged.
     float ref_y = kInf; // height of the previous gate's centre (follows bridges)
+    m.gwidth.assign(m.cpts.size(), 0);
     for (size_t i = 0; i < m.cpts.size(); ++i) {
         const sim::Vec3 c = m.cpts[i], t = m.gdir[i];
         float lx = t.z, lz = -t.x, half = m.ghalf[i];
@@ -433,6 +435,7 @@ Track::Track(course::Road road, course::AiLines ai, std::string label)
             float nx = c.x + lx * dc, nz = c.z + lz * dc;
             int ti = m.probe_index(nx, nz, best_y + 4.0f, y);
             m.cpts[i] = {nx, ti >= 0 ? y : best_y, nz};
+            m.gwidth[i] = best_hi - best_lo;
         }
         ref_y = m.cpts[i].y;
     }
@@ -672,6 +675,18 @@ sim::Vec3 Track::point_at(float s, float lateral) const {
     const sim::Vec3 &a = m.cpts[i], &b = m.cpts[j], &ta = m.gdir[i], &tb = m.gdir[j];
     float dx = ta.x + (tb.x - ta.x) * f, dz = ta.z + (tb.z - ta.z) * f;
     return {a.x + (b.x - a.x) * f + dz * lateral, a.y + (b.y - a.y) * f, a.z + (b.z - a.z) * f - dx * lateral};
+}
+
+float Track::width_at(float s) const {
+    const Impl& m = *impl_;
+    const size_t n = m.cpts.size();
+    if (n == 0) return 0;
+    s = wrap(s, length_);
+    const size_t i = s < m.cs[0] ? n - 1 : size_t(std::upper_bound(m.cs.begin(), m.cs.end(), s) - m.cs.begin()) - 1, j = (i + 1) % n;
+    if (s < m.cs[0]) s += length_;
+    const float s1 = j ? m.cs[j] : m.cs[0] + length_, a = m.gwidth[i], b = m.gwidth[j];
+    if (a <= 0 || b <= 0) return 0;
+    return s1 > m.cs[i] ? a + (b - a) * std::clamp((s - m.cs[i]) / (s1 - m.cs[i]), 0.f, 1.f) : a;
 }
 
 std::vector<sim::Vec3> Track::racing_line(int index, float step) const {

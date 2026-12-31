@@ -1639,6 +1639,7 @@ private:
     Hud hud_;
     bool reset_overlays_ = true;
     std::shared_ptr<const overlay::CarSheet> overlay_car_; // this race's, for Lua HUD mods
+    std::shared_ptr<const overlay::CourseSheet> overlay_course_; // likewise
     std::vector<overlay::Entry> overlay_entries_;
     bool overlay_manual_ = false, overlay_follow_ = false;
     bool can_direct_overlay() const;
