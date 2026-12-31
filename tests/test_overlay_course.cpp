@@ -19,6 +19,7 @@
 #include <cmath>
 #include <filesystem>
 #include <numbers>
+#include <set>
 
 using namespace gt3r;
 
@@ -238,6 +239,105 @@ TEST(overlay_course_map_example) {
         CHECK(!c.empty() && std::none_of(c.begin(), c.end(), [](const auto& x) { return x.kind == overlay::Command::Text; }));
     }
     CHECK(m.clean("course_map"));
+}
+
+namespace {
+
+// docs/OVERLAYS.md "The course": what is left to the pit entry, by the remainder of the lap. Called once as it falls to 300 m.
+const char* const kBoxCall = R"(
+    local last
+    function on_hud(f)
+        local c = f.course_data
+        local left = c.pit.entry - f.progress * f.track_length
+        if c.loop then left = left % f.track_length end
+        draw.text(0, 0, math.floor(left*10 + .5) // 1)
+        if last and last > 300 and left <= 300 then draw.text(0, 20, "BOX IN 300 METRES") end
+        last = left
+    end)";
+
+// Laps driven at `step` metres a draw from `from`: the distance shown is the road left at every one, and the call comes once
+// before each time past the entry. `progress` answers the lap's share at a distance driven, as the race counts it.
+template <class Progress>
+void drive_box_call(Mods& m, const std::shared_ptr<const overlay::CourseSheet>& s, float length, float from, float step, int laps, float slack,
+                    Progress progress) {
+    m.host.begin_race();
+    overlay::Race r;
+    r.length = length;
+    m.host.observe(r);
+    overlay::Hud h;
+    h.course = s;
+    int calls = 0, wrong = 0, late = 0, before = 0, after = 0;
+    float to = s->pit_entry - from; // the road to the next time past it
+    while (to <= 300) to += length;
+    for (float driven = 0; driven < float(laps) * length; driven += step) {
+        while (to < driven) to += length;
+        const float left = to - driven, at = std::fmod(from + driven, length);
+        h.progress = progress(at);
+        const auto c = draw(m, h);
+        if (c.empty()) {
+            ++wrong;
+            break;
+        }
+        const float off = std::fabs(std::stof(c.front().text) / 10 - left);
+        wrong += std::min(off, length - off) > slack;
+        if (c.size() < 2) continue;
+        ++calls;
+        late += left > 300 + slack || left < 300 - step - slack;
+        (at > s->pit_entry ? before : after)++;
+    }
+    CHECK(calls == laps && wrong == 0 && late == 0);
+    // An entry in the lap's first 300 metres is called before the line, any other after it.
+    CHECK(s->pit_entry < 300 ? before == laps : after == laps);
+}
+
+} // namespace
+
+TEST(overlay_course_call_across_the_line) {
+    Mods m;
+    m.add("box", kBoxCall);
+    m.allow("box");
+    // Past the line, on it, either side of 300 metres and short of it; a layout and its reverse.
+    struct Pit { float length, entry, exit; };
+    for (const Pit p : {Pit{5000, 100, 400}, Pit{5000, 0, 300}, Pit{5000, 290, 600}, Pit{5000, 310, 600}, Pit{4963, 4651, 374}, Pit{4963, 4773, 336}}) {
+        auto s = circle(p.length);
+        s->pit_entry = p.entry, s->pit_exit = p.exit;
+        drive_box_call(m, s, p.length, 1000, 1.7f, 3, .2f, [&](float at) { return at / p.length; });
+    }
+    CHECK(m.clean("box"));
+}
+
+// The same on GT3's circuits and their reverses: driven along the line given, placed by the race's own count.
+TEST(overlay_course_call_reverse_of_the_disc) {
+    namespace ex = sim::exact;
+    Disc* disc = test::any_region_disc();
+    if (!disc || !test::any_region::program()) SKIP("needs GT3R_DISC");
+    Mods m;
+    m.add("box", kBoxCall);
+    m.allow("box");
+    std::set<std::string> driven; // (the volume has them once a language)
+    for (const auto& e : disc->volume().entries()) {
+        const std::string name = e.path.substr(e.path.rfind('/') + 1);
+        const bool wanted = name == "grandvalley" || name == "r_grandvalley" || name == "trialmt" || name == "r_trialmt";
+        if (e.path.rfind("courses/", 0) != 0 || !wanted || !driven.insert(name).second) continue;
+        const Bytes data = disc->volume().read(e);
+        const auto t = track::Track::from_course_file(data, name);
+        const auto course = ex::RaceCourse::load(data, *test::any_region::program());
+        ex::RaceFlowInputs in;
+        in.course = course->query.get();
+        const auto real = race::course_sheet(*t, in, course->ai);
+        CHECK(real->loop && real->pit_entry >= 0 && !real->line.empty());
+        const float length = t->length();
+        const auto progress = [&](float at) {
+            const auto p = t->point_at(at);
+            return course->query->progress(ex::F(p.x), ex::F(p.y), ex::F(p.z), -1).host() / length;
+        };
+        drive_box_call(m, real, length, 1000, 5, 2, 6, progress);
+        auto past = std::make_shared<overlay::CourseSheet>(*real);
+        past->pit_entry = 100;
+        drive_box_call(m, past, length, 1000, 5, 2, 6, progress);
+    }
+    CHECK(driven.size() == 4);
+    CHECK(m.clean("box"));
 }
 
 // GT3's courses: the distances are the ones its race counts by.
