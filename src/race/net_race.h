@@ -61,6 +61,8 @@ public:
         float body_x = 0, body_z = 0;             // collision CoG x / z (unblended, course frame)
         float heading = 0, yaw_rate = 0;
         float brake = 0;
+        bool pit_surface = false;
+        u8 pit_hold = 0;
         const sim::exact::Car* car = nullptr;     // the predicted record (unblended; valid until the next call)
     };
     // The car at local race time t (with a shadow: steps it up to t, one step per call in play).

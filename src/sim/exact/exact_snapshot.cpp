@@ -95,7 +95,8 @@ void write_body(Writer& w, const cx::Body& b) {
     fw(w,b.bx0),fw(w,b.by0),fw(w,b.bx1),fw(w,b.by1),fw(w,b.bw),fw(w,b.bh);
     boolean(w,b.have_points),boolean(w,b.pair),boolean(w,b.wpoint),boolean(w,b.wcorner),fw(w,b.t),boolean(w,b.sensor),fw(w,b.sensor_t);
     w.s32v(b.hit_edge),w.s32v(b.other),w.s32v(b.vertex),fw(w,b.cpx),fw(w,b.cpy),w.s32v(b.wk),fw(w,b.ux),fw(w,b.uy),w.s32v(b.wseg),w.s32v(b.we);
-    boolean(w,b.enabled),boolean(w,b.front),boolean(w,b.rear),boolean(w,b.wall_hit),boolean(w,b.car_hit),boolean(w,b.sensor_hit),fw(w,b.strength);
+    // Keep the old disabled/enabled encodings. A car clearing the pit exit is still disabled.
+    w.u8v(b.pit_ghost ? 2 : b.enabled ? 1 : 0),boolean(w,b.front),boolean(w,b.rear),boolean(w,b.wall_hit),boolean(w,b.car_hit),boolean(w,b.sensor_hit),fw(w,b.strength);
     w.s32v(b.car),fw(w,b.cx),fw(w,b.cy),fw(w,b.cz),fw(w,b.cvx),fw(w,b.cvy),fw(w,b.cvz),fw(w,b.ch),fw(w,b.cw),w.s32v(b.hint);
     fw(w,b.mass),fw(w,b.dt),w.s32v(b.rumble_steps),fw(w,b.rumble_level),w.s32v(b.sound_steps),fw(w,b.sound_level);
     fw(w,b.dt_in),s8w(w,b.steer),boolean(w,b.ghost),s8w(w,b.control);
@@ -111,7 +112,9 @@ cx::Body read_body(Reader& r) {
     b.bx0=fr(r),b.by0=fr(r),b.bx1=fr(r),b.by1=fr(r),b.bw=fr(r),b.bh=fr(r);
     b.have_points=boolean(r),b.pair=boolean(r),b.wpoint=boolean(r),b.wcorner=boolean(r),b.t=fr(r),b.sensor=boolean(r),b.sensor_t=fr(r);
     b.hit_edge=r.s32v(),b.other=r.s32v(),b.vertex=r.s32v(),b.cpx=fr(r),b.cpy=fr(r),b.wk=r.s32v(),b.ux=fr(r),b.uy=fr(r),b.wseg=r.s32v(),b.we=r.s32v();
-    b.enabled=boolean(r),b.front=boolean(r),b.rear=boolean(r),b.wall_hit=boolean(r),b.car_hit=boolean(r),b.sensor_hit=boolean(r),b.strength=fr(r);
+    const u8 contact = r.u8v();
+    need(contact <= 2, "invalid snapshot contact state");
+    b.pit_ghost=contact == 2,b.enabled=contact == 1,b.front=boolean(r),b.rear=boolean(r),b.wall_hit=boolean(r),b.car_hit=boolean(r),b.sensor_hit=boolean(r),b.strength=fr(r);
     b.car=r.s32v(),b.cx=fr(r),b.cy=fr(r),b.cz=fr(r),b.cvx=fr(r),b.cvy=fr(r),b.cvz=fr(r),b.ch=fr(r),b.cw=fr(r),b.hint=r.s32v();
     b.mass=fr(r),b.dt=fr(r),b.rumble_steps=r.s32v(),b.rumble_level=fr(r),b.sound_steps=r.s32v(),b.sound_level=fr(r);
     b.dt_in=fr(r),b.steer=s8r(r),b.ghost=boolean(r),b.control=s8r(r);

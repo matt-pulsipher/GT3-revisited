@@ -174,6 +174,10 @@ void RaceScreen::online_event(App& app, const net::Event& e) {
         }
         break;
     case K::Contact:
+        if (const int from = net_index(e.player); from >= 0 && field_) {
+            const int target = net::is_cpu_id(e.target) ? net_index(e.target) : -1;
+            if (field_->pit_ghost(from) || field_->pit_ghost(target)) break;
+        }
         // That car was in a contact (the plausibility checks allow it a shove), whether or not ours saw it.
         if (int i = net_index(e.player); i >= 0 && field_ && size_t(i) < net_.reported_contact.size())
             net_.reported_contact[size_t(i)] = field_->race_time();
@@ -490,6 +494,7 @@ void RaceScreen::draw_online_field(Ui& ui, const SDL_FRect& rect) {
             const net::Link l = ns.link(u8(net_.player[k]));
             if (l.known && l.rtt_ms > double(limit)) c.note = "slow link";
         }
+        if (pit_hidden_[k]) continue;
         const sim::VehicleState s = opponent_view_state(i);
         labels.push_back(online_race_label(k + 1, {s.position.x, s.position.y + 1.6f, s.position.z}, view, proj, rect));
     }

@@ -386,6 +386,8 @@ public:
     virtual void apply_player_impulse(float point_x, float point_z, float jx, float jz) { (void)point_x, (void)point_z, (void)jx, (void)jz; }
     // A ghosted remote car is drawn translucent and has no contact (lobby ping threshold).
     virtual void set_remote_ghost(int i, bool on) { (void)i, (void)on; }
+    // A late contact report cannot shove either car through the pits (player -1, opponents from 0).
+    virtual bool pit_ghost(int i) const { (void)i; return false; }
     virtual bool opponent_ghost(int i) const { (void)i; return false; }
 };
 

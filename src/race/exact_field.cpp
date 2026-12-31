@@ -1004,7 +1004,10 @@ public:
     void set_remote_pose(int i, const RemoteCar::Pose& p) override {
         Remote* rm = remote_of(opp0_ + i);
         if (!rm || rm->retired || !p.car) return;
-        race_->pose(opp0_ + i, *p.car);
+        // The prediction can be between ground queries or running on velocity alone.
+        race_->pose(opp0_ + i, *p.car, p.pit_surface || p.pit_hold);
+        rm->pit_hold = p.pit_hold * 10;
+        rm->pit_kind = p.pit_hold ? 3 : p.car->driver_kind;
         rm->shown = p.state;
         exact_telemetry(*p.car, wear_on_, 0, rm->tel);
         rm->have_pose = true;
@@ -1034,7 +1037,7 @@ public:
     }
     // A hit on our CPU car only another machine saw (course frame, as apply_player_impulse).
     void apply_opponent_impulse(int i, float px, float pz, float jx, float jz) override {
-        if (!local_cpu(opp0_ + i) || !(std::isfinite(px) && std::isfinite(pz) && std::isfinite(jx) && std::isfinite(jz))) return;
+        if (!local_cpu(opp0_ + i) || pit_ghost(i) || !(std::isfinite(px) && std::isfinite(pz) && std::isfinite(jx) && std::isfinite(jz))) return;
         race_->apply_impulse(opp0_ + i, ex::F(px), ex::F(-pz), ex::F(jx), ex::F(-jz));
         CarView& v = cars_[size_t(opp0_ + i)];
         v.car = std::max(v.car, std::hypot(jx, jz));
@@ -1042,12 +1045,59 @@ public:
     double remote_observed_finish(int i) const override { return remote_of(opp0_ + i) ? opp(i).finish : -1; }
     // A hit on our car only the other machine saw (course frame: x, z; the physics frame's y is -z).
     void apply_player_impulse(float px, float pz, float jx, float jz) override {
-        if (!(std::isfinite(px) && std::isfinite(pz) && std::isfinite(jx) && std::isfinite(jz))) return;
+        if (pit_ghost(-1) || !(std::isfinite(px) && std::isfinite(pz) && std::isfinite(jx) && std::isfinite(jz))) return;
         race_->apply_impulse(0, ex::F(px), ex::F(-pz), ex::F(jx), ex::F(-jz));
         cars_[0].car = std::max(cars_[0].car, std::hypot(jx, jz));
     }
     void set_remote_ghost(int i, bool on) override {
         if (Remote* rm = remote_of(opp0_ + i)) rm->ghost = on;
+    }
+    std::bitset<ex::kMaxCars> hidden_pit_opponents(int focus) const {
+        std::bitset<ex::kMaxCars> hidden;
+        if (!race_->pit_ghosting()) return hidden;
+        const auto cars = race_->cars();
+        const auto& line = race_->course().ai.lines[4];
+        const auto hold = [&](int i) {
+            if (const Remote* rm = remote_of(i)) return rm->retired ? 0 : rm->pit_hold;
+            const ex::Car& c = cars[size_t(i)];
+            return c.driver_kind == 3 ? int(c.hold) : 0;
+        };
+        const int watched = focus < 0 ? 0 : opp0_ + focus;
+        for (int i = 0; i < race_->size(); ++i) {
+            const int remaining = hold(i);
+            if (!remaining) continue;
+            const ex::Car& a = cars[size_t(i)];
+            for (int j = 0; j < race_->size(); ++j) {
+                if (i == j || (j < i && hold(j))) continue;
+                const ex::Car& b = cars[size_t(j)];
+                const Remote* rm = remote_of(j);
+                const int kind = rm ? rm->pit_kind : b.driver_kind;
+                if ((rm && rm->retired) || kind < 2 || kind > 4) continue;
+                // Remote owners number their cars differently. The actual overlap at the parked
+                // car's box is decisive there. On this machine require the same assignment too.
+                if (a.pit_box != b.pit_box && !rm && !remote_of(i)) continue;
+                const float dx = b.pos.x.host() - a.pos.x.host(), dy = b.pos.y.host() - a.pos.y.host();
+                const float along = dx * a.fwd.x.host() + dy * a.fwd.y.host();
+                const float across = dx * a.lat.x.host() + dy * a.lat.y.host();
+                if (along >= a.p.body_front.host() + b.p.body_rear.host() ||
+                    -along >= a.p.body_rear.host() + b.p.body_front.host() ||
+                    std::abs(across) >= (a.p.body_width.host() + b.p.body_width.host()) * 0.5f) continue;
+                // The first half metre after release is still on the stop line (kind 3).
+                const int other = hold(j);
+                const float lap = race_->course().query->lap_length().host();
+                const float s = b.f3e4.host();
+                const bool leaving = kind == 4 || (kind == 3 && !other && size_t(b.pit_box) < line.size() &&
+                    (s < lap * 0.5f ? s + lap : s) >= line[size_t(b.pit_box)].dist.host());
+                const bool prefer_j = j == watched || (i != watched && (leaving || (other && other < remaining)));
+                const int loser = prefer_j ? i : j;
+                if (loser >= opp0_) hidden.set(size_t(loser - opp0_));
+            }
+        }
+        return hidden;
+    }
+    bool pit_ghost(int i) const override {
+        const size_t k = i < 0 ? 0 : size_t(opp0_ + i);
+        return race_->in_ghost_zone(k) || race_->bodies()[k].pit_ghost;
     }
     bool opponent_ghost(int i) const override {
         if (local_cpu(opp0_ + i)) return race_->cars()[size_t(opp0_ + i)].finished != 0; // (a finished CPU car)
@@ -1268,6 +1318,8 @@ private:
     // A remote player's car (online).
     struct Remote {
         bool retired = false, ghost = false, claimed = false, have_pose = false;
+        int pit_hold = 0;
+        u8 pit_kind = 0;
         double claim = -1;           // its owner's finish time
         double last_contact = -1e18; // race time our car last touched it
         double last_local = -1e18;   // race time any of our cars (ours, our CPU cars) last touched it
@@ -1564,6 +1616,11 @@ std::vector<std::vector<ex::SparkPoint>> exact_spark_points(
 const sim::exact::ExactRace* exact_race_of(const RaceField& f) {
     const auto* e = dynamic_cast<const ExactField*>(&f);
     return e ? &e->race() : nullptr;
+}
+
+std::bitset<sim::exact::kMaxCars> exact_hidden_pit_opponents(const RaceField& f, int focus) {
+    const auto* e = dynamic_cast<const ExactField*>(&f);
+    return e ? e->hidden_pit_opponents(focus) : std::bitset<sim::exact::kMaxCars>{};
 }
 
 const sim::exact::RaceSetup* exact_setup_of(const RaceField& f) {

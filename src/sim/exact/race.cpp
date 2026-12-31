@@ -216,6 +216,7 @@ ExactRace::ExactRace(const RaceSetup& s) {
     const StartResult sr = start_cars(r, s.entries);
     cars_.resize(n);
     field_traffic_ = s.field_traffic && n > 6;
+    pit_ghosting_ = s.pit_ghosting && n > 6 && pit_in_.pit_lines && has_pits(kind_);
     for (size_t i = 0; i < n; ++i) {
         cars_[i].behaviour = how, cars_[i].ev = electric_drive(s.db, s.entries[i].eq);
         load_image(cars_[i], sr.records[i].data()), cars_[i].later = sr.later[i];
@@ -323,6 +324,7 @@ void ExactRace::collide(size_t first) {
         cx::Body& b = bodies_[i];
         Car& c = cars_[i];
         b.dt_in = c.dt, b.steer = c.steer_pct, b.ghost = c.ghost != 0, b.control = c.control;
+        if (!posed_[i]) b.pit_lane = in_ghost_zone(i);
         b.rumble = &c.hit_rumble;
     }
     // Posed cars: the body starts back along the posed motion (the pose is the end of this step) from its own outline, with
@@ -723,7 +725,10 @@ void pose_motion(Car& d, const Car& s) {
     d.x535 = u8((d.x535 & ~0x10u) | (s.x535 & 0x10u));
 }
 
-void ExactRace::pose(int i, const Car& src) { pose_motion(cars_.at(size_t(i)), src); }
+void ExactRace::pose(int i, const Car& src, bool owner_in_pits) {
+    pose_motion(cars_.at(size_t(i)), src);
+    bodies_[size_t(i)].pit_lane = pit_ghosting_ && (owner_in_pits || (src.x535 & 0x10) || src.driver_kind == 3);
+}
 
 void ExactRace::apply_impulse(int i, F px, F py, F jx, F jy) {
     Car& c = cars_.at(size_t(i));
