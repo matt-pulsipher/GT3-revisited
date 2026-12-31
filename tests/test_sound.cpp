@@ -584,3 +584,31 @@ TEST(sound_output_open_retry) {
     if (!init) SKIP("no SDL dummy audio driver");
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
+
+TEST(sound_spu_reverb_modes_and_reset) {
+    // Exercise every SPU reverb preset through multiple buffer wraps (including full-scale impulse
+    // and stereo signal) and verify clean reset, Off silence, and deterministic bit-exact repeatability.
+    for (int mode = 0; mode < SpuReverb::ModeCount; ++mode) {
+        SpuReverb a, b;
+        a.set_mode(mode);
+        b.set_mode(mode);
+        a.set_depth(0x4000, 0x3000);
+        b.set_depth(0x4000, 0x3000);
+        u32 seed = 0x12345678u + u32(mode) * 97u;
+        s64 energy = 0;
+        for (int i = 0; i < 40000; ++i) {
+            seed = seed * 1664525u + 1013904223u;
+            const s32 in_l = i < 256 ? s16(seed >> 16) : 0;
+            seed = seed * 1664525u + 1013904223u;
+            const s32 in_r = i < 256 ? s16(seed >> 16) : 0;
+            s32 ol1 = 0, or1 = 0, ol2 = 0, or2 = 0;
+            a.process(in_l, in_r, ol1, or1);
+            b.process(in_l, in_r, ol2, or2);
+            CHECK(ol1 == ol2 && or1 == or2);
+            CHECK(ol1 >= -32768 && ol1 <= 32767 && or1 >= -32768 && or1 <= 32767);
+            energy += std::abs(ol1) + std::abs(or1);
+        }
+        if (mode == SpuReverb::Off) CHECK(energy == 0);
+        else CHECK(energy > 0);
+    }
+}

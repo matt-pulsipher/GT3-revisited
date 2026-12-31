@@ -51,11 +51,9 @@ constexpr Preset kPresets[SpuReverb::ModeCount] = {
               0x011F, 0x0059, 0x01A0, 0x00E3, 0x0058, 0x0040, 0x0028, 0x0014, 0x8000, 0x8000}},
 };
 
-// Half-band low-pass used by the SPU to resample the reverb input to half
-// rate and its output back to full rate (39 taps, centre 0x4000).
-constexpr s32 kResample[39] = {-1,    0, 2,     0,     -10, 0,     35,   0, -103, 0,  266, 0,    -616,
-                               0,     1332, 0,  -2960, 0,   10246, 16384, 10246, 0, -2960, 0, 1332, 0,
-                               -616,  0,    266, 0,    -103, 0,    35,   0, -10,  0,  2,   0,    -1};
+// Half-band low-pass used by the SPU to resample the reverb input to half rate and its
+// output back to full rate (39 symmetric taps: -1, 0, 2, 0, -10, 0, 35, 0, -103, 0, 266, 0,
+// -616, 0, 1332, 0, -2960, 0, 10246, 16384, 10246, ..., -1; unrolled in process()).
 
 s32 clamp16(s64 v) { return s32(std::clamp<s64>(v, -32768, 32767)); }
 
@@ -70,8 +68,12 @@ const char* SpuReverb::mode_name(int mode) {
 void SpuReverb::set_mode(int mode) {
     mode_ = std::clamp(mode, 0, ModeCount - 1);
     const Preset& p = kPresets[mode_];
-    auto off = [&](int i) { return u32(p.regs[i]) * 4; };
+    buf_.assign(size_t(p.work_units) * 4, 0);
+    buf_size_ = u32(buf_.size());
+    const u32 n = buf_size_;
+    auto off = [&](int i) { return n ? (u32(p.regs[i]) * 4) % n : 0u; };
     auto vol = [&](int i) { return s32(s16(p.regs[i])); };
+    auto back = [n](u32 a, u32 b) { return n ? (a + n - (b % n)) % n : 0u; };
     r_.dAPF1 = off(0), r_.dAPF2 = off(1);
     r_.vIIR = vol(2), r_.vCOMB1 = vol(3), r_.vCOMB2 = vol(4), r_.vCOMB3 = vol(5), r_.vCOMB4 = vol(6);
     r_.vWALL = vol(7), r_.vAPF1 = vol(8), r_.vAPF2 = vol(9);
@@ -80,45 +82,58 @@ void SpuReverb::set_mode(int mode) {
     r_.mLDIFF = off(18), r_.mRDIFF = off(19), r_.mLCOMB3 = off(20), r_.mRCOMB3 = off(21);
     r_.mLCOMB4 = off(22), r_.mRCOMB4 = off(23), r_.dLDIFF = off(24), r_.dRDIFF = off(25);
     r_.mLAPF1 = off(26), r_.mRAPF1 = off(27), r_.mLAPF2 = off(28), r_.mRAPF2 = off(29);
+    r_.mLSAME_prev = back(r_.mLSAME, 1), r_.mRSAME_prev = back(r_.mRSAME, 1);
+    r_.mLDIFF_prev = back(r_.mLDIFF, 1), r_.mRDIFF_prev = back(r_.mRDIFF, 1);
+    r_.mLAPF1_back = back(r_.mLAPF1, r_.dAPF1), r_.mRAPF1_back = back(r_.mRAPF1, r_.dAPF1);
+    r_.mLAPF2_back = back(r_.mLAPF2, r_.dAPF2), r_.mRAPF2_back = back(r_.mRAPF2, r_.dAPF2);
     r_.vLIN = vol(30), r_.vRIN = vol(31);
-    buf_.assign(size_t(p.work_units) * 4, 0);
     pos_ = 0;
     phase_ = 0;
     for (auto& h : down_) h.fill(0);
     for (auto& h : up_) h.fill(0);
 }
 
-s32 SpuReverb::rd(u32 off) const { return buf_[(pos_ + off) % buf_.size()]; }
-void SpuReverb::wr(u32 off, s32 v) { buf_[(pos_ + off) % buf_.size()] = s16(clamp16(v)); }
+s32 SpuReverb::rd(u32 off) const {
+    u32 idx = pos_ + off;
+    if (idx >= buf_size_) idx -= buf_size_;
+    return buf_[idx];
+}
+void SpuReverb::wr(u32 off, s32 v) {
+    u32 idx = pos_ + off;
+    if (idx >= buf_size_) idx -= buf_size_;
+    buf_[idx] = s16(clamp16(v));
+}
 
 // One half-rate step of one side (PS1/SPU2 reverb formula).
 s32 SpuReverb::run_side(bool right, s32 in) {
     const Regs& g = r_;
-    const u32 n = u32(buf_.size());
-    auto back = [n](u32 a, u32 b) { return (a + n - b % n) % n; };
     const u32 mSAME = right ? g.mRSAME : g.mLSAME, dSAME = right ? g.dRSAME : g.dLSAME;
+    const u32 mSAME_prev = right ? g.mRSAME_prev : g.mLSAME_prev;
     const u32 mDIFF = right ? g.mRDIFF : g.mLDIFF, dDIFF = right ? g.dLDIFF : g.dRDIFF;
+    const u32 mDIFF_prev = right ? g.mRDIFF_prev : g.mLDIFF_prev;
     const u32 c1 = right ? g.mRCOMB1 : g.mLCOMB1, c2 = right ? g.mRCOMB2 : g.mLCOMB2;
     const u32 c3 = right ? g.mRCOMB3 : g.mLCOMB3, c4 = right ? g.mRCOMB4 : g.mLCOMB4;
     const u32 apf1 = right ? g.mRAPF1 : g.mLAPF1, apf2 = right ? g.mRAPF2 : g.mLAPF2;
+    const u32 apf1_back = right ? g.mRAPF1_back : g.mLAPF1_back;
+    const u32 apf2_back = right ? g.mRAPF2_back : g.mLAPF2_back;
 
     s32 x = s32((s64(in) * (right ? g.vRIN : g.vLIN)) >> 15);
     // Same-side and cross-side reflections (first-order IIR into the buffer).
-    s32 prev = rd(back(mSAME, 1));
+    s32 prev = rd(mSAME_prev);
     s32 v = x + s32((s64(rd(dSAME)) * g.vWALL) >> 15);
     wr(mSAME, ((s64(v - prev) * g.vIIR) >> 15) + prev);
-    prev = rd(back(mDIFF, 1));
+    prev = rd(mDIFF_prev);
     v = x + s32((s64(rd(dDIFF)) * g.vWALL) >> 15);
     wr(mDIFF, ((s64(v - prev) * g.vIIR) >> 15) + prev);
     // Early echo: four comb taps.
     s64 acc = s64(g.vCOMB1) * rd(c1) + s64(g.vCOMB2) * rd(c2) + s64(g.vCOMB3) * rd(c3) + s64(g.vCOMB4) * rd(c4);
     s32 out = clamp16(acc >> 15);
     // Late reverb: two all-pass filters.
-    s32 t = rd(back(apf1, g.dAPF1));
+    s32 t = rd(apf1_back);
     s32 a = clamp16(out - ((s64(g.vAPF1) * t) >> 15));
     wr(apf1, a);
     out = clamp16(((s64(a) * g.vAPF1) >> 15) + t);
-    t = rd(back(apf2, g.dAPF2));
+    t = rd(apf2_back);
     a = clamp16(out - ((s64(g.vAPF2) * t) >> 15));
     wr(apf2, a);
     out = clamp16(((s64(a) * g.vAPF2) >> 15) + t);
@@ -130,25 +145,43 @@ void SpuReverb::process(s32 in_l, s32 in_r, s32& out_l, s32& out_r) {
         out_l = out_r = 0;
         return;
     }
-    hist_pos_ = (hist_pos_ + 1) & (kHist - 1);
-    down_[0][hist_pos_] = clamp16(in_l);
-    down_[1][hist_pos_] = clamp16(in_r);
-    auto fir = [&](const std::array<s32, kHist>& h) {
-        s64 acc = 0;
-        for (int k = 0; k < kTaps; ++k) acc += s64(kResample[k]) * h[(hist_pos_ - k) & (kHist - 1)];
-        return acc;
+    const u32 hp = (hist_pos_ + 1) & (kHist - 1);
+    hist_pos_ = hp;
+    down_[0][hp] = clamp16(in_l);
+    down_[1][hp] = clamp16(in_r);
+    // Bit-exact symmetric non-zero unroll of kResample[39]: all odd taps except centre (19) are 0,
+    // and pairs (2i, 38 - 2i) share identical coefficients (10 MACs instead of 39).
+    auto fir_even = [hp](const std::array<s32, kHist>& h) -> s64 {
+        const s32* p = h.data();
+        constexpr u32 m = kHist - 1;
+        return s64(-1) * (p[hp] + p[(hp - 38) & m]) +
+               s64(2) * (p[(hp - 2) & m] + p[(hp - 36) & m]) +
+               s64(-10) * (p[(hp - 4) & m] + p[(hp - 34) & m]) +
+               s64(35) * (p[(hp - 6) & m] + p[(hp - 32) & m]) +
+               s64(-103) * (p[(hp - 8) & m] + p[(hp - 30) & m]) +
+               s64(266) * (p[(hp - 10) & m] + p[(hp - 28) & m]) +
+               s64(-616) * (p[(hp - 12) & m] + p[(hp - 26) & m]) +
+               s64(1332) * (p[(hp - 14) & m] + p[(hp - 24) & m]) +
+               s64(-2960) * (p[(hp - 16) & m] + p[(hp - 22) & m]) +
+               s64(10246) * (p[(hp - 18) & m] + p[(hp - 20) & m]);
     };
     // The unit alternates sides: left on even output samples, right on odd
     // ones; the buffer address advances after each pair.
     const int side = int(phase_ & 1);
-    s32 y = run_side(side == 1, clamp16(fir(down_[side]) >> 15));
-    up_[side][hist_pos_] = y;
-    up_[side ^ 1][hist_pos_] = 0;
-    if (side == 1) pos_ = (pos_ + 1) % u32(buf_.size());
+    const s64 down_acc = fir_even(down_[side]) + (s64(down_[side][(hp - 19) & (kHist - 1)]) << 14);
+    s32 y = run_side(side == 1, clamp16(down_acc >> 15));
+    up_[side][hp] = y;
+    up_[side ^ 1][hp] = 0;
+    if (side == 1) {
+        if (++pos_ == buf_size_) pos_ = 0;
+    }
     phase_ ^= 1;
-    // Zero-stuffed upsampling: each output sample sees half the taps, so
-    // the filter gain is doubled.
-    s32 l = clamp16(fir(up_[0]) >> 14), r = clamp16(fir(up_[1]) >> 14);
+    // Zero-stuffed upsampling: up_[side] only has non-zero samples at even offsets from hp,
+    // while up_[side ^ 1] only has non-zero samples at odd offsets (so only tap 19 = 16384 hits).
+    const s32 y_even = clamp16(fir_even(up_[side]) >> 14);
+    const s32 y_odd = up_[side ^ 1][(hp - 19) & (kHist - 1)];
+    const s32 l = side == 0 ? y_even : y_odd;
+    const s32 r = side == 0 ? y_odd : y_even;
     out_l = s32((s64(l) * depth_l_) >> 15);
     out_r = s32((s64(r) * depth_r_) >> 15);
 }

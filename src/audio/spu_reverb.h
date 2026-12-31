@@ -49,6 +49,8 @@ private:
         u32 mLSAME, mRSAME, mLCOMB1, mRCOMB1, mLCOMB2, mRCOMB2;
         u32 dLSAME, dRSAME, mLDIFF, mRDIFF, mLCOMB3, mRCOMB3, mLCOMB4, mRCOMB4;
         u32 dLDIFF, dRDIFF, mLAPF1, mRAPF1, mLAPF2, mRAPF2;
+        u32 mLSAME_prev, mRSAME_prev, mLDIFF_prev, mRDIFF_prev;
+        u32 mLAPF1_back, mRAPF1_back, mLAPF2_back, mRAPF2_back;
         s32 vLIN, vRIN;
     };
     static constexpr int kTaps = 39;
@@ -61,6 +63,7 @@ private:
     int mode_ = Off;
     Regs r_{};
     std::vector<s16> buf_;
+    u32 buf_size_ = 0;
     u32 pos_ = 0;
     u32 phase_ = 0;
     std::array<std::array<s32, kHist>, 2> down_{}; // 48 kHz input history
