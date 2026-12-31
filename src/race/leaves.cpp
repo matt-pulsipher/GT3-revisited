@@ -136,13 +136,13 @@ void LeafDraw::add_items(std::vector<render::DrawItem>& items, const sim::exact:
         any = true;
     }
     if (!any) return;
-    for (size_t k = 0; k < kShapes; ++k) // unused: a transparent point
-        for (size_t i = (k * kPool + used[k]) * 4; i < (k + 1) * kPool * 4; ++i) {
-            scene::Vertex& v = verts_[i];
-            v.pos[0] = from.x, v.pos[1] = from.y - 1000.0f, v.pos[2] = from.z;
-            v.color = 0;
+    for (size_t k = 0; k < kShapes; ++k) {
+        gpu_->set_primitive_index_count(0, k, u32(used[k] * 6));
+        if (used[k] > 0) {
+            const u32 first = u32(k * kPool * 4);
+            gpu_->update_vertex_range(verts_.data() + first, first, u32(used[k] * 4));
         }
-    gpu_->update_vertices(verts_);
+    }
     render::DrawItem it{gpu_.get(), {}, 0};
     it.helper = true; // never culled (positions change every frame)
     items.push_back(it);

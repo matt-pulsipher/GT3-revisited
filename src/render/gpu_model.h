@@ -44,6 +44,16 @@ public:
     // Rewrites the vertex buffer (same layout and count as at construction, meshes in
     // order), e.g. camera-facing billboards. Returns false on a size mismatch.
     bool update_vertices(const std::vector<scene::Vertex>& all);
+    // Rewrites a contiguous slice `[first_vertex, first_vertex + count)` of the vertex buffer.
+    // Set `discard_rest` when rewriting from vertex 0 and unused tail vertices are not drawn,
+    // allowing the GPU driver to cycle the buffer instead of synchronizing.
+    bool update_vertex_range(const scene::Vertex* data, u32 first_vertex, u32 count, bool discard_rest = false);
+    // Updates the active index count drawn for one primitive without rebuilding the index buffer.
+    void set_primitive_index_count(size_t mesh_index, size_t prim_index, u32 index_count);
+    // Updates a mesh's bounding sphere after in-place vertex deformation (e.g. skeletal skinning).
+    // When `clear_primitive_spheres` is true, drops stale per-primitive spheres so guard-band
+    // clipping falls back to the updated mesh sphere.
+    void set_mesh_bounds(size_t mesh_index, const Vec3& center, float radius, bool clear_primitive_spheres = false);
     // Replaces textures' texels (RGBA8, the size they were uploaded with) and rebuilds their
     // mipmaps, e.g. textures recoloured by CLUT animations; a texture other models share
     // becomes this model's own first. Returns false when one is skipped (unknown index, size
@@ -221,6 +231,8 @@ private:
         SDL_GPUBuffer* buffer;
         const void* data;
         u32 size;
+        u32 offset = 0;
+        bool cycle = true;
     };
     // Copies the uploads into their buffers through staging_ in one command buffer.
     bool stage(const Upload* uploads, int count);

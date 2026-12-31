@@ -424,8 +424,8 @@ bool GpuModel::stage(const Upload* uploads, int count) {
     for (int i = 0, at = 0; i < count; at += int(aligned(uploads[i].size)), ++i) {
         if (!uploads[i].size) continue;
         SDL_GPUTransferBufferLocation src{staging_, u32(at)};
-        SDL_GPUBufferRegion dst{uploads[i].buffer, 0, uploads[i].size};
-        SDL_UploadToGPUBuffer(cp, &src, &dst, true);
+        SDL_GPUBufferRegion dst{uploads[i].buffer, uploads[i].offset, uploads[i].size};
+        SDL_UploadToGPUBuffer(cp, &src, &dst, uploads[i].cycle);
     }
     SDL_EndGPUCopyPass(cp);
     if (!SDL_SubmitGPUCommandBuffer(cmd)) return false;
@@ -469,6 +469,45 @@ bool GpuModel::update_vertices(const std::vector<scene::Vertex>& all) {
     const bool ok = stage(&u, 1);
     if (!ok) updated_.reset();
     return ok;
+}
+
+bool GpuModel::update_vertex_range(const scene::Vertex* data, u32 first_vertex, u32 count, bool discard_rest) {
+    if (!vertices_ || !data || count == 0 || size_t(first_vertex) + count > vertex_count_) return false;
+    updated_.reset();
+    note_gpu_change();
+    if (keep_ && geometry_.vertices.size() >= size_t(first_vertex) + count) {
+        std::memcpy(geometry_.vertices.data() + first_vertex, data, size_t(count) * sizeof(scene::Vertex));
+        const size_t n = geometry_.vertices.size();
+        if (geometry_.positions.size() == 3 * n) {
+            float* x = geometry_.positions.data();
+            for (u32 i = 0; i < count; ++i) {
+                const size_t idx = size_t(first_vertex) + i;
+                x[idx] = data[i].pos[0], x[n + idx] = data[i].pos[1], x[2 * n + idx] = data[i].pos[2];
+            }
+        } else {
+            geometry_.fill_positions();
+        }
+    }
+    const bool cycle = first_vertex == 0 && (count == vertex_count_ || discard_rest);
+    const Upload u{vertices_, data, u32(count * sizeof(scene::Vertex)), u32(first_vertex * sizeof(scene::Vertex)), cycle};
+    return stage(&u, 1);
+}
+
+void GpuModel::set_primitive_index_count(size_t mesh_index, size_t prim_index, u32 index_count) {
+    if (mesh_index >= meshes_.size() || prim_index >= meshes_[mesh_index].primitives.size()) return;
+    if (meshes_[mesh_index].primitives[prim_index].index_count == index_count) return;
+    updated_.reset();
+    note_gpu_change();
+    meshes_[mesh_index].primitives[prim_index].index_count = index_count;
+}
+
+void GpuModel::set_mesh_bounds(size_t mesh_index, const Vec3& center, float radius, bool clear_primitive_spheres) {
+    if (mesh_index >= meshes_.size()) return;
+    updated_.reset();
+    note_gpu_change();
+    meshes_[mesh_index].center = center;
+    meshes_[mesh_index].radius = radius;
+    if (clear_primitive_spheres) meshes_[mesh_index].primitive_spheres.clear();
 }
 
 bool GpuModel::update_textures(const std::vector<TextureUpdate>& updates) {
