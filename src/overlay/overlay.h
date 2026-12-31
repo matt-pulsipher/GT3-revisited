@@ -8,11 +8,12 @@
 #include "render/math3d.h"
 
 #include <array>
-#include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <string_view>
 #include <vector>
 
@@ -25,11 +26,13 @@ struct PngImage;
 
 namespace overlay {
 
+class SoundQueue;
+
 enum class Hook { Hud, EngineCurve };
 
 // What an API 2 script may do besides drawing race information.
 struct Permissions {
-    bool director = false, results = false, camera = false, effects = false, events = false, gtauto = false;
+    bool director = false, results = false, camera = false, effects = false, gtauto = false;
 };
 
 // A new permission needs its flag above and a row in permission_list (manifest.cpp). The key in [extension], the approval
@@ -45,7 +48,8 @@ std::string joined(std::span<const std::string_view> parts); // "a, b and c"
 
 struct Manifest : Permissions {
     bool broadcast = false;
-    std::map<std::string, std::string> images;
+    bool after_finish = false; // keeps drawing for a while under the results (no extra access)
+    std::map<std::string, std::string> images, sounds;
     Hook hook = Hook::Hud;
     std::string script, error;
     std::vector<ModSetting> settings;
@@ -58,6 +62,28 @@ struct Vehicle {
     float width = 0, length = 0;
     int id = 0;
 };
+// The player's car as set up for this race, parts and settings included. It stays the same until begin_race.
+enum class Gearbox { Stepped, Stepless, Single };
+struct CarSheet {
+    struct Point { float rpm, torque; }; // N m at full throttle
+    float mass = 0;                      // kg with the driver, without fuel
+    int idle = 0, rev_limit = 0, upshift = 0; // rpm
+    bool turbo = false;
+    std::vector<Point> torque;
+    Gearbox gearbox = Gearbox::Stepped;
+    std::vector<float> ratios; // engine turns per wheel turn, first gear on; a stepless gearbox's lowest and highest
+    float reverse = 0;
+};
+// The course as this race runs it. Distances are metres along the lap from the start line, as the cars' are; below 0: none.
+struct CourseSheet {
+    struct Point { float x, y, z, width; }; // the road's middle, y up
+    bool loop = true;
+    float start = -1, finish = -1; // a race over a part of the road
+    std::vector<float> sectors;    // the lines between them
+    float pit_entry = -1, pit_exit = -1;
+    float line_start = 0, line_step = 0; // point i is at line_start + i x line_step
+    std::vector<Point> line;
+};
 struct Hud {
     float width = 0, height = 0;
     double time = 0; // simulation seconds
@@ -68,9 +94,23 @@ struct Hud {
     bool onboard = false;
     Mode mode = Mode::Drive;
     bool finished = false;
+    // Seconds since the finish while the results have taken the race display's place in a live race, else
+    // negative. Only the mods with after_finish show then; the others run just for the finish event.
+    double results_time = -1;
     bool online = false; // remains true even if this online race loses the connection
     Vehicle player;
     std::vector<Vehicle> opponents;
+    // Broadcast (API 2) scripts only. `car` is empty when rpm and gear are another car's, and in replays; the rest
+    // reads as absent then.
+    std::shared_ptr<const CarSheet> car;
+    bool clutch_closed = true;
+    int tcs = -1, asm_ = -1;           // 0 off, 1 on, 2 acting; -1 unknown
+    int suggested_gear = -1;           // -1 none
+    std::optional<float> boost;        // a turbocharger's pressure above the atmosphere's, bar
+    std::optional<float> nitrous;      // the share left
+    std::optional<float> lateral_g;    // + pushes the driver to the right
+    const char* gauges = nullptr;      // the stock instruments' layout
+    std::shared_ptr<const CourseSheet> course; // broadcast scripts only, replays too
 };
 struct Graph {
     struct Point { float x, y; }; // fractions of the graph, y up
@@ -133,6 +173,10 @@ struct Emission {
     int count = 0; // sparks
 };
 
+inline constexpr size_t kMaxSounds = 512; // of one mod
+// How long after_finish mods stay under the results, and the game's fade at the end of it.
+inline constexpr double kAfterFinishSeconds = 3, kAfterFinishFade = 0.25;
+
 struct Command {
     enum Kind { Line, Rect, Circle, Text, Sprite, Image } kind;
     float x, y, w, h, angle; // line: w,h are the endpoint, angle is the stroke width
@@ -147,16 +191,20 @@ struct Extension : Permissions {
     bool approved = false, active = false;
     bool broadcast = false;
     std::map<std::string, std::shared_ptr<const PngImage>, std::less<>> images;
+    std::map<std::string, std::string, std::less<>> sounds; // name -> host path
+    std::string language = "en";
+    bool muted = false; // the player turned this mod's sounds off
+    bool after_finish = false;
     std::string permissions() const; // everything the player allows, in words
     std::vector<ModSetting> settings;
     Bytes source;
     bool available() const { return !digest.empty(); }
     void allow(IniDocument& config, bool on) const;
+    void mute(IniDocument& config, bool on) const;
 };
 
-// Game code supplies its own Lua bindings. Both stages run inside the VM's protected initialization.
+// Game code supplies its own Lua bindings. Callbacks are bound inside the VM's protected initialization.
 struct GameBindings {
-    void (*install)(lua_State*, const Permissions&);
     void (*bind)(lua_State*, const Permissions&);
 };
 
@@ -177,6 +225,8 @@ public:
     // Load metadata only. A script starts on the first eligible draw, never at mod installation.
     void reload(const Vfs* vfs, const IniDocument& config, std::string_view disc = {});
     const Extension* find(std::string_view id) const;
+    // The game's language (its own code: US, GB, ES, ...), for the scripts' `language`. A change starts the scripts again.
+    void set_language(std::string_view code);
     bool active(Hook hook, bool online = false) const;
     bool broadcast(bool online) const;
     bool director() const;
@@ -196,7 +246,8 @@ public:
     Cut cut() const { return cut_; }
     Cut take_cut() { auto c = cut_; cut_ = {}; return c; }
     // Valid until the next call. A failing callback loses its entire batch.
-    std::span<const Command> draw(const Hud& hud);
+    // `sounds`: where sound.play goes; none when the game doesn't play them.
+    std::span<const Command> draw(const Hud& hud, SoundQueue* sounds = nullptr);
     std::span<const Command> draw(const Graph& graph);
 
 protected:
@@ -210,13 +261,13 @@ private:
     std::vector<Command> commands_;
     std::vector<Emission> emissions_;
     RaceFeed feed_;
-    std::string data_dir_;
+    std::string data_dir_, language_ = "en";
     unsigned hidden_ = 0;
     Cut cut_;
     bool save_results_ = false;
     int exported_finishers_ = -1;
     void export_results();
-    std::span<const Command> run(Hook hook, const Hud* hud, const Graph* graph);
+    std::span<const Command> run(Hook hook, const Hud* hud, const Graph* graph, SoundQueue* sounds = nullptr);
     struct Motion {
         double time = 0;
         int focus = 0;

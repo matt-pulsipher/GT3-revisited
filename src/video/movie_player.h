@@ -49,8 +49,8 @@ public:
     MoviePlayer& operator=(const MoviePlayer&) = delete;
 
     // Starts playback (stopping any current movie). Frames and audio before
-    // `start_seconds` are decoded and discarded.
-    void start(std::unique_ptr<Movie> movie, float volume = 0.8f, double start_seconds = 0.0);
+    // `start_seconds` are decoded and discarded. `name` tells the movie's pictures apart from others' (picture_name()).
+    void start(std::unique_ptr<Movie> movie, float volume = 0.8f, double start_seconds = 0.0, std::string name = {});
     // Plays a movie in a loop (menu backgrounds): `open` is called again each
     // time the movie ends, e.g. [&vfs] { return open_movie(vfs, "stream/menu_bg2.pss"); }.
     void start_loop(std::function<std::unique_ptr<Movie>()> open, float volume = 0.8f);
@@ -73,6 +73,10 @@ public:
     // NTSC and PAL movies) fitted into a w x h area.
     SDL_FRect fit_4_3(float x, float y, float w, float h) const;
     bool field_split() const { return field_split_; }
+    // The name start() was given for the movie whose picture is in the texture: the movie before's until the new
+    // movie's first picture replaces it (the course picker shows the entry's still meanwhile). Empty before any
+    // picture, and for start_loop().
+    const std::string& picture_name() const { return picture_name_; }
 
     // Blocks until a decoded frame is queued (or decoding ended / timeout).
     // For non-interactive use such as screenshots.
@@ -167,6 +171,7 @@ private:
     // begin() starts the layout over, but the picture in the texture stays until the new movie's first one replaces
     // it: meanwhile it keeps the layout it was drawn with (none: the texture holds the playing movie's picture).
     std::optional<bool> tex_left_split_;
+    std::string name_, picture_name_; // the playing movie's name (start()); the one whose picture is in the texture
     bool texture_split() const { return tex_left_split_.value_or(field_split_.load()); }
     double clock_ = 0;
     double shown_time_ = 0; // presentation time of the frame in the texture

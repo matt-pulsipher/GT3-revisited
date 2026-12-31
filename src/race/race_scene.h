@@ -119,6 +119,10 @@ private:
     float ground_[3] = {0.18f, 0.17f, 0.16f};
 };
 
+// Fraction to pull a projected car shadow towards the eye along its view rays.
+float car_shadow_bias(const sim::VehicleState& s, const sim::Vec3& center, const sim::Vec3& eye,
+                      const sim::TrackQuery* road);
+
 // Car shadows (GT3 car model nodes 1 and 6; colour and direction from the course's Env0):
 // node 1 is sheared along the light (x' = x + d.x y, y' = 0, z' = z + d.z y in the car's ground
 // frame), node 6 is the contact shadow under the car; both are lifted 2 cm, blended over the
@@ -156,6 +160,7 @@ struct WheelTrack {
 struct CarLook {
     float light_scale[3] = {1, 1, 1};
     float reflection = 1;
+    const sim::TrackQuery* shadow_road = nullptr;
     float shadow = 1; // F (Env0 +0xAB0 / +0xAB8 by road shade)
     float lamp = 0; // brake-lamp factor k/4 (lamp materials' emission)
     bool brake_now = false; // the brake pedal is pressed this frame (the lit-lens geometry)

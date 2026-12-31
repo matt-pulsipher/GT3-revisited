@@ -405,12 +405,15 @@ TEST(mod_settings_invalid_schema_and_injection) {
          {"type = command\ndefault = on", "type = toggle\ndefault = yes", "type = choice\noptions = A, A\ndefault = A",
           "type = choice\noptions = A, B\ndefault = C", "type = slider\nmin = 0\nmax = 1\nstep = 0\ndefault = 0",
           "type = slider\nmin = 0\nmax = 1\nstep = 0.1\ndefault = nan", "type = toggle\ndefault = on\nvalue = off\nvalue = on",
+          "type = toggle\ndefault = on\nsound = turbine2", "type = slider\nmin = 0\nmax = 101\ndefault = 0\nsound = cursor",
           "type = toggle\ndefault = on\nshader = strength"}) {
         CHECK(refused([&] { mod_options(IniDocument::parse(ini + "[setting.a]\n" + prop)); }));
     }
     std::string many;
-    for (int i = 0; i < 33; ++i)
+    for (int i = 0; i < 64; ++i)
         many += "[setting.a" + std::to_string(i) + "]\ntype=toggle\ndefault=on\n";
+    CHECK(mod_options(IniDocument::parse(many)).size() == 64);
+    many += "[setting.extra]\ntype=toggle\ndefault=on\n";
     CHECK(refused([&] { mod_options(IniDocument::parse(many)); }));
 }
 
@@ -863,13 +866,24 @@ TEST(gamebanana_menu_touch_pad_cancel_confirm_and_offline) {
         browser.draw(ui);
         CHECK(browser.clickable(400, 225));
         press(PadButton::Right);
+        // A launcher install made since the catalog opened is detected on the detail page.
+        const auto external = s.mods / "Ocean Sky (2)";
+        fs::create_directories(external);
+        std::ofstream(external / "mod.ini", std::ios::binary) << ini;
         tap.x = 400;
         tap.y = 225;
         CHECK(browser.clickable(tap.x, tap.y));
         browser.update({}, {tap}, .016);
         settle();
+        CHECK(calls == 5);
+        press(PadButton::Down); // From the submission link to the ZIP
+        press(PadButton::Cross);
+        CHECK(calls == 5 && read(external / "mod.ini") == ini);
+        press(PadButton::Triangle);
+        fs::remove_all(external);
+        press(PadButton::Cross); // Reopen after removal and allow downloading again.
     }
-    CHECK(calls == 5);
+    CHECK(calls == 5); // The profile is cached, the local inventory is refreshed.
     press(PadButton::Cross);
     press(PadButton::Cross); // Default is cancel
     CHECK(!fs::exists(s.mods / "blue-sky"));
@@ -1152,4 +1166,30 @@ TEST(gamebanana_grid_navigation_paging_and_category_fallback) {
     }
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);
+}
+
+TEST(gamebanana_online_source_and_staging) {
+    Store s;
+    CHECK(sources(s.data, 26834).empty());
+    s.install();
+    const auto receipts = sources(s.data, 26834);
+    CHECK(receipts.size() == 1 && sources(s.data, 26837).empty());
+    if (receipts.empty()) return;
+    const auto [folder, source] = *receipts.begin();
+    CHECK(source.submission == 1 && source.file == 5);
+    const auto before = read(s.mods / folder / "mod.ini");
+    fs::path temp;
+    {
+        const auto before_calls = s.calls;
+        auto preview = stage_package(s.job, s.client, s.data, 26834, source);
+        CHECK(s.calls == before_calls + 4); // one profile, /dl, files and filecache
+        temp = preview->staging;
+        CHECK(read(temp / "unpacked" / folder / "shaders/sky.glsl") == "one");
+    }
+    CHECK(!fs::exists(temp) && read(s.mods / folder / "mod.ini") == before);
+    ++s.id;
+    CHECK(refused([&] { stage_package(s.job, s.client, s.data, 26834, source); }));
+    CHECK(refused([&] { stage_package(s.job, s.client, s.data, 26837, {1, s.id}); }));
+    std::ofstream(s.root / "gamebanana/26834/1.json") << "broken";
+    CHECK(sources(s.data, 26834).empty());
 }

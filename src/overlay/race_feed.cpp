@@ -9,6 +9,20 @@
 namespace gt3r::overlay {
 namespace {
 std::string quoted_text(const std::string& s) { return json::Value::of_string(s).dump(); }
+
+// Nobody can still move the finished player down. A later arrival takes more time than has passed, penalties
+// included, so it ranks behind a time already passed on the same laps. A car still running that is ranked ahead, or
+// has as many laps as the player (it gets another at the line: timed races, a lapped player), has to arrive first.
+// Online, the order follows times the other machines report at any moment.
+bool position_is_final(const Race& race) {
+    const auto player = std::find_if(race.standings.begin(), race.standings.end(), [](const Entry& e) { return e.player; });
+    if (race.online || player == race.standings.end() || !player->finished || player->finish_time < 0 ||
+        race.elapsed <= player->finish_time)
+        return false;
+    for (auto e = race.standings.begin(); e != race.standings.end(); ++e)
+        if (e != player && !e->finished && (e < player || e->laps >= player->laps)) return false;
+    return true;
+}
 } // namespace
 
 void Entry::offer_shot(int camera, double start, double end, double at, double track_length) {
@@ -41,6 +55,7 @@ double RaceFeed::History::crossing(double d) const {
 }
 
 void RaceFeed::observe(Race next, bool full) {
+    next.position_final = position_is_final(next); // (needs every entry)
     if (!full) {
         // Filter before deriving gaps, passes or lap history. A local slot number can itself
         // reveal field size. Player position is already part of the stock driving HUD.
@@ -67,8 +82,8 @@ void RaceFeed::observe(Race next, bool full) {
         seen_ = false;
     }
     full_ = full;
-    auto post = [&](const char* type, int id = 0, int other = 0, int lap = 0, double time = -1) {
-        if (events_.size() < 256) events_.push_back({type, next.elapsed, id, other, lap, time});
+    auto post = [&](const char* type, int id = 0, int other = 0, int lap = 0, double time = -1, int section = 0) {
+        if (events_.size() < 256) events_.push_back({type, next.elapsed, id, other, lap, time, section});
     };
     if (next.started && (!seen_ || !race_.started) && !jump && (next.mode != Mode::Replay || next.elapsed < 2))
         post("start");
@@ -118,6 +133,10 @@ void RaceFeed::observe(Race next, bool full) {
         if (!prev) continue;
         const Entry& old = *prev;
         if (e.last_lap < 0 && e.laps == old.laps) e.last_lap = old.last_lap;
+        // (the same step can be sampled twice)
+        if (e.section > 0 && e.section_time >= 0 &&
+            (e.section != old.section || e.section_lap != old.section_lap || e.section_time != old.section_time))
+            post("section", e.id, 0, e.section_lap, e.section_time, e.section);
         if (e.laps > old.laps) {
             post("lap", e.id, 0, e.laps, e.last_lap);
             if (e.laps <= 10000) {

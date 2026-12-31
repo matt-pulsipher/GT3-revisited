@@ -326,8 +326,13 @@ protected:
         bool pair = false;
     };
     void render_wheel_question(Ui& ui, const std::string& player, const game::WheelOffers& wheels);
-    void render_download_question(Ui& ui, const DownloadQuestion& q);
-    std::optional<bool> download_answer(const MenuInput& m);
+    // A game can offer another source before accepting. A completed, verified package in
+    // the session cache goes through the same request and installer as a peer transfer.
+    virtual void render_download_question(Ui& ui, const DownloadQuestion& q);
+    virtual std::optional<bool> download_answer(const MenuInput& m, bool course = false);
+    bool course_prompting() const { return course_download_.prompting(); }
+    virtual bool external_course_source() const { return false; }
+    MenuChoices download_sources_;
     void render_download_progress(Ui& ui, const std::string& name, u32 received, u32 total);
 
     int page_ = kPageStart;

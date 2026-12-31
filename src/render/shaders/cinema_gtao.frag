@@ -28,15 +28,18 @@ float hash21(vec2 p) {
 }
 
 void main() {
-    vec2 suv = clamp(v_uv, vec2(0.5 * u.size_info.x, 0.5 * u.size_info.y), vec2(1.0) - vec2(0.5 * u.size_info.x, 0.5 * u.size_info.y));
-    float depth = texture(u_depth, suv).r;
+    // The half-resolution depth comes from the top-left full-resolution sample of each 2x2 block.
+    ivec2 px = ivec2(gl_FragCoord.xy);
+    ivec2 size = textureSize(u_depth, 0);
+    vec2 center = (vec2(px) * 2.0 + 0.5) * u.size_info.xy;
+    float depth = texelFetch(u_depth, px, 0).r;
     if (depth > 300.0 || depth <= 0.05) {
         o_ao = vec4(1.0);
         return;
     }
 
-    vec3 N = normalize(texture(u_dn, suv).xyz);
-    vec3 P = reconstruct_view_pos(v_uv, depth);
+    vec3 N = normalize(texelFetch(u_dn, px, 0).xyz);
+    vec3 P = reconstruct_view_pos(center, depth);
 
     float radius_m = u.proj_info.z;
     float rad_uv_x = radius_m / (depth * u.proj_info.x * 2.0);
@@ -66,9 +69,12 @@ void main() {
                 frac = frac * frac * (0.45 + 0.55 * frac);
                 vec2 sample_vuv = v_uv + float(side) * dir * rad_uv * frac;
                 if (sample_vuv.x < 0.001 || sample_vuv.x > 0.999 || sample_vuv.y < 0.001 || sample_vuv.y > 0.999) continue;
-                float sd = texture(u_depth, sample_vuv).r;
+                // Reconstruct at the actual depth tap. At grazing angles a fractional offset
+                // paired with a neighbour's depth makes flat road appear to occlude itself.
+                ivec2 tap = ivec2(sample_vuv * vec2(size));
+                float sd = texelFetch(u_depth, tap, 0).r;
                 if (sd > 380.0 || sd <= 0.05) continue;
-                vec3 S = reconstruct_view_pos(sample_vuv, sd);
+                vec3 S = reconstruct_view_pos((vec2(tap) * 2.0 + 0.5) * u.size_info.xy, sd);
                 vec3 diff = S - P;
                 float dist2 = dot(diff, diff);
                 if (dist2 < 1e-4) continue;

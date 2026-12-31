@@ -64,6 +64,7 @@ enum class Msg : u8 {
     Flag = 22,       // C->H u8 suspect, u8 FlagKind, f32 value (reliable)
     Kick = 23,       // H->C str reason (the host removed us)
     CourseReady = 24, // C->H str sha256: the selected course is installed and checked here
+    PackageSources = 25, // C->H or H->* u8 owner, up to five {str hash, u32 submission, u32 file}
 };
 
 // The disc a player races on (docs/dev/ONLINE.md "Discs"): the host lets in only players whose disc matches its own.

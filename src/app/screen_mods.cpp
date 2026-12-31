@@ -737,6 +737,7 @@ private:
             else if (!overlay->approved || (single && !mod.enabled))
                 line(single ? "Choose Settings to turn this mod on." : "Optional features are off. Review them in Settings.", p.faint);
         }
+        count(mod.sound_gains.size(), " sound", " sounds");
         count(mod.shaders.size(), " shader pass", " shader passes");
         line((what.empty() ? std::string("Nothing to load") : what) + "   priority " + std::to_string(mod.priority) +
                  (!mod.for_disc ? "" : mod.enabled ? "" : "   (off on this disc)"),

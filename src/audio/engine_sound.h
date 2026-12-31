@@ -73,6 +73,7 @@ public:
     // `shared`: banks already read (a race's cars share them), taken from it and added to it; not used with `dir`.
     bool load(Vfs& vfs, int sound_id, int variant, std::string* error = nullptr, const std::string& dir = {},
               EngineBanks* shared = nullptr);
+    void bind_gains(const Vfs& vfs);
     void set_banks(std::shared_ptr<const sound::EngineBank> engine, std::shared_ptr<const sound::EngineBank> exhaust);
     bool loaded() const { return players_[0].bank || players_[1].bank; }
     const sound::EngineBank* engine_bank() const { return players_[0].bank.get(); }
@@ -123,6 +124,7 @@ private:
 
     Player players_[2];
     View view_ = View::ChaseOwn;
+    float mod_gain_[2] = {1, 1};
     float volume_ = 1.0f;
     float pan_ = 0.0f;
     float depth_ = 1.0f; // z/d (> 0 = in front)
@@ -157,6 +159,7 @@ public:
     static constexpr const char* kWindBank = "sound/rn_01.es";
 
 private:
+    float mod_gain_ = 1;
     EngineSound::Player player_;
     EngineSound::BankState state_;
     SurroundCue cue_;

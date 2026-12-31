@@ -82,6 +82,7 @@ struct SoundEffect {
     std::string name;
     u8 bank = 0;
     u16 first = 0, last = 0;
+    float gain = 1; // mod volume, bound at load time
 };
 
 std::vector<SoundEffect> parse_se_index(ByteSpan file);

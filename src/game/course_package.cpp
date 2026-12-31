@@ -285,7 +285,7 @@ void CourseDownload::accept(net::Session& session) {
     session.request_package(accepted_, 0, session.settings().course_mod->size);
 }
 
-std::string CourseDownload::update(net::Session& session, const CourseLibrary& library) {
+std::string CourseDownload::update(net::Session& session, const CourseLibrary& library, bool external_source) {
     prompt_.clear();
     if (!session.joined() || session.is_host() || !session.in_lobby() || session.course_ready()) {
         accepted_.clear();
@@ -300,7 +300,7 @@ std::string CourseDownload::update(net::Session& session, const CourseLibrary& l
         const CourseLibrary::Kind kind = library.kind(label);
         if (kind == CourseLibrary::Kind::Disc) return "another course already uses " + label;
         if (kind == CourseLibrary::Kind::Missing) {
-            if (mod.size > session.package_limit(0))
+            if (mod.size > session.package_limit(0) && !external_source && accepted_.empty())
                 return "Course exceeds the 32 MiB relay limit. Install it locally or connect directly.";
             if (accepted_.empty()) {
                 prompt_ = mod.hash;
@@ -334,7 +334,10 @@ std::string CourseDownload::update(net::Session& session, const CourseLibrary& l
             if (installed.empty()) return "your copy of " + label + " differs. Disable it in Mods and rejoin";
             throw FormatError("the installed course differs from the host's");
         }
-        if (!installed.empty()) LOG_INFO("Online: installed course %s in %s", label.c_str(), installed.c_str());
+        if (!installed.empty()) {
+            LOG_INFO("Online: installed course %s in %s", label.c_str(), installed.c_str());
+            if (library.installed) library.installed(mod.hash);
+        }
         session.confirm_course(mod.hash);
         accepted_.clear();
         return {};

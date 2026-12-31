@@ -1419,21 +1419,31 @@ TEST(net_car_info_reaches_everyone) {
     net::Session host, c1, c2;
     if (!host.host(0, "Host", "a", 0)) SKIP("no UDP sockets here");
     std::string addr = "127.0.0.1:" + std::to_string(host.port());
+    const std::string course(64, 'a'), wheel(64, 'b');
+    const gb::Source one{12, 34}, two{56, 78};
+    host.set_package_sources({{course, one}});
     host.set_car_info(Bytes{1, 2, 3});
     c1.join(addr, "One", "b", 0);
+    c1.set_package_sources({{wheel, two}});
     c1.set_car_info(Bytes{4, 5}); // before the Welcome: sent once joined
     bool swapped = pump({&host, &c1}, [&] { return host.car_info(1) && c1.car_info(0); });
     CHECK(swapped);
     if (!swapped) return;
     CHECK(*host.car_info(1) == (Bytes{4, 5}) && *c1.car_info(0) == (Bytes{1, 2, 3}));
+    CHECK(host.package_source(1, wheel) == two && c1.package_source(0, course) == one);
     // A later player gets everyone's.
     c2.join(addr, "Two", "c", 0);
     CHECK(pump({&host, &c1, &c2}, [&] { return c2.car_info(0) && c2.car_info(1) && c1.car_info(2) == nullptr; }));
+    CHECK(c2.package_source(0, course) == one && c2.package_source(1, wheel) == two);
     c2.set_car_info(Bytes{9});
     CHECK(pump({&host, &c1, &c2}, [&] { return c1.car_info(2) && *c1.car_info(2) == Bytes{9}; }));
     // Changes replace the old one.
+    c1.set_package_sources({{course, two}});
     c1.set_car_info(Bytes{7, 7});
     CHECK(pump({&host, &c1, &c2}, [&] { return c2.car_info(1) && *c2.car_info(1) == (Bytes{7, 7}); }));
+    CHECK(!c2.package_source(1, wheel) && c2.package_source(1, course) == two && c2.package_source(0, course) == one);
+    host.set_package_sources({});
+    CHECK(pump({&host, &c1, &c2}, [&] { return !c2.package_source(0, course) && !c1.package_source(0, course); }));
 }
 
 TEST(net_car_info_carries_wheels) {
@@ -1794,7 +1804,7 @@ TEST(net_required_course_install) {
     using Kind = game::CourseLibrary::Kind;
     const auto& format = game::gt3_course_format();
     const game::CourseLibrary host_lib{src, format, {}, [](const std::string&) { return Kind::Mod; }, {}};
-    int rescans = 0;
+    int rescans = 0, installs = 0;
     game::CourseLibrary guest_lib{dst, format, mods.generic_string(), [&](const std::string& label) {
         return course_file_path(dst, label).empty() ? Kind::Missing : Kind::Mod;
     }, [&] { ++rescans; dst.scan_mods(mods.generic_string(), nullptr); }};
@@ -1805,6 +1815,10 @@ TEST(net_required_course_install) {
     if (!st.course_mod) return;
     host.set_settings(st);
     const auto& hash = st.course_mod->hash;
+    guest_lib.installed = [&](const std::string& id) {
+        CHECK(id == hash && rescans == 1);
+        ++installs;
+    };
     const auto join = [&] {
         CHECK(guest.join("127.0.0.1:" + std::to_string(host.port()), "Guest", "b", 0));
         CHECK(pump({&host, &guest}, [&] { return guest.joined() && guest.settings().course_mod == st.course_mod; }));
@@ -1817,7 +1831,7 @@ TEST(net_required_course_install) {
     CHECK(!host.course_ready() && !std::filesystem::exists(mods));
     CHECK(download.update(guest, guest_lib).empty() && !download.prompting() && guest.course_ready());
     CHECK(pump({&host, &guest}, [&] { return host.course_ready(); }));
-    CHECK(rescans == 1 && dst.read("courses/US/rain_cup") == src.read("courses/US/rain_cup"));
+    CHECK(installs == 1 && rescans == 1 && dst.read("courses/US/rain_cup") == src.read("courses/US/rain_cup"));
     guest.close();
     CHECK(pump({&host}, [&] { return host.players().size() == 1; }));
     join();
@@ -1837,7 +1851,7 @@ TEST(net_required_course_install) {
     download.accept(guest);
     CHECK(pump({&host, &guest}, [&] { return guest.download(hash) && guest.download(hash)->done; }));
     CHECK(!download.update(guest, guest_lib).empty());
-    CHECK(!guest.course_ready() && !host.course_ready() && rescans == 1);
+    CHECK(!guest.course_ready() && !host.course_ready() && rescans == 1 && installs == 1);
     CHECK(read_host_file(marker) == (Bytes{1, 2, 3}));
 }
 

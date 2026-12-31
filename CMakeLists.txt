@@ -313,7 +313,7 @@ if(GT3R_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
   target_include_directories(gt3r_tests SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
   # Only tests that read fixtures need the checkout path in their cache key.
   set_property(SOURCE tests/test_blender_round_trip.cpp tests/test_chd_image.cpp tests/test_launcher.cpp
-                      tests/test_mod_cars.cpp tests/test_mod_shaders.cpp tests/test_overlay.cpp
+                      tests/test_mod_cars.cpp tests/test_mod_shaders.cpp tests/test_overlay.cpp tests/test_overlay_course.cpp
                APPEND PROPERTY COMPILE_DEFINITIONS GT3R_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
   # (its shares in processes of their own, one per processor: tests/test_main.cpp)
   add_test(NAME unit COMMAND gt3r_tests -j auto)

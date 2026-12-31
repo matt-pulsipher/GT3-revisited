@@ -516,6 +516,38 @@ TEST(race_focus_loss) {
     CHECK(race::focus_loss(false, false, true) == FocusLoss::None);
 }
 
+TEST(race_car_shadow_kerb) {
+    struct Road : sim::TrackQuery {
+        sim::SurfaceHit surface;
+        sim::SurfaceHit probe(float, float, float) const override { return surface; }
+    } road;
+    sim::VehicleState car;
+    for (size_t i = 0; i < 4; ++i)
+        car.wheels[i].contact = {i % 2 ? 0.8f : -0.8f, 0, i < 2 ? -1.3f : 1.3f};
+    const sim::Vec3 eye{0, 1.5f, 6};
+    road.surface.hit = true;
+    CHECK(near(car_shadow_bias(car, {}, eye, &road), 0.02f));
+
+    // Rome (#894): one side on the pavement, the shadow halfway down
+    // the step at the kerb edge. Check both sides of the road query boundary.
+    car.wheels[0].contact.y = car.wheels[2].contact.y = 0.16f;
+    const sim::Vec3 c{0, 0.08f, 0};
+    for (float y : {0.0f, 0.16f}) {
+        road.surface.height = y;
+        const float pull = car_shadow_bias(car, c, eye, &road);
+        CHECK(c.y + pull * (eye.y - c.y) > 0.16f);
+        CHECK(car_shadow_bias(car, c, {0, 0.3f, 6}, &road) <= 0.15f);
+        CHECK(near(car_shadow_bias(car, c, {0, 1.5f, 100}, &road), 0.02f));
+    }
+    // The same wheel contacts on a bank need no correction.
+    road.surface.height = c.y;
+    road.surface.normal = {0.09950372f, 0.9950372f, 0};
+    CHECK(near(car_shadow_bias(car, c, eye, &road), 0.02f));
+    road.surface.hit = false;
+    CHECK(near(car_shadow_bias(car, c, eye, &road), 0.02f));
+    CHECK(near(car_shadow_bias(car, c, eye, nullptr), 0.02f));
+}
+
 // The car LOD by size on screen (at the chase camera's lens < 30 m, < 80 m, beyond; farther through a longer lens; at most
 // the model's levels), and CarLook::nearest: full detail at every distance.
 TEST(race_car_lod) {
@@ -1643,6 +1675,45 @@ TEST(race_lap_logger_and_records) {
     CHECK(record_date("odd.gt3replay").empty());
 }
 
+// Use the same course and cars for both overrides. The recorded start and the live countdown must agree.
+TEST(race_quick_race_start_disc) {
+    Disc* disc = test::any_region_disc();
+    if (!disc) SKIP("needs GT3R_DISC");
+    Vfs vfs(&disc->volume());
+    data::CarDatabase db;
+    CHECK(db.load(vfs));
+    const auto* arcade = db.event("ANST0001");
+    if (!arcade) SKIP("needs GT3 Single Race");
+    const auto& events = db.events();
+    const auto endurance = std::find_if(events.begin(), events.end(), [](const auto& e) {
+        return e.label.starts_with("E") && event_start(e).rolling();
+    });
+    CHECK(endurance != events.end());
+    if (endurance == events.end()) return;
+    FieldConfig cfg;
+    cfg.exact.data = exact_program_data(vfs);
+    cfg.exact.course = "trialmt";
+    const auto* file = disc->volume().find(course_file_path(vfs, cfg.exact.course));
+    CHECK(file && cfg.exact.data);
+    if (!file || !cfg.exact.data) return;
+    cfg.exact.course_file = std::make_shared<const Bytes>(disc->volume().read(*file));
+    auto track = make_track(vfs, *cfg.exact.course_file, cfg.exact.course);
+    cfg.exact.player.car = {"r34_gtr_v_99"};
+    cfg.opponents = {"r34_gtr_v_99"};
+    cfg.exact.laps = 2;
+    for (auto choice : {StartChoice::Standing, StartChoice::Rolling}) {
+        cfg.event = choice == StartChoice::Rolling ? arcade->label : endurance->label;
+        cfg.start_choice = choice;
+        auto field = RaceField::create(*track, db, cfg);
+        CHECK(field != nullptr);
+        if (!field) return;
+        const auto rec = exact_recording(*field);
+        CHECK(rec && recorded_start(rec->start_type, rec->rules[0]) == choice);
+        CHECK((field->race_time() < 0) == (choice == StartChoice::Standing));
+    }
+    CHECK(event_start(*arcade).type == 2 && event_start(*endurance).rolling());
+}
+
 TEST(race_event_start_fields) {
     // Synthetic event records: start type at +0x1F3, countdown +0x1F2, initial speed +0x198,
     // time limit +0x1E4 (minutes), flying distance +0x1E6 (s16, negative).
@@ -1660,6 +1731,17 @@ TEST(race_event_start_fields) {
     b[0x1E7] = u8((-120 >> 8) & 0xFF);
     e = event_start(ev);
     CHECK(e.flying() && e.initial_kmh == 80 && e.flying_m == 120);
+    CHECK(recorded_start(e.type, int(e.initial_kmh)) == StartChoice::Default);
+    for (auto choice : {StartChoice::Default, StartChoice::Standing, StartChoice::Rolling})
+        CHECK(start_choice(start_key(choice)) == choice);
+    CHECK(start_choice("") == StartChoice::Default && start_choice("invalid") == StartChoice::Default);
+    const auto standing = event_start(ev, StartChoice::Standing);
+    CHECK(standing.type == 2 && standing.countdown == 10 && standing.initial_kmh == 0);
+    CHECK(recorded_start(standing.type, 0) == StartChoice::Standing);
+    const auto rolling = event_start(ev, StartChoice::Rolling);
+    CHECK(rolling.rolling() && rolling.countdown == 0 && rolling.time_limit_s == 7200);
+    CHECK(recorded_start(rolling.type, 0) == StartChoice::Rolling);
+    CHECK(event_start(ev).flying());
     b[0x1F3] = 2;
     CHECK(event_start(ev).countdown == 10);
     b[0x1F3] = 1;

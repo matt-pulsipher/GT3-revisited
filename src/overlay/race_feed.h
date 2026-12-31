@@ -26,7 +26,19 @@ struct Entry {
     std::string front, rear;
     double gap = -1, interval = -1, gap_m = -1, interval_m = -1;
     std::vector<int> shots; // one-based course camera records which cover this car
+    // The split point the game timed this car through in this very sample (0 none), the lap it was on, its time there.
+    int section = 0, section_lap = 0;
+    double section_time = -1;
     void offer_shot(int camera, double start, double end, double at, double track_length);
+};
+// What the player is driving and what its rules ask of them, as the stock display knows it.
+struct Session {
+    const char* kind = "unknown"; // see docs/OVERLAYS.md, f.session
+    std::array<double, 3> targets{-1, -1, -1}; // gold, silver, bronze, seconds
+    int cones = -1, cones_total = 0;           // knocked down so far, asked for (0: the test counts none)
+    int sections = 0;                          // timed parts of a lap (0: no section times here)
+    bool wrong_way = false;                    // the wrong-way sign is up
+    int penalty_left = -1;                     // seconds still to serve (-1: the game has no such penalty)
 };
 struct Race {
     Mode mode = Mode::Drive;
@@ -36,13 +48,16 @@ struct Race {
     int laps = 0, focus = 0;
     bool can_direct = false;
     int cameras = 0;
+    bool position_final = false; // (set by the feed: the finished player cannot move down any more)
     std::vector<Entry> standings;
+    Session session;
 };
 struct Event {
     const char* type;
     double time;
     int id = 0, other = 0, lap = 0;
     double lap_time = -1;
+    int section = 0;
 };
 struct Cut {
     int id = 0, camera = 0; // zero camera selects the game's director
