@@ -941,6 +941,42 @@ TEST(video_player_left_picture_keeps_layout) {
     SDL_DestroySurface(surface);
 }
 
+// The course picker shows an entry's movie only once the texture holds that movie's picture: until the new movie's
+// first picture is up, picture_name() still names the movie before (issue 674: the course before's picture flashed).
+TEST(video_player_picture_name_follows_texture) {
+    const Bytes a = timed_movie(5, 30.0, 4, true);
+    SDL_Surface* surface = SDL_CreateSurface(64, 64, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* r = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(r != nullptr);
+    if (!r) {
+        SDL_DestroySurface(surface);
+        return;
+    }
+    {
+        MoviePlayer p;
+        u64 now = 1'000'000'000;
+        p.set_time_source([&now] { return now; });
+        auto play = [&](const char* name) {
+            p.start(std::make_unique<Movie>(buffer_reader(a), a.size()), 0.8f, 0.0, name);
+            CHECK(p.wait_for_frame(2.0));
+        };
+        CHECK(p.picture_name().empty());
+        play("stream/a_full.pss");
+        CHECK(p.picture_name().empty()); // no picture up yet
+        p.update(r);
+        CHECK(p.picture_name() == "stream/a_full.pss");
+        play("stream/b_full.pss");
+        CHECK(p.texture() != nullptr);
+        CHECK(p.picture_name() == "stream/a_full.pss"); // the texture still holds a's picture
+        p.update(r);
+        CHECK(p.picture_name() == "stream/b_full.pss");
+        play("stream/b_full.pss"); // a restart of the same movie (a loop's next pass): its own picture
+        CHECK(p.picture_name() == "stream/b_full.pss");
+    }
+    SDL_DestroyRenderer(r);
+    SDL_DestroySurface(surface);
+}
+
 // A loop's next pass starts its layout over too (update() restarts the movie): every refresh across the seams draws
 // the field-split movie one picture of each deinterlaced pair at a time.
 TEST(video_player_loop_seam_keeps_layout) {

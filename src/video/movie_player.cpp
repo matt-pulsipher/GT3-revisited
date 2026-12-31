@@ -28,13 +28,15 @@ MoviePlayer::~MoviePlayer() {
     if (texture_) SDL_DestroyTexture(texture_);
 }
 
-void MoviePlayer::start(std::unique_ptr<Movie> movie, float volume, double start_seconds) {
+void MoviePlayer::start(std::unique_ptr<Movie> movie, float volume, double start_seconds, std::string name) {
     loop_open_ = nullptr;
+    name_ = std::move(name);
     begin(std::move(movie), volume, start_seconds);
 }
 
 void MoviePlayer::start_loop(std::function<std::unique_ptr<Movie>()> open, float volume) {
     loop_open_ = std::move(open);
+    name_.clear();
     begin(loop_open_(), volume, 0.0);
 }
 
@@ -396,6 +398,7 @@ bool MoviePlayer::update(SDL_Renderer* renderer) {
     }
     tex_stacked_ = frame.fields_stacked;
     tex_left_split_.reset();
+    picture_name_ = name_;
     if (texture_)
         SDL_UpdateYUVTexture(texture_, nullptr, frame.y.data(), frame.width, frame.u.data(), frame.chroma_width(),
                              frame.v.data(), frame.chroma_width());
