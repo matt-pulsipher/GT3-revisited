@@ -1,5 +1,55 @@
 # Modding
 
+## Publish your mod
+
+Publish a **Mod** on GameBanana for GT3 Revisited and players can find it
+in **Browse Mods**. Players who install it there can use **Check for updates**
+to get new versions from the same submission. The browser excludes rated content.
+
+### 1. Zip your mod folder
+
+**Test your mod locally.** Place your mod folder inside `mods/`, enable it
+in-game, and verify that everything works. If your mod is already working,
+you're ready to package it.
+
+Zip your mod folder, then open the ZIP to check that it contains one
+top-level folder with `mod.ini` directly inside.
+Include any assets and readme in that folder. Give each variant its own ZIP.
+
+| Example ZIP | Paths inside the ZIP |
+| --- | --- |
+| Car | `club_edition/mod.ini`<br>`club_edition/cars/club_edition.ini` |
+| Course | `club_ring/mod.ini`<br>`club_ring/courses/club_ring.ini` |
+| Shader | `my_effect/mod.ini`<br>`my_effect/shaders/effect.glsl` |
+
+See [ZIP limits and installer details](#publishing-a-compatible-zip) before uploading.
+
+### 2. Choose a category
+
+[Submit a mod for GT3 Revisited](https://gamebanana.com/mods/add?gameid=26834) on GameBanana.
+Choose the category that best describes what players get.
+
+| Your mod | GameBanana category |
+| --- | --- |
+| Cars | **Cars** |
+| Courses | **Courses** |
+| Shaders | **Shaders** |
+| Anything else | **Other/Misc** |
+
+### 3. Publish and update
+
+Add screenshots, credits, a version, tested discs and any requirements.
+Describe each download so players can pick the right variant. Wait for
+GameBanana to finish analyzing and scanning the ZIP before trying the in-game
+download. Test each game separately if you publish for multiple titles.
+
+For updates, add the new ZIP and release notes to the **same submission**.
+Keep the ZIP filename and the folder inside it stable across releases.
+
+[Adding cars](#adding-cars) · [Adding courses](#adding-courses) · [Shader mods](#shader-mods) · [Mod layout](#layout)
+
+## How mods work
+
 Every asset the engine loads goes through a layered virtual filesystem
 (`src/vfs/vfs.*`): **enabled mods, highest priority first, then the disc's
 GT3.VOL**. A mod can therefore replace any file, or add new ones, without
@@ -301,16 +351,9 @@ through its original installer before switching.
 
 ### Publishing a compatible ZIP
 
-Publish a **Mod** under [GT3 Revisited (game 26834)](https://gamebanana.com/games/26834).
-Choose a category, credit contributors and include screenshots, tested discs,
-requirements and a version. Keep the submission and folder stable across
-releases. Add release notes, describe each alternative file and wait for
-GameBanana's file analysis and antivirus scan to finish. Test each title separately
-before offering a shader for another game.
+See [Publish your mod](#publish-your-mod) for ZIP examples, categories and the upload form.
 
-For both installers use one top-level folder, for example
-`my_effect/mod.ini` and `my_effect/shaders/effect.glsl`. Keep the readme inside
-that folder. The launcher finds the shallowest folder containing
+The launcher finds the shallowest folder containing
 `mod.ini` or a supported content folder such as `shaders/`. Keep one mod per
 archive so the launcher can identify it unambiguously. The in-game importer
 also accepts supported manifestless layouts, and may derive the folder from the

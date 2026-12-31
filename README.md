@@ -4,13 +4,16 @@ An open-source reimplementation of the *Gran Turismo 3 A-Spec* engine for
 modern platforms: **Windows, macOS, Linux, Android, iOS, Meta Quest and PC VR**.
 
 [Download the latest release](../../releases/latest) ·
-[Installing](#installing) · [FAQ](#faq) · [Modding](docs/MODDING.md) ·
+[Installing](#installing) · [FAQ](#faq) · [Modding](docs/MODDING.md) · [Publish your mod](docs/MODDING.md#publish-your-mod) ·
 [Controllers](docs/INPUT.md) · [Discussions](../../discussions)
 
 [Join the official GT Revisited Discord](https://discord.gg/BaxPA5DRA7)
 
 **Mods on GameBanana** · [GT3 Revisited](https://gamebanana.com/games/26834) ·
 [GT4 Revisited](https://gamebanana.com/games/26837) · [TT Revisited](https://gamebanana.com/games/26838)
+
+**Made a mod?** [Package it for GT3 Revisited](docs/MODDING.md#publish-your-mod) and
+[upload it to GameBanana](https://gamebanana.com/mods/add?gameid=26834) so players can find it in **Browse Mods**.
 
 You need a disc image (`.iso` or `.chd`) of your own copy of the game. Nothing
 from the game is included here. Cars, courses, menus, movies and music are
