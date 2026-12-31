@@ -16,6 +16,8 @@
 #include <string_view>
 #include <vector>
 
+struct lua_State;
+
 namespace gt3r {
 class IniDocument;
 class Vfs;
@@ -131,13 +133,6 @@ struct Emission {
     int count = 0; // sparks
 };
 
-// A race an approved script adds to an event. `id` is the author's: with the mod and the series it names the race for good,
-// wherever it ends up in the event.
-struct EventRaceAddition {
-    std::string mod, series, id, course;
-    int laps = 0; // 0: the event's first race's
-};
-
 struct Command {
     enum Kind { Line, Rect, Circle, Text, Sprite, Image } kind;
     float x, y, w, h, angle; // line: w,h are the endpoint, angle is the stroke width
@@ -159,10 +154,26 @@ struct Extension : Permissions {
     void allow(IniDocument& config, bool on) const;
 };
 
+// Game code supplies its own Lua bindings. Both stages run inside the VM's protected initialization.
+struct GameBindings {
+    void (*install)(lua_State*, const Permissions&);
+    void (*bind)(lua_State*, const Permissions&);
+};
+
+// A synchronous offline call. Only invoke() runs under Lua, so keep destructors outside it.
+// A failed mod loses just its own output. No call context survives the invocation.
+struct OfflineCall {
+    virtual int invoke(lua_State*, const Extension&) = 0;
+    virtual void finish(bool success) = 0;
+protected:
+    ~OfflineCall() = default;
+};
+OfflineCall* current_call(lua_State*);
+
 class Host {
 public:
-    Host();
-    ~Host();
+    explicit Host(const GameBindings* bindings = nullptr);
+    virtual ~Host();
     // Load metadata only. A script starts on the first eligible draw, never at mod installation.
     void reload(const Vfs* vfs, const IniDocument& config, std::string_view disc = {});
     const Extension* find(std::string_view id) const;
@@ -178,9 +189,6 @@ public:
     // Offline only. Submit the whole step together so callbacks share a resource budget.
     bool effects_active() const;
     std::span<const Emission> contacts(std::span<const Contact> step);
-    // Offline only. The races the approved scripts add, in the mods' order; a script that fails adds none.
-    bool events_active() const;
-    std::vector<EventRaceAddition> collect_event_races(const std::function<bool(std::string_view)>& has_course);
     void begin_race(std::string_view data_dir = {});
     void observe(Race sample);
     unsigned hidden() const { return hidden_; }
@@ -190,7 +198,12 @@ public:
     std::span<const Command> draw(const Hud& hud);
     std::span<const Command> draw(const Graph& graph);
 
+protected:
+    bool offline_active(bool Permissions::*permission) const;
+    void run_offline(bool Permissions::*permission, OfflineCall& call, std::string_view only = {});
+
 private:
+    const GameBindings* bindings_;
     struct Instance;
     std::vector<std::unique_ptr<Instance>> mods_;
     std::vector<Command> commands_;

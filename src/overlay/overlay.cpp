@@ -59,7 +59,7 @@ u64 thread_cpu_ns() {
 }
 
 // The registry keys of a state's callbacks, and of the tables on_camera is given each time.
-const char kMainCallback = 0, kCameraCallback = 0, kCameraTables = 0, kContactCallback = 0, kEventsCallback = 0;
+const char kMainCallback = 0, kCameraCallback = 0, kCameraTables = 0, kContactCallback = 0;
 enum CameraTable { kViewTable = 1, kAccelTable, kBoxTable, kWheelsTable, kWheelTable }; // (kWheelTable .. + 3)
 
 // One picture as on_camera sees it: Camera plus what the host works out from it.
@@ -73,28 +73,6 @@ struct CameraFrame {
     bool box = false, behind = false;
     float left = 0, right = 0, bottom = 0, top = 0;
 };
-
-// A race as the script gives it: views of texts that stay on its stack.
-struct RaceRequest {
-    std::string_view series, id, course;
-    int laps = 0;
-};
-
-// What needs destructors stays out of the Lua callbacks, never inlined into them: a Lua error leaves a callback by longjmp,
-// which unwinds its frame on Windows.
-#ifdef _MSC_VER
-#define OUT_OF_LUA __declspec(noinline)
-#else
-#define OUT_OF_LUA __attribute__((noinline))
-#endif
-OUT_OF_LUA bool has_race(const std::vector<EventRaceAddition>& races, const std::string& mod, const RaceRequest& r) {
-    return std::any_of(races.begin(), races.end(),
-                       [&](const EventRaceAddition& a) { return a.mod == mod && a.series == r.series && a.id == r.id; });
-}
-OUT_OF_LUA void keep_race(std::vector<EventRaceAddition>& out, const std::string& mod, const RaceRequest& r) {
-    EventRaceAddition& a = out.emplace_back();
-    a.mod = mod, a.series = r.series, a.id = r.id, a.course = r.course, a.laps = r.laps;
-}
 
 // Every allocation, including copying the frame into Lua, occurs inside a protected call.
 // Lua errors can longjmp. Callbacks below keep only trivial objects across Lua API calls.
@@ -110,8 +88,9 @@ struct Vm {
     std::vector<Emission>* emissions = nullptr;
     const Contact* contact = nullptr;
     int remaining = 0;
-    std::vector<EventRaceAddition>* races = nullptr;
-    const std::function<bool(std::string_view)>* courses = nullptr;
+    const GameBindings* bindings = nullptr;
+    OfflineCall* pending = nullptr;
+    OfflineCall* running = nullptr;
     const RaceFeed* feed = nullptr;
     unsigned hidden = 0;
     Cut cut;
@@ -122,7 +101,7 @@ struct Vm {
     u64 deadline = 0;
     size_t text_bytes = 0;
 
-    Vm(const Extension& m, std::vector<Command>& out) : mod(m), commands(out) {}
+    Vm(const Extension& m, std::vector<Command>& out, const GameBindings* game) : mod(m), commands(out), bindings(game) {}
     ~Vm() { if (state) lua_close(state); }
 
     static void* alloc(void* data, void* ptr, size_t old, size_t size) {
@@ -315,47 +294,6 @@ struct Vm {
             vm.emissions->push_back(e);
             vm.remaining -= e.count;
         }
-        return 0;
-    }
-
-    static int has_course(lua_State* l) {
-        auto& vm = get(l);
-        if (!vm.courses) return luaL_error(l, "events.has_course outside on_events_load");
-        size_t len;
-        const char* s = luaL_checklstring(l, 1, &len);
-        lua_pushboolean(l, (*vm.courses)(std::string_view(s, len)));
-        return 1;
-    }
-    static std::string_view race_text(lua_State* l, const char* name, size_t max) {
-        lua_getfield(l, 2, name); // (left there: the race's texts are copied at the end)
-        size_t len = 0;
-        const char* s = lua_type(l, -1) == LUA_TSTRING ? lua_tolstring(l, -1, &len) : nullptr;
-        if (!len || len > max) luaL_error(l, "events.add_race needs a text '%s' of 1 to %d characters", name, int(max));
-        return {s, len};
-    }
-    static int add_race(lua_State* l) {
-        auto& vm = get(l);
-        if (!vm.races) return luaL_error(l, "events.add_race outside on_events_load");
-        if (vm.remaining <= 0) return luaL_error(l, "too many races added");
-        size_t len;
-        const char* series = luaL_checklstring(l, 1, &len);
-        if (!len || len > 48) return luaL_argerror(l, 1, "invalid event");
-        luaL_checktype(l, 2, LUA_TTABLE);
-        RaceRequest r;
-        r.series = {series, len};
-        r.id = race_text(l, "id", 32);
-        if (r.id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") != r.id.npos)
-            return luaL_error(l, "a race's id takes a-z, 0-9, _ and -");
-        if (has_race(*vm.races, vm.mod.id, r)) return luaL_error(l, "repeated race id '%s'", r.id.data());
-        r.course = race_text(l, "course", 64);
-        lua_getfield(l, 2, "laps");
-        if (!lua_isnil(l, -1)) {
-            const auto laps = luaL_checkinteger(l, -1);
-            if (laps < 1 || laps > 99) return luaL_error(l, "laps out of range (1 to 99)");
-            r.laps = int(laps);
-        }
-        keep_race(*vm.races, vm.mod.id, r);
-        --vm.remaining;
         return 0;
     }
 
@@ -663,14 +601,7 @@ struct Vm {
             lua_setfield(l, -2, "emit");
             lua_setglobal(l, "effects");
         }
-        if (mod.events) {
-            lua_newtable(l);
-            lua_pushcfunction(l, has_course);
-            lua_setfield(l, -2, "has_course");
-            lua_pushcfunction(l, add_race);
-            lua_setfield(l, -2, "add_race");
-            lua_setglobal(l, "events");
-        }
+        if (get(l).bindings) get(l).bindings->install(l, mod);
         lua_newtable(l);
         const char* names[] = {"line", "rect", "circle", "text", "sprite", "image"};
         for (int i = 0; i < (mod.broadcast ? 6 : 5); ++i) {
@@ -705,11 +636,7 @@ struct Vm {
         lua_getglobal(l, callback);
         if (!lua_isfunction(l, -1) && !mod.camera && !mod.effects && !mod.events) return luaL_error(l, "expected function %s", callback);
         lua_rawsetp(l, LUA_REGISTRYINDEX, &kMainCallback);
-        if (mod.events) {
-            lua_getglobal(l, "on_events_load");
-            if (!lua_isfunction(l, -1)) return luaL_error(l, "expected function on_events_load");
-            lua_rawsetp(l, LUA_REGISTRYINDEX, &kEventsCallback);
-        }
+        if (get(l).bindings) get(l).bindings->bind(l, mod);
         if (mod.effects) {
             lua_getglobal(l, "on_contact");
             if (!lua_isfunction(l, -1)) return luaL_error(l, "expected function on_contact");
@@ -732,10 +659,9 @@ struct Vm {
 
     static int invoke(lua_State* l) {
         auto& vm = get(l);
-        if (vm.races) {
-            lua_rawgetp(l, LUA_REGISTRYINDEX, &kEventsCallback);
-            lua_call(l, 0, 0);
-            return 0;
+        if (vm.pending) {
+            vm.running = vm.pending;
+            return vm.running->invoke(l, vm.mod);
         }
         if (!vm.contacts.empty()) {
             for (const Contact& c : vm.contacts) {
@@ -830,7 +756,9 @@ struct Host::Instance : Extension {
     bool stopped = false;
 };
 
-Host::Host() = default;
+OfflineCall* current_call(lua_State* l) { return Vm::get(l).running; }
+
+Host::Host(const GameBindings* bindings) : bindings_(bindings) {}
 Host::~Host() = default;
 
 void Host::reload(const Vfs* vfs, const IniDocument& config, std::string_view disc) {
@@ -852,6 +780,7 @@ void Host::reload(const Vfs* vfs, const IniDocument& config, std::string_view di
         e.broadcast = m.overlay->broadcast;
         static_cast<Permissions&>(e) = *m.overlay;
         e.error = m.overlay->error;
+        if (!bindings_ && e.events) e.error = "This game does not support the requested menu hooks.";
         if (!e.error.empty()) continue;
         const auto file = File::open(m.root + "/" + m.overlay->script);
         if (!file || !file->size() || file->size() > kMaxSource) {
@@ -951,36 +880,31 @@ bool Host::effects_active() const {
            std::any_of(mods_.begin(), mods_.end(), [](const auto& m) { return m->effects && m->active; });
 }
 
-bool Host::events_active() const {
-    return access(Hook::Hud, false) == net::HudPolicy::Full &&
-           std::any_of(mods_.begin(), mods_.end(), [](const auto& m) { return m->events && m->active; });
+bool Host::offline_active(bool Permissions::*permission) const {
+    return bindings_ && access(Hook::Hud, false) == net::HudPolicy::Full &&
+           std::any_of(mods_.begin(), mods_.end(), [permission](const auto& m) { return (*m).*permission && m->active; });
 }
 
-std::vector<EventRaceAddition> Host::collect_event_races(const std::function<bool(std::string_view)>& has_course) {
-    std::vector<EventRaceAddition> out;
-    if (!events_active()) return out;
+void Host::run_offline(bool Permissions::*permission, OfflineCall& call, std::string_view only) {
+    if (!offline_active(permission)) return;
     for (auto& e : mods_) {
-        if (!e->events || !e->active) continue;
-        if (!e->vm) e->vm = std::make_unique<Vm>(*e, commands_);
-        const auto start = commands_.size(), before = out.size();
+        if (!((*e).*permission) || !e->active || (!only.empty() && e->id != only)) continue;
+        if (!e->vm) e->vm = std::make_unique<Vm>(*e, commands_, bindings_);
+        const auto start = commands_.size();
         Vm& vm = *e->vm;
         vm.feed = nullptr;
-        vm.races = &out;
-        vm.courses = &has_course;
-        vm.remaining = 32;
+        vm.pending = &call;
         e->error = vm.call(nullptr, nullptr);
-        vm.races = nullptr;
-        vm.courses = nullptr;
+        vm.pending = vm.running = nullptr;
         commands_.resize(start);
+        call.finish(e->error.empty());
         if (!e->error.empty()) {
-            out.resize(before);
             e->active = false;
             e->stopped = true;
             e->vm.reset();
             LOG_WARN("Overlay %s stopped: %s", e->id.c_str(), e->error.c_str());
         }
     }
-    return out;
 }
 
 std::span<const Emission> Host::contacts(std::span<const Contact> step) {
@@ -988,7 +912,7 @@ std::span<const Emission> Host::contacts(std::span<const Contact> step) {
     if (step.empty() || !effects_active()) return {};
     for (auto& e : mods_) {
         if (!e->effects || !e->active) continue;
-        if (!e->vm) e->vm = std::make_unique<Vm>(*e, commands_);
+        if (!e->vm) e->vm = std::make_unique<Vm>(*e, commands_, bindings_);
         const auto start = commands_.size(), before = emissions_.size();
         Vm& vm = *e->vm;
         vm.feed = nullptr;
@@ -1103,7 +1027,7 @@ bool Host::camera(const Camera& in, CameraPose& out) {
         if (!e->camera || !e->active) continue;
         if (!e->vm) {
             LOG_INFO("Starting Lua overlay '%s' (%.12s)", e->id.c_str(), e->digest.c_str());
-            e->vm = std::make_unique<Vm>(*e, commands_);
+            e->vm = std::make_unique<Vm>(*e, commands_, bindings_);
         }
         const auto start = commands_.size();
         e->vm->opponents_available = true;
@@ -1182,7 +1106,7 @@ std::span<const Command> Host::run(Hook hook, const Hud* hud, const Graph* graph
             feed_.full() != (policy == net::HudPolicy::Full))) continue;
         if (!e->vm) {
             LOG_INFO("Starting Lua overlay '%s' (%.12s)", e->id.c_str(), e->digest.c_str());
-            e->vm = std::make_unique<Vm>(*e, commands_);
+            e->vm = std::make_unique<Vm>(*e, commands_, bindings_);
         }
         const auto start = commands_.size();
         e->vm->opponents_available = policy == net::HudPolicy::Full;
