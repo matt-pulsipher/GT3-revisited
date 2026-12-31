@@ -172,6 +172,8 @@ public:
     // Centre-line point at track distance s (wrapped) with lateral offset d.
     sim::Vec3 point_at(float s, float lateral = 0) const;
     sim::Vec3 direction_at(float s) const;
+    // The width of the racing surface there, pit lane left out (0 where the gates found none).
+    float width_at(float s) const;
     // A pose on the centre line (lateral 0) at track distance s, facing along
     // the lap (the grid's fallback; the track survey's checks).
     Pose centre_pose(float s) const;

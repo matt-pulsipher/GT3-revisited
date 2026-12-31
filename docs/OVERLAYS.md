@@ -8,6 +8,7 @@ Copy a folder from [examples/mods](../examples/mods) into the game's `mods` dire
 
 - [Shift Gauge](../examples/mods/shift_gauge) shows the current RPM and lights up near the redline.
 - [Shift Point](../examples/mods/shift_point) times its shift lights by the car's own torque curve and gear ratios, tuning parts included.
+- [Course Map](../examples/mods/course_map) draws a map with the sector lines and the pit entry, and counts down the last metres to it.
 - [Proximity Radar](../examples/mods/proximity_radar) shows nearby vehicles. Start a race with opponents.
 - [TV Timing](../examples/mods/tv_timing) shows a running order and gaps. The highlighted row follows the camera.
 - [Race Director](../examples/mods/race_director) follows close battles in offline TV views.
@@ -27,7 +28,7 @@ Turn on the named permission switch and choose **Save changes**. You can also op
 
 | Example | Switch |
 | --- | --- |
-| TV Timing, Proximity Radar, Lap Delta, Shift Gauge, Shift Point | Show during races |
+| TV Timing, Proximity Radar, Lap Delta, Shift Gauge, Shift Point, Course Map | Show during races |
 | Engine Curve Peaks | Show on Engine Curve |
 | Race Director, Sense of Speed, Car Framing | Allow camera changes |
 | Race Report | Save race results |
@@ -265,6 +266,39 @@ These frame fields come and go with `f.car`:
 | `lateral_g` | GT4R: the G meter's value. Positive pushes the driver to the right. |
 
 `f.gauges` tells which stock instruments GT4R draws, so a mod can fit around them: `"dials"`, `"compact"` or `"hybrid"`. It follows the gauge setting of GT4 Spec II, which `onboard` does not.
+
+### The course
+
+`f.course_data` describes the course as this race runs it, in GT3R and GT4R, driving, watching and in replays. It holds nothing about the other cars, so a **Player only** room has it too. Like `f.car` it is one table for the whole race and your script's own copy. A field is `nil` when the game does not know it, and the whole table is `nil` on a course without distances, such as a skid pad.
+
+Every distance is in metres along the lap, from the start line in the direction of the race. The player is at `f.progress * f.track_length`. A reversed course has distances of its own, already the right way round.
+
+| Fields of `f.course_data` | Meaning |
+| --- | --- |
+| `loop` | True when the end of the road joins its start. False for a road from one place to another. |
+| `sectors` | Array of the lines between sectors, where the game takes its section times. The last sector ends at the finish line and is not in the array. |
+| `pit` | `{ entry, exit }`, on a course with a pit lane. The game takes over a car in the lane at `entry` and gives the player his car back at `exit`. The lane leaves the road before `entry`, so call early. `exit` is usually past the start line and then the smaller number. |
+| `start`, `finish` | Where a race over a part of the road starts and ends, such as a license test or an event from place to place. |
+| `line` | Array of `{ x, y, z, width }` along the middle of the road, pit lane left out. `y` is the height. Seen from above, draw `x` to the right and `z` down. `width` is the paved width there and can include a paved run-off. |
+| `line_start`, `line_step` | `line[i]` is at the distance `line_start + (i-1) * line_step`. The step is 10 metres, or more on a course too long for 1,000 points. On a loop the last point joins the first. At most it takes about 200 KiB of your script's memory. |
+
+There are no corner markers. The games only keep the arcs of the computer drivers' lines, which do not match the corners one to one.
+
+To count down to a place, take the remainder by the lap's length. Lua's `%` is never negative here, so a pit lane just past the start line is still 200 metres ahead when you are 150 metres short of the line.
+
+```lua
+function on_hud(f)
+    local c = f.course_data
+    if not c or not c.pit or not f.progress then return end
+    local left = c.pit.entry - f.progress * f.track_length
+    if c.loop then left = left % f.track_length end
+    if left > 0 and left < 300 then
+        draw.text(f.width/2, 80, "BOX IN " .. math.ceil(left) .. " METRES")
+    end
+end
+```
+
+[Course Map](../examples/mods/course_map) draws the line as a map with the sectors and the pit entry on it.
 
 ### Drawing over the stock HUD
 
