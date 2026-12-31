@@ -109,6 +109,18 @@ tires come from the engine: their size from `[tires]`, their positions from the
 wheelbase and tracks, and the rim from `[model] wheel` (a disc rim). That is why
 the body has none.
 
+### Matching the look of a disc car
+
+When replacing the body, start with [Baking car textures](../../../docs/MODDING.md#baking-car-textures).
+Look at the New Beetle and V8 Vantage side textures from your disc, then
+bake and paint the broad sheen across your own doors and fenders. Keep the
+gradient neutral so it works with every dealer color.
+
+To tune the lighting afterward, uncomment the `[material.paint]` block in the coupe's INI to try
+a softer look. Compare the same color and camera angle before and after.
+[Material settings](../../../docs/MODDING.md#material-settings) explains how
+to adjust the highlight and reflected scenery separately.
+
 ### Measuring the model
 
 `measure_glb.py models/concept_coupe.glb` prints the body's extent. The modeled
