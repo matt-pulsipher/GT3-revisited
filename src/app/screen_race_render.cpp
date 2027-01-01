@@ -1143,6 +1143,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
         app.gpu()->set_scene_still();
     // A replay's seek in flight: the picture before it held (frozen at the first frame drawn while it runs) until it lands.
     const bool picture_held = scrubber_.picture_held(), picture_freeze = scrubber_.take_freeze();
+    if (app.gpu()) app.gpu()->gather_uploads();
     // Once per frame; photo mode's renders upload their own times' (photo_animate), and its
     // finished photo draws nothing.
     if (!(photo_ && photo_->still())) upload_course_animations();

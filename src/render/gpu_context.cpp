@@ -313,6 +313,7 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
 
 GpuContext::~GpuContext() {
     if (device_) {
+        flush_uploads();
         time_frames(false);
         stop_cinema();
         SDL_WaitForGPUIdle(device_);
@@ -320,6 +321,7 @@ GpuContext::~GpuContext() {
         release_pipelines();
         release_samplers();
         if (white_) SDL_ReleaseGPUTexture(device_, white_);
+        if (kept_staging_.buffer) SDL_ReleaseGPUTransferBuffer(device_, kept_staging_.buffer);
         for (auto& [t, shared] : shared_textures_) SDL_ReleaseGPUTexture(device_, t);
         if (vs_) SDL_ReleaseGPUShader(device_, vs_);
         if (vs_clipped_) SDL_ReleaseGPUShader(device_, vs_clipped_);
@@ -1308,7 +1310,36 @@ void GpuContext::set_scene_still(u64 now_ns) {
     else still_drawn_ns_ = now_ns;
 }
 
+void GpuContext::gather_uploads() {
+#if GT3R_XR
+    if (xr_) return;
+#endif
+    if (gles_) return;
+    gathering_ = true;
+    gather_thread_ = SDL_GetCurrentThreadID();
+}
+
+SDL_GPUCopyPass* GpuContext::upload_pass() {
+    if (!gathering_ || SDL_GetCurrentThreadID() != gather_thread_) return nullptr;
+    if (!gather_cmd_) {
+        gather_cmd_ = SDL_AcquireGPUCommandBuffer(device_);
+        if (!gather_cmd_) return nullptr;
+        gather_pass_ = SDL_BeginGPUCopyPass(gather_cmd_);
+    }
+    return gather_pass_;
+}
+
+void GpuContext::submit_gathered() {
+    SDL_EndGPUCopyPass(gather_pass_);
+    SDL_GPUCommandBuffer* cmd = std::exchange(gather_cmd_, nullptr);
+    gather_pass_ = nullptr;
+    if (SDL_SubmitGPUCommandBuffer(cmd)) note_gpu_submits(device_, 1);
+    else LOG_WARN("Uploads failed: %s", SDL_GetError());
+}
+
 void GpuContext::frame_presented(bool measure) {
+    flush_uploads();
+    gathering_ = false;
     pending_gpu_work().frame_presented();
     ++frame_serial_;
     scene_still_ = false;
@@ -1584,6 +1615,7 @@ void Uploader::update_rgba(SDL_GPUTexture* tex, u32 w, u32 h, const u32* rgba, b
 
 bool Uploader::submit() {
     if (pending_.empty()) {
+        if (ctx_) ctx_->kept_staging().bytes = std::move(staging_);
         const bool ok = !flush_failed_;
         flush_failed_ = false;
         return ok;
@@ -1592,14 +1624,24 @@ bool Uploader::submit() {
     SDL_GPUTransferBufferCreateInfo ti{};
     ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     ti.size = u32(staging_.size());
-    SDL_GPUTransferBuffer* t = SDL_CreateGPUTransferBuffer(device_, &ti);
-    void* mapped = t ? SDL_MapGPUTransferBuffer(device_, t, false) : nullptr;
-    bool ok = false;
+    GpuContext::KeptStaging* kept = ctx_ && ti.size <= GpuContext::KeptStaging::kMost ? &ctx_->kept_staging() : nullptr;
+    if (kept && kept->capacity < ti.size) {
+        if (kept->buffer) SDL_ReleaseGPUTransferBuffer(device_, kept->buffer);
+        ti.size = std::max(ti.size, 64u << 10);
+        kept->buffer = SDL_CreateGPUTransferBuffer(device_, &ti);
+        kept->capacity = kept->buffer ? ti.size : 0;
+    }
+    SDL_GPUTransferBuffer* t = kept ? kept->buffer : SDL_CreateGPUTransferBuffer(device_, &ti);
+    void* mapped = t ? SDL_MapGPUTransferBuffer(device_, t, kept != nullptr) : nullptr;
+    bool ok = false, gathered = false;
     if (mapped) {
         std::memcpy(mapped, staging_.data(), staging_.size());
         SDL_UnmapGPUTransferBuffer(device_, t);
-        if (SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_)) {
-            SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUCopyPass* copy = ctx_ ? ctx_->upload_pass() : nullptr;
+        gathered = copy != nullptr;
+        SDL_GPUCommandBuffer* cmd = gathered ? nullptr : SDL_AcquireGPUCommandBuffer(device_);
+        if (cmd) copy = SDL_BeginGPUCopyPass(cmd);
+        if (copy) {
             for (const Pending& p : pending_) {
                 if (p.buffer) {
                     SDL_GPUTransferBufferLocation src{t, p.offset};
@@ -1620,13 +1662,14 @@ bool Uploader::submit() {
                     SDL_UploadToGPUTexture(copy, &src, &dst, p.cycle);
                 }
             }
-            SDL_EndGPUCopyPass(copy);
-            ok = SDL_SubmitGPUCommandBuffer(cmd);
+            if (cmd) SDL_EndGPUCopyPass(copy);
+            ok = gathered || SDL_SubmitGPUCommandBuffer(cmd);
         }
     }
-    if (t) SDL_ReleaseGPUTransferBuffer(device_, t); // deferred until the GPU is done
-    if (ok) note_gpu_submits(device_, 1, staging_.size());
+    if (t && !kept) SDL_ReleaseGPUTransferBuffer(device_, t); // deferred until the GPU is done
+    if (ok && !gathered) note_gpu_submits(device_, 1, kept ? 0 : staging_.size());
     pending_.clear();
+    if (kept) staging_.clear(), kept->bytes = std::move(staging_);
     staging_ = {};
     // An earlier flush of this batch that failed fails the whole batch.
     ok = ok && !flush_failed_;

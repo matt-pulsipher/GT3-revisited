@@ -204,8 +204,8 @@ public:
     // What is known of the textures, all but the textures themselves: sampled_texture() is the only way to one.
     const std::vector<TextureInfo>& textures() const { return texture_source_ ? texture_source_->textures_ : textures_; }
     // Texture `index` (null: none) for a draw of this frame, to be asked for again in the next: its latest colors are
-    // uploaded first when they are not there yet, in a command buffer submitted at once and so ahead of the one the draw is
-    // recorded in. On the thread that draws.
+    // uploaded first when they are not there yet, in a command buffer submitted ahead of the one the draw is recorded in (at
+    // once, or with the frame's: GpuContext::gather_uploads). On the thread that draws.
     SDL_GPUTexture* sampled_texture(size_t index) const {
         const GpuModel& m = texture_source_ ? *texture_source_ : *this;
         if (index < m.indexed_.size() && m.indexed_[index]) m.sample_indexed(index);

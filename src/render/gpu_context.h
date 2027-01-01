@@ -449,8 +449,29 @@ public:
     std::vector<GpuFrameTime> gpu_frame_times();
     // A frame's GPU work submitted (View3D, the gamma pass): the first one of a frame marks when its GPU work can start.
     void note_submit() {
+        flush_uploads();
         if (timing_ && !frame_first_submit_ns_) frame_first_submit_ns_ = SDL_GetTicksNS();
     }
+
+    // A frame's small uploads (moving models, animated textures) in one command buffer instead of one submission each.
+    // From gather_uploads() to the end of the frame, those made on its thread are recorded together, and go ahead of the
+    // next drawing submitted (note_submit). Every one of them takes new backing memory (cycled), so what is recorded or
+    // submitted already keeps the contents it was given. Not on OpenGL ES or for a headset.
+    void gather_uploads();
+    void flush_uploads() {
+        if (gather_cmd_) submit_gathered();
+    }
+    // Where to record an upload now; null: submitted by itself.
+    SDL_GPUCopyPass* upload_pass();
+    // The memory of the animated textures' uploads, kept from one to the next: a transfer buffer made and freed for each
+    // took the CPU longer than the texels in it. (Mapped with cycling: one the GPU still reads is set aside.)
+    struct KeptStaging {
+        std::vector<u8> bytes;
+        SDL_GPUTransferBuffer* buffer = nullptr;
+        u32 capacity = 0;
+        static constexpr u32 kMost = 1u << 20; // (a larger upload takes a buffer of its own)
+    };
+    KeptStaging& kept_staging() { return kept_staging_; } // (Uploader)
     // Frames whose optional passes traced rays (CinemaPass; its trees built): the device test's ray tracing trial waits
     // for one.
     u64 ray_traced_frames() const { return ray_traced_frames_; }
@@ -544,6 +565,12 @@ private:
     SDL_GPUShader* fs_half_ = nullptr; // model.frag's HALF_SAMPLES variant (PipelineKey::half_samples)
     SDL_GPUSampler* samplers_[8] = {};
     SDL_GPUTexture* white_ = nullptr;
+    void submit_gathered();
+    bool gathering_ = false;          // gather_uploads, until the frame's end
+    SDL_ThreadID gather_thread_ = 0;
+    SDL_GPUCommandBuffer* gather_cmd_ = nullptr;
+    SDL_GPUCopyPass* gather_pass_ = nullptr;
+    KeptStaging kept_staging_;
     SDL_GPUTextureFormat depth_format_ = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
     bool stencil_ = false, stencil_supported_ = false;
     SDL_GPUTextureFormat accum_format_ = kColorFormat;
@@ -663,6 +690,11 @@ u64 gpu_changes();
 class Uploader {
 public:
     explicit Uploader(SDL_GPUDevice* device, BlockFormat compressed = BlockFormat::None);
+    // For the small uploads of a frame, on the thread that draws, one Uploader at a time: in the context's kept memory
+    // (GpuContext::KeptStaging) and among the frame's gathered uploads.
+    explicit Uploader(GpuContext& ctx) : device_(ctx.device()), ctx_(&ctx), staging_(std::move(ctx.kept_staging().bytes)) {
+        staging_.clear();
+    }
     // Minimum texture dimension eligible for automatic GPU block compression (leaves small PS2
     // native textures bit-exact uncompressed RGBA8 while compressing 512px-4K mod/HD textures).
     static constexpr u32 kMinCompressDim = 512;
@@ -708,6 +740,7 @@ private:
     bool flush_failed_ = false; // a flush_if_full() submit failed: the next submit() reports it
     SDL_GPUDevice* device_;
     BlockFormat compressed_ = BlockFormat::None;
+    GpuContext* ctx_ = nullptr; // (the constructor for a frame's small uploads)
     std::vector<Pending> pending_;
     // Staged upload data copied into a single transfer buffer per submit(): SDL's Vulkan
     // backend gives each transfer buffer its own device memory allocation.

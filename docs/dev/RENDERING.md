@@ -563,7 +563,10 @@ object); a CLUT-animated texture
 becomes its model's own before its first update. Each `Uploader` batch goes
 through one transfer buffer. A `GpuModel`'s per-frame updates
 (`update_vertices`, `update_geometry`) go through a transfer buffer the model
-keeps (mapped with cycling) and one command buffer per update;
+keeps (mapped with cycling). In a race those of a frame, and its animated
+textures', are recorded in one command buffer submitted ahead of the next
+drawing (`GpuContext::gather_uploads`; not on OpenGL ES or for a headset),
+else in one each;
 `update_geometry` skips the index buffer when its contents did not change.
 
 Pipelines (one per `PipelineKey`: blend, cull, depth write, alpha write, coverage, lines) are
