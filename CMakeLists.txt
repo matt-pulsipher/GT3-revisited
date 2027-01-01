@@ -30,6 +30,12 @@ endif()
 if(APPLE)
   enable_language(OBJCXX)
 endif()
+# MSVC: /utf-8 before the dependencies are added: a fetched project's precompiled header includes the
+# checkout's path, and MSVC reads a source file in the ANSI code page, so a path with non-ASCII
+# characters (in a user's name) would be mangled and the header not found.
+if(MSVC)
+  add_compile_options(/utf-8)
+endif()
 include(cmake/Dependencies.cmake)
 include(cmake/RetroAchievements.cmake)
 
@@ -55,7 +61,7 @@ if(TARGET glslang AND CMAKE_CXX_COMPILER_LAUNCHER MATCHES [[(^|[/\\])ccache(\.ex
 endif()
 
 if(MSVC)
-  add_compile_options(/W4 /permissive- /utf-8)
+  add_compile_options(/W4 /permissive-)
   # /MP: Visual Studio's MSBuild compiles a project's files one at a time without it. (Ninja runs one compiler per
   # file, and ccache caches no /MP compile.)
   if(CMAKE_GENERATOR MATCHES "Visual Studio")
