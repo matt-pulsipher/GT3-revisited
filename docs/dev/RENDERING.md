@@ -567,7 +567,8 @@ keeps (mapped with cycling). In a race those of a frame, and its animated
 textures', are recorded in one command buffer submitted ahead of the next
 drawing (`GpuContext::gather_uploads`; not on OpenGL ES or for a headset),
 else in one each;
-`update_geometry` skips the index buffer when its contents did not change.
+`update_geometry` skips the index buffer when its contents did not change, and
+given the meshes that changed (`MeshUpdate`) assembles only those.
 
 Pipelines (one per `PipelineKey`: blend, cull, depth write, alpha write, coverage, lines) are
 created on first use and cached in `GpuContext`. SDL 3.4's Vulkan backend has no pipeline

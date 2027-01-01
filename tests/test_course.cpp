@@ -575,6 +575,57 @@ TEST(course_animated_nodes_disc) {
     CHECK(crowd[0].operands().size() == before.size() && changed == before.size()); // every crowd moved on (15-30 frames a second)
 }
 
+// AnimatedNodes::update_meshes keeps the meshes of the nodes that did not move: over ten seconds of every course's
+// animations, and after a jump in time, they are always those meshes() makes.
+TEST(course_animated_nodes_kept_disc) {
+    Disc* disc = test::any_region_disc();
+    if (!disc) SKIP("needs GT3R_DISC");
+    const std::string dir = test::course_dir(disc);
+    size_t courses = 0, made = 0, kept_count = 0, wrong = 0;
+    for (const auto& e : disc->volume().entries()) {
+        if (e.path.rfind(dir, 0) != 0 || e.path == dir + ".list") continue;
+        const Bytes data = disc->volume().read(e);
+        for (const bool backdrop : {false, true}) {
+            CourseModelOptions opt;
+            opt.textures = false;
+            opt.backdrop = backdrop, opt.scenery = !backdrop, opt.course_line = false;
+            std::vector<gtm1::AnimatedNodes> nodes;
+            try {
+                build_course_model(data, opt, e.path, nullptr, &nodes);
+            } catch (const std::exception&) {
+                continue; // (course_models_load_every_file_disc)
+            }
+            courses += !nodes.empty();
+            for (gtm1::AnimatedNodes& a : nodes) {
+                std::vector<gtm1::AnimatedNodes::KeptNode> kept;
+                const gtm1::AnimatedNodes::State start = a.state();
+                for (int f = 0; f < 200; ++f) {
+                    if (f == 100) a.set_state(start);
+                    else if (f % 7 != 0) a.update(f < 100 ? 1.0f / 60 : 0.1f);
+                    a.update_meshes(kept);
+                    const std::vector<scene::Mesh> want = a.meshes();
+                    size_t n = 0;
+                    for (const auto& k : kept) {
+                        ++(k.changed ? made : kept_count);
+                        if (k.mesh.primitives.empty()) continue;
+                        const bool same = n < want.size() && k.mesh.name == want[n].name && k.mesh.node == want[n].node &&
+                                          k.mesh.lod == want[n].lod && k.mesh.indices == want[n].indices &&
+                                          k.mesh.primitives == want[n].primitives &&
+                                          k.mesh.vertices.size() == want[n].vertices.size() &&
+                                          !std::memcmp(k.mesh.vertices.data(), want[n].vertices.data(),
+                                                       want[n].vertices.size() * sizeof(scene::Vertex));
+                        wrong += !same, ++n;
+                    }
+                    wrong += n != want.size();
+                }
+            }
+        }
+    }
+    std::printf("  %zu models with moving nodes: %zu node meshes made, %zu kept\n", courses, made, kept_count);
+    CHECK(courses > 0 && kept_count > 0);
+    CHECK(wrong == 0);
+}
+
 // Every GTM1 model of every course file on the disc loads (every folder, every slot). The European
 // L_apricot1's small sky dome (slot 23) has a zeroed texture set: it builds without textures and
 // draws nothing, the UK copy draws (public issue 97: licence test IB-8 did not start in French,

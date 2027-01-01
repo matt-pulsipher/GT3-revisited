@@ -7,6 +7,7 @@
 #include "test_framework.h"
 
 #include <algorithm>
+#include <cstring>
 #include <memory>
 #include <vector>
 
@@ -751,4 +752,78 @@ TEST(render_gpu_flat_road_occlusion) {
         CHECK(worst <= 1);
     }
     CHECK(SDL_WaitForGPUIdle(ctx->device()));
+}
+
+// update_geometry with only the meshes that changed leaves what the whole list leaves, whatever their sizes become, and
+// a frame's gathered uploads (GpuContext::gather_uploads) draw the picture that uploads submitted one by one draw.
+TEST(render_gpu_moving_meshes) {
+    const char* mode = SDL_getenv("GT3R_TEST_GPU");
+    const bool debug = mode && SDL_strcmp(mode, "debug") == 0;
+    if (!debug && (!mode || SDL_strcmp(mode, "1") != 0))
+        SKIP("needs GT3R_TEST_GPU and a Vulkan or Metal device");
+    const bool video = SDL_InitSubSystem(SDL_INIT_VIDEO);
+    CHECK(video);
+    if (!video) return;
+    struct QuitVideo {
+        ~QuitVideo() { SDL_QuitSubSystem(SDL_INIT_VIDEO); }
+    } quit;
+    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
+        SDL_CreateWindow("Render test", 320, 180, SDL_WINDOW_HIDDEN | SDL_WINDOW_NOT_FOCUSABLE), SDL_DestroyWindow);
+    CHECK(window);
+    if (!window) return;
+    GpuOptions gpu;
+    gpu.debug = debug;
+    gpu.vsync = false;
+    auto ctx = GpuContext::create(window.get(), gpu);
+    CHECK(ctx);
+    if (!ctx) return;
+
+    const auto scene = make_test_model(0);
+    GpuModel textures(*ctx, scene), whole(*ctx, textures), parts(*ctx, textures);
+    whole.keep_geometry(), parts.keep_geometry();
+    std::vector<scene::Mesh> meshes; // three nodes, each of the model's meshes or fewer of their triangles
+    for (int n = 0; n < 3; ++n) {
+        meshes.push_back(scene.meshes[size_t(n) % scene.meshes.size()]);
+        meshes.back().node = n;
+    }
+    const std::vector<scene::Mesh> start = meshes;
+    auto change = [&](size_t n, int f) {
+        meshes[n] = start[n];
+        for (scene::Vertex& v : meshes[n].vertices) v.pos[1] += 0.1f * float(f % 5), v.pos[0] += float(n);
+        scene::Primitive& p = meshes[n].primitives[0];
+        p.index_count = std::max<u32>(3, p.index_count / u32(1 + f % 3) / 3 * 3);
+        if (f % 4 == 0) meshes[n].vertices.push_back(meshes[n].vertices[0]); // (another size of the vertices too)
+    };
+    OrbitCamera camera;
+    camera.frame(scene.bounds_min, scene.bounds_max);
+    View3D view(*ctx);
+    std::vector<DrawItem> items(1);
+    const SDL_FRect rect{0, 0, 320, 180};
+    auto picture = [&](GpuModel& m, bool gather, auto&& update) {
+        if (gather) ctx->gather_uploads();
+        update();
+        items[0].model = &m;
+        view.draw(ctx->renderer2d(), rect, camera, items, {});
+        std::vector<u32> out;
+        int w = 0, h = 0;
+        CHECK(view.read_picture(out, w, h));
+        SDL_RenderPresent(ctx->renderer2d());
+        ctx->frame_presented();
+        return out;
+    };
+    for (int f = 0; f < 24; ++f) {
+        std::vector<GpuModel::MeshUpdate> updates;
+        const size_t n = size_t(f) % 4; // (3: none of them)
+        if (n < meshes.size()) change(n, f);
+        const size_t count = f % 9 == 8 ? 2 : 3; // (the last node gone, then back)
+        for (size_t i = 0; i < count; ++i) updates.push_back({&meshes[i], i == n});
+        const std::vector<scene::Mesh> list(meshes.begin(), meshes.begin() + std::ptrdiff_t(count));
+        const std::vector<u32> want = picture(whole, false, [&] { CHECK(whole.update_geometry(list)); });
+        const std::vector<u32> got = picture(parts, true, [&] { CHECK(parts.update_geometry(updates)); });
+        CHECK(!want.empty() && want == got);
+        CHECK(whole.meshes() == parts.meshes());
+        const GpuModel::Geometry &a = *whole.geometry(), &b = *parts.geometry();
+        CHECK(a.indices == b.indices && a.positions == b.positions && a.vertices.size() == b.vertices.size() &&
+              !std::memcmp(a.vertices.data(), b.vertices.data(), a.vertices.size() * sizeof(scene::Vertex)));
+    }
 }

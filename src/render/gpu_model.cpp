@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <span>
 
 namespace gt3r::render {
 
@@ -28,7 +29,7 @@ ModelStats model_stats(const scene::Model& model, int lod) {
 namespace {
 
 // Meshes -> one vertex and one index list, per-mesh draw info; `lines`: wireframe edge lists.
-void assemble(const std::vector<scene::Mesh>& meshes, size_t texture_count, bool lines,
+void assemble(std::span<const scene::Mesh> meshes, size_t texture_count, bool lines,
               std::vector<scene::Vertex>& vertices, std::vector<u32>& indices, std::vector<GpuModel::MeshInfo>& out) {
     size_t total_verts = 0, total_idx = 0;
     for (const scene::Mesh& m : meshes) total_verts += m.vertices.size(), total_idx += m.indices.size();
@@ -120,6 +121,16 @@ void assemble(const std::vector<scene::Mesh>& meshes, size_t texture_count, bool
         info.line_count = u32(indices.size()) - info.index_offset - info.line_first;
         out.push_back(std::move(info));
     }
+}
+
+// `with` in place of the `count` elements of `v` from `at`.
+template <class T>
+void splice(std::vector<T>& v, size_t at, size_t count, const std::vector<T>& with) {
+    const size_t same = std::min(count, with.size());
+    std::copy_n(with.begin(), same, v.begin() + std::ptrdiff_t(at));
+    const auto rest = v.begin() + std::ptrdiff_t(at + same);
+    if (same < count) v.erase(rest, rest + std::ptrdiff_t(count - same));
+    else v.insert(rest, with.begin() + std::ptrdiff_t(same), with.end());
 }
 
 // Makes `buffer` hold at least `size` bytes, creating it or replacing it with one twice the size
@@ -448,6 +459,7 @@ void GpuModel::Geometry::fill_positions() {
 
 bool GpuModel::same_update(const std::vector<scene::Vertex>& vertices, const std::vector<u32>* indices,
                            const std::vector<MeshInfo>* before) {
+    scratch_current_ = false; // (update_geometry(MeshUpdate) sets it again after its own)
     if (ctx_->scene_still()) {
         std::array<u64, 2> now = content_hash(vertices.data(), vertices.size() * sizeof(scene::Vertex));
         if (indices) {
@@ -475,6 +487,7 @@ bool GpuModel::update_vertices(const std::vector<scene::Vertex>& all) {
 }
 
 bool GpuModel::same_range_update(const VertexRange* ranges, size_t range_count) {
+    scratch_current_ = false;
     if (ctx_->scene_still()) {
         struct RangeDigest {
             u32 first;
@@ -556,6 +569,7 @@ void GpuModel::set_primitive_range(size_t mesh_index, size_t prim_index, u32 fir
     if (p.first_index == first_index && p.index_count == index_count) return;
     updated_.reset();
     note_gpu_change();
+    scratch_current_ = false;
     p.first_index = first_index;
     p.index_count = index_count;
 }
@@ -574,6 +588,7 @@ void GpuModel::set_mesh_bounds(size_t mesh_index, const Vec3& center, float radi
         return;
     updated_.reset();
     note_gpu_change();
+    scratch_current_ = false;
     m.center = center;
     m.radius = radius;
     if (clearing) m.primitive_spheres.clear();
@@ -669,7 +684,44 @@ void GpuModel::sample_indexed(size_t index) const {
 GpuModel::GpuModel(GpuContext& ctx, const GpuModel& textures)
     : ctx_(&ctx), device_(ctx.device()), texture_source_(&textures) {}
 
+bool GpuModel::update_geometry(const std::vector<MeshUpdate>& meshes) {
+    std::vector<MeshInfo> before; // (for same_update)
+    if (ctx_->scene_still()) before = meshes_;
+    bool changed = !scratch_current_ || !std::ranges::equal(meshes, updated_meshes_, {}, &MeshUpdate::mesh);
+    if (changed) {
+        scratch_verts_.clear(), scratch_indices_.clear(), meshes_.clear();
+        index_baked_ = false;
+        index16_ = false; // (as below)
+        updated_meshes_.clear();
+        for (const MeshUpdate& m : meshes) updated_meshes_.push_back(m.mesh);
+        for (const MeshUpdate& m : meshes) assemble({m.mesh, 1}, textures().size(), false, scratch_verts_, scratch_indices_, meshes_);
+    } else {
+        for (size_t i = 0; i < meshes.size(); ++i)
+            if (meshes[i].changed) replace_mesh(i, *meshes[i].mesh), changed = true;
+        if (!changed) return true;
+    }
+    return scratch_current_ = upload_geometry(scratch_verts_, scratch_indices_, before);
+}
+
+void GpuModel::replace_mesh(size_t i, const scene::Mesh& mesh) {
+    mesh_verts_.clear(), mesh_indices_.clear(), mesh_info_.clear();
+    assemble({&mesh, 1}, textures().size(), false, mesh_verts_, mesh_indices_, mesh_info_);
+    MeshInfo& info = mesh_info_[0];
+    const bool last = i + 1 == meshes_.size();
+    const s32 verts = s32(last ? scratch_verts_.size() : size_t(meshes_[i + 1].vertex_offset)) - meshes_[i].vertex_offset;
+    const u32 indices = (last ? u32(scratch_indices_.size()) : meshes_[i + 1].index_offset) - meshes_[i].index_offset;
+    info.vertex_offset = meshes_[i].vertex_offset, info.index_offset = meshes_[i].index_offset;
+    splice(scratch_verts_, size_t(info.vertex_offset), size_t(verts), mesh_verts_);
+    splice(scratch_indices_, info.index_offset, indices, mesh_indices_);
+    meshes_[i] = std::move(info);
+    for (size_t k = i + 1; k < meshes_.size(); ++k) { // (a mesh's indices count from its own first vertex)
+        meshes_[k].vertex_offset += s32(mesh_verts_.size()) - verts;
+        meshes_[k].index_offset += u32(mesh_indices_.size()) - indices;
+    }
+}
+
 bool GpuModel::update_geometry(const std::vector<scene::Mesh>& meshes) {
+    scratch_current_ = false;
     scratch_verts_.clear();
     scratch_indices_.clear();
     std::vector<MeshInfo> before; // (for same_update)
@@ -683,6 +735,7 @@ bool GpuModel::update_geometry(const std::vector<scene::Mesh>& meshes) {
 
 bool GpuModel::update_geometry_raw(const std::vector<scene::Vertex>& verts, const std::vector<u32>& indices,
                                    std::vector<MeshInfo>&& meshes) {
+    scratch_current_ = false;
     std::vector<MeshInfo> before; // (for same_update)
     if (ctx_->scene_still()) before.swap(meshes_);
     meshes_ = std::move(meshes);
