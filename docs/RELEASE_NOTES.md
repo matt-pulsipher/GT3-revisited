@@ -1,3 +1,32 @@
+# GT3 Revisited 0.12.1
+
+Choose a standing or rolling start, build a grid by country and drivetrain, and hear pit calls from race display mods. Full lighting now keeps cars hidden in thick dust and shaded roads out of direct sunlight.
+
+**Before updating**, finish suspended races in the build that saved them. GT Mode saves carry over. Join by code with other 0.12.x players. For LAN or direct connections, use the same full version.
+
+## Build a race
+
+- In GT3 and Gran Turismo Concept, change **Start type** in Quick Race, Arcade and custom races. Choose **Standing** for a grid countdown, **Rolling** for a five-second run-up or **Default** to keep the original start (#962).
+- In the [Event creator](MODDING.md#the-event-creator), press Square for **Filter / Sort**. For example, combine **Country → Japan** and **Drive → 4WD**. Compare stock figures across makers and keep the filters for your next opponent (#951).
+- In fields larger than six, cars can pass through one another once all four wheels are on pit pavement. Clipping the edge of the lane still counts as contact. Cars leaving the pits become solid again once they clear other cars (#964).
+- When an online lobby offers a missing course, car, wheel or livery from GameBanana, choose the full ZIP or a transfer from the other player. The game checks that the content matches before using it (#963).
+
+## Displays and sound
+
+- Approved [race displays](OVERLAYS.md#api-2-for-race-broadcasts) can use the player's gear ratios and torque curve, track layout, pit lane, targets and section times. A display can play a pit call in your menu language and discard a queued call once it’s out of date. Switch off **Play sounds** to keep the display silent. Thanks to @MrGarapablo (#944, #952, #965, #968).
+- Mod authors can [adjust individual sound effects](MODDING.md#sound-effect-volume) or give players volume sliders. The [publishing guide](MODDING.md#publish-your-mod) covers GameBanana packaging and updates (#973, #976).
+- @MrGarapablo also helped make mod courses with pictures match across platforms, even when players installed the ZIP themselves (#945).
+
+## Driving, menus and graphics
+
+- Remap digital steering separately from the stick. When a key conflicts with another action, you can remove just that steering binding (#974).
+- Track and class previews no longer flash the previous movie. Attract demos fade through black. On 16:10 displays the pause and replay menus lose a dark seam at the edge (#948, #950).
+- Dust on Smokey Mountain obscures cars and lamps under Full lighting. Road highlights respect shade, flat roads lose a dotted shadow band and car shadows stay visible over raised kerbs (#947, #949, #969, #975).
+- Thanks to @Alexun78 for skipping work on wet-road reflections outside the view or too small to show, and for making music tests more reliable on busy machines (#961, #954).
+- Thanks to @ArakiW for reducing work on reverb, animated palettes, smoke, lights and model updates, and for improving gamma correction on OpenGL ES (#956–#960).
+
+[All changes since 0.12.0](https://github.com/matt-pulsipher/GT3-revisited/compare/v0.12.0...v0.12.1)
+
 # GT3 Revisited 0.12.0
 
 Use GT3’s built-in [GameBanana](https://gamebanana.com/games/26834) browser to find, install and update mods. Earn RetroAchievements in Casual Mode and check which challenges you have left. Custom events can now require pit stops and driver changes.
