@@ -171,13 +171,15 @@ PromptTable button_prompts(const InputManager& in, bool touch_controls, bool tou
     SDL_Gamepad* pad = mode == Mode::Pad ? in.gamepad(0) : nullptr;
     const SDL_GamepadType type = pad ? SDL_GetGamepadType(pad) : SDL_GAMEPAD_TYPE_UNKNOWN;
     const PadFamily family = pad ? pad_family(type) : PadFamily::PlayStation;
-    const Profile& menu = in.bindings(0, false, mode == Mode::Keys ? BindingSet::Keyboard : BindingSet::Controller);
+    const Profile* photo = mode == Mode::Keys ? in.photo_bindings() : nullptr;
+    const Profile& menu = photo ? *photo : in.bindings(0, false, mode == Mode::Keys ? BindingSet::Keyboard : BindingSet::Controller);
 
     auto one = [&](PadButton b) -> std::string {
         if (mode == Mode::Ps2) return ps2_glyph(b);
         const InputSource* src = nullptr; // the first input bound to it on the player's own device
         for (const Binding& bd : menu.bindings)
-            if (bd.target.kind == PadTarget::Kind::Button && bd.target.button == b && bd.source.device.empty()) {
+            if (bd.target.kind == PadTarget::Kind::Button && bd.target.button == b && bd.source.device.empty() &&
+                (!photo || bd.source.kind == InputSource::Kind::Key)) {
                 src = &bd.source;
                 break;
             }
@@ -226,8 +228,8 @@ PromptTable button_prompts(const InputManager& in, bool touch_controls, bool tou
     t.text[size_t(Prompt::LeftRight)] = dpad_lr ? g(dpad[kLR]) : left + right;
     t.text[size_t(Prompt::Arrows)] = dpad_ud && dpad_lr ? g(dpad[kAll]) : keys ? g(pf::kArrowKeys) : up + down + left + right;
     // The sticks: the stick's glyph, or the keys bound to its directions (up, left, down, right)
-    // while the prompts show the keyboard. Read from the race bindings: the menus use no stick.
-    const Profile& race = in.bindings(0, true, mode == Mode::Keys ? BindingSet::Keyboard : BindingSet::Controller);
+    // while the prompts show the keyboard. Photo mode resolves its own stick keys.
+    const Profile& race = photo ? *photo : in.bindings(0, true, mode == Mode::Keys ? BindingSet::Keyboard : BindingSet::Controller);
     auto stick = [&](PadAxis x, PadAxis y, u32 glyph) -> std::string {
         if (mode != Mode::Keys) return g(glyph);
         std::string s;

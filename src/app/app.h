@@ -56,6 +56,7 @@ public:
     virtual void on_event(App&, const SDL_Event&) {}
     // Screens that consume raw input (rebinding) disable menu navigation.
     virtual bool wants_menu_input() const { return true; }
+    virtual bool uses_photo_keys() const { return false; }
     // Menu input from any device (InputManager::any_device_pad) instead of player 1's pad alone:
     // our Settings, so a preset or bindings that leave player 1's controller dead can be undone
     // with any controller or the keyboard.
