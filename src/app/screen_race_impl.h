@@ -265,6 +265,7 @@ public:
     bool follows_aspect() const override;
     void render(App& app, Ui& ui) override;
     bool landscape_ui() const override { return stage_ == Stage::Select && !from_menu_ && !online_ && !launch_failed_; }
+    bool uses_photo_keys() const override { return photo_ && !export_setup_ && !export_; }
     bool menu_input_any_device() const override { return landscape_ui(); }
     bool waits_for_picture() const override { return (from_menu_ || online_) && (!init_ || begin_pending_); } // (update: the loading picture first)
     bool clickable(float x, float y) const override;

@@ -678,6 +678,79 @@ MenuRaceCopy& menu_race_copy_set() {
 
 void set_menu_race_copy(MenuRaceCopy copy) { menu_race_copy_set() = std::move(copy); }
 
+// Reserve one key per direction. Leave alternate driving keys (normally the
+// arrows and Classic's Return) available for the camera menu and shutter.
+Profile photo_profile(const Profile& menu, const Profile& race) {
+    using Kind = PadTarget::Kind;
+    using Half = InputSource::Half;
+    Profile out{"photo", {}};
+    auto key = [](const Binding& b) { return b.source.kind == InputSource::Kind::Key; };
+    auto used = [&](int code) {
+        return std::any_of(out.bindings.begin(), out.bindings.end(),
+                           [&](const Binding& b) { return key(b) && b.source.code == code; });
+    };
+    auto movement = [&](PadAxis axis, Half half, PadButton button) {
+        const Binding* chosen = nullptr;
+        for (const Binding& b : race.bindings) {
+            if (!key(b) || used(b.source.code)) continue;
+            const auto& t = b.target;
+            if (axis == PadAxis::LX && t.kind == Kind::Axis && t.axis == axis && t.half == half) {
+                chosen = &b; // prefer analog steering over the D-pad
+                break;
+            }
+            if (t.kind == Kind::Button && t.button == button && (!chosen || chosen->source.code == SDL_SCANCODE_RETURN))
+                chosen = &b;
+        }
+        if (chosen) {
+            Binding b = *chosen;
+            b.target = {.kind = Kind::Axis, .axis = axis, .half = half};
+            out.bindings.push_back(b);
+        }
+    };
+    movement(PadAxis::LX, Half::Negative, PadButton::Left);
+    movement(PadAxis::LX, Half::Positive, PadButton::Right);
+    movement(PadAxis::LY, Half::Negative, PadButton::Cross);
+    movement(PadAxis::LY, Half::Positive, PadButton::Square);
+
+    // Only replace the keyboard. Keep all surviving alternatives before
+    // assigning a free key to any displaced button or stick direction.
+    const size_t directions = out.bindings.size();
+    std::vector<PadTarget> displaced;
+    for (const Binding& b : menu.bindings) {
+        if (key(b) && b.target.kind == Kind::Axis && (b.target.axis == PadAxis::LX || b.target.axis == PadAxis::LY))
+            continue;
+        if (key(b) && std::any_of(out.bindings.begin(), out.bindings.begin() + directions,
+                                  [&](const Binding& move) { return move.source.code == b.source.code; }))
+            displaced.push_back(b.target);
+        else out.bindings.push_back(b);
+    }
+    auto ensure = [&](PadTarget target, int preferred) {
+        for (const Binding& b : out.bindings)
+            if (key(b) && b.target == target) return;
+        int code = preferred;
+        if (used(code)) {
+            for (code = SDL_SCANCODE_A; code <= SDL_SCANCODE_0 && used(code); ++code) {}
+            if (code > SDL_SCANCODE_0) return;
+        }
+        out.bindings.push_back({target, {InputSource::Kind::Key, code}, {}});
+    };
+    // A player may drive entirely with a controller or have cleared a key.
+    ensure({.kind = Kind::Axis, .axis = PadAxis::LX, .half = Half::Negative}, SDL_SCANCODE_A);
+    ensure({.kind = Kind::Axis, .axis = PadAxis::LX, .half = Half::Positive}, SDL_SCANCODE_D);
+    ensure({.kind = Kind::Axis, .axis = PadAxis::LY, .half = Half::Negative}, SDL_SCANCODE_W);
+    ensure({.kind = Kind::Axis, .axis = PadAxis::LY, .half = Half::Positive}, SDL_SCANCODE_S);
+    for (const PadTarget& t : displaced) {
+        int preferred = SDL_SCANCODE_V;
+        if (t.kind == Kind::Button) {
+            if (t.button == PadButton::Cross) preferred = SDL_SCANCODE_RETURN;
+            if (t.button == PadButton::L2) preferred = SDL_SCANCODE_Z;
+            if (t.button == PadButton::R2) preferred = SDL_SCANCODE_C;
+        }
+        ensure(t, preferred);
+    }
+    return out;
+}
+
 std::vector<Binding> menu_race_copy(const Binding& menu) {
     if (const MenuRaceCopy& copy = menu_race_copy_set()) return copy(menu);
     Binding b = menu;
