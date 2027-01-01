@@ -221,8 +221,14 @@ void Occluder::build() {
     tris_ = std::move(sorted);
 }
 
-bool Occluder::blocked(const Vec3& o, const Vec3& d, float max_dist) const {
+bool Occluder::hides(const Tri& t, const Vec3& o, const Vec3& d, float max_dist) const {
+    float u, v, dist;
+    return cross_triangle(o, d, t.a, t.e1, t.e2, u, v, dist) && dist > 0.05f && dist < max_dist && solid_at(t, u, v);
+}
+
+bool Occluder::blocked(const Vec3& o, const Vec3& d, float max_dist, u32* last) const {
     if (nodes_.empty()) return false;
+    if (last && *last < tris_.size() && hides(tris_[*last], o, d, max_dist)) return true;
     const Slab ray(o, d);
     auto enters = [&](const Node& n) { return ray.enters(n.lo, n.hi, max_dist); };
     u32 stack[kStack];
@@ -244,12 +250,11 @@ bool Occluder::blocked(const Vec3& o, const Vec3& d, float max_dist) const {
                 continue;
             }
         } else {
-            for (u32 i = n.first; i < n.first + n.count; ++i) {
-                const Tri& t = tris_[i];
-                float u, v, dist;
-                if (cross_triangle(o, d, t.a, t.e1, t.e2, u, v, dist) && dist > 0.05f && dist < max_dist && solid_at(t, u, v))
-                    return true; // (a gap: on to the next)
-            }
+            for (u32 i = n.first; i < n.first + n.count; ++i)
+                if (hides(tris_[i], o, d, max_dist)) { // (a gap: on to the next)
+                    if (last) *last = i;
+                    return true;
+                }
         }
         if (top == 0) return false;
         at = stack[--top];

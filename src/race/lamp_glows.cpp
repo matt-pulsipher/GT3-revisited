@@ -65,18 +65,23 @@ float box_visibility(float px, float py, float z, const SDL_FRect& rect, const r
     const render::Vec3 ax{view.at(0, 0), view.at(0, 1), view.at(0, 2)}, ay{view.at(1, 0), view.at(1, 1), view.at(1, 2)},
         az{view.at(2, 0), view.at(2, 1), view.at(2, 2)};
     const float step = 10.0f / 3.0f * rect.h / 448.0f;
+    const auto ray_open = [&](const std::array<float, 2>& sh, int i) { // (the grid's ray i, row by row)
+        float sx = px + (float(i % 3 - 1) + sh[0]) * step, sy = py + (float(i / 3 - 1) + sh[1]) * step;
+        float rx = fr.left + (sx - rect.x) / rect.w * (fr.right - fr.left);
+        float ry = fr.up - (sy - rect.y) / rect.h * (fr.up - fr.down);
+        return !blocked(eye, eye + ax * (rx * zt) + ay * (ry * zt) - az * zt);
+    };
     const auto grid = [&](const std::array<float, 2>& sh) {
         int open = 0;
-        for (int gy = -1; gy <= 1; ++gy)
-            for (int gx = -1; gx <= 1; ++gx) {
-                float sx = px + (float(gx) + sh[0]) * step, sy = py + (float(gy) + sh[1]) * step;
-                float rx = fr.left + (sx - rect.x) / rect.w * (fr.right - fr.left);
-                float ry = fr.up - (sy - rect.y) / rect.h * (fr.up - fr.down);
-                open += blocked(eye, eye + ax * (rx * zt) + ay * (ry * zt) - az * zt) ? 0 : 1;
-            }
+        for (int i = 0; i < 9; ++i) open += ray_open(sh, i) ? 1 : 0;
         return float(open) / 9.0f;
     };
-    const float f = hist ? hist->test(key, car, grid) : grid({0, 0});
+    const auto all = [&](const std::array<float, 2>& sh, float open) {
+        for (int i = 0; i < 9; ++i)
+            if (ray_open(sh, i) != (open != 0)) return false;
+        return true;
+    };
+    const float f = hist ? hist->test(key, car, grid, all) : grid({0, 0});
     return std::min(1.0f, 2.0f * f);
 }
 

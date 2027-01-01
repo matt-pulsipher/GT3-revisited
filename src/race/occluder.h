@@ -29,14 +29,17 @@ public:
     void build();
     bool empty() const { return tris_.empty(); }
     // True if the ray from `o` along unit `d` hits a triangle within `max_dist`.
-    bool blocked(const render::Vec3& o, const render::Vec3& d, float max_dist) const;
+    // `last` (the caller's, kNone at first): the triangle that hid the ray before, tested ahead of the tree, as a light's
+    // rays lie close together; the answer is the same.
+    static constexpr u32 kNone = ~0u;
+    bool blocked(const render::Vec3& o, const render::Vec3& d, float max_dist, u32* last = nullptr) const;
     // The nearest hit along the ray from `o` along unit `d` within `max_dist` (its distance), or
     // `max_dist` when none (photo mode's crosshair).
     float nearest(const render::Vec3& o, const render::Vec3& d, float max_dist) const;
-    bool segment_blocked(const render::Vec3& a, const render::Vec3& b) const {
+    bool segment_blocked(const render::Vec3& a, const render::Vec3& b, u32* last = nullptr) const {
         render::Vec3 d = b - a;
         float len = std::sqrt(dot(d, d));
-        return len > 1e-3f && blocked(a, d * (1.0f / len), len);
+        return len > 1e-3f && blocked(a, d * (1.0f / len), len, last);
     }
     size_t triangles() const { return tris_.size(); }
     // The box around the triangles (build() first; both zero when empty).
@@ -62,6 +65,8 @@ private:
         float ref;
         const AlphaMap* map;
     };
+    // Whether the ray from `o` along `d` meets triangle `t` within `max_dist`, where it hides.
+    bool hides(const Tri& t, const render::Vec3& o, const render::Vec3& d, float max_dist) const;
     // Whether triangle `t` hides at barycentric (u, v).
     bool solid_at(const Tri& t, float u, float v) const;
     std::vector<Cut> cuts_;

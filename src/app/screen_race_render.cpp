@@ -1752,9 +1752,14 @@ RaceScreen::GlowCars RaceScreen::glow_cars(bool player, bool second, int hidden_
 }
 
 bool RaceScreen::glow_blocked(const GlowCars& cars, const render::Vec3& a, const render::Vec3& b) const {
-    for (const race::CarOccluder& car : cars.bodies)
-        if (car.segment_blocked(a, b)) return true;
-    return course_scene_ && course_scene_->occluder().segment_blocked(a, b);
+    const size_t n = cars.bodies.size();
+    if (cars.last_body < n && cars.bodies[cars.last_body].segment_blocked(a, b)) return true;
+    for (size_t i = 0; i < n; ++i)
+        if (i != cars.last_body && cars.bodies[i].segment_blocked(a, b)) {
+            cars.last_body = i;
+            return true;
+        }
+    return course_scene_ && course_scene_->occluder().segment_blocked(a, b, &cars.last_tri);
 }
 
 // The Analyzer's REPLAY: the logger display (racedetail mode LOGGER) over the race's cars, as the race draws it while the

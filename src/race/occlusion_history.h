@@ -37,17 +37,21 @@ public:
     // mean does not show yet: something has just come in front of the light, or gone. When the cycle's other grids
     // agree, the light starts over with this frame, so nothing shines on through a passing car. A light at rest never
     // starts over: its mean is the cycle's. At most kAhead lights a frame look at the other grids, so that many cars
-    // crossing at once cost no more: the next ones keep their mean and look the frame after.
-    template <class Grid> float test(const void* key, int car, const Grid& grid) {
+    // crossing at once cost no more: the next ones keep their mean and look the frame after. `all(shift, open)` tells
+    // whether a grid shifted so is all `open` (0 or 1): its first ray that is not answers.
+    template <class Grid, class All> float test(const void* key, int car, const Grid& grid, const All& all) {
         const float open = grid(shift());
         const float mean = add(key, open, car);
         if (mean == open || (open != 0 && open != 1) || ahead_ >= kAhead * (kCycle - 1)) return mean;
         for (int i = 1; i < kCycle; ++i) {
             ++ahead_;
-            if (grid(shift(i)) != open) return mean;
+            if (!all(shift(i), open)) return mean;
         }
         lights_[{key, car}].count = 0;
         return add(key, open, car);
+    }
+    template <class Grid> float test(const void* key, int car, const Grid& grid) {
+        return test(key, car, grid, [&](const std::array<float, 2>& s, float open) { return grid(s) == open; });
     }
 
 private:
