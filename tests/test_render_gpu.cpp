@@ -1,5 +1,6 @@
 // Optional, no disc. Run with GT3R_TEST_GPU=1 (or debug for SDL's GPU checks).
 #include "render/gamma_pass.h"
+#include "render/screen_batch.h"
 #include "render/test_models.h"
 #include "render/view3d.h"
 #include "render/warm_keys.h"
@@ -179,6 +180,86 @@ TEST(render_gpu_cinema_smoke) {
     CHECK(draw(&dust, 1) == 56);
     CHECK(std::abs(draw(&mist, 1) - (clear + 56) / 2) <= 1);
     CHECK(std::abs(draw(&spray, 1) - std::min(255, clear + 28)) <= 1); // Route 5
+    CHECK(SDL_WaitForGPUIdle(ctx->device()));
+}
+
+// #850: a road in shade loses its sun highlight. A bridge at the same XZ keeps it.
+TEST(render_gpu_cinema_road_sun) {
+    const char* mode = SDL_getenv("GT3R_TEST_GPU");
+    const bool debug = mode && SDL_strcmp(mode, "debug") == 0;
+    if (!debug && (!mode || SDL_strcmp(mode, "1") != 0))
+        SKIP("needs GT3R_TEST_GPU and a Vulkan or Metal device");
+    const bool video = SDL_InitSubSystem(SDL_INIT_VIDEO);
+    CHECK(video);
+    if (!video) return;
+    struct QuitVideo {
+        ~QuitVideo() { SDL_QuitSubSystem(SDL_INIT_VIDEO); }
+    } quit;
+    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
+        SDL_CreateWindow("Road sun test", 160, 90, SDL_WINDOW_HIDDEN | SDL_WINDOW_NOT_FOCUSABLE), SDL_DestroyWindow);
+    CHECK(window);
+    if (!window) return;
+    GpuOptions gpu;
+    gpu.debug = debug;
+    gpu.msaa = 1;
+    gpu.vsync = false;
+    auto ctx = GpuContext::create(window.get(), gpu);
+    CHECK(ctx && ctx->cinema_supported());
+    if (!ctx || !ctx->cinema_supported()) return;
+    ctx->prepare_cinema();
+    const Uint64 start = SDL_GetTicks();
+    while (!ctx->cinema_ready() && SDL_GetTicks() - start < 120000) SDL_Delay(5);
+    CHECK(ctx->cinema_ready());
+    if (!ctx->cinema_ready()) return;
+
+    scene::Model scene;
+    auto& mesh = scene.meshes.emplace_back();
+    for (int i = 0; i < 4; ++i) {
+        auto& v = mesh.vertices.emplace_back();
+        v.pos[0] = (i & 1) ? 8.0f : -8.0f;
+        v.pos[2] = (i & 2) ? -8.0f : 8.0f;
+        v.normal[1] = 1;
+        v.color = 0xff303030;
+    }
+    mesh.indices = {0, 1, 2, 2, 1, 3};
+    auto& prim = mesh.primitives.emplace_back();
+    prim.index_count = 6;
+    prim.flags = scene::kUnlit | scene::kDoubleSided;
+    scene.compute_bounds();
+    GpuModel road(*ctx, scene);
+    std::vector<DrawItem> items(1);
+    items[0].model = &road;
+    DrawOptions options;
+    options.light_dir = normalize(Vec3{0, 1, -5});
+    auto& c = options.cinema;
+    c.tier1 = c.tier2 = c.tier3 = true;
+    c.auto_exposure = c.motion_blur = c.bloom = false;
+    c.road_sun_x = c.road_sun_z = -8;
+    SpriteTexture shade;
+    const std::vector<u32> map(16 * 16, 0xff8000ff); // full coverage, height 0, no sun
+    CHECK(shade.create(nullptr, ctx.get(), 16, 16, map.data()));
+    View3D view(*ctx);
+    auto draw = [&](float height, SDL_GPUTexture* mask) {
+        const Vec3 eye{0, height + 1, 5};
+        const Mat4 camera = look_at(eye, {0, height, 0}, {0, 1, 0});
+        const Mat4 projection = perspective(0.8f, 160.0f / 90, 0.1f, 6000.0f);
+        items[0].transform = translate({0, height, 0});
+        c.road_sun = mask;
+        auto* renderer = ctx->renderer2d();
+        SDL_PumpEvents();
+        CHECK(SDL_RenderClear(renderer));
+        view.draw(renderer, {0, 0, 160, 90}, camera, projection, eye, items, options);
+        CHECK(SDL_RenderPresent(renderer));
+        ctx->frame_presented();
+        std::vector<u32> pixels;
+        int w = 0, h = 0;
+        CHECK(view.read_picture(pixels, w, h));
+        return pixels.empty() ? -1 : int(pixels[size_t(h / 2 * w + w / 2)] & 255);
+    };
+    const int lit = draw(0, nullptr);
+    CHECK(draw(0, shade.gpu()) < lit - 5);
+    const int deck = draw(5, nullptr);
+    CHECK(std::abs(draw(5, shade.gpu()) - deck) <= 1);
     CHECK(SDL_WaitForGPUIdle(ctx->device()));
 }
 

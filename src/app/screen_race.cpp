@@ -145,6 +145,7 @@ void RaceScreen::video_settings_changed(App& app) {
     env_cube_on_ = app.car_reflections_on();
     car_detail_ = app.car_detail();
     passes_ = app.rendering_passes(); // (lighting and ray tracing: the device test's trial)
+    prepare_road_sun(app);
 }
 
 void RaceScreen::update(App& app, double dt) {

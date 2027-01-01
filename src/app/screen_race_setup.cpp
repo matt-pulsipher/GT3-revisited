@@ -35,6 +35,20 @@ race::GroundHeight RaceScreen::road_height() {
     };
 }
 
+// Prepare once at load, or when Full is first enabled during a device test.
+void RaceScreen::prepare_road_sun(App& app) {
+    if (!passes_.full() || road_sun_.gpu() || !app.gpu() || !app.gpu()->cinema_supported() ||
+        wet_.active() || night_for_passes()) return;
+    const auto* rt = track_ ? track_->runtime() : nullptr;
+    if (!rt) return;
+    const Uint64 start = SDL_GetTicksNS();
+    const auto map = race::road_sun_map(rt->road());
+    if (map.rgba.empty() || !road_sun_.create(nullptr, app.gpu(), map.width, map.height, map.rgba.data())) return;
+    road_sun_x_ = map.x;
+    road_sun_z_ = map.z;
+    LOG_INFO("Road shade: %dx%d in %.2f ms", map.width, map.height, double(SDL_GetTicksNS() - start) / 1e6);
+}
+
 // Loads course, car, track and vehicle for the selected entries. `replay`
 // (optional) is played back instead of driving.
 void RaceScreen::start(App& app, const Replay* replay) {
@@ -144,6 +158,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
         car_visual_.reset();
         drop_vehicle();
         track_.reset();
+        road_sun_.release();
         track_ = make_track(*app.vfs(), *course, ce.label);
         // The road under a point, for view mode 1's procedural cameras (none off the road or on a wall).
         camera_.set_ground(road_height());
@@ -303,6 +318,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
         }
         LOG_INFO("Race: %s with %s (%s); track %s, %zu scenery meshes, %zu triangles", ce.label.c_str(), ca.label.c_str(),
                  ca.model.c_str(), track_->backend_name(), course_scene_->stats().meshes, course_scene_->stats().triangles);
+        prepare_road_sun(app);
         view_logged_ = false; // (its first frame writes the 3D view's size)
     } catch (const std::exception& e) {
         error_ = e.what();

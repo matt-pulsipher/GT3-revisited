@@ -540,6 +540,19 @@ Light sources per scene:
 | showroom | `menu/showroom_<kind>.fbi`: global ambient + 3 lights in eye space |
 | prize scenes | the `.prm` lights in scene space (turned by the view), global ambient 0 |
 
+On dry daytime courses, Full lighting uses the road's direct-sun attribute A
+([GTRW](../formats/course.md)) for the extra sun highlight in `cinema_lighting.frag`,
+with or without ray tracing. The track colours already contain scenery shadows.
+Applying the mask only to this highlight avoids darkening those colours twice.
+At course load, `race::road_sun_map` samples the shaded triangles at one metre
+per texel. The RGBA8 map is limited to 128 MiB and 8192 texels per side
+on desktop and mobile. GT4 and Tourist Trophy can increase the spacing to fit
+longer circuits within these limits.
+Where roads overlap, it keeps the lower shaded surface and the shader
+checks the visible surface's height to keep the shade off the bridge above.
+Missing data, point-light courses (A holds a lamp index) and maps beyond the
+size or work limits keep the unmasked highlight.
+
 Textures are uploaded as RGBA8 with a full mip chain built on the CPU (2×2
 box filter; SDL's Vulkan mipmap blits go zero-sized on non-square textures,
 which loses the device on Mali GPUs) and linear/trilinear filtering with

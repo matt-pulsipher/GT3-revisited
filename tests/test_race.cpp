@@ -2110,6 +2110,78 @@ TEST(race_wet_road_models_disc) {
     CHECK(alpha_only > 0 && other == 0);
 }
 
+// The daylight map contains only the extra road highlight's shade. Its height
+// distinguishes the bottom of an underpass from the road deck at the same XZ.
+TEST(race_road_sun_map) {
+    course::Road road;
+    course::RoadSegment s;
+    s.vertices = {{-2, -1, 0}, {2, -1, 0}, {-2, -1, 4}};
+    s.vertex_attrs = {0xffff0000, 0xffffffff, 0xffff0000};
+    s.triangles.push_back({0, 1, 2});
+    road.segments.push_back(s);
+    for (auto& v : s.vertices) v.y = 6;
+    road.segments.push_back(s);
+    for (int order = 0; order < 2; ++order) {
+        const auto map = road_sun_map(road);
+        CHECK(map.width == 6 && map.height == 6 && map.x == -3 && map.z == -1);
+        if (map.rgba.size() != 36) return;
+        CHECK(map.rgba.front() == 0 && map.rgba.back() == 0);
+        const u32 pixel = map.rgba[7]; // (-1.5, 0.5): 1/8 in sun, open sky
+        CHECK((pixel & 255) == 223 && (pixel >> 24) == 255);
+        CHECK(((pixel >> 8) & 65535) == 32768 - 100);
+        std::swap(road.segments[0], road.segments[1]);
+    }
+    road.header_flag = 0x100; // lamp indices
+    CHECK(road_sun_map(road).rgba.empty());
+    road.header_flag = 0;
+    road.segments.resize(1);
+    road.segments[0].vertex_attrs.clear();
+    CHECK(road_sun_map(road).rgba.empty());
+    road.segments[0].vertex_attrs.assign(3, 0x0000ffff); // no direct shade, regardless of B
+    CHECK(road_sun_map(road).rgba.empty());
+    road.segments[0].vertex_attrs[0] = 0;
+    // Either the area or one long side can exceed the texture budget.
+    road.segments[0].vertices[1].x = 8192 - 4;
+    road.segments[0].vertices[2].z = 4095; // with the border: 8192 x 4097
+    CHECK(road_sun_map(road).rgba.empty());
+    road.segments[0].vertices[2].z = 4;
+    road.segments[0].vertices[1].x = 20000;
+    CHECK(road_sun_map(road).rgba.empty());
+    const auto large = road_sun_map(road, 4);
+    CHECK(large.metres_per_texel == 3 && large.width <= 8192 && large.height == 4);
+    CHECK(!large.rgba.empty() && (large.rgba[size_t(large.width + 1)] & 255) > 0);
+}
+
+TEST(race_road_sun_map_disc) {
+    Disc* disc = test::any_region_disc();
+    if (!disc) SKIP("needs GT3R_DISC");
+    Vfs vfs(&disc->volume());
+    for (const char* name : {"smtnorth", "trialmt", "route5"}) {
+        const auto file = vfs.read(course_file_path(vfs, name));
+        CHECK(file.has_value());
+        if (!file) return;
+        const auto f = course::CourseFile::parse(*file);
+        const auto road = course::Road::parse(f.section(*file, course::kSlotRoad));
+        const auto map = road_sun_map(road);
+        if (std::string(name) == "route5") {
+            CHECK(map.rgba.empty());
+            continue;
+        }
+        int shaded = 0;
+        for (size_t i = 0; i < map.rgba.size(); ++i) {
+            const u32 pixel = map.rgba[i];
+            if (!pixel) continue;
+            ++shaded;
+            const float x = map.x + float(i % size_t(map.width)) + 0.5f;
+            const float z = map.z + float(i / size_t(map.width)) + 0.5f;
+            const float y = (int((pixel >> 8) & 65535) - 32768) * 0.01f;
+            const auto shade = road_shade(road, x, z, y + 0.1f);
+            CHECK(shade.hit && near(1 - shade.a, float(pixel & 255) / 255, 0.003f));
+        }
+        CHECK(shaded > 1000);
+    }
+}
+
 // Road shade (vertex attributes A/B): the grid lookup agrees with testing every triangle,
 // open road is fully lit and the Trial Mountain bridge / tunnel stretches are shaded.
 TEST(race_road_shade_disc) {

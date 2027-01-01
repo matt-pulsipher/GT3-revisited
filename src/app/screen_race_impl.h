@@ -54,6 +54,7 @@
 #include "race/exact_demo.h"
 #include "render/detail_plan.h"
 #include "render/prize_view.h"
+#include "render/screen_batch.h"
 #include "race/license.h"
 #include "race/machine_test.h"
 #include "track/track.h"
@@ -1214,6 +1215,10 @@ private:
     // the GPU has their pipelines (App::prepare_rendering_passes), and none in a split screen, a headset or a picture
     // made of several renders (photo mode's shutter, the video export, Super Sampled PS2).
     race::RenderingPasses passes_;
+    render::SpriteTexture road_sun_;
+    float road_sun_x_ = 0, road_sun_z_ = 0;
+    bool night_for_passes() const;
+    void prepare_road_sun(App& app);
     struct PassesFrame {
         bool on = false;    // any tier
         bool cars = false;  // the cars' items marked for the passes (tiers 2 to 4)

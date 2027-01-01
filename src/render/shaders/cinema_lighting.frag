@@ -18,6 +18,8 @@ layout(set = 2, binding = 7) uniform usampler2D u_light_mask;  // lights per 32x
 layout(set = 2, binding = 8) uniform usampler2D u_rt_light_vis; // RT per-pixel light visibility bitmask (RG32_UINT)
 layout(set = 2, binding = 9) uniform sampler2D u_rt_refl;      // RT glossy/wet reflections (RGBA16F: rgb + confidence)
 
+layout(set = 2, binding = 10) uniform sampler2D u_road_sun; // shade, height (low and high), coverage
+
 const int kMaxLights = 48;
 
 layout(set = 3, binding = 0) uniform LightingUBO {
@@ -37,6 +39,7 @@ layout(set = 3, binding = 0) uniform LightingUBO {
     vec4 car_occ[6];            // xyz: a car's center (world), w: its radius (m), for headlights blocked by cars
     vec4 src_uv_scale;          // xy: pw/cap_w, ph/cap_h, zw: max clamped UV ((pw-0.5)/cap_w, (ph-0.5)/cap_h)
     vec4 rt_info;               // x: rt_mode (0=off,1=shadows,2=std,3=full), y: 1/rt_sh_w, z: 1/rt_sh_h, w: rt_refl_full
+    vec4 road_sun;              // xy: map origin in world XZ, z: texels per metre (0 without a map)
 } u;
 
 const float kPi = 3.14159265;
@@ -492,6 +495,16 @@ void main() {
         } else if (is_road) {
             vec3 spec_road = cook_torrance_spec(N_world, V_world, sun_w, rough, vec3(0.035));
             float road_gain = u.sun_dir_view.w > 0.5 ? 0.50 : 0.24;
+            // Track colors already contain the scenery shadows. Apply GT3's
+            // direct-sun mask only to the highlight added here, even without RT.
+            if (u.road_sun.z > 0.0) {
+                vec2 uv = (world_pos.xz - u.road_sun.xy) * u.road_sun.z / vec2(textureSize(u_road_sun, 0));
+                vec4 m = textureLod(u_road_sun, uv, 0.0);
+                // Unpremultiply height at the edge of a shaded patch. A bridge
+                // deck must not inherit the shade of the road below it.
+                float y = (dot(m.gb, vec2(255.0, 65280.0)) / max(m.a, 0.001) - 32768.0) * 0.01;
+                road_gain *= 1.0 - m.r * (1.0 - smoothstep(0.5, 1.5, abs(world_pos.y - y)));
+            }
             hdr += spec_road * u.sun_color.rgb * (u.proj_info.z * sun_vis * road_gain * alb_tex.a);
             if (do_rt_refl && u.sun_dir_view.w > 0.5) {
                 vec4 rtr = sample_rt_refl_bilat(v_uv, depth, N_view);
