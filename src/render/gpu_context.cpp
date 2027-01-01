@@ -396,15 +396,24 @@ SDL_GPUShader* GpuContext::create_shader(const ShaderCode& code, bool vertex, Ui
     SDL_GPUShaderFormat formats = SDL_GetGPUShaderFormats(device_);
     SDL_PropertiesID props = 0;
 #if GT3R_GLES
+    std::string native_depth;
     if (formats & SDL_GPU_SHADERFORMAT_PRIVATE) {
+        if (vertex && !gles::remaps_depth()) {
+            native_depth = code.gles;
+            if (!gles::remove_depth_fixup(native_depth)) {
+                LOG_WARN("OpenGL ES vertex shader missing SPIRV-Cross depth conversion");
+                return nullptr;
+            }
+        }
         // OpenGL ES (gpu_gles.h): GLSL ES source, with its block and sampler names.
         props = SDL_CreateProperties();
         SDL_SetStringProperty(props, GT3R_GL_PROP_SHADER_UNIFORM_BLOCKS, code.gles_blocks);
         SDL_SetStringProperty(props, GT3R_GL_PROP_SHADER_SAMPLERS, code.gles_samplers);
         info.props = props;
         info.format = SDL_GPU_SHADERFORMAT_PRIVATE;
-        info.code = reinterpret_cast<const Uint8*>(code.gles);
-        info.code_size = std::strlen(code.gles);
+        const char* source = native_depth.empty() ? code.gles : native_depth.c_str();
+        info.code = reinterpret_cast<const Uint8*>(source);
+        info.code_size = std::strlen(source);
         info.entrypoint = "main";
     } else
 #endif

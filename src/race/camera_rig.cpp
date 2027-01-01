@@ -656,8 +656,16 @@ CameraCar CameraRig::camera_car(const sim::VehicleState& s, const sim::VehicleSe
     return c;
 }
 
-render::Mat4 CameraRig::projection(float aspect) const {
-    return render::perspective(fovy_, aspect * kPixelAspect, near_plane, far_plane);
+render::Mat4 CameraRig::projection(float aspect, bool remapped_depth) const {
+    float zn = near_plane;
+    if (remapped_depth && mode_ == CameraMode::Tv && !intro_ && !free_ && !modded_ && !replay_car_mount_ && !replay_on_board_) {
+        // Legacy GLES loses reversed-Z precision in the [-w,w] conversion. Scale the
+        // near plane with trackside focus beyond 25 m, up to 2 m and never beyond
+        // GT3's zoom-dependent guard plane. Leave the camera and its framing alone.
+        const float desired = near_plane + (focus_ - 25.0f) * 0.01f;
+        zn = std::max(zn, std::min({desired, gt3_near(), 2.0f}));
+    }
+    return render::perspective(fovy_, aspect * kPixelAspect, zn, far_plane);
 }
 
 } // namespace gt3r::race

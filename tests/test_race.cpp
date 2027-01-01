@@ -218,6 +218,66 @@ TEST(race_control_reverse) {
     CHECK(!shift.reverse());
 }
 
+// Sample Test Course's own TV cameras along a lap, including the long zooms.
+TEST(race_camera_replay_depth_disc) {
+    Disc* disc = test::any_region_disc();
+    if (!disc) SKIP("needs GT3R_DISC");
+    const Bytes data = disc->volume().read(*disc->volume().find(test::course_dir(disc) + "testcourse"));
+    const auto file = course::CourseFile::parse(data);
+    GtrcScript script = GtrcScript::parse(file.section(data, course::kSlotReplayCameras));
+    auto track = track::Track::from_course_file(data, "testcourse");
+    ReplayDirector director(&script);
+    CameraRig c;
+    c.set_replay_director(&director);
+    c.set_mode(CameraMode::Tv);
+    c.set_lap(1);
+    sim::VehicleState car;
+    sim::VehicleSetup setup;
+    int distant = 0;
+    for (float s = 0; s < script.lap_length; s += 5) {
+        car.position = track->point_at(s);
+        c.set_track_distance(s);
+        c.update(car, setup, PadState{}, 1.0 / 60);
+        const auto normal = c.projection(16.0f / 9), legacy = c.projection(16.0f / 9, true);
+        if (c.replay_on_board() || c.focus() <= 25) CHECK(normal == legacy);
+        if (c.focus() > 100 && legacy.at(2, 3) > 5 * normal.at(2, 3)) ++distant;
+    }
+    CHECK(distant > 0);
+}
+
+TEST(race_camera_replay_depth) {
+    CameraRig c;
+    c.set_mode(CameraMode::Tv);
+    auto trackside = [&](float distance) {
+        c.set_tv_cameras({{{0, 0, distance}}}, 1000);
+        c.update(sim::VehicleState{}, sim::VehicleSetup{}, PadState{}, 1.0 / 60);
+    };
+    auto zn = [&](bool remap) {
+        const auto p = c.projection(16.0f / 9, remap);
+        return p.at(2, 3) / (1.0f + p.at(2, 2));
+    };
+    trackside(100);
+    CHECK(near(zn(false), 0.1f));
+    CHECK(near(zn(true), 0.85f));
+    CHECK(c.projection(1, true).at(1, 1) == c.projection(1).at(1, 1));
+    c.set_free_view(c.eye(), c.view(), c.fovy(), 200);
+    CHECK(zn(true) == zn(false));
+    c.clear_free_view();
+    c.set_mod_pose(c.pose());
+    CHECK(zn(true) == zn(false));
+    trackside(800);
+    CHECK(zn(true) <= c.gt3_near() + 1e-5f);
+    auto p = c.pose();
+    p.fovy = 0.02f;
+    c.set_pose(p);
+    CHECK(std::abs(zn(true) - 2.0f) < 1e-5f);
+    trackside(10);
+    CHECK(zn(true) == zn(false));
+    trackside(200);
+    c.set_mode(CameraMode::Chase);
+    CHECK(zn(true) == zn(false));
+}
+
 // Change view: GT3's two views (in-car with the mirror, chase; in-car first), plus ours: in-car
 // without the mirror and a far chase.
 TEST(race_camera_views) {

@@ -8,6 +8,9 @@
 #include "render/gpu_model.h"
 #include "render/guard_band.h"
 #include "render/math3d.h"
+#include "render/shaders/generated/gamma_vert.h"
+#include "render/shaders/generated/model_vert_depth.h"
+#include "render/shaders/generated/present_vert.h"
 #include "render/shaders/generated/model_clip_vert.h"
 #include "render/shaders/generated/model_frag.h"
 #include "render/shaders/generated/model_frag_copy.h"
@@ -1020,6 +1023,17 @@ TEST(render_pipeline_key_pack_no_discard_and_offscreen) {
     CHECK(f.pack() != a.pack() && f.pack() != b.pack() && f.pack() != fo.pack() && f.pack() != fu.pack());
     CHECK(fo.pack() != a.pack() && fo.pack() != b.pack() && fo.pack() != fuo.pack());
     CHECK(fu.pack() != fuo.pack() && az.pack() != a.pack() && st6.pack() != a.pack());
+}
+
+TEST(render_gles_clip_control) {
+    using namespace gt3r::render::shaders;
+    for (const char* vs : {model_vert_gles, model_clip_vert_gles, model_vert_copy_gles, model_vert_fast_gles,
+                           model_vert_depth_gles, gamma_vert_gles, present_vert_gles}) {
+        std::string source(vs);
+        CHECK(gles::remove_depth_fixup(source));
+        CHECK(source.find("gl_Position.z = 2.0") == std::string::npos);
+        CHECK(source.find("gl_Position.y = -gl_Position.y;") != std::string::npos);
+    }
 }
 
 TEST(render_gles_model_uniform_instances_are_distinct) {

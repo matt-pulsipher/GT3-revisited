@@ -338,6 +338,7 @@ struct SDL_GPUDevice {
     bool angle = true;                // Windows: ANGLE when bundled (off: the driver's OpenGL ES)
     std::string description;          // gles::description()
     GLint ubo_align = 256;
+    void(GL_APIENTRYP clip_control)(GLenum origin, GLenum depth) = nullptr;
     bool aniso = false;
     bool half_float_target = false; // RGBA16F renders and blends (EXT_color_buffer_half_float / _float)
     bool astc_4x4 = false;          // GL_KHR_texture_compression_astc_ldr
@@ -724,7 +725,12 @@ void run_pass(SDL_GPURenderPass* pass) {
         glBindBuffer(GL_UNIFORM_BUFFER, dev->ubo);
         glBufferData(GL_UNIFORM_BUFFER, GLsizeiptr(std::max<size_t>(cmd->arena.size(), 16)),
                      cmd->arena.empty() ? nullptr : cmd->arena.data(), GL_STREAM_DRAW);
+        // SDL's 2D renderer shares the context. Keep its lower-left origin and restore
+        // its default clip depth before handing the context back.
+        constexpr GLenum lower_left = 0x8CA1, zero_to_one = 0x935F, negative_one_to_one = 0x935E;
+        if (dev->clip_control) dev->clip_control(lower_left, zero_to_one);
         replay(dev, pass->draws, w, h);
+        if (dev->clip_control) dev->clip_control(lower_left, negative_one_to_one);
     }
 
     // Multisample resolve into the resolve texture (a cube face, for cube resolves).
@@ -768,6 +774,8 @@ SDL_GPUDevice* create_device(bool debug, bool angle) {
 }
 
 bool active() { return g_device != nullptr; }
+
+bool remaps_depth() { return g_device && !g_device->clip_control; }
 
 bool angle() { return g_device && g_device->angle; }
 
@@ -889,6 +897,8 @@ SDL_Renderer* gt3r_gl_CreateGPURenderer(SDL_GPUDevice* device, SDL_Window* windo
     device->renderer = r;
     SDL_FlushRenderer(r);
     glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &device->ubo_align);
+    if (has_extension("GL_EXT_clip_control"))
+        device->clip_control = reinterpret_cast<decltype(device->clip_control)>(SDL_GL_GetProcAddress("glClipControlEXT"));
     device->aniso = has_extension("GL_EXT_texture_filter_anisotropic");
     device->half_float_target = has_extension("GL_EXT_color_buffer_half_float") || has_extension("GL_EXT_color_buffer_float");
     device->astc_4x4 = has_extension("GL_KHR_texture_compression_astc_ldr");
@@ -911,7 +921,8 @@ SDL_Renderer* gt3r_gl_CreateGPURenderer(SDL_GPUDevice* device, SDL_Window* windo
     glGenFramebuffers(1, &device->scratch_draw);
     const char* gpu = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
     device->description = std::string(version) + "; " + (gpu ? gpu : "?");
-    LOG_INFO("OpenGL ES: %s%s", device->description.c_str(), device->draw_base_vertex ? "; base vertex draws" : "");
+    LOG_INFO("OpenGL ES: %s%s; %s", device->description.c_str(), device->draw_base_vertex ? "; base vertex draws" : "",
+             device->clip_control ? "EXT_clip_control" : "remapped depth");
     return r;
 }
 

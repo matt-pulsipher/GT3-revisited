@@ -351,9 +351,12 @@ builds with `GT3R_GLES` (Windows and Linux by default) include it.
   `AmdPowerXpressRequestHighPerformance`, so OpenGL ES runs on the fast GPU
   rather than the integrated one (SDL_GPU picks it itself).
 - **Conventions.** Render targets keep SDL_GPU's layout (top row first) and
-  depth range: the GLSL ES vertex shaders flip y and remap z from [0, w] to
-  [-w, w], and the backend flips the front face to match. The remap gives up
-  the reversed depth's extra precision far away.
+  depth range. The GLSL ES vertex shaders flip y and the backend flips the
+  front face to match. With `EXT_clip_control` the backend uses [0, w] during
+  draws and skips SPIRV-Cross's z remap. Otherwise the remap to [-w, w]
+  costs precision at long range. Trackside TV shots then raise the near plane
+  with focus distance, capped by GT3's guard plane and 2 m. The OpenGL ES
+  startup line reports `EXT_clip_control` or `remapped depth`.
 - **Passes.** Copy passes and blits (`glBlitFramebuffer`, linear for the
   supersampled picture's halving) run immediately. Render passes are recorded
   and run at `SDL_EndGPURenderPass`: all uniform data pushed for the pass goes
