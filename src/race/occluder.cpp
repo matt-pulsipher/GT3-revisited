@@ -43,10 +43,10 @@ struct Slab {
     Slab(const Vec3& o, const Vec3& d)
         : org{o.x, o.y, o.z}, id{1.0f / (d.x != 0 ? d.x : 1e-30f), 1.0f / (d.y != 0 ? d.y : 1e-30f), 1.0f / (d.z != 0 ? d.z : 1e-30f)} {}
     // The ray meets the box lo..hi within `limit` of its origin.
-    bool enters(const float lo[3], const float hi[3], float limit) const {
+    bool enters(const float lo[3], const float hi[3], float limit, float margin = 0) const {
         float t0 = 0, t1 = limit;
         for (int k = 0; k < 3; ++k) {
-            float a = (lo[k] - org[k]) * id[k], b = (hi[k] - org[k]) * id[k];
+            float a = (lo[k] - margin - org[k]) * id[k], b = (hi[k] + margin - org[k]) * id[k];
             if (a > b) std::swap(a, b);
             t0 = std::max(t0, a), t1 = std::min(t1, b);
         }
@@ -219,6 +219,18 @@ void Occluder::build() {
     std::vector<Tri> sorted(tris_.size());
     for (size_t i = 0; i < refs.size(); ++i) sorted[i] = tris_[refs[i].tri];
     tris_ = std::move(sorted);
+}
+
+bool Occluder::clear_foreground(const Vec3& eye, const Vec3& forward, float distance, float radius) const {
+    // Sweep the near rectangle's bounding sphere. A leaf box is enough to veto
+    // the longer near plane. Without a built tree keep the original limit.
+    const Slab ray(eye, forward);
+    auto clear = [&](auto& self, u32 index) -> bool {
+        const Node& n = nodes_[index];
+        if (!ray.enters(n.lo, n.hi, distance, radius)) return true;
+        return !n.count && self(self, n.first) && self(self, n.first + 1);
+    };
+    return !nodes_.empty() && clear(clear, 0);
 }
 
 bool Occluder::blocked(const Vec3& o, const Vec3& d, float max_dist) const {

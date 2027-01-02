@@ -233,16 +233,23 @@ TEST(race_camera_replay_depth_disc) {
     c.set_lap(1);
     sim::VehicleState car;
     sim::VehicleSetup setup;
-    int distant = 0;
+    course::CourseModelOptions options;
+    options.textures = options.backdrop = options.course_line = false;
+    Occluder scenery;
+    scenery.add(course::build_course_model(data, options, "testcourse"));
+    scenery.build();
+    int distant = 0, extended = 0;
     for (float s = 0; s < script.lap_length; s += 5) {
         car.position = track->point_at(s);
         c.set_track_distance(s);
         c.update(car, setup, PadState{}, 1.0 / 60);
         const auto normal = c.projection(16.0f / 9), legacy = c.projection(16.0f / 9, true);
-        if (c.replay_on_board() || c.focus() <= 25) CHECK(normal == legacy);
+        const auto checked = c.projection(16.0f / 9, true, &scenery);
+        if (c.replay_on_board() || c.focus() <= 25) CHECK(normal == legacy && normal == checked);
         if (c.focus() > 100 && legacy.at(2, 3) > 5 * normal.at(2, 3)) ++distant;
+        if (c.focus() > 100 && checked.at(2, 3) > legacy.at(2, 3)) ++extended;
     }
-    CHECK(distant > 0);
+    CHECK(distant > 0 && extended > 0);
 }
 
 TEST(race_camera_replay_depth) {
@@ -273,7 +280,35 @@ TEST(race_camera_replay_depth) {
     CHECK(std::abs(zn(true) - 2.0f) < 1e-5f);
     trackside(10);
     CHECK(zn(true) == zn(false));
-    trackside(200);
+    // A wall in front of the camera must keep the conservative projection.
+    scene::Model wall;
+    auto& mesh = wall.meshes.emplace_back();
+    for (float x : {-1.f, 0.f, 1.f}) {
+        auto& v = mesh.vertices.emplace_back();
+        v.pos[0] = x;
+        v.pos[1] = x == 0 ? 1.f : -1.f;
+    }
+    mesh.indices = {0, 1, 2};
+    mesh.primitives.push_back({0, 3});
+    Occluder scenery;
+    scenery.add(wall);
+    scenery.build();
+    CHECK(!scenery.clear_foreground({1.1f, 0, 3}, {0, 0, -1}, 4, 0.2f));
+    for (int distance = 100; distance < 250; distance += 5) {
+        trackside(float(distance));
+        const auto proj = c.projection(1, true, &scenery);
+        // The legacy vertex conversion and viewport must distinguish surfaces 1 mm apart.
+        auto depth = [&](float w) {
+            const float z = proj.at(2, 3) - w * proj.at(2, 2);
+            return 0.5f * ((2 * z - w) / w) + 0.5f;
+        };
+        CHECK(depth(float(distance)) > depth(float(distance) + 0.001f));
+    }
+    auto close = c.pose();
+    close.eye = {0, 0, 3};
+    close.view = render::look_at(close.eye, {0, 0, 0}, {0, 1, 0});
+    c.set_pose(close);
+    CHECK(c.projection(1, true, &scenery) == c.projection(1, true));
     c.set_mode(CameraMode::Chase);
     CHECK(zn(true) == zn(false));
 }

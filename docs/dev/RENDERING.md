@@ -355,8 +355,12 @@ builds with `GT3R_GLES` (Windows and Linux by default) include it.
   front face to match. With `EXT_clip_control` the backend uses [0, w] during
   draws and skips SPIRV-Cross's z remap. Otherwise the remap to [-w, w]
   costs precision at long range. Trackside TV shots then raise the near plane
-  with focus distance, capped by GT3's guard plane and 2 m. The OpenGL ES
-  startup line reports `EXT_clip_control` or `remapped depth`.
+  with focus distance, capped by GT3's guard plane and 2 m. On a clear shot
+  the near plane can advance with the square of the focus distance, up to
+  four times the guard distance or 6 m, whichever is closer. A nearby car
+  or a possible intersection with the course's occluder boxes keeps the
+  shorter limit. The OpenGL ES startup line reports `EXT_clip_control` or
+  `remapped depth`.
 - **Passes.** Copy passes and blits (`glBlitFramebuffer`, linear for the
   supersampled picture's halving) run immediately. Render passes are recorded
   and run at `SDL_EndGPURenderPass`: all uniform data pushed for the pass goes
