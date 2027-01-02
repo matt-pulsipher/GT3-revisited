@@ -30,6 +30,9 @@ struct CommunityRules {
     }
     bool link(u64 device, u64 member);
 
+    // Check the signing key before resolving membership. Even the original
+    // key can be disabled without revoking the other devices it owns.
+    std::set<u64> revoked_keys;
     std::set<u64> members;
     std::map<std::string, std::string> invites; // label -> secret, held only by the operator and recipient
     std::map<std::string, u64> claims;
@@ -120,6 +123,7 @@ struct CommunityRules {
                 if (space != value.npos && number(value.substr(0, space), id) &&
                     number(trim(value.substr(space)), until) && next.bans.emplace(id, until).second) continue;
             } else if (number(value, id)) {
+                if (key == "revoke_key" && next.revoked_keys.insert(id).second) continue;
                 if (key == "member" && next.members.insert(id).second) continue;
                 if (key == "ban" && next.bans.emplace(id, 0).second) continue;
                 if (key == "kick") { next.kicks.insert(id); continue; }

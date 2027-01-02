@@ -83,7 +83,7 @@ static bool record_member(const std::filesystem::path& path, u64 player) {
 bool CommunityRules::link(u64 device, u64 member) {
     if (directory.empty() || !device || !member || device == member || members.count(device) ||
         devices.count(member) || devices.count(device) || devices.size() >= 32768 ||
-        !allows(member) || banned(device) || banned(member)) return false;
+        revoked_keys.count(device) || !allows(member) || banned(device) || banned(member)) return false;
     int count = 0;
     for (const auto& entry : devices) {
         if (entry.second == device) return false; // do not merge two memberships
@@ -99,7 +99,7 @@ bool CommunityRules::link(u64 device, u64 member) {
 bool CommunityRules::redeem(const CommunityProof& proof) {
     auto it = invites.find(proof.ticket);
     if (directory.empty() || it == invites.end() || claims.count(proof.ticket) || !proof.matches(it->second) ||
-        devices.count(proof.player) || !record_member(directory / proof.ticket, proof.player)) return false;
+        revoked_keys.count(proof.player) || devices.count(proof.player) || !record_member(directory / proof.ticket, proof.player)) return false;
     claims.emplace(proof.ticket, proof.player);
     members.insert(proof.player);
     return true;

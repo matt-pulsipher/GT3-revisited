@@ -695,9 +695,9 @@ void OnlineLobby::extra_action(int id, int h) {
         if (browser_->locked) return begin_edit(Edit::Link);
         choice_ = Choice::LinkDevice;
         if (!browser_->displayed_code.empty())
-            choices_.open("Link membership", {"Copy link code", "Replace link code"}, 0);
+            choices_.open("Link membership", {"Copy link code", "Replace link code", "Copy key number"}, 0);
         else
-            choices_.open("Link membership", {"Generate link code", "Enter link code"}, 0);
+            choices_.open("Link membership", {"Generate link code", "Enter link code", "Copy key number"}, 0);
         return;
     }
     if (id == kDirectory) {
@@ -764,6 +764,11 @@ void OnlineLobby::server_action(int index) {
     const size_t i = size_t(index);
     if (choice_ == Choice::LinkDevice) {
         if (!browser_) return;
+        if (i == 2 && browser_->identity) {
+            const auto number = std::to_string(browser_->identity->player());
+            const bool copied = copy_session_text(number);
+            return status((copied ? "Copied key number " : "Key number ") + number, !copied);
+        }
         if (!browser_->displayed_code.empty()) {
             if (i == 0) {
                 const bool copied = copy_session_text(browser_->displayed_code);

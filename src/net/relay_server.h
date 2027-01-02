@@ -198,13 +198,13 @@ private:
     bool supported(const Address& from, Reader tag);
     bool authenticate(const Address& from, Reader tail, ByteSpan packet, CommunityProof& proof, double now);
     void link_device(const Address& from, Reader r, ByteSpan packet, const GameVersion& game, double now);
-    bool admit(const Address& from, Reader tail, ByteSpan packet, u64& id, double now, u8* result = nullptr);
     struct Member {
-        u64 id = 0, nonce = 0;
+        u64 id = 0, credential = 0, nonce = 0;
         Address address;
         double last_report = -1e9;
         bool removed = false;
     };
+    bool admit(const Address& from, Reader tail, ByteSpan packet, Member& member, double now, u8* result = nullptr);
     struct Room {
         u64 id = 0;
         std::map<u8, Member> members;

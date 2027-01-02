@@ -420,6 +420,7 @@ bool RelayServer::authenticate(const Address& from, Reader tail, ByteSpan packet
     auto& seen = accepted_[win];
     if (seen.size() >= 32768) return deny("server busy, try again");
     seen.insert(proof.digest);
+    if (rules_->revoked_keys.count(proof.player)) return deny("key revoked, contact the server operator");
     if (rules_->banned(proof.player) || rules_->banned(rules_->owner(proof.player)))
         return deny("banned from this community");
     return true;
@@ -480,11 +481,13 @@ void RelayServer::link_device(const Address& from, Reader r, ByteSpan packet, co
     send(from, reply);
 }
 
-bool RelayServer::admit(const Address& from, Reader tail, ByteSpan packet, u64& id, double now, u8* result) {
+bool RelayServer::admit(const Address& from, Reader tail, ByteSpan packet, Member& member, double now, u8* result) {
     if (!rules_) return true;
     CommunityProof proof;
     if (!authenticate(from, tail, packet, proof, now)) return false;
-    id = rules_->owner(proof.player);
+    member.address = from;
+    member.credential = proof.player;
+    const u64 id = member.id = rules_->owner(proof.player);
     auto deny = [&](const char* why) {
         error(from, RvError::Denied, why);
         return false;
@@ -532,7 +535,7 @@ void RelayServer::roster(Session& s, Reader r) {
             }
             next.emplace(slot, member);
             log("community room=" + std::to_string(room.id) + " slot=" + std::to_string(slot) +
-                " player=" + std::to_string(member.id) + " " + who(member.address));
+                " player=" + std::to_string(member.id) + " device=" + std::to_string(member.credential) + " " + who(member.address));
         }
     }
     if (r.ok()) members.swap(next);
@@ -579,6 +582,11 @@ bool RelayServer::apply_rules(CommunityRules rules) {
     if (community_.empty() || (!rules_ && !sessions_.empty())) return false;
     rules_ = std::move(rules);
     codes_.clear(); // no outstanding offer survives a policy change
+    auto remove = [&](const Member& m) {
+        return rules_->revoked_keys.count(m.credential) || rules_->owner(m.credential) != m.id ||
+               !rules_->allows(m.id) || rules_->banned(m.id) || rules_->kicks.count(m.id) ||
+               rules_->blocked_ips.count(CommunityRules::ip(m.address));
+    };
     // Re-admit everyone after a policy change. A lobby never changes its
     // content contract mid-race. Actions apply only at this reload.
     const double now = now_ms();
@@ -586,10 +594,6 @@ bool RelayServer::apply_rules(CommunityRules rules) {
         Session& s = it->second;
         if (!s.room) { ++it; continue; }
         Room& room = *s.room;
-        auto remove = [&](const Member& m) {
-            return !rules_->allows(m.id) || rules_->banned(m.id) || rules_->kicks.count(m.id) ||
-                   rules_->blocked_ips.count(CommunityRules::ip(m.address));
-        };
         if (changed || !rules_->supports(s.game) || rules_->closures.count(room.id) || remove(room.members.at(0))) {
             for (const auto& [slot, m] : room.members) remove_member(s, m);
             const auto serial = s.serial;
@@ -613,7 +617,8 @@ bool RelayServer::apply_rules(CommunityRules rules) {
     }
     for (auto n = nonces_.begin(); n != nonces_.end();) {
         const auto& m = n->second.member;
-        if (!rules_->allows(m.id) || rules_->banned(m.id) || rules_->kicks.count(m.id) || rules_->blocked_ips.count(CommunityRules::ip(m.address))) {
+        if (remove(m)) {
+            channels_.erase(n->first);
             forget_nonce(n->second);
             n = nonces_.erase(n);
         } else ++n;
@@ -665,7 +670,7 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         const auto tag = get_game_tag(r);
         if (!r.ok() || outdated(game, tag)) return;
         u8 result = 0;
-        u64 profile = 0;
+        Member profile;
         if ((flags() & (kApproval | kInvite)) && !admit(from, r, packet, profile, now, &result)) return;
         Writer w = rv_begin(Rv::Directory);
         w.str(community_);
@@ -697,12 +702,12 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         std::optional<GameTag> tag = get_game_tag(r);
         if (outdated(game, tag)) return update_required(from, tag);
         if (!r.ok() || token == 0) return error(from, RvError::BadRequest, "malformed register");
-        u64 profile = 0;
+        Member profile;
         if (!admit(from, r, packet, profile, now)) return;
         // A resent request (only the host knows its token): the session keeps its code.
         if (auto t = by_token_.find(token); t != by_token_.end()) {
             Session& s = sessions_.at(t->second);
-            if (s.room && (s.room->members.at(0).id != profile || s.host != from)) return;
+            if (s.room && (s.room->members.at(0).credential != profile.credential || s.host != from)) return;
             if (!is_host(s, from, now)) return; // (a player of the lobby: it knows the token too)
             s.last_seen = now;
             return registered(from, s.code);
@@ -723,8 +728,9 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         if (rules_) {
             Room& room = s.room.emplace();
             do room.id = random(); while (!room.id);
-            room.members[0] = {profile, 0, from};
-            log("community opened room=" + std::to_string(room.id) + " host=" + std::to_string(profile) + " " + who(from));
+            room.members[0] = profile;
+            log("community opened room=" + std::to_string(room.id) + " host=" + std::to_string(profile.id) +
+                " device=" + std::to_string(profile.credential) + " " + who(from));
         }
         s.host_eps = eps;
         s.game = game_of(tag);
@@ -799,7 +805,7 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         std::vector<std::string> eps = local_endpoints(get_endpoints(r, 5), from);
         if (!supported(from, r)) return;
         std::optional<GameTag> tag = get_game_tag(r);
-        u64 profile = 0;
+        Member profile;
         if (!admit(from, r, packet, profile, now)) return;
         if (outdated(game, tag)) return update_required(from, tag);
         if (!r.ok()) return error(from, RvError::BadRequest, "malformed lookup");
@@ -846,7 +852,8 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         }
         u64 nonce = 0;
         while (nonce == 0 || nonces_.count(nonce) || channels_.count(nonce)) nonce = random();
-        nonces_[nonce] = {code, s.serial, now, key, listed, {profile, nonce, from}};
+        profile.nonce = nonce;
+        nonces_[nonce] = {code, s.serial, now, key, listed, profile};
         ++s.pending;
         std::vector<std::string> host_eps{s.host.to_string()};
         for (const std::string& e : s.host_eps) host_eps.push_back(e);

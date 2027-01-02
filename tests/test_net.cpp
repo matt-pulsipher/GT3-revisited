@@ -4991,6 +4991,16 @@ TEST(community_link_across_games) {
         CHECK(b.link(true)); poll(b, gt4);
         CHECK(c.link(false, b.displayed_code)); poll(c, tt);
         CHECK(c.error.empty() && !c.locked);
+
+        // Disable the signing key of the original member, not its aliases.
+        CHECK(a.link(true)); poll(a, gt3);
+        load(relay, rules_text + "\nrevoke_key=" + std::to_string(one->player()));
+        CHECK(a.link(true)); poll(a, gt3);
+        CHECK(a.error.find("revoked") != std::string::npos);
+        b.page(0); poll(b, gt4);
+        CHECK(b.error.empty() && !b.locked);
+        CHECK(b.link(true)); poll(b, gt4);
+        CHECK(b.error.empty());
     }
     net::RelayServer restarted;
     restarted.set_community("League");
@@ -5006,6 +5016,16 @@ TEST(community_link_across_games) {
     CHECK(tt.host_via(address, "Two", "b", 0));
     tt.set_profile(three, false);
     CHECK(wait([&] { return gt4.can_list() && tt.can_list(); }));
+    load(restarted, rules_text + "\nrevoke_key=" + std::to_string(two->player()));
+    CHECK(wait([&] { return !gt4.active(); }));
+    CHECK(tt.active());
+    CHECK(gt4.host_via(address, "One", "a", 0));
+    gt4.set_profile(two, false);
+    CHECK(wait([&] { return !gt4.active(); }));
+    load(restarted, rules_text);
+    CHECK(gt4.host_via(address, "One", "a", 0));
+    gt4.set_profile(two, false);
+    CHECK(wait([&] { return gt4.can_list(); }));
     load(restarted, rules_text + "\nban=" + std::to_string(one->player()));
     CHECK(wait([&] { return !gt4.active() && !tt.active(); }));
     load(restarted, "mods=on\nmembership=approval");

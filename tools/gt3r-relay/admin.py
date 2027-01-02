@@ -96,9 +96,10 @@ def main():
     select.add_argument("games", nargs="+", choices=games)
     commands.add_parser("invite", help="issue one single-use invitation")
     commands.add_parser("cancel", help="cancel an invitation by label").add_argument("label")
-    for action in ("ban", "unban", "suspend", "kick", "close", "approve", "revoke"):
+    for action in ("ban", "unban", "suspend", "kick", "close", "approve", "revoke", "revoke-key", "restore-key"):
         command = commands.add_parser(action)
-        command.add_argument("id", type=number, metavar="ROOM" if action == "close" else "PLAYER")
+        command.add_argument("id", type=number, metavar="ROOM" if action == "close" else
+                             "KEY" if action.endswith("-key") else "PLAYER")
         if action == "suspend":
             command.add_argument("minutes", type=int)
     for action in ("reports", "players", "requests", "members", "devices", "reload"):
@@ -149,7 +150,7 @@ def main():
 
     original = path.read_bytes()
     visible(original)
-    if hasattr(args, "id") and action != "close":
+    if hasattr(args, "id") and action not in ("close", "revoke-key", "restore-key"):
         # A pending request may have been linked after the operator read the
         # log. Never add a second membership or moderate just that credential.
         owner = compose("exec", "-T", "relay", "sh", "-ec",
@@ -160,7 +161,12 @@ def main():
         records = compose("exec", "-T", "relay", "sh", "-ec",
                           'for f in /members/devices/*; do [ -f "$f" ] || continue; '
                           'printf "device=%s player=" "${f##*/}"; cat "$f"; done')
+        print("The player number is also the original key.")
         print(records.decode(), end="")
+        for line in original.decode().splitlines():
+            name, _, value = line.partition("#")[0].partition("=")
+            if name.strip() == "revoke_key":
+                print(f"revoked={value.strip()}")
         return
     if action == "reload":
         reload_rules()
@@ -196,6 +202,8 @@ def main():
             continue
         if action in ("approve", "revoke") and key == "member" and value == args.id:
             continue
+        if action in ("revoke-key", "restore-key") and key == "revoke_key" and value == args.id:
+            continue
         if action in ("ban", "suspend", "unban") and key in ("ban", "suspend") and value.split()[:1] == [args.id]:
             continue
         lines.append(line)
@@ -210,7 +218,9 @@ def main():
         if mode != "approval":
             parser.error("set membership = approval and reload before approving requests")
         lines.append(f"member = {args.id}")
-    elif action not in ("unban", "revoke", "cancel"):
+    elif action == "revoke-key":
+        lines.append(f"revoke_key = {args.id}")
+    elif action not in ("unban", "revoke", "cancel", "restore-key"):
         rule = f"{action} = {args.id}"
         if action == "suspend":
             if not 1 <= args.minutes <= 525600:

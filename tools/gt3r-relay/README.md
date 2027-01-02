@@ -122,7 +122,8 @@ can join as you. A new code replaces the previous one. Codes are single
 use and expire at the next rules reload or restart. The link itself persists.
 Each membership can have seven additional keys. Existing memberships
 cannot be merged. Revoking membership keeps the associations, so approving
-the original number again restores access for all its linked devices.
+the original number again restores access for its linked devices except
+those with individually revoked keys.
 
 ### Saves and backups
 
@@ -138,6 +139,35 @@ device without those saves.
 **Do not share the community folder or a full backup containing it.**
 A copied key grants the same access. A signature proves possession of
 the key. It does not reserve a name, verify the person or encrypt racing.
+
+### A player shared a backup
+
+Ask for **Link membership → Copy key number** on the affected game. This
+is a public number. Never ask for a link code or key file. Match the
+number against the player's record before changing access.
+
+```sh
+python3 tools/gt3r-relay/admin.py devices
+python3 tools/gt3r-relay/admin.py revoke-key KEY
+# Undo an accidental revocation only if the key is still private
+python3 tools/gt3r-relay/admin.py restore-key KEY
+```
+
+The player's original key has the same number as the player. Revoking
+even that key leaves other linked credentials working. A native operator
+can add `revoke_key = KEY` to the rules and reload. This blocks every
+copy of the key on this relay, including cloud restores, cancels outstanding
+link codes, removes active guests and closes rooms hosted by that key.
+Check `devices` for unfamiliar links made before the report. Use a
+player-wide ban if the whole membership is compromised. A key block
+cannot prevent a new identity joining an open server.
+
+For recovery, use an unaffected installation to link a fresh profile or
+issue a new membership after verifying the player. For diagnostics ask
+for the local **Settings → Disc & saves → Export diagnostics** ZIP.
+A player can attach one game save or replay without sending a full backup.
+
+### Server backups
 
 Keep both the rules file and the Docker Compose **members** volume. Linked
 credentials are stored in the volume’s `devices/` directory. Each
