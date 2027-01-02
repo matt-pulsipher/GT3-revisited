@@ -517,7 +517,22 @@ arrows, hover, paint chips).
 
 While the start page is open it lists up to three lobbies of the local network under the relay server: "Join Anna's
 lobby", with the players in it and the most it holds ("2 of 16", and ", racing" during a race). Cross joins one by its
-address. Only lobbies of the same disc id are listed. A lobby on a relay server is not listed: its code is what joins it.
+address. Only lobbies of the same disc id are listed. Relay sessions never appear in LAN discovery.
+
+### Community Servers
+
+[Operator setup and smoke test](../../tools/gt3r-relay/README.md). A custom server selected under Relay server
+is saved in `[online] server`. The repeated `server` entries in `[community_servers]` keep the other addresses.
+Only the selected custom address is queried. The official address and None skip browsing entirely.
+
+With `--community NAME`, Registered advertises support for listing. A host can opt in for that session.
+Publish carries a monotonically increasing revision to order refreshes and withdrawals. The relay checks the
+host endpoint, session code and token. It assigns an independent random listing id. Empty courses withdraw.
+A host refreshes every four seconds while joinable. The relay ignores entries after 15 seconds and removes the
+index when a session ends. Browse uses the relay cookie and rate limits. Each request scans at most 128
+entries and returns a single datagram, filtered by game, protocol, release line and disc group. The result carries
+a cursor for the next page. JoinPublic exchanges a listing id for the usual rendezvous, with the nonce used
+for relay fallback. Browsers receive neither private invite codes nor player endpoints in directory replies.
 
 - A session hosted by address answers on the first free UDP port of 47644 .. 47647, for as long as it is open.
 - The start page asks once a second: a 10-byte question to each of those four ports on 127.0.0.1 and on every network's
@@ -1392,11 +1407,11 @@ a nightly's x.y.z comes from `GT3R_VERSION_NUMBER` ([RELEASE](RELEASE.md#nightly
 **The update check** (`net::VersionCheck`, `src/app/updates.*`):
 - When: at startup unless `[online] update_check = off` (Settings → General),
   and on Settings → General → Check now.
-- How: one VersionQuery to `[online] server` on a background thread (the name
+- How: one VersionQuery to `gt3r.gameversions.com` on a background thread (the name
   lookup can block). Up to 3 tries a second apart, then it gives up. It never
   holds up the menus. What is sent: the game's version and platform (windows,
   macos, linux, android), nothing else.
-- Cache: the answer is kept in config.ini (`update_latest`,
+- Cache: only answers marked with the official `update_source` are read from config.ini (`update_latest`,
   `update_min_online`, `update_url`, `update_checked`), so a start without a
   network still knows. `--shot` and other scripted runs ([TESTING.md](TESTING.md#scripted-runs))
   use only the cache unless `GT3R_UPDATE_CHECK=1`, so they never reach a live server.
@@ -1665,7 +1680,7 @@ sudo systemctl enable --now gt3r-relay
 - Point a DNS name at the server (e.g. `relay.example.org`).
 - Either set `kDefaultServer` in `src/app/screen_online.h` before building
   the game, or have players enter it under "Relay server" (`[online] server`).
-  The update check asks the same server.
+  Update checks always use the official server. A custom relay can refuse a version but cannot supply an update link.
 - The server logs one line per session event, plus a stats line every minute
   (sessions, channels, pending joins, links in use / capacity, racing and
   queued lobbies, relayed / dropped, the busiest channel, challenges, rate
