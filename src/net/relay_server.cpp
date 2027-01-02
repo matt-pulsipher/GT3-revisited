@@ -217,6 +217,9 @@ void RelayServer::move_host(Session& s, const Address& to) {
 
 bool RelayServer::is_host(Session& s, const Address& from, double now) {
     if (s.host == from) return true;
+    // Guests learn the session token. Never let that stand in for the
+    // moderator-verified host endpoint after a network change.
+    if (s.room) return false;
     if (now - s.last_seen <= limits_.host_move_ms) return false;
     const std::string key = ip_key(from);
     if (key != ip_key(s.host) && !trusted(from))
@@ -421,6 +424,7 @@ void RelayServer::roster(Session& s, Reader r) {
         const u64 nonce = get_u64(r);
         if (!r.ok() || slot >= kMaxPlayers || next.count(slot)) return;
         if (auto m = members.find(slot); m != members.end() && m->second.nonce == nonce) {
+            if (m->second.removed) remove_member(s, m->second);
             next.emplace(slot, m->second);
         } else if (auto n = nonces_.find(nonce); n != nonces_.end() && n->second.serial == s.serial) {
             const Member& member = n->second.member;
@@ -444,10 +448,10 @@ void RelayServer::report(const Address& from, Reader r, double now) {
     if (!r.ok() || it == by_token_.end() || reporter == target || !reason || reason > u8(ReportReason::Cheating)) return;
     auto& room = *sessions_.at(it->second).room;
     auto source = room.members.find(reporter), subject = room.members.find(target);
-    if (source == room.members.end() || source->second.address != from) return;
+    if (source == room.members.end() || source->second.removed || source->second.address != from) return;
     Writer answer = rv_begin(Rv::ReportResult);
     put_u64(answer, token);
-    if (subject == room.members.end()) answer.u8_(1);
+    if (subject == room.members.end() || subject->second.removed) answer.u8_(1);
     else if (now - source->second.last_report < 30000) answer.u8_(2);
     else {
         source->second.last_report = now;
@@ -463,13 +467,18 @@ void RelayServer::remove_member(Session& s, const Member& member) {
     Writer w = rv_begin(Rv::Remove);
     put_u64(w, s.token);
     put_u64(w, member.nonce);
-    send(s.host, w);
-    if (member.nonce) send(member.address, w);
+    // Best effort over UDP. The host also receives another removal if its
+    // next keepalive still lists the player.
+    for (int copy = 0; copy < 3; ++copy) {
+        send(s.host, w);
+        if (member.nonce) send(member.address, w);
+    }
     log("community removed room=" + std::to_string(s.room->id) + " player=" + std::to_string(member.id));
 }
 
 void RelayServer::apply_rules(CommunityRules rules) {
     const bool changed = rules_ && rules_->stock != rules.stock;
+    if (community_.empty() || (!rules_ && !sessions_.empty())) return;
     rules_ = std::move(rules);
     // Re-admit everyone after a policy change. A lobby never changes its
     // content contract mid-race. Actions apply only at this reload.
@@ -490,9 +499,25 @@ void RelayServer::apply_rules(CommunityRules rules) {
             std::erase_if(nonces_, [&](const auto& item) { return item.second.serial == serial; });
             continue;
         }
-        for (auto& [slot, m] : room.members)
-            if (slot && remove(m)) remove_member(s, m);
+        log("community active room=" + std::to_string(room.id) + " host=" + std::to_string(room.members.at(0).id) +
+            " players=" + std::to_string(room.members.size()));
+        for (auto& [slot, m] : room.members) {
+            if (!slot || !remove(m)) continue;
+            m.removed = true;
+            remove_member(s, m);
+            std::erase_if(channels_, [&](const auto& item) {
+                const auto& c = item.second;
+                return c.serial == s.serial && (c.end[0] == m.address || c.end[1] == m.address);
+            });
+        }
         ++it;
+    }
+    for (auto n = nonces_.begin(); n != nonces_.end();) {
+        const auto& m = n->second.member;
+        if (rules_->banned(m.id) || rules_->kicks.count(m.id) || rules_->blocked_ips.count(CommunityRules::ip(m.address))) {
+            forget_nonce(n->second);
+            n = nonces_.erase(n);
+        } else ++n;
     }
     schedule(now);
 }
@@ -758,7 +783,16 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
             ok = true, owner = n->second.serial; // a join pair
         if (auto s = sessions_.find(code); !ok && s != sessions_.end() && token == s->second.token && a != b &&
                                            a < kMaxPlayers && b < kMaxPlayers && key == pair_key(token, a, b))
-            ok = true, owner = s->second.serial; // two players of the session (at most kMaxLinks channels per session)
+        {
+            ok = true;
+            owner = s->second.serial;
+            if (s->second.room) {
+                const auto& members = s->second.room->members;
+                auto first = members.find(a), second = members.find(b);
+                ok = first != members.end() && second != members.end() && !first->second.removed && !second->second.removed &&
+                     (first->second.address == from || second->second.address == from);
+            }
+        }
         if (!ok) return error(from, RvError::Denied, "not allowed to bind this channel");
         auto it = channels_.find(key);
         if (it == channels_.end()) {

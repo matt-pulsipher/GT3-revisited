@@ -287,7 +287,7 @@ bool Session::host_via(const std::string& server, const std::string& name, const
 }
 
 void Session::send_admission(Writer w) {
-    if (!moderated()) return send_server(std::move(w));
+    if (!profile_requested_) return send_server(std::move(w));
     if (tag_) put_game_tag(w, *tag_);
     else w.str("");
     w.u8_(kProfile);
@@ -406,8 +406,10 @@ void Session::close() {
     public_join_ = listing_revision_ = 0;
     public_limit_ = 0;
     advertised_ = community_ = false;
-    policy_ = profile_ = 0;
+    policy_ = 0;
+    profile_ = 0;
     mods_active_ = true;
+    profile_requested_ = false;
     report_status_.clear();
     pending_report_.reset();
     listing_sent_ = -1e9;
@@ -1076,7 +1078,7 @@ void Session::handle_server(Rv type, Reader& r) {
         if (!r.ok()) return;
         cookie_ = cookie;
         if ((what == Rv::Register && !registered_) || ((what == Rv::Lookup || what == Rv::JoinPublic) && !join_nonce_))
-            policy_ = r.remaining() ? r.u8_() & (kModerated | kNoMods) : 0;
+            profile_requested_ = r.remaining() && (r.u8_() & kModerated);
         if (what == Rv::Report && pending_report_) report(pending_report_->first, pending_report_->second);
         if (what == Rv::Register || what == Rv::Keepalive || what == Rv::Lookup || what == Rv::JoinPublic) server_sent_ = 0;
         if (what == Rv::Reserve) reserve_sent_ = 0;

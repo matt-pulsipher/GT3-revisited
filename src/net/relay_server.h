@@ -185,6 +185,7 @@ private:
         u64 id = 0, nonce = 0;
         Address address;
         double last_report = -1e9;
+        bool removed = false;
     };
     struct Room {
         u64 id = 0;

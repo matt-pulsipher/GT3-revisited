@@ -362,7 +362,7 @@ private:
     void server_tick(double now);
     u64 profile_ = 0;
     u8 policy_ = 0;
-    bool mods_active_ = true;
+    bool mods_active_ = true, profile_requested_ = false;
     std::string report_status_;
     double report_sent_ = 0;
     std::optional<std::pair<u8, ReportReason>> pending_report_;
