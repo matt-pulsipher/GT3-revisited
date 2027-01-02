@@ -3,7 +3,9 @@ services:
     build:
       context: .
       dockerfile: tools/gt3r-relay/Dockerfile
-    command: ["--community", "${COMMUNITY_NAME:-Community Racing}"]
+    command: ["--community", "${COMMUNITY_NAME:-Community Racing}", "--rules", "/community/rules.ini"]
+    volumes:
+      - "${COMMUNITY_DIR:-./tools/gt3r-relay/defaults}:/community:ro"
     ports:
       - "${RELAY_PORT:-47631}:47631/udp"
     restart: unless-stopped

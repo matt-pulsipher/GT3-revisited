@@ -76,6 +76,10 @@ constexpr size_t kMaxGameId = 32;         // a game tag's id: 1 to 32 of a-z 0-9
 constexpr size_t kTaggedVersionQuerySize = kVersionQuerySize + 1 + kMaxGameId + 6;
 constexpr size_t kRvHeader = 7;       // magic + version + type
 
+// Optional tail on community challenges, registration, HostInfo and directory pages.
+constexpr u8 kModerated = 2, kNoMods = 4, kProfile = 0xC1;
+enum class ReportReason : u8 { Name = 1, Livery, Conduct, Cheating };
+
 enum class Rv : u8 {
     Register = 1,
     Registered = 2,
@@ -95,6 +99,7 @@ enum class Rv : u8 {
     VersionInfo = 16,
     // Optional Community Servers extension. Legacy servers ignore these.
     Browse = 17, Directory = 18, Publish = 19, JoinPublic = 20,
+    Report = 21, Remove = 22, ReportResult = 23,
 };
 
 // A Reservation's state.

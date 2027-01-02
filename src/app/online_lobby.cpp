@@ -3,6 +3,11 @@
 #include "app/lobby_pickers.h"
 
 #include "base/config.h"
+#include "base/sha256.h"
+#include "vfs/vfs.h"
+
+#include <random>
+#include <charconv>
 #include "base/log.h"
 #include "net/join_link.h"
 #include "net/saved_servers.h"
@@ -210,6 +215,19 @@ void OnlineLobby::lobby_update(MenuInput& m) {
     opening_frame();
     poll_session();
     if (in_race_) return; // the race began
+    if (ns.active() && ns.no_mods()) {
+        if (has_mods()) {
+            leave();
+            status("Stock server. Disable all mods for this disc and reconnect.", true);
+            return;
+        }
+        if (!stock_applied_ && ns.joined()) {
+            stock_applied_ = true;
+            if (ns.is_host()) settings_changed();
+            status("Server rules: mods and race overlays disabled", false);
+        }
+    }
+    if (auto result = ns.take_report_status(); !result.empty()) status(result, false);
     const bool prompt_before = discord_.has_value(), download_before = modal_open();
     course_frame(m);
     lan_frame(m);
@@ -651,7 +669,7 @@ std::vector<LobbyRow> OnlineLobby::extra_rows() {
     }
     for (LobbyRow& r : start_rows()) rows.push_back(std::move(r));
     if (browser_ && browser_server_ == server_ && !browser_->name.empty())
-        rows.push_back(lobby_row_of(kDirectory, "Browse public races", browser_->name, true, false));
+        rows.push_back(lobby_row_of(kDirectory, "Browse public races", browser_->name + (browser_->stock ? " (no mods)" : ""), true, false));
     return rows;
 }
 
@@ -847,6 +865,28 @@ void OnlineLobby::opening_frame() {
     open_session_at(o, found->address, found->error);
 }
 
+bool OnlineLobby::has_mods() const {
+    const Vfs* vfs = online_vfs();
+    if (!vfs) return true; // a client without a disc cannot certify a stock setup
+    return std::any_of(vfs->mods().begin(), vfs->mods().end(), [](const auto& m) { return m.active(); });
+}
+
+// Independent, resettable numbers per relay. Don't send an account name,
+// machine identifier or a cross-community identifier to an operator.
+static u64 community_number(IniDocument& cfg, const std::string& address) {
+    const auto key = net::server_key(address);
+    const auto field = sha256_hex(ByteSpan(reinterpret_cast<const u8*>(key.data()), key.size()));
+    u64 id = 0;
+    if (auto saved = cfg.get("community_players", field)) {
+        auto [end, ec] = std::from_chars(saved->data(), saved->data() + saved->size(), id);
+        if (ec == std::errc{} && end == saved->data() + saved->size() && id) return id;
+    }
+    std::random_device rd;
+    do id = (u64(rd()) << 32) | rd(); while (!id);
+    cfg.set("community_players", field, std::to_string(id));
+    return id;
+}
+
 void OnlineLobby::open_session_at(const Opening& o, const net::Address& at, std::string err) {
     net::Session& ns = net::online();
     const bool host = o.row == kCreate;
@@ -859,6 +899,9 @@ void OnlineLobby::open_session_at(const Opening& o, const net::Address& at, std:
         status((host ? "Cannot create a session: " : "Cannot join: ") + err, true);
         return;
     }
+    if (o.row != kJoinIp && !net::official_server(o.server))
+        ns.set_profile(community_number(config(), o.server), has_mods());
+    stock_applied_ = false;
     public_room_ = false;
     session_opened(host);
     to_lobby(o.row, host);
@@ -1140,6 +1183,7 @@ std::vector<OnlineLobby::Row> OnlineLobby::rows() const {
     r.push_back({Slot::Ghost});
     r.push_back({Slot::Overlays});
     if (net::online().can_list()) r.push_back({Slot::Visibility});
+    if (net::online().moderated()) r.push_back({Slot::Report});
     for (int id : l.rules) r.push_back({Slot::Rules, id});
     for (int id : l.car) r.push_back({Slot::Car, id});
     r.push_back({Slot::Go});
@@ -1185,7 +1229,7 @@ std::vector<int> OnlineLobby::panel_rows(const std::vector<Row>& all) const {
     std::vector<int> out;
     for (int i = 0; i < int(all.size()); ++i) {
         const Slot s = all[size_t(i)].slot;
-        if (panel_ == RoomPanel::Race && (s == Slot::Laps || s == Slot::Ghost || s == Slot::Overlays || s == Slot::Visibility || s == Slot::Rules)) out.push_back(i);
+        if (panel_ == RoomPanel::Race && (s == Slot::Laps || s == Slot::Ghost || s == Slot::Overlays || s == Slot::Visibility || s == Slot::Report || s == Slot::Rules)) out.push_back(i);
         if (panel_ == RoomPanel::Vehicle && s == Slot::Car) out.push_back(i);
     }
     return out;
@@ -1229,6 +1273,20 @@ void OnlineLobby::update_lobby(MenuInput& m) {
     }
     if (choices_.active()) {
         const int i = choices_.update(m, pointer_.take(), m.dt());
+        if (i >= 0 && choice_ == Choice::Subject && size_t(i) < subjects_.size()) {
+            subject_ = i;
+            choice_ = Choice::Reason;
+            choices_.open("Report to server operator", {"Cancel", "Player name", "Livery", "Conduct", "Cheating"});
+            return;
+        }
+        if (choice_ == Choice::Reason && i > 0) {
+            const auto& [id, name] = subjects_.at(size_t(subject_));
+            if (auto* player = ns.player(id); player && player->name == name) {
+                ns.report(id, net::ReportReason(i));
+                status("Sending report...", false);
+            } else status("That player has left.", true);
+            return;
+        }
         if (i >= 0 && ns.is_host()) {
             if (choice_ == Choice::Address) return copy_address(i);
             if (choice_ == Choice::Visibility) {
@@ -1350,7 +1408,7 @@ void OnlineLobby::update_lobby(MenuInput& m) {
 // track readiness in their own lobby records instead of Player::ready.
 bool OnlineLobby::can_change_overlays() const {
     const auto& ns = net::online();
-    if (!ns.is_host() || !ns.in_lobby() || ns.relay_wait().waiting) return false;
+    if (ns.no_mods() || !ns.is_host() || !ns.in_lobby() || ns.relay_wait().waiting) return false;
     for (const auto& p : ns.players())
         if (p.id != 0 && player_ready(p)) return false;
     return true;
@@ -1378,7 +1436,20 @@ void OnlineLobby::lobby_action(int index, int h, bool cross) {
         }
         return;
     }
+    if (row.slot == Slot::Report && cross && ns.moderated()) {
+        subjects_.clear();
+        std::vector<std::string> labels;
+        for (const auto& player : ns.players()) {
+            if (player.id == ns.my_id()) continue;
+            subjects_.emplace_back(player.id, player.name);
+            labels.push_back(player.name + (player.id ? "" : " (host)"));
+        }
+        if (labels.empty()) return status("No other players to report", false);
+        choice_ = Choice::Subject;
+        return choices_.open("Report player", std::move(labels));
+    }
     switch (row.slot) {
+    case Slot::Report: return;
     case Slot::Visibility:
         if (ns.can_list() && cross) {
             choice_ = Choice::Visibility;
@@ -1800,16 +1871,20 @@ void OnlineLobby::render_lobby(Ui& ui, const net::Session& ns) {
             r.opens = r.enabled;
             break;
         case Slot::Laps: r = lobby_row_of(0, "Laps", std::to_string(host ? laps_ : shown_laps()), host, host); break;
+        case Slot::Report:
+            r = lobby_row_of(0, "Report player", "Server operator", true, false);
+            r.opens = true;
+            break;
         case Slot::Visibility:
             r = lobby_row_of(0, "List publicly", public_room_ ? "Yes" : "No", host, false);
             r.opens = true;
             break;
         case Slot::Ghost: r = lobby_row_of(0, bike ? "Ghost bikes" : "Ghost cars", ghost_text(shown_ghost_ms()), host, host); break;
         case Slot::Overlays: {
-            const auto& opt = kOverlays[size_t(host ? hud_overlays_ : ns.settings().hud_overlays)];
+            const auto& opt = kOverlays[size_t(host && !ns.no_mods() ? hud_overlays_ : ns.settings().hud_overlays)];
             const bool edit = can_change_overlays();
             r = lobby_row_of(0, "Race display mods", opt.label, edit, edit,
-                             host && !edit ? "Locked while guests are ready." : opt.hint);
+                             ns.no_mods() ? "Disabled by this server." : host && !edit ? "Locked while guests are ready." : opt.hint);
             break;
         }
         case Slot::Kick: {

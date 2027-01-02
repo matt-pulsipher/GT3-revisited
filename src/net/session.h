@@ -40,6 +40,8 @@
 #include <string>
 #include <vector>
 
+#include <utility>
+
 namespace gt3r::net {
 
 struct Player {
@@ -191,6 +193,12 @@ public:
     bool join_code(const std::string& server, const std::string& code, const std::string& name, const std::string& car,
                    u8 paint, std::string* error = nullptr, const Address& at = {}, u64 listing = 0);
     bool can_list() const { return community_ && host_; }
+    // Set by the game immediately after opening a relay session, before polling.
+    void set_profile(u64 id, bool mods) { profile_ = id; mods_active_ = mods; }
+    bool moderated() const { return (policy_ & kModerated) != 0; }
+    bool no_mods() const { return (policy_ & kNoMods) != 0; }
+    void report(u8 target, ReportReason reason);
+    std::string take_report_status() { return std::exchange(report_status_, {}); }
     Writer browse_request(u64 cookie, u64 cursor) const;
     void list_publicly(bool show, int limit = kMaxPlayers);
     const std::string& code() const { return code_; } // empty until the server registered the host
@@ -352,6 +360,13 @@ private:
     bool alive(const Conn* c) const;
     void handle_server(Rv type, Reader& r);
     void server_tick(double now);
+    u64 profile_ = 0;
+    u8 policy_ = 0;
+    bool mods_active_ = true;
+    std::string report_status_;
+    double report_sent_ = 0;
+    std::optional<std::pair<u8, ReportReason>> pending_report_;
+    void send_admission(Writer w);
     void send_server(Writer w) { // a request: the game tag, padded (the server ignores short ones)
         if (tag_) put_game_tag(w, *tag_);
         rv_pad(w);

@@ -4643,3 +4643,85 @@ TEST(community_ordinary_relay_ignores_browse) {
     probe.send(net::Rv::Browse, [](auto&) {});
     CHECK(!probe.recv(50));
 }
+
+TEST(community_operator_rules) {
+    net::CommunityRules rules;
+    std::string error;
+    CHECK(net::CommunityRules::parse("# operator\nmods = off\r\nban=123\nsuspend=456 10\nblock_ip=192.0.2.3\n", rules, error));
+    CHECK(rules.stock && rules.banned(123) && !rules.banned(456));
+    net::Address a;
+    CHECK(net::parse_address("192.0.2.3", 1234, a) && rules.blocked_ips.count(net::CommunityRules::ip(a)));
+    for (const char* wrong : {"", "ban = 123", "mods=maybe", "mods=on\nmods=off", "mods=on\nban=1junk",
+                              "mods=on\nsuspend=123", "mods=on\nblock_ip=example.org", "mods=off\nunknown=1"}) {
+        CHECK(!net::CommunityRules::parse(wrong, rules, error));
+        CHECK(rules.stock && rules.banned(123));
+    }
+}
+
+TEST(community_moderation_and_stock_admission) {
+    FakeClock clock;
+    net::RelayServer relay;
+    net::CommunityRules rules;
+    rules.stock = true;
+    relay.set_community("Stock Club");
+    relay.apply_rules(rules);
+    if (!relay.open(0)) SKIP("no UDP sockets here");
+    std::string logs;
+    relay.set_log([&](const std::string& s) { logs += s + "\n"; });
+    const std::string server = "127.0.0.1:" + std::to_string(relay.port());
+    net::Session host, guest;
+    auto wait = [&](auto done) { return pump_rv(relay, {&host, &guest}, done); };
+    CHECK(host.host_via(server, "Host", "a", 0));
+    host.set_profile(123, true);
+    CHECK(wait([&] { return !host.active(); }));
+    CHECK(relay.any_code().empty());
+    CHECK(host.host_via(server, "Host", "a", 0));
+    host.set_profile(123, false);
+    net::Settings settings;
+    settings.course = "midfield";
+    settings.hud_overlays = net::HudPolicy::Full;
+    host.set_settings(settings);
+    CHECK(wait([&] { return !host.code().empty(); }));
+    CHECK(host.no_mods() && !host.settings().allow_mods && host.settings().hud_overlays == net::HudPolicy::Off);
+    settings.course_mod = net::CourseMod{std::string(64, 'f'), 4000, "custom"};
+    host.set_settings(settings);
+    CHECK(!host.settings().course_mod);
+    CHECK(guest.join_code(server, host.code(), "Old", "b", 0));
+    CHECK(wait([&] { return !guest.active(); }));
+    CHECK(guest.join_code(server, host.code(), "Modded", "b", 0));
+    guest.set_profile(456, true);
+    CHECK(wait([&] { return !guest.active(); }));
+    host.list_publicly(true, 6);
+    net::CommunityBrowser browser(server);
+    CHECK(wait([&] { browser.poll(guest); return !browser.rooms.empty(); }));
+    CHECK(browser.stock);
+    if (browser.rooms.empty()) return;
+    const u64 listing = browser.rooms.front().id;
+    CHECK(guest.join_code(server, "", "Modded", "b", 0, nullptr, {}, listing));
+    guest.set_profile(456, true);
+    CHECK(wait([&] { return !guest.active(); }));
+    CHECK(guest.join_code(server, "", "Guest", "b", 0, nullptr, {}, listing));
+    guest.set_profile(456, false);
+    CHECK(wait([&] { return guest.my_id() == 1 && logs.find("slot=1 player=456") != std::string::npos; }));
+    CHECK(guest.no_mods() && !guest.settings().allow_mods);
+    guest.report(0, net::ReportReason::Conduct);
+    CHECK(wait([&] { return logs.find("reporter=456 player=123 category=conduct") != std::string::npos; }));
+    CHECK(wait([&] { return guest.take_report_status() == "Report received by the server"; }));
+    guest.report(0, net::ReportReason::Name);
+    CHECK(wait([&] { return guest.take_report_status().starts_with("Wait"); }));
+    rules.bans[456] = 0;
+    relay.apply_rules(rules);
+    CHECK(wait([&] { return !guest.active() && host.players().size() == 1; }));
+    CHECK(guest.join_code(server, host.code(), "Renamed", "b", 0));
+    guest.set_profile(456, false);
+    CHECK(wait([&] { return !guest.active(); }));
+    rules.bans.clear();
+    relay.apply_rules(rules);
+    CHECK(guest.join_code(server, host.code(), "Guest", "b", 0));
+    guest.set_profile(456, false);
+    CHECK(wait([&] { return guest.my_id() == 1; }));
+    rules.stock = false;
+    relay.apply_rules(rules);
+    CHECK(wait([&] { return !guest.active() && !host.active(); }));
+    CHECK(relay.any_code().empty());
+}

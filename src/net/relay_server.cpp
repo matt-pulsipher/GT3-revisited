@@ -203,7 +203,7 @@ void RelayServer::registered(const Address& to, const std::string& code) {
     Writer w = rv_begin(Rv::Registered);
     w.str(code);
     w.str(to.to_string());
-    if (!community_.empty()) w.u8_(1); // listing supported, even if registration beat the browser
+    if (!community_.empty()) w.u8_(1 | flags()); // listing supported, even if registration beat the browser
     send(to, w);
 }
 
@@ -292,6 +292,7 @@ void RelayServer::step(int wait_ms) {
 }
 
 void RelayServer::handle(const Address& from, ByteSpan data, double now) {
+    if (rules_ && !rules_->blocked_ips.empty() && rules_->blocked_ips.count(CommunityRules::ip(from))) return;
     if (data.size() >= kRelayHeader && std::memcmp(data.data(), kRelayMagic, 4) == 0) {
         relay(from, data, now);
         return;
@@ -323,7 +324,7 @@ void RelayServer::handle(const Address& from, ByteSpan data, double now) {
     if (type == Rv::VersionQuery) return version_info(from, r, data.size());
     if (type != Rv::Register && type != Rv::Keepalive && type != Rv::Lookup && type != Rv::Bind &&
         type != Rv::Unregister && type != Rv::Reserve && type != Rv::Release &&
-        (community_.empty() || (type != Rv::Browse && type != Rv::Publish && type != Rv::JoinPublic)))
+        (community_.empty() || (type != Rv::Browse && type != Rv::Publish && type != Rv::JoinPublic && type != Rv::Report)))
         return; // replies (or unknown types) sent to us: silence
     get_u64(r); // the cookie (checked above)
     GameVersion game = get_version(r);
@@ -333,6 +334,7 @@ void RelayServer::handle(const Address& from, ByteSpan data, double now) {
         Writer w = rv_begin(Rv::Challenge); // 16 bytes, the request was >= kMinRequest
         w.u8_(u8(type));
         put_u64(w, cookie(from, win));
+        if (rules_) w.u8_(flags());
         ++stats_.challenges;
         send(from, w);
         if (!proven) return;
@@ -391,9 +393,114 @@ void RelayServer::other_line(const Address& to, const GameVersion& ours, const G
     return error(to, RvError::Denied, (versions + ": the host needs to update").c_str());
 }
 
+// A community profile follows the optional game tag (empty id for GT3).
+bool RelayServer::admit(const Address& from, Reader r, u64& id) {
+    if (!rules_) return true;
+    if (!r.str().empty()) get_version(r);
+    const u8 marker = r.u8_();
+    id = get_u64(r);
+    const u8 active = r.u8_();
+    const char* why = nullptr;
+    if (!r.ok() || marker != kProfile || !id) why = "this server requires a Community Servers client";
+    else if (rules_->banned(id)) why = "banned from this community";
+    else if (rules_->stock && active) why = "stock server: disable all mods for this disc";
+    if (why) error(from, RvError::Denied, why);
+    return !why;
+}
+
+// Only the registered host associates game slots with relay-issued join
+// nonces. Never accept an identity, address or name supplied by the host.
+void RelayServer::roster(Session& s, Reader r) {
+    if (r.u8_() != kProfile) return;
+    auto& room = *s.room;
+    auto& members = room.members;
+    std::map<u8, Member> next;
+    members.at(0).address = s.host;
+    next.emplace(0, members.at(0));
+    while (u8 slot = r.u8_()) {
+        const u64 nonce = get_u64(r);
+        if (!r.ok() || slot >= kMaxPlayers || next.count(slot)) return;
+        if (auto m = members.find(slot); m != members.end() && m->second.nonce == nonce) {
+            next.emplace(slot, m->second);
+        } else if (auto n = nonces_.find(nonce); n != nonces_.end() && n->second.serial == s.serial) {
+            const Member& member = n->second.member;
+            if (rules_->banned(member.id) || rules_->blocked_ips.count(CommunityRules::ip(member.address))) {
+                remove_member(s, member);
+                continue;
+            }
+            next.emplace(slot, member);
+            log("community room=" + std::to_string(room.id) + " slot=" + std::to_string(slot) +
+                " player=" + std::to_string(member.id) + " " + who(member.address));
+        }
+    }
+    if (r.ok()) members.swap(next);
+}
+
+void RelayServer::report(const Address& from, Reader r, double now) {
+    if (!rules_) return;
+    const u64 token = get_u64(r);
+    const u8 reporter = r.u8_(), target = r.u8_(), reason = r.u8_();
+    auto it = by_token_.find(token);
+    if (!r.ok() || it == by_token_.end() || reporter == target || !reason || reason > u8(ReportReason::Cheating)) return;
+    auto& room = *sessions_.at(it->second).room;
+    auto source = room.members.find(reporter), subject = room.members.find(target);
+    if (source == room.members.end() || source->second.address != from) return;
+    Writer answer = rv_begin(Rv::ReportResult);
+    put_u64(answer, token);
+    if (subject == room.members.end()) answer.u8_(1);
+    else if (now - source->second.last_report < 30000) answer.u8_(2);
+    else {
+        source->second.last_report = now;
+        static const char* const categories[] = {"", "name", "livery", "conduct", "cheating"};
+        log("community report room=" + std::to_string(room.id) + " reporter=" + std::to_string(source->second.id) +
+            " player=" + std::to_string(subject->second.id) + " category=" + categories[reason]);
+        answer.u8_(0);
+    }
+    send(from, answer);
+}
+
+void RelayServer::remove_member(Session& s, const Member& member) {
+    Writer w = rv_begin(Rv::Remove);
+    put_u64(w, s.token);
+    put_u64(w, member.nonce);
+    send(s.host, w);
+    if (member.nonce) send(member.address, w);
+    log("community removed room=" + std::to_string(s.room->id) + " player=" + std::to_string(member.id));
+}
+
+void RelayServer::apply_rules(CommunityRules rules) {
+    const bool changed = rules_ && rules_->stock != rules.stock;
+    rules_ = std::move(rules);
+    // Re-admit everyone after a policy change. A lobby never changes its
+    // content contract mid-race. Actions apply only at this reload.
+    const double now = now_ms();
+    for (auto it = sessions_.begin(); it != sessions_.end();) {
+        Session& s = it->second;
+        if (!s.room) { ++it; continue; }
+        Room& room = *s.room;
+        auto remove = [&](const Member& m) {
+            return rules_->banned(m.id) || rules_->kicks.count(m.id) ||
+                   rules_->blocked_ips.count(CommunityRules::ip(m.address));
+        };
+        if (changed || rules_->closures.count(room.id) || remove(room.members.at(0))) {
+            for (const auto& [slot, m] : room.members) remove_member(s, m);
+            const auto serial = s.serial;
+            erase_session(it++, now);
+            std::erase_if(channels_, [&](const auto& item) { return item.second.serial == serial; });
+            std::erase_if(nonces_, [&](const auto& item) { return item.second.serial == serial; });
+            continue;
+        }
+        for (auto& [slot, m] : room.members)
+            if (slot && remove(m)) remove_member(s, m);
+        ++it;
+    }
+    schedule(now);
+}
+
 void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const GameVersion& game, double now,
                                  IpSlot& ip) {
     switch (type) {
+    case Rv::Report: return report(from, r, now);
     case Rv::Publish: {
         auto it = sessions_.find(r.str());
         const u64 token = get_u64(r);
@@ -449,6 +556,7 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         }
         put_u64(w, 0);
         put_u64(w, it == listings_.end() ? 0 : last);
+        if (rules_) w.u8_(flags());
         send(from, w);
         return;
     }
@@ -458,9 +566,12 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         std::optional<GameTag> tag = get_game_tag(r);
         if (outdated(game, tag)) return update_required(from, tag);
         if (!r.ok() || token == 0) return error(from, RvError::BadRequest, "malformed register");
+        u64 profile = 0;
+        if (!admit(from, r, profile)) return;
         // A resent request (only the host knows its token): the session keeps its code.
         if (auto t = by_token_.find(token); t != by_token_.end()) {
             Session& s = sessions_.at(t->second);
+            if (s.room && (s.room->members.at(0).id != profile || s.host != from)) return;
             if (!is_host(s, from, now)) return; // (a player of the lobby: it knows the token too)
             s.last_seen = now;
             return registered(from, s.code);
@@ -478,6 +589,12 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         s.host = from;
         s.token = token;
         s.serial = ++serial_;
+        if (rules_) {
+            Room& room = s.room.emplace();
+            do room.id = random(); while (!room.id);
+            room.members[0] = {profile, 0, from};
+            log("community opened room=" + std::to_string(room.id) + " host=" + std::to_string(profile) + " " + who(from));
+        }
         s.host_eps = eps;
         s.game = game_of(tag);
         s.version = tag ? tag->version : game;
@@ -495,7 +612,7 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         u64 token = get_u64(r);
         auto it = sessions_.find(code);
         if (r.ok() && it == sessions_.end()) {
-            if (type == Rv::Keepalive) restore(from, code, token, now); // its host is back
+            if (type == Rv::Keepalive && !rules_) restore(from, code, token, now); // its host is back
             else if (type == Rv::Unregister)
                 if (auto d = dropped_.find(code); d != dropped_.end() && d->second.token == token) dropped_.erase(d);
             return;
@@ -503,6 +620,7 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         if (!r.ok() || it->second.token != token) return;
         Session& s = it->second;
         if (!is_host(s, from, now)) return;
+        if (s.room && type == Rv::Keepalive) roster(s, r);
         if (type == Rv::Unregister) {
             log("session " + code + " closed");
             erase_session(it, now);
@@ -549,6 +667,8 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         const u16 protocol = r.u16_(); // the game's protocol (the host checks it in Hello)
         std::vector<std::string> eps = local_endpoints(get_endpoints(r, 5), from);
         std::optional<GameTag> tag = get_game_tag(r);
+        u64 profile = 0;
+        if (!admit(from, r, profile)) return;
         if (outdated(game, tag)) return update_required(from, tag);
         if (!r.ok()) return error(from, RvError::BadRequest, "malformed lookup");
         // Guessing codes: refused before the lookup, so a refusal tells nothing about the code.
@@ -594,7 +714,7 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         }
         u64 nonce = 0;
         while (nonce == 0 || nonces_.count(nonce) || channels_.count(nonce)) nonce = random();
-        nonces_[nonce] = {code, s.serial, now, key, listed};
+        nonces_[nonce] = {code, s.serial, now, key, listed, {profile, nonce, from}};
         ++s.pending;
         std::vector<std::string> host_eps{s.host.to_string()};
         for (const std::string& e : s.host_eps) host_eps.push_back(e);
@@ -604,6 +724,7 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         put_u64(w, nonce);
         w.str(from.to_string());
         put_endpoints(w, host_eps);
+        if (rules_) w.u8_(flags());
         send(from, w);
         Writer in = rv_begin(Rv::Incoming);
         put_u64(in, nonce);

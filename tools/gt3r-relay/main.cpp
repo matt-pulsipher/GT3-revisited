@@ -145,7 +145,7 @@ int main(int argc, char** argv) {
         {"--misses-per-s", &lim.misses_per_s},
     };
     gt3r::net::RelayServer::Versions flag_versions;
-    std::string versions_file, geoip_file, community;
+    std::string versions_file, geoip_file, community, rules_file;
     bool bad_value = false;
     for (int i = 1; i < argc; ++i) {
         bool known = false;
@@ -161,6 +161,11 @@ int main(int argc, char** argv) {
         if (!known && !std::strcmp(argv[i], "--release-url") && i + 1 < argc) flag_versions.release_url = argv[++i], known = true;
         if (!known && !std::strcmp(argv[i], "--versions-file") && i + 1 < argc) versions_file = argv[++i], known = true;
         if (!known && !std::strcmp(argv[i], "--geoip") && i + 1 < argc) geoip_file = argv[++i], known = true;
+        if (!known && !std::strcmp(argv[i], "--rules") && i + 1 < argc) {
+            rules_file = argv[++i];
+            if (rules_file.empty()) return 2;
+            known = true;
+        }
         if (!known && !std::strcmp(argv[i], "--community") && i + 1 < argc) {
             community = argv[++i];
             if (community.empty() || community.size() > 48 || community.find_first_of("\r\n\t") != std::string::npos) {
@@ -185,7 +190,7 @@ int main(int argc, char** argv) {
             }
         if (!known) {
             std::fprintf(stderr,
-                         "usage: gt3r-relay [--community NAME] [--port N] [--quiet] [--log-ips] [--geoip PATH] [--bench]\n"
+                         "usage: gt3r-relay [--community NAME [--rules FILE]] [--port N] [--quiet] [--log-ips] [--geoip PATH] [--bench]\n"
                          "  link slots: [--relay-links 1200] [--max-queue 100]\n"
                          "  guards:     [--channel-mbit 3] [--idle-channel-kbit 256] [--idle-mbit 20]\n"
                          "  limits:     [--max-sessions 4000] [--sessions-per-ip 8] [--max-channels 20000] [--max-pending 8192]\n"
@@ -210,6 +215,32 @@ int main(int argc, char** argv) {
 #endif
     gt3r::net::RelayServer srv;
     srv.set_limits(lim);
+    if (!rules_file.empty() && (community.empty() || quiet)) {
+        std::fprintf(stderr, "--rules needs --community and logging for reports\n");
+        return 2;
+    }
+    auto load_rules = [&] {
+        if (rules_file.empty()) return true;
+        std::ifstream file(rules_file, std::ios::binary);
+        std::string text(1024 * 1024 + 1, '\0');
+        file.read(text.data(), std::streamsize(text.size()));
+        if (!file.eof() || file.bad()) {
+            line("Cannot read rules file or file exceeds 1 MiB");
+            return false;
+        }
+        text.resize(size_t(file.gcount()));
+        gt3r::net::CommunityRules rules;
+        std::string error;
+        if (!gt3r::net::CommunityRules::parse(text, rules, error)) {
+            line("Community rules: " + error);
+            return false;
+        }
+        line(std::string("Community moderation enabled, mods ") + (rules.stock ? "off" : "on") +
+             ", player bans " + std::to_string(rules.bans.size()) + ", IP blocks " + std::to_string(rules.blocked_ips.size()));
+        srv.apply_rules(std::move(rules));
+        return true;
+    };
+    if (!load_rules()) return 2;
     srv.set_community(community);
     if (!community.empty()) line("Community Servers enabled for " + community + " (hosts opt in to listing)");
     {
@@ -248,6 +279,7 @@ int main(int argc, char** argv) {
         srv.step(50);
         geo.poll();
         if (g_reload.exchange(false)) { // SIGHUP: new versions and country list; sessions, channels and reservations stay
+            if (!load_rules()) line("Keeping previous community rules");
             if (!geoip_file.empty()) geo.reload();
             gt3r::net::RelayServer::Versions v = flag_versions;
             std::string note;

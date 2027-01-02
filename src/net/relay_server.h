@@ -30,6 +30,7 @@
 // The server never sees game state it needs to understand; it keeps no data on disk.
 // Single threaded: call step() in a loop.
 
+#include "net/community_rules.h"
 #include "net/rendezvous.h"
 #include "net/socket.h"
 
@@ -133,6 +134,7 @@ public:
     RelayServer();
     // Empty on ordinary relays. Configure before opening the socket.
     void set_community(std::string name) { community_ = std::move(name); }
+    void apply_rules(CommunityRules rules);
     bool open(u16 port, std::string* error = nullptr);
     u16 port() const { return sock_.local_port(); }
     int set_buffers(int bytes) { return sock_.set_buffers(bytes); } // the kernel's receive buffer it got
@@ -176,6 +178,18 @@ private:
         Bucket open;         // without one: anyone can forge the source, so these never use up the real one's msgs
     };
     std::string community_;
+    std::optional<CommunityRules> rules_;
+    u8 flags() const { return rules_ ? u8(kModerated | (rules_->stock ? kNoMods : 0)) : 0; }
+    bool admit(const Address& from, Reader tail, u64& id);
+    struct Member {
+        u64 id = 0, nonce = 0;
+        Address address;
+        double last_report = -1e9;
+    };
+    struct Room {
+        u64 id = 0;
+        std::map<u8, Member> members;
+    };
     std::map<u64, std::string> listings_; // public id -> private session code, never sent to browsers
     struct Listing {
         u64 id = 0;
@@ -187,6 +201,7 @@ private:
     };
     struct Session {
         Listing listing;
+        std::optional<Room> room;
         std::string code;
         Address host;
         u64 token = 0;
@@ -198,12 +213,16 @@ private:
         size_t pending = 0; // its joins in nonces_
         Bucket joins;
     };
+    void roster(Session& s, Reader r);
+    void remove_member(Session& s, const Member& member);
+    void report(const Address& from, Reader r, double now);
     struct Nonce {
         std::string code;
         u64 serial = 0;
         double created = 0;
         std::string ip; // ip_key of the joining player
         bool listed = false;
+        Member member{};
     };
     struct Channel {
         Address end[2];

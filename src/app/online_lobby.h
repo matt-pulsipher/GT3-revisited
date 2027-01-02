@@ -34,6 +34,7 @@ struct SDL_Window;
 namespace gt3r {
 
 class IniDocument;
+class Vfs;
 class OpponentGrid;
 
 // A row of the lobby page that the side fills.
@@ -111,6 +112,8 @@ protected:
 
     // The app.
     virtual IniDocument& config() = 0;
+    virtual const Vfs* online_vfs() const { return nullptr; }
+    bool has_mods() const;
     virtual void save_config() = 0;
     virtual SDL_Window* window() const = 0;
     virtual bool game_keyboard() const = 0; // the game's own keyboard for text (a headset, a phone or a tablet)
@@ -352,7 +355,7 @@ private:
     enum class After { Nothing, JoinCode, JoinAddress };
     // The lobby page's rows: the grid's scroll, the side's under the grid, Course, Laps, Ghost cars, the side's rules,
     // the side's car rows, Start / Ready, Remove a player.
-    enum class Slot { Roster, Grid, Course, Laps, Ghost, Overlays, Visibility, Rules, Car, Go, Kick };
+    enum class Slot { Roster, Grid, Course, Laps, Ghost, Overlays, Visibility, Report, Rules, Car, Go, Kick };
     struct Row {
         Slot slot;
         int id = 0; // the side's
@@ -459,7 +462,10 @@ private:
     double notice_seconds_ = 0;
     int last_page_ = -1;
     MenuChoices choices_;
-    enum class Choice { Laps, Ghost, Overlays, Address, Server, RemoveServer, Directory, Visibility };
+    enum class Choice { Laps, Ghost, Overlays, Address, Server, RemoveServer, Directory, Visibility, Subject, Reason };
+    std::vector<std::pair<u8, std::string>> subjects_;
+    int subject_ = -1;
+    bool stock_applied_ = false;
     Choice choice_ = Choice::Laps;
     int kick_sel_ = 0;
     bool in_race_ = false;

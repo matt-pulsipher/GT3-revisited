@@ -20,6 +20,7 @@ public:
     std::vector<Room> rooms;
     u64 next = 0;
     bool refreshing = false;
+    bool stock = false;
 
     explicit CommunityBrowser(const std::string& server) : lookup_(server, kDefaultRelayPort) {}
 
@@ -67,11 +68,13 @@ public:
                     found.push_back(std::move(room));
                 }
                 const u64 more = get_u64(r);
+                const u8 flags = r.remaining() ? r.u8_() : 0;
                 if (!r.ok() || r.remaining() || (more && more <= cursor_)) continue;
                 refreshing = false;
                 rooms = std::move(found);
                 next = more;
                 name = std::move(title);
+                stock = flags & kNoMods;
                 heard_ = t;
             }
         }

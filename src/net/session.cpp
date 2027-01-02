@@ -286,6 +286,29 @@ bool Session::host_via(const std::string& server, const std::string& name, const
     return true;
 }
 
+void Session::send_admission(Writer w) {
+    if (!moderated()) return send_server(std::move(w));
+    if (tag_) put_game_tag(w, *tag_);
+    else w.str("");
+    w.u8_(kProfile);
+    put_u64(w, profile_);
+    w.u8_(mods_active_);
+    rv_pad(w);
+    send_to(server_, w.data);
+}
+
+void Session::report(u8 target, ReportReason reason) {
+    if (!moderated() || !joined() || my_id_ == target || !player(target)) return;
+    pending_report_ = std::pair{target, reason};
+    report_sent_ = now();
+    Writer w = rv_request(Rv::Report, cookie_, relay_version());
+    put_u64(w, token_);
+    w.u8_(u8(my_id_));
+    w.u8_(target);
+    w.u8_(u8(reason));
+    send_server(std::move(w));
+}
+
 Writer Session::browse_request(u64 cookie, u64 cursor) const {
     Writer w = rv_request(Rv::Browse, cookie, relay_version());
     w.u16_(kProtocolVersion);
@@ -383,6 +406,10 @@ void Session::close() {
     public_join_ = listing_revision_ = 0;
     public_limit_ = 0;
     advertised_ = community_ = false;
+    policy_ = profile_ = 0;
+    mods_active_ = true;
+    report_status_.clear();
+    pending_report_.reset();
     listing_sent_ = -1e9;
     registered_ = false;
     cookie_ = 0;
@@ -803,6 +830,8 @@ Session::Conn* Session::accept_client(const Address& addr, u64 relay_key, ByteSp
     else
         for (const auto& [nonce, j] : joins_)
             if (j.heard && j.from == addr) nc->join_nonce = nonce;
+    // A direct datagram must not bypass relay admission on a managed room.
+    if (server_.valid() && (!registered_ || (moderated() && !nc->join_nonce))) return nullptr;
     conns_.push_back(std::move(nc));
     return conns_.back().get();
 }
@@ -938,7 +967,14 @@ void Session::handle_server(Rv type, Reader& r) {
         std::string pub = r.str();
         if (!r.ok() || !host_) return;
         if (!registered_) LOG_INFO("Online: session code %s (public address %s)", code.c_str(), pub.c_str());
-        community_ = r.remaining() && r.u8_() == 1;
+        const u8 flags = r.remaining() ? r.u8_() : 0;
+        community_ = flags & 1;
+        policy_ = flags & (kModerated | kNoMods);
+        if (no_mods()) {
+            if (mods_active_ || settings_.course_mod) return server_failed("Stock server: disable all mods for this disc");
+            offers_.clear();
+            set_settings(settings_);
+        }
         code_ = code;
         registered_ = true;
         push(kind_event(Event::Kind::Roster)); // the lobby shows the code
@@ -949,6 +985,11 @@ void Session::handle_server(Rv type, Reader& r) {
         r.str(); // our public address
         std::vector<std::string> eps = get_endpoints(r);
         if (!r.ok() || host_ || join_nonce_) return;
+        policy_ = r.remaining() ? r.u8_() & (kModerated | kNoMods) : 0;
+        if (no_mods()) {
+            if (mods_active_) return server_failed("Stock server: disable all mods for this disc");
+            offers_.clear();
+        }
         join_nonce_ = nonce;
         my_join_ = Join{};
         my_join_.eps = eps;
@@ -1008,11 +1049,35 @@ void Session::handle_server(Rv type, Reader& r) {
         if (auto it = binds_.find(key); r.ok() && it != binds_.end()) it->second.bound = true;
         return;
     }
+    case Rv::Remove: {
+        if (!moderated() || get_u64(r) != token_) return;
+        const u64 nonce = get_u64(r);
+        if (!r.ok()) return;
+        if (host_ && nonce) {
+            joins_.erase(nonce);
+            for (const auto& c : conns_)
+                if (!c->peer && c->join_nonce == nonce && c->player > 0 && !c->close_at)
+                    return kick(u8(c->player), "Removed by server operator");
+        } else if (host_ || nonce == join_nonce_) server_failed("Removed by server operator");
+        return;
+    }
+    case Rv::ReportResult: {
+        if (!pending_report_ || get_u64(r) != token_) return;
+        const u8 result = r.u8_();
+        if (!r.ok()) return;
+        pending_report_.reset();
+        report_status_ = !result ? "Report received by the server" : result == 2 ?
+                         "Wait 30 seconds between reports" : "Player unavailable. Try again shortly.";
+        return;
+    }
     case Rv::Challenge: { // our cookie was missing or stale: resend that request with the new one
         Rv what = Rv(r.u8_());
         u64 cookie = get_u64(r);
         if (!r.ok()) return;
         cookie_ = cookie;
+        if ((what == Rv::Register && !registered_) || ((what == Rv::Lookup || what == Rv::JoinPublic) && !join_nonce_))
+            policy_ = r.remaining() ? r.u8_() & (kModerated | kNoMods) : 0;
+        if (what == Rv::Report && pending_report_) report(pending_report_->first, pending_report_->second);
         if (what == Rv::Register || what == Rv::Keepalive || what == Rv::Lookup || what == Rv::JoinPublic) server_sent_ = 0;
         if (what == Rv::Reserve) reserve_sent_ = 0;
         if (what == Rv::Bind)
@@ -1077,6 +1142,10 @@ void Session::shut_down() {
 }
 
 void Session::server_tick(double t) {
+    if (pending_report_ && t - report_sent_ > 5000) {
+        report_status_ = "Report not confirmed. Try again.";
+        pending_report_.reset();
+    }
     if (!server_.valid() || !sock_.is_open()) return;
     if (host_) {
         if (!registered_) {
@@ -1085,7 +1154,7 @@ void Session::server_tick(double t) {
                 Writer w = rv_request(Rv::Register, cookie_, relay_version());
                 put_u64(w, token_);
                 put_endpoints(w, local_eps_, 4);
-                send_server(w);
+                send_admission(std::move(w));
                 server_sent_ = t;
             }
         } else if (t - server_sent_ > (wait_.waiting ? 2000 : 5000)) {
@@ -1094,6 +1163,15 @@ void Session::server_tick(double t) {
             Writer w = rv_request(Rv::Keepalive, cookie_, relay_version());
             w.str(code_);
             put_u64(w, token_);
+            if (moderated()) {
+                w.u8_(kProfile);
+                for (const auto& c : conns_) {
+                    if (c->peer || c->close_at || c->player < 1) continue;
+                    w.u8_(u8(c->player));
+                    put_u64(w, c->join_nonce);
+                }
+                w.u8_(0);
+            }
             send_server(w);
             server_sent_ = t;
         }
@@ -1154,7 +1232,7 @@ void Session::server_tick(double t) {
                 } else w.str(lookup_code_);
                 w.u16_(kProtocolVersion);
                 put_endpoints(w, local_eps_, 4);
-                send_server(w);
+                send_admission(std::move(w));
                 server_sent_ = t;
             }
         } else if (t - my_join_.started > 2500 || block_direct_) {
@@ -1285,6 +1363,7 @@ std::optional<gb::Sources> read_sources(Reader& r) {
 } // namespace
 
 void Session::set_package_sources(gb::Sources sources) {
+    if (no_mods()) return;
     if (sources.size() > kMaxSources || sources == my_sources_) return;
     my_sources_ = std::move(sources);
     if (host_) {
@@ -1391,6 +1470,8 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
     default: break;
     }
     if (c.peer) return; // peer links carry only race traffic
+    if (no_mods() && (raw == kMsgBulk || raw == kMsgBulkAck || type == Msg::PkgRequest ||
+                      type == Msg::PkgChunk || type == Msg::PackageSources)) return;
     if (raw == kMsgBulkAck) return c.bulk_out.acknowledge(r, arrived, t_now);
     if (raw == kMsgBulk) {
         if (c.player < 0) return; // not let in yet
@@ -1448,6 +1529,7 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
             u8 id = 1;
             while (player(id)) ++id;
             c.player = id;
+            if (moderated()) server_sent_ = -1e9; // refresh the operator roster
             Player p;
             p.id = id;
             p.name = name.empty() ? "Player " + std::to_string(id + 1) : name;
@@ -1739,6 +1821,8 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
         // Protocol 8 always says whether the course needs a package, even for a disc course.
         const u8 mod_course = r.u8_();
         if (!r.ok() || mod_course > 1) return drop(c, "invalid lobby settings");
+        if (no_mods() && (mod_course || s.allow_mods || s.hud_overlays != HudPolicy::Off))
+            return drop(c, "Host settings violate the server's stock rules");
         if (mod_course) {
             CourseMod mod{r.str(), r.u32_(), r.str()};
             if (!r.ok() || s.course.empty() || mod.hash.size() != 64 ||
@@ -1952,8 +2036,14 @@ void Session::set_ready(bool ready) {
     send_car(*h, me->car, me->paint, ready);
 }
 
-void Session::set_settings(const Settings& s) {
+void Session::set_settings(const Settings& requested) {
     if (!host_) return;
+    Settings s = requested;
+    if (no_mods()) {
+        s.allow_mods = false;
+        s.hud_overlays = HudPolicy::Off;
+        if (s.course_mod) return;
+    }
     if (settings_.course_mod != s.course_mod || (s.course_mod && settings_.course != s.course)) {
         cancel_start();
         for (Player& p : players_) p.course_ready = p.ready = false;
@@ -2293,6 +2383,7 @@ void Session::offer_package(const std::string& hash, Bytes blob) {
 }
 
 void Session::offer_package(const std::string& hash, std::shared_ptr<const Bytes> blob) {
+    if (no_mods()) return;
     if (blob && !blob->empty() && blob->size() <= kMaxPackage) offers_[hash] = std::move(blob);
 }
 
@@ -2409,6 +2500,7 @@ Writer Session::package_request(const std::string& hash, Incoming& in) {
 }
 
 void Session::request_package(const std::string& hash, u8 owner, u32 size) {
+    if (no_mods()) return;
     Incoming& in = downloads_[hash];
     if (in.d.done) return;
     if (in.asked && !in.d.failed) {
