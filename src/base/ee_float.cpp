@@ -120,32 +120,32 @@ namespace {
 // the one's complement, its +1 placed in the next row at the row's own column), four 4:2 compressors and a 3:2 in three
 // levels (rows 0-3, 4-7, 8-11 and 12 alone), then a carry-propagate add of the two vectors above column 16 only: the carry
 // out of the low 16 columns is lost, so a product is now and then one below the chopped exact one.
-inline void full_add(u64 a, u64 b, u64 c, u64& s, u64& k) { s = a ^ b ^ c, k = ((a & b) | (a & c) | (b & c)) << 1; }
-inline void compress42(u64 a, u64 b, u64 c, u64 d, u64& s, u64& k) {
-    u64 s1, c1;
+// The tree's two vectors add up to the exact product, so the product it gives is the exact one less that carry, and the
+// carry depends on the low 16 columns alone: rows 0 to 7, and row 8's +1 of row 7.
+inline void full_add(u32 a, u32 b, u32 c, u32& s, u32& k) { s = a ^ b ^ c, k = ((a & b) | (a & c) | (b & c)) << 1; }
+inline void compress42(u32 a, u32 b, u32 c, u32 d, u32& s, u32& k) {
+    u32 s1, c1;
     full_add(b, c, d, s1, c1);
     full_add(s1, a, c1, s, k);
 }
-u64 booth_tree_product(u64 x, u64 y) {
-    u64 r[13];
-    u64 plus_one = 0;
-    for (int i = 0; i < 13; ++i) {
-        const int lo = i ? int((y >> (2 * i - 1)) & 1) : 0;
-        const int d = -2 * int((y >> (2 * i + 1)) & 1) + int((y >> (2 * i)) & 1) + lo;
-        const u64 m = x * u64(d < 0 ? -d : d);
-        r[i] = (d < 0 ? ~m : m) << (2 * i);
-        if (d < 0) plus_one |= u64(1) << (2 * i);
+u32 lost_carry(u32 x, u32 y) {
+    u32 r[8];
+    const u32 y2 = y << 1; // (digit i's three bits at 2 i)
+    u32 plus_one = 0;      // a negative row's +1, at its own column, in the row after it
+    for (u32 i = 0; i < 8; ++i) {
+        const u32 t = (y2 >> (2 * i)) & 7;               // 0 1 2 3 4 5 6 7: digits 0 1 1 2 -2 -1 -1 0
+        const u32 one = 0u - ((0x66u >> t) & 1), two = 0u - ((0x18u >> t) & 1), neg = (0x70u >> t) & 1;
+        r[i] = (((x & one) | ((x << 1) & two)) ^ (0u - neg)) << (2 * i);
+        plus_one |= neg << (2 * i);
     }
-    for (int i = 0; i < 12; ++i) r[i + 1] |= plus_one & (u64(1) << (2 * i));
-    u64 s0, c0, s1, c1, s2, c2, s3, c3, s4, c4, s, c;
+    for (u32 i = 0; i < 7; ++i) r[i + 1] |= plus_one & (1u << (2 * i));
+    const u32 r8 = plus_one & (1u << 14);
+    u32 s0, c0, s1, c1, s3, c3, s, c;
     compress42(r[0], r[1], r[2], r[3], s0, c0);
     compress42(r[4], r[5], r[6], r[7], s1, c1);
-    compress42(r[8], r[9], r[10], r[11], s2, c2);
     compress42(s0, c0, s1, c1, s3, c3);
-    full_add(s2, c2, r[12], s4, c4);
-    compress42(s3, c3, s4, c4, s, c);
-    constexpr u64 kMask = (u64(1) << 48) - 1;
-    return ((((s & kMask) >> 16) + ((c & kMask) >> 16)) << 16) & kMask;
+    compress42(s3, c3, r8, 0, s, c);
+    return ((s & 0xFFFFu) + (c & 0xFFFFu)) >> 16;
 }
 } // namespace
 
@@ -158,7 +158,8 @@ u32 mul(u32 a, u32 b, Flags* f) {
     const u32 hi = u32(p >> 47) & 1;
     // The lost carry is one unit of column 16: it can only move the result when the bits below the result's last place are
     // under 2^16, so only then does the tree need working out.
-    if ((p & ((u64(1) << (23 + hi)) - 1)) < (u64(1) << 16)) p = booth_tree_product(x, y);
+    // (And none is lost with b's low 16 bits 0, as in most constants: every row starts above column 16.)
+    if ((p & ((u64(1) << (23 + hi)) - 1)) < (u64(1) << 16) && (y & 0xFFFFu)) p -= u64(lost_carry(u32(x), u32(y))) << 16;
     const u32 top = u32(p >> 47) & 1;
     const s32 e = s32(ea + eb) - 127 + s32(top);
     if (e <= 0) {
@@ -178,23 +179,25 @@ namespace {
 // adder, D, and the OR of their fourth bits: 0 when D = -1/2, or D = 0 and the OR is 0, else 1 with D's sign. After a 0
 // digit the selection sees the remainder only shifted while the register takes it through the adder with 0. 25 digits
 // (weights 2^0 .. 2^-24), never corrected: the top 24 bits are the result, so a quotient is the chopped one or one above.
-// In software every digit's three possible remainders are formed and the digit picks one with masks (no branches: the digits
-// are random). No register mask either: bits only move up, and the selection reads fixed places.
+// In software every digit's three possible remainders are formed and the digit picks one (no branches: the digits are
+// random). The remainder stands at the top of a 32-bit word: the three bits of the selection's adder are bits 31..29, what is
+// above them falls off, and the fourth bits' OR below makes `t`: 0 or the two largest values for a 0 digit, else its sign.
+constexpr u32 kSel = 0xE0000000u, kLow = 0x10000000u;
 u32 srt_quotient(u32 x, u32 y) {
-    const u64 d = u64(y) << 1, nd = ~d; // 25 fraction bits; -d as ~d plus a carry-in
-    u64 s = x, c = 0, vs = s, vc = 0;   // x / 2
-    s64 q = 0;
+    const u32 d = y << 7, nd = ~d & ~63u; // 25 fraction bits from bit 6; -d as ~d plus a carry-in
+    u32 s = x << 6, c = 0, vs = s, vc = 0, q = 0; // x / 2
     for (int j = 0; j < 25; ++j) {
-        const u64 s2 = s << 1, c2 = c << 1, x2 = s2 ^ c2, a2 = s2 & c2;
-        const u32 top = u32((vs >> 23) + (vc >> 23)) & 7, low = u32((vs | vc) >> 22) & 1;
-        const u64 zero = 0 - u64((0xC001u >> (top * 2 + low)) & 1), neg = 0 - u64(top >> 2); // 0: top 0 with low 0, or top 7
-        const u64 plus = ~zero & ~neg, minus = ~zero & neg;
-        s = (x2 & zero) | ((x2 ^ nd) & plus) | ((x2 ^ d) & minus);
-        c = ((a2 << 1) & zero) | ((((a2 | (x2 & nd)) << 1) | 1) & plus) | (((a2 | (x2 & d)) << 1) & minus);
-        vs = (s2 & zero) | (s & ~zero), vc = (c2 & zero) | (c & ~zero);
-        q = q * 2 + s64(plus & 1) - s64(minus & 1);
+        const u32 s2 = s << 1, c2 = c << 1, x2 = s2 ^ c2, a2 = s2 & c2;
+        const u32 t = ((vs & kSel) + (vc & kSel)) | ((vs | vc) & kLow);
+        const bool neg = s32(t) < 0, zero = t + 0x20000000u <= 0x20000000u;
+        const u32 sp = x2 ^ nd, sm = x2 ^ d, cp = ((a2 | (x2 & nd)) << 1) | 64u, cm = (a2 | (x2 & d)) << 1;
+        const u32 sd = neg ? sm : sp, cd = neg ? cm : cp, q2 = q * 2; // the digit is 1 or -1
+        const u32 qd = neg ? q2 - 1 : q2 + 1;
+        s = zero ? x2 : sd, c = zero ? a2 << 1 : cd;
+        vs = zero ? s2 : sd, vc = zero ? c2 : cd;
+        q = zero ? q2 : qd;
     }
-    return u32(u64(q) >> ((q >> 24) ? 1 : 0)) & 0xFFFFFFu;
+    return (q >> ((q >> 24) & 1)) & 0xFFFFFFu;
 }
 
 // The same unit's square root: the root s built from 0 by 25 digits (weights 2^-1 .. 2^-25) of the same selection, the
@@ -202,26 +205,24 @@ u32 srt_quotient(u32 x, u32 y) {
 // fraction bits; the root multiple s + q 2^-(j+2) enters the adder at 25 fraction bits (complemented there, its carry-in at
 // that last place). Uncorrected; the top 24 bits of s are the result.
 u32 srt_root(u32 x, bool odd) {
-    constexpr u64 kAdder = ~u64(1); // the multiple's bits at the adder (not its 26th fraction bit)
-    u64 s = u64(x) << int(odd), c = 0, vs = s, vc = 0, root = 0; // x' / 2 and s at 26 fraction bits
-    for (int j = 0; j < 25; ++j) {
-        const u64 s2 = s << 1, c2 = c << 1, x2 = s2 ^ c2, a2 = s2 & c2;
-        const u64 step = u64(1) << (24 - j); // 2^-(j+2)
-        const u64 mp = ~(root + step) & kAdder, mn = (root - step) & kAdder; // -(s + step): complement plus a carry-in
-        const u32 top = u32((vs >> 24) + (vc >> 24)) & 7, low = u32((vs | vc) >> 23) & 1;
-        const u64 zero = 0 - u64((0xC001u >> (top * 2 + low)) & 1), neg = 0 - u64(top >> 2);
-        const u64 plus = ~zero & ~neg, minus = ~zero & neg;
-        s = (x2 & zero) | ((x2 ^ mp) & plus) | ((x2 ^ mn) & minus);
-        c = ((a2 << 1) & zero) | ((((a2 | (x2 & mp)) << 1) | 2) & plus) | (((a2 | (x2 & mn)) << 1) & minus);
-        vs = (s2 & zero) | (s & ~zero), vc = (c2 & zero) | (c & ~zero);
-        root += (2 * step) & plus, root -= (2 * step) & minus;
+    u32 s = x << (5 + int(odd)), c = 0, vs = s, vc = 0, root = 0; // x' / 2 and s at 26 fraction bits from bit 5
+    for (u32 step = 1u << 29; step >= 1u << 5; step >>= 1) { // 2^-(j+2)
+        const u32 s2 = s << 1, c2 = c << 1, x2 = s2 ^ c2, a2 = s2 & c2;
+        const u32 mp = ~(root | step) & ~63u, mn = (root - step) & ~63u; // -(s + step): complement plus a carry-in
+        const u32 t = ((vs & kSel) + (vc & kSel)) | ((vs | vc) & kLow);
+        const bool neg = s32(t) < 0, zero = t + 0x20000000u <= 0x20000000u;
+        const u32 sp = x2 ^ mp, sm = x2 ^ mn, cp = ((a2 | (x2 & mp)) << 1) | 64u, cm = (a2 | (x2 & mn)) << 1;
+        const u32 sd = neg ? sm : sp, cd = neg ? cm : cp, rd = neg ? root - 2 * step : root + 2 * step;
+        s = zero ? x2 : sd, c = zero ? a2 << 1 : cd;
+        vs = zero ? s2 : sd, vc = zero ? c2 : cd;
+        root = zero ? root : rd;
     }
-    return u32(root >> 2) & 0xFFFFFFu;
+    return (root >> 7) & 0xFFFFFFu;
 }
 } // namespace
 
 namespace {
-// The last quotients and roots by mantissa: a race step divides the same pairs again and again (about 60% of its divisions
+// The last quotients and roots that took the digits, by mantissa: a race step divides the same pairs again and again (about 60% of its divisions
 // and square roots repeat one of the last thousand). Direct-mapped, an entry in one word read and written whole (relaxed
 // atomics: other threads share it safely), like the sine memo (ee_math.cpp). A quotient's entry holds x's high 13 bits, y's 23
 // and the result's 23 (x's low 10 bits are the slot's, given y); a root's the 24-bit key and the result. Bit 63 marks it used.
@@ -244,11 +245,17 @@ u32 quotient(u32 x, u32 y) { // (24-bit mantissas)
     const u64 key = u64(1) << 40 | u64(x23 >> 10) << 23 | y23;
     u32 r;
     if (g_quotients.find(slot, key, r)) return r | 0x800000u;
-    // The recurrence is the chopped quotient where it cannot end above it: an exact one, and for x >= y one whose dropped
-    // half (the 25th digit, a guard) is under 1/2 (its remainder stays under d, so the 25 digits are within one of q).
+    // The 25 digits are the exact quotient's floor or one above; `r` is worked out without them where that settles it.
     const bool big = x >= y;
-    const u64 n = u64(x) << (big ? 23 : 24), chop = n / y, rem = n - chop * y;
-    r = rem == 0 || (big && 2 * rem < y) ? u32(chop) : srt_quotient(x, y);
+    const u64 n = u64(x) << 24;
+    const u32 q = u32(n / y), rem = u32(n - u64(q) * y);
+    if (rem == 0 || (big && !(q & 1))) return big ? q >> 1 : q; // exact, or the digit dropped is 0 in both
+    // Before the last digit the remainder is `last` (25 fraction bits) or, one above, less the divisor. Where it is 1/4 or
+    // more and, less the divisor, under -1/4 the selection can only take 1 or -1: both end at the same quotient. (The two
+    // vectors' top bits fall short of the remainder by less than 1/2, so a 0 digit means one within [-1/4, 1/4).)
+    const u32 last = rem + ((q & 1) ? y : 0), quarter = 1u << 23;
+    if (last - quarter < 2 * (y - quarter)) return big ? q >> 1 : q | 1;
+    r = srt_quotient(x, y);
     g_quotients.put(slot, key, r);
     return r;
 }
@@ -257,12 +264,11 @@ u32 root(u32 x, bool odd) {
     const u64 key = u64(1) << 40 | k;
     u32 r;
     if (g_roots.find(slot, key, r)) return r | 0x800000u;
-    // Likewise the chopped root wherever the exact root's 25th bit (the guard) is 0 (checked on every mantissa and parity).
-    const u64 n = u64(x) << (27 + int(odd)); // X 2^50: its root is sqrt(X) 2^25
-    u64 g = u64(std::sqrt(double(n)));       // (exact to within one; made the floor below)
-    while (g * g > n) --g;
-    while ((g + 1) * (g + 1) <= n) ++g;
-    r = (g & 2) == 0 ? u32(g >> 2) : srt_root(x, odd);
+    // Likewise: the chopped root where the 25th digit is 0 in both, or where the digit before the last cannot be a 0.
+    const u64 n = u64(x) << (23 + int(odd)); // X 2^46, below 2^48: a double holds it, and its root's floor is exact
+    const u32 g = u32(std::sqrt(double(n))), last = u32(n - u64(g) * g), quarter = 1u << 23;
+    if (last <= g || last - quarter < 2 * (g - quarter)) return g;
+    r = srt_root(x, odd);
     g_roots.put(slot, key, r);
     return r;
 }

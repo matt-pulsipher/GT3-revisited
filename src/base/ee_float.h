@@ -157,8 +157,9 @@ GT3R_EE_INLINE u32 mul(u32 a, u32 b) {
     if (!ea || !eb) return sign;
     const u64 p = u64((a & 0x7FFFFFu) | 0x800000u) * u64((b & 0x7FFFFFu) | 0x800000u); // [2^46, 2^48), exact
     const u32 hi = u32(p >> 47);
-    // The multiplier's lost carry can only move a product whose bits below its last place are under 2^16.
-    if ((p & ((u64(1) << (23 + hi)) - 1)) < (u64(1) << 16)) return ee::mul(a, b);
+    // The multiplier's lost carry can only move a product whose bits below its last place are under 2^16, and none is lost
+    // with b's low 16 bits 0 (most constants: ee_float.cpp).
+    if ((p & ((u64(1) << (23 + hi)) - 1)) < (u64(1) << 16) && (b & 0xFFFFu)) return ee::mul(a, b);
     const s32 e = s32(ea + eb) - 127 + s32(hi);
     const u32 m = u32(p >> (23 + hi)) & 0x7FFFFFu; // chopped
     if (e <= 0) return sign;
