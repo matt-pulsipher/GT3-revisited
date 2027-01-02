@@ -357,8 +357,7 @@ void OnlineLobby::lobby_render(Ui& ui) {
     }
     // Use the device for this frame, including a controller picked up mid-edit.
     if (editing_ && !keyboard_.is_open() && (game_keyboard() || ui.touch() || ui.menu_device() == MenuDevice::Controller)) {
-        static const char* const kTitles[] = {"Address", "Name", "Session code", "Relay server", "Membership invitation", "Membership link code"};
-        keyboard_.open(kTitles[int(edit_)], after_edit_ == After::Nothing ? "OK" : "Join", edit_ == Edit::Code);
+        keyboard_.open(edit_title(), edit_confirm(), edit_ == Edit::Code || edit_ == Edit::Invitation || edit_ == Edit::Link);
     }
     if (page_ == kPageStart) {
         render_start(ui);
@@ -404,6 +403,12 @@ void OnlineLobby::lobby_event(MenuInput& m, const SDL_Event& e) {
     if (e.type == SDL_EVENT_KEY_DOWN && e.key.key != SDLK_UP && e.key.key != SDLK_DOWN &&
         e.key.key != SDLK_LEFT && e.key.key != SDLK_RIGHT)
         m.suppress();
+    if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_V && (e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) &&
+        (edit_ == Edit::Invitation || edit_ == Edit::Link || edit_ == Edit::Server || edit_ == Edit::Code)) {
+        auto value = paste_session_text();
+        if (!value.empty()) edit_target() = std::move(value);
+        return;
+    }
     if (const TextKeyboard::Result r = text_field_event(e, edit_target(), false); r != TextKeyboard::Result::None)
         end_edit(m, r == TextKeyboard::Result::Done);
 }
@@ -426,6 +431,16 @@ void OnlineLobby::load_lobby_config(const std::string& course) {
     clean_name(name_);
     address_ = cfg.get("online", "address").value_or("");
     server_ = cfg.get("online", "server").value_or(default_server());
+    server_choices_ = net::SavedServers(cfg).addresses;
+    if (page_ == kPageStart && start_view_ == StartView::Home) sel_ = community_selected() ? kPublic : kCreate;
+    server_names_.clear();
+    if (const auto* section = cfg.find("community_names")) {
+        for (const auto& [field, value] : section->entries) {
+            const auto sep = value.find(' ');
+            if (field == "server" && sep != value.npos && sep + 1 < value.size())
+                server_names_[value.substr(0, sep)] = value.substr(sep + 1);
+        }
+    }
     code_ = cfg.get("online", "code").value_or("");
     port_ = u16(num("port", std::to_string(default_port()), 1, 65535));
     course_sel_ = find_course(cfg.get("online", "course").value_or(course), 0);
@@ -438,7 +453,9 @@ void OnlineLobby::remember() {
     IniDocument& cfg = config();
     cfg.set("online", "name", name_);
     cfg.set("online", "address", address_);
-    net::SavedServers(cfg).select(cfg, server_);
+    net::SavedServers saved(cfg);
+    saved.select(cfg, server_);
+    server_choices_ = std::move(saved.addresses);
     cfg.set("online", "code", code_);
     cfg.set("online", "course", course_label());
     cfg.set("online", "laps", std::to_string(laps_));
@@ -500,6 +517,8 @@ OnlineLobby::Tap OnlineLobby::input(const MenuInput& m, MenuTable& primary, Menu
             if (s.kind != Hit::None) h = s;
         }
         if (roster) roster->input(a);
+        if (h.kind == Hit::Hover && page_ == kPageStart && start_view_ == StartView::Races && h.row >= kRoom)
+            sel_ = h.row;
         if (h.kind == Hit::None || h.kind == Hit::Hover) continue;
         return {h.row, h.kind == Hit::Less ? -1 : h.kind == Hit::More ? 1 : 0, false, h.value};
     }
@@ -507,6 +526,16 @@ OnlineLobby::Tap OnlineLobby::input(const MenuInput& m, MenuTable& primary, Menu
 }
 
 bool OnlineLobby::copy_session_text(const std::string& text) { return SDL_SetClipboardText(text.c_str()); }
+
+std::string OnlineLobby::paste_session_text() {
+    char* text = SDL_GetClipboardText();
+    if (!text) return {};
+    const auto value = trim(text);
+    std::string result;
+    if (value.size() <= TextKeyboard::kMaxLength && value.find_first_of("\r\n") == value.npos) result = value;
+    SDL_free(text);
+    return result;
+}
 
 void OnlineLobby::copy_address(int i) {
     if (i < 0 || size_t(i) >= lan_addresses_.size()) return;
@@ -603,7 +632,9 @@ void OnlineLobby::announce_session() {
 // so a failed join is one Cross from editing its code.
 void OnlineLobby::to_start() {
     if (page_ >= kFirstSidePage) close_side_page();
-    page_ = kPageStart, sel_ = start_row_;
+    page_ = kPageStart;
+    start_view_ = start_row_ == kPublic ? StartView::Races : StartView::Home;
+    sel_ = start_row_ == kPublic ? kRefresh : start_row_;
     browser_.reset(); // discard stale results after a session
     browser_server_.clear();
     course_download_ = {};
@@ -641,81 +672,151 @@ void OnlineLobby::lan_frame(const MenuInput& m) {
         for (net::FoundLobby& f : lan_search_->found())
             if (f.disc == side->disc && found.size() < size_t(kLanRows)) found.push_back(std::move(f));
     }
-    // Keep focus on the same host or driving aid as rooms arrive and leave.
-    if (page_ == kPageStart && sel_ > kServer) {
-        const int i = sel_ - kServer - 1;
-        const int before = sel_;
-        if (i >= int(lan_found_.size())) sel_ += int(found.size()) - int(lan_found_.size());
-        else {
-            const auto host = std::find_if(found.begin(), found.end(), [&](const auto& f) {
-                return f.address == lan_found_[size_t(i)].address;
-            });
-            sel_ = host == found.end() ? kJoinIp : kServer + 1 + int(host - found.begin());
-        }
-        if (before != sel_) follow_ = true;
+    if (page_ == kPageStart && sel_ >= kLan && sel_ < kAid) {
+        const size_t i = size_t(sel_ - kLan);
+        const auto host = std::find_if(found.begin(), found.end(), [&](const auto& f) {
+            return i < lan_found_.size() && f.address == lan_found_[i].address;
+        });
+        const int next = host == found.end() ? kJoinIp : kLan + int(host - found.begin());
+        if (next != sel_) sel_ = next, follow_ = true;
     }
     lan_found_ = std::move(found);
 }
 
-std::vector<LobbyRow> OnlineLobby::extra_rows() {
-    std::vector<LobbyRow> rows;
-    for (size_t i = 0; i < lan_found_.size(); ++i) {
-        const net::FoundLobby& f = lan_found_[i];
-        rows.push_back(lobby_row_of(kLanRowId - int(i), "Join " + f.name + "'s lobby",
-                                    std::to_string(f.players) + " of " + std::to_string(f.limit) + (f.open ? "" : ", racing"), true, false));
-    }
-    for (LobbyRow& r : start_rows()) rows.push_back(std::move(r));
-    if (browser_ && browser_server_ == server_ && browser_->disabled)
-        rows.push_back(lobby_row_of(kDirectory, "Game not supported", server_, false, false));
-    if (browser_ && browser_server_ == server_ && !browser_->name.empty()) {
-        if (browser_->requested && browser_->identity) {
-            rows.push_back(lobby_row_of(kDirectory, "Awaiting approval - copy number",
-                                        std::to_string(browser_->identity->player()), true, false));
-        } else {
-            const char* action = !browser_->locked ? "Browse public races" :
-                                 browser_->invite_only ? "Enter membership invitation" : "Request membership";
-            rows.push_back(lobby_row_of(kDirectory, action, browser_->name + (browser_->stock ? " (no mods)" : ""), true, false));
-        }
-        if (browser_->can_link) {
-            auto code = browser_->displayed_code;
-            if (!code.empty()) {
-                for (size_t i = 4; i < code.size(); i += 5) code.insert(i, 1, '-');
-                rows.push_back(lobby_row_of(kLinkDevice, "Link code", code, true, false));
-            } else {
-                rows.push_back(lobby_row_of(kLinkDevice, "Link membership", "Another game or device", true, false));
-            }
-        }
-    }
-    return rows;
+bool OnlineLobby::community_selected() const {
+    return !server_.empty() && !net::official_server(server_);
 }
 
-void OnlineLobby::extra_action(int id, int h) {
-    if (id == kLinkDevice && browser_) {
-        if (browser_->refreshing) return;
-        if (browser_->locked) return begin_edit(Edit::Link);
-        choice_ = Choice::LinkDevice;
-        if (!browser_->displayed_code.empty())
-            choices_.open("Link membership", {"Copy link code", "Replace link code", "Copy key number"}, 0);
-        else
-            choices_.open("Link membership", {"Generate link code", "Enter link code", "Copy key number"}, 0);
-        return;
-    }
-    if (id == kDirectory) {
-        if (browser_ && (browser_->refreshing || browser_->disabled)) return;
-        if (!browser_ || !browser_->locked) return directory_menu();
-        if (browser_->invite_only) return begin_edit(Edit::Invitation);
-        if (browser_->requested && browser_->identity) {
-            const bool copied = copy_session_text(std::to_string(browser_->identity->player()));
-            return status(copied ? "Player number copied" : "Could not copy to the clipboard", !copied);
+int OnlineLobby::active_server_row() const {
+    const auto key = net::server_key(server_);
+    for (size_t i = 0; i < server_choices_.size(); ++i)
+        if (net::server_key(server_choices_[i]) == key) return kSaved + int(i);
+    return kServer;
+}
+
+std::string OnlineLobby::server_label(const std::string& address) const {
+    if (address.empty()) return "No relay";
+    const auto key = net::server_key(address);
+    if (key == net::kOfficialServer) return "Revisited Official";
+    const auto it = server_names_.find(key);
+    return it == server_names_.end() ? address : it->second;
+}
+
+void OnlineLobby::show_start(StartView view, int row) {
+    start_view_ = view;
+    sel_ = row;
+    status("", false);
+    reset_views();
+}
+
+void OnlineLobby::select_server(std::string address) {
+    if (net::server_key(address) != net::server_key(server_)) code_.clear();
+    server_ = std::move(address);
+    remember();
+    show_start(StartView::Home, community_selected() ? kPublic : kCreate);
+}
+
+OnlineLobby::StartList OnlineLobby::start_page() {
+    StartList page;
+    auto add = [&](int id, std::string label, std::string value = {}, std::string heading = {}, std::string hint = {}) {
+        page.push_back({lobby_row_of(id, std::move(label), std::move(value), true, false, std::move(hint)), std::move(heading)});
+    };
+    if (start_view_ == StartView::Servers) {
+        const auto key = net::server_key(server_);
+        for (size_t i = 0; i < server_choices_.size(); ++i) {
+            const auto& address = server_choices_[i];
+            add(kSaved + int(i), server_label(address), net::server_key(address) == key ? "Selected" : "",
+                i == 0 ? "Servers" : "", address);
         }
-        browser_->apply();
-        return status("Requesting membership...", false);
+        add(kServer, "Add server", "+", "Manage");
+        if (community_selected()) add(kRemove, "Remove selected server");
+        return page;
     }
-    if (id > kLanRowId) return start_row_action(id, h);
-    const size_t i = size_t(kLanRowId - id);
-    if (h || i >= lan_found_.size() || !lan_search_) return;
-    // The room can expire while a finger is down. Check the address again
-    // before connecting, even if the displayed row is still in place.
+
+    const auto* b = browser_server_ == server_ ? browser_.get() : nullptr;
+    const bool known = b && !b->name.empty();
+    const bool locked = known && b->locked;
+    const bool disabled = b && b->disabled;
+    if (start_view_ == StartView::Home) {
+        add(kCommunity, "Community servers", server_label(server_), "Sessions");
+        std::string races;
+        if (!community_selected()) races = "Choose a community";
+        else if (disabled) races = "Game unsupported";
+        else if (locked) races = "Members only";
+        else if (!known || b->refreshing) races = b && !b->refreshing ? "Unavailable" : "Checking...";
+        else if (b->rooms.empty()) races = "No open races";
+        else races = std::to_string(b->rooms.size()) + (b->next ? "+ open" : " open");
+        add(kPublic, "Public races", races);
+        if (!locked && !disabled) {
+            add(kCreate, "Create session", server_.empty() ? "Choose server" : "Invite only");
+            add(kJoinCode, "Join with code", net::format_code(net::normalize_code(code_)));
+        }
+        if (locked || (known && b->can_link)) {
+            std::string access;
+            if (locked) access = b->requested ? "Awaiting approval" : b->invite_only ? "Enter invitation" : "Request access";
+            add(kMembership, "Membership", access);
+        }
+        add(kHostIp, "Host a race", "UDP " + std::to_string(port_), "Direct connection");
+        add(kJoinIp, "Join by address", address_);
+        for (size_t i = 0; i < lan_found_.size(); ++i) {
+            const auto& f = lan_found_[i];
+            add(kLan + int(i), "Join " + f.name + "'s lobby",
+                std::to_string(f.players) + " of " + std::to_string(f.limit) + (f.open ? "" : ", racing"), i ? "" : "On this network");
+        }
+        add(kName, "Player name", name_, "Driver");
+        int aid = kAid;
+        for (auto& row : start_rows()) {
+            row.id = aid++;
+            page.push_back({std::move(row), {}});
+        }
+        return page;
+    }
+
+    if (disabled || !known) {
+        const bool pending = !b || b->refreshing;
+        add(kRefresh, pending ? "Checking..." : "Retry", disabled ? "Game unsupported" : pending ? "" : "Unavailable");
+        return page;
+    }
+    if (start_view_ == StartView::Races && !locked) {
+        std::string heading = "Open races";
+        for (size_t i = 0; i < b->rooms.size(); ++i) {
+            const auto& room = b->rooms[i];
+            const int c = find_course(room.course, -1);
+            add(kRoom + int(i), c < 0 ? room.course : courses_[size_t(c)].name,
+                std::to_string(room.players) + " / " + std::to_string(room.limit) + " drivers",
+                std::exchange(heading, {}));
+        }
+        if (b->next) add(kNext, "Next page", {}, std::exchange(heading, {}));
+        add(kRefresh, b->refreshing ? "Refreshing..." : "Refresh",
+            b->rooms.empty() && !b->refreshing && !b->next ? "No open races" : "", heading);
+        return page;
+    }
+
+    if (locked) {
+        if (b->requested) {
+            const auto ref = b->identity ? "Request " + net::application_reference(b->identity->player()) : "";
+            add(kAccess, "Check status", ref, "Awaiting approval");
+        } else if (b->invite_only) {
+            add(kAccess, "Enter invitation", {}, "Invite only");
+            add(kPasteInvite, "Paste invitation");
+        } else add(kAccess, "Request membership", {}, "Approval required");
+    }
+    if (b->can_link) {
+        const bool issued = !b->displayed_code.empty();
+        if (issued) {
+            auto code = b->displayed_code;
+            for (size_t i = 4; i < code.size(); i += 5) code.insert(i, 1, '-');
+            add(kCopyLink, "Copy link code", code, "Devices");
+        }
+        if (!locked) add(kIssue, issued ? "Replace link code" : "Link another device", {},
+                          issued ? "" : "Devices", "Get a 5-minute code");
+        add(kRedeem, "Enter link code", {}, locked ? "Already a member?" : "");
+    }
+    return page;
+}
+
+void OnlineLobby::join_lan(size_t i) {
+    if (!lan_search_ || i >= lan_found_.size()) return;
     const auto side = lan();
     const auto current = lan_search_->found();
     const auto& target = lan_found_[i];
@@ -729,137 +830,188 @@ void OnlineLobby::extra_action(int id, int h) {
     join();
 }
 
-void OnlineLobby::server_menu(bool remove) {
-    server_choices_ = net::SavedServers(config()).addresses;
-    std::vector<std::string> labels;
-    int current = 0;
-    for (size_t i = remove ? 2 : 0; i < server_choices_.size(); ++i) {
-        const auto& address = server_choices_[i];
-        if (net::server_key(address) == net::server_key(server_)) current = int(labels.size());
-        labels.push_back(i == 0 ? "Revisited Official" : i == 1 ? "None" : address);
-    }
-    if (!remove) {
-        labels.emplace_back("Add server");
-        if (server_choices_.size() > 2) labels.emplace_back("Remove server");
-    }
-    choice_ = remove ? Choice::RemoveServer : Choice::Server;
-    choices_.open(remove ? "Remove server" : "Community Servers", std::move(labels), current);
+// Remember only names learned from a selected server. Never contact saved
+// addresses in the background. The address remains visible on focus.
+void OnlineLobby::remember_server_name(const std::string& name) {
+    auto& entries = config().get_or_add("community_names").entries;
+    const auto key = net::server_key(server_);
+    if (name.empty()) server_names_.erase(key);
+    else server_names_[key] = name;
+    const auto prefix = key + " ";
+    const auto it = std::find_if(entries.begin(), entries.end(), [&](const auto& entry) {
+        return entry.first == "server" && entry.second.starts_with(prefix);
+    });
+    if (name.empty()) {
+        if (it != entries.end()) entries.erase(it);
+    } else if (it == entries.end()) entries.emplace_back("server", prefix + name);
+    else if (it->second != prefix + name) it->second = prefix + name;
+    else return;
+    if (!name.empty()) save_config();
 }
 
-void OnlineLobby::directory_menu() {
-    if (!browser_ || browser_->name.empty()) return;
-    choice_ = Choice::Directory;
-    room_choices_ = browser_->rooms;
-    more_rooms_ = browser_->next;
-    std::vector<std::string> labels;
-    for (const auto& r : room_choices_)
-        labels.push_back(r.course + "   " + std::to_string(r.players) + " / " + std::to_string(r.limit));
-    if (more_rooms_) labels.emplace_back("Next page");
-    labels.emplace_back(labels.empty() ? "No open races - refresh" : "Refresh");
-    choices_.open(browser_->name, std::move(labels), 0);
+void OnlineLobby::server_action(int row) {
+    if (row >= kSaved) return select_server(server_choices_.at(size_t(row - kSaved)));
+    if (row == kRemove) {
+        choice_ = Choice::RemoveServer;
+        return choices_.open("Remove " + server_ + "?", {"Cancel", "Remove server"}, 0);
+    }
+    if (!browser_ || browser_server_ != server_ || browser_->refreshing) return;
+    if (row == kRefresh && browser_->name.empty()) {
+        browser_.reset(); // retry the address lookup too
+        return;
+    }
+    auto& b = *browser_;
+    if (row >= kRoom) {
+        const auto i = size_t(row - kRoom);
+        if (i < b.rooms.size()) open_session({kJoinCode, server_, {}, b.rooms[i].id});
+    } else if (row == kRefresh || row == kNext) {
+        b.page(row == kNext ? b.next : 0);
+        primary_.reset();
+        sel_ = kRefresh;
+    } else if (row == kPasteInvite) {
+        redeem_invitation(paste_session_text());
+    } else if (row == kAccess) {
+        if (b.invite_only) return begin_edit(Edit::Invitation);
+        if (b.requested) {
+            b.page(0);
+            return status("Checking...", false);
+        }
+        b.apply();
+        status("Requesting membership...", false);
+    } else if (row == kRedeem) begin_edit(Edit::Link);
+    else if (row == kIssue) {
+        if (!b.link(true)) return status("Unable to create link code", true);
+        status("Creating link code...", false);
+    } else if (row == kCopyLink) {
+        const bool ok = !b.displayed_code.empty() && copy_session_text(b.displayed_code);
+        status(ok ? "Link code copied" : "Could not copy to clipboard", !ok);
+    }
 }
 
-void OnlineLobby::server_action(int index) {
-    if (index < 0) return;
-    const size_t i = size_t(index);
-    if (choice_ == Choice::LinkDevice) {
-        if (!browser_) return;
-        if (i == 2 && browser_->identity) {
-            const auto number = std::to_string(browser_->identity->player());
-            const bool copied = copy_session_text(number);
-            return status((copied ? "Copied key number " : "Key number ") + number, !copied);
-        }
-        if (!browser_->displayed_code.empty()) {
-            if (i == 0) {
-                const bool copied = copy_session_text(browser_->displayed_code);
-                return status(copied ? "Link code copied" : "Could not copy the link code", !copied);
-            }
-        } else if (i == 1) return begin_edit(Edit::Link);
-        if (!browser_->link(true)) return status("Unable to create link code", true);
-        return status("Creating link code...", false);
-    }
-    if (choice_ == Choice::Directory) {
-        if (i < room_choices_.size()) {
-            open_session({kJoinCode, server_, {}, room_choices_[i].id});
-        } else if (browser_) {
-            browser_->page(i == room_choices_.size() ? more_rooms_ : 0);
-            status("Refreshing public races...", false);
-        }
-        return;
-    }
-    if (choice_ == Choice::RemoveServer) {
-        if (i + 2 >= server_choices_.size()) return;
-        net::SavedServers saved(config());
-        if (net::server_key(server_choices_[i + 2]) == net::server_key(server_)) server_ = net::kOfficialServer;
-        std::erase(saved.addresses, server_choices_[i + 2]);
-        saved.select(config(), server_);
-    } else if (i == server_choices_.size()) {
-        begin_edit(Edit::Server);
-        server_.clear();
-        return;
-    } else if (i > server_choices_.size()) return server_menu(true);
-    else server_ = server_choices_[i];
-    remember();
-    status("", false);
+void OnlineLobby::redeem_invitation(std::string code) {
+    code = trim(code);
+    code = net::normalize_code(code);
+    if (!browser_ || browser_server_ != server_ || net::invite_label(code).empty())
+        return status("Invalid invitation", true);
+    browser_->apply(std::move(code));
+    status("Checking invitation...", false);
 }
 
 void OnlineLobby::update_start(MenuInput& m) {
-    if (choices_.active()) return server_action(choices_.update(m, pointer_.take(), m.dt()));
+    if (!opening_ && notice_seconds_ > 0 && (notice_seconds_ -= m.dt()) <= 0) status("", false);
+    if (choices_.active()) {
+        if (choices_.update(m, pointer_.take(), m.dt()) == 1 && choice_ == Choice::RemoveServer) {
+            net::SavedServers saved(config());
+            remember_server_name({});
+            std::erase_if(saved.addresses, [&](const auto& a) { return net::server_key(a) == net::server_key(server_); });
+            code_.clear();
+            config().set("online", "code", code_);
+            server_ = net::kOfficialServer;
+            saved.select(config(), server_);
+            server_choices_ = std::move(saved.addresses);
+            save_config();
+            sel_ = kSaved;
+            reset_views();
+        }
+        return;
+    }
     if (browser_server_ != server_) {
         browse_after_ = net::now_ms() + 500; // settle selection before looking up a community
         browser_.reset();
         browser_server_ = server_;
     }
-    if (!browser_ && !opening_ && !server_.empty() && !net::official_server(server_) &&
+    if (!browser_ && !opening_ && community_selected() &&
         net::now_ms() >= browse_after_ && server_ == config().get("online", "server").value_or("")) {
         browser_ = std::make_unique<net::CommunityBrowser>(server_);
         browser_->identity = net::CommunityIdentity::load(community_data_dir(), net::server_key(server_));
+        browser_->page(0);
     }
     if (browser_ && !opening_ && !pointer_.contact_pending() && !m.pressed(PadButton::Cross)) {
         const bool pending = browser_->refreshing;
+        const bool was_locked = browser_->locked;
+        const auto index = size_t(sel_ - kRoom);
+        const auto selected = index < browser_->rooms.size() ? browser_->rooms[index].id : 0;
+        const auto previous_name = browser_->name;
         browser_->poll(net::online());
+        if (!browser_->name.empty() && previous_name != browser_->name) remember_server_name(browser_->name);
+        if (selected) {
+            const auto& rooms = browser_->rooms;
+            const auto it = std::find_if(rooms.begin(), rooms.end(), [&](const auto& r) { return r.id == selected; });
+            sel_ = it == rooms.end() ? kRefresh : kRoom + int(it - rooms.begin());
+        }
         if (!browser_->error.empty()) return status(std::exchange(browser_->error, {}), true);
-        if (!browser_->notice.empty()) return status(std::exchange(browser_->notice, {}), false);
+        if (was_locked && !browser_->locked && !browser_->disabled) {
+            if (start_view_ == StartView::Membership) show_start(StartView::Home, kPublic);
+            else if (start_view_ == StartView::Races)
+                show_start(StartView::Races, browser_->rooms.empty() ? kRefresh : kRoom);
+            m.suppress();
+        }
+        if (!browser_->notice.empty()) {
+            if (start_view_ == StartView::Membership && !browser_->displayed_code.empty()) sel_ = kCopyLink, follow_ = true;
+            return status(std::exchange(browser_->notice, {}), false);
+        }
         if (browser_->disabled && pending) return status("This community does not support this game.", true);
         if (pending && !browser_->refreshing) {
-            if (browser_->requested) return status("Share your player number with the operator.", false);
+            if (browser_->requested) return status("", false);
             if (browser_->locked) return;
             if (browser_->name.empty()) return status("The server did not answer.", true);
             status("", false);
-            return directory_menu();
+            if (start_view_ == StartView::Races && sel_ == kRefresh) {
+                sel_ = browser_->rooms.empty() ? kRefresh : kRoom;
+                follow_ = true;
+            }
         }
     }
-    const std::vector<LobbyRow> extra = extra_rows();
-    const int rows = start_row_count(extra);
-    if (sel_ >= rows) sel_ = kServer;
+    if (start_view_ == StartView::Membership && browser_ && !browser_->locked && !browser_->can_link)
+        show_start(StartView::Home, kPublic);
+    const auto list = start_page();
+    const auto locate = [&](int id) {
+        return std::find_if(list.begin(), list.end(), [id](const auto& item) { return item.row.id == id; });
+    };
+    const auto at = locate(sel_);
+    if (at == list.end() && !opening_) {
+        sel_ = list.front().row.id;
+        follow_ = true;
+        pointer_.clear();
+        return;
+    }
     const auto tap = input(m, primary_, &secondary_);
-    if (opening_) { // only Back: it gives up
+    if (opening_) {
         if (tap.back || m.pressed(PadButton::Triangle)) leave();
         return;
     }
-    if (tap.back) return leave_screen();
-    if (tap.row >= 0 && tap.row < rows) {
-        sel_ = tap.row;
-        const int i = tap.row - kServer - 1;
-        if (tap.step && i >= 0 && i < int(extra.size())) {
-            extra_action(extra[size_t(i)].id, tap.step);
-            remember();
-        } else start_action(tap.row, false);
-        return;
+    if (tap.back || m.pressed(PadButton::Triangle)) {
+        if (start_view_ == StartView::Servers) return show_start(StartView::Home, kCommunity);
+        if (start_view_ == StartView::Membership) return show_start(StartView::Home, kMembership);
+        if (start_view_ == StartView::Races) {
+            if (browser_ && browser_->on_later_page()) browser_->page(0);
+            return show_start(StartView::Home, kPublic);
+        }
+        return leave_screen();
     }
-    if (int v = m.vertical()) sel_ = (sel_ + v + rows) % rows, follow_ = true;
-    if (m.pressed(PadButton::Triangle)) {
-        leave_screen();
-        return;
-    }
-    const int k = sel_ - (kServer + 1);
-    if (int h = m.horizontal(); h && k >= 0 && k < int(extra.size()) && extra[size_t(k)].arrows) {
-        extra_action(extra[size_t(k)].id, h);
+    const auto adjust = [&](int row, int h) {
+        if (row < kAid || row >= kRoom) return false;
+        const auto aids = start_rows();
+        const auto i = size_t(row - kAid);
+        if (i >= aids.size() || !aids[i].arrows) return false;
+        start_row_action(aids[i].id, h);
         remember();
+        return true;
+    };
+    if (tap.row >= 0) {
+        if (locate(tap.row) == list.end()) return;
+        sel_ = tap.row;
+        if (!tap.step || !adjust(sel_, tap.step)) start_action(sel_, false);
         return;
     }
-    bool circle = m.pressed(PadButton::Circle);
-    if (m.pressed(PadButton::Cross) || circle) start_action(sel_, circle);
+    if (int v = m.vertical()) {
+        const int n = int(list.size());
+        sel_ = list[size_t((int(at - list.begin()) + v + n) % n)].row.id;
+        follow_ = true;
+    }
+    if (int h = m.horizontal(); h && adjust(sel_, h)) return;
+    const bool circle = m.pressed(PadButton::Circle);
+    if (m.pressed(PadButton::Cross) || (circle && (sel_ == kJoinCode || sel_ == kJoinIp))) start_action(sel_, circle);
 }
 
 // Cross (or a click) on a start row; Circle only edits a join row's text.
@@ -872,28 +1024,35 @@ void OnlineLobby::start_action(int row, bool circle) {
         open_update_dialog();
         return;
     }
-    const std::vector<LobbyRow> extra = extra_rows();
+    if (row == kCommunity || (server_.empty() && (row == kCreate || row == kJoinCode)) ||
+        (row == kPublic && !community_selected()))
+        return show_start(StartView::Servers, active_server_row());
+    const auto* b = browser_server_ == server_ ? browser_.get() : nullptr;
     switch (sel_) {
-    case kCreate:
-        if (server_.empty()) begin_edit(Edit::Server);
-        else create();
-        return;
+    case kPublic:
+        if (b && b->locked) return show_start(StartView::Races, kAccess);
+        return show_start(StartView::Races, b && !b->rooms.empty() ? kRoom : kRefresh);
+    case kMembership:
+        return show_start(StartView::Membership, b && b->locked ? kAccess : kIssue);
+    case kCreate: return create();
     // Cross opens the last code / address for editing, Enter there joins; Circle only edits.
     case kJoinCode: begin_edit(Edit::Code, circle ? After::Nothing : After::JoinCode); return;
     case kHostIp: host(); return;
     case kJoinIp: begin_edit(Edit::Address, circle ? After::Nothing : After::JoinAddress); return;
     case kName: begin_edit(Edit::Name); return;
-    case kServer: server_menu(false); return;
+    case kServer: begin_edit(Edit::Server); return;
     default: break;
     }
-    const int k = sel_ - (kServer + 1);
-    if (k >= 0 && k < int(extra.size())) {
-        const int id = extra[size_t(k)].id;
-        extra_action(id, 0);
-        if (id > kLanRowId) remember(); // (a lobby's own row: join keeps what it changes)
+    if (row >= kLan && row < kAid) return join_lan(size_t(row - kLan));
+    if (row >= kAid && row < kRoom) {
+        const auto aids = start_rows();
+        if (size_t(row - kAid) < aids.size()) {
+            start_row_action(aids[size_t(row - kAid)].id, 0);
+            remember();
+        }
         return;
     }
-    leave_screen();
+    server_action(row);
 }
 
 // Through the relay server: a session code, no port forward.
@@ -909,7 +1068,7 @@ void OnlineLobby::open_session(Opening o) {
     net::Address numbers;
     if (net::parse_address(o.server, port, numbers) || (o.row == kJoinCode && !o.listing && !net::valid_code(net::normalize_code(o.code))))
         return open_session_at(o, {});
-    start_row_ = o.row;
+    start_row_ = o.listing ? kPublic : int(o.row);
     if (page_ != kPageStart) to_start(); // (a Join from Discord in another session, now closed)
     status(opening_text(o), false);
     o.lookup.emplace(o.server, port);
@@ -947,7 +1106,7 @@ void OnlineLobby::open_session_at(const Opening& o, const net::Address& at, std:
     stock_applied_ = false;
     public_room_ = false;
     session_opened(host);
-    to_lobby(o.row, host);
+    to_lobby(o.listing ? kPublic : int(o.row), host);
     if (host) status_.clear();
     else status(opening_text(o), false);
     remember();
@@ -1060,97 +1219,87 @@ void OnlineLobby::to_lobby(int from, bool host) {
 
 void OnlineLobby::render_start(Ui& ui) {
     const auto& palette = ui.palette();
-    const auto extra = extra_rows();
-    const int end = start_row_count(extra), lan = int(lan_found_.size());
+    const auto page = start_page();
     const bool pad = ui.menu_device() == MenuDevice::Controller;
     UiRect back;
-    menu_header(ui, "Online battle", start_hint(), pad ? nullptr : &back);
+    const bool home = start_view_ == StartView::Home;
+    const auto* b = browser_server_ == server_ ? browser_.get() : nullptr;
+    const bool membership = start_view_ == StartView::Membership || (start_view_ == StartView::Races && b && b->locked);
+    const char* title = home ? "Online battle" : start_view_ == StartView::Servers ? "Community servers" :
+                        membership ? "Membership" : "Public races";
+    std::string detail = home ? start_hint() : server_label(server_);
+    if (b && !b->name.empty() && b->stock && start_view_ != StartView::Servers)
+        detail = home ? "No mods" : detail + "  /  No mods";
+    menu_header(ui, title, detail, pad ? nullptr : &back);
     if (!pad) hits_.add(back, kHitBack);
-    const UiRect body = menu_message(ui, menu_body(ui), status_, status_bad_, 2);
-    const auto paint = [&](MenuTable& table, int i, UiRect rect, bool active, bool held) {
-        std::string label, v;
-        bool enabled = !opening_, arrows = false;
-        switch (i) {
-        case kCreate: label = "Create session"; v = server_.empty() ? "Set relay server" : "Share a code"; break;
-        case kJoinCode: label = "Join with code"; v = net::format_code(net::normalize_code(code_)); break;
-        case kHostIp: label = "Host a race"; v = "UDP " + std::to_string(port_); break;
-        case kJoinIp: label = "Join by address"; v = address_; break;
-        case kName: label = "Player name"; v = name_; break;
-        case kServer: label = "Relay server"; v = server_.empty() ? "None" : server_; break;
-        default: {
-            const auto& row = extra[size_t(i - kServer - 1)];
-            label = row.label;
-            v = row.value;
-            enabled = enabled && row.enabled;
-            arrows = row.arrows;
-            break;
-        }
-        }
-        MenuField field{arrows ? MenuField::Style::Choice : MenuField::Style::Action, label, v};
-        field.enabled = enabled;
-        field.steps = arrows && !pad;
-        auto place = field.draw(ui, rect, active, held, i);
-        if (enabled) table.add(place);
-    };
-    const auto heading = [&](UiRect r, std::string_view title) {
-        ui.fill(r.x, r.y, r.w, r.h, palette.chrome);
-        ui.label(inset(r, 13), title, 17, palette.ink, 0, FontFace::Title);
-    };
-    if (ui.touch()) {
-        // Both sets of large touch targets remain within reach in landscape.
-        const float width = (body.w - 4) / 2;
-        const auto panel = [&](MenuTable& table, float x, bool setup, std::string_view title) {
-            heading({x, body.y, width, 32}, title);
-            std::vector<int> ids;
-            for (int i = 0; i < end; ++i) {
-                const bool option = i == kName || i == kServer || i > kServer + lan;
-                if (option == setup) ids.push_back(i);
-            }
-            const auto at = std::find(ids.begin(), ids.end(), sel_);
-            const int current = at != ids.end() ? int(at - ids.begin()) : -1;
-            table.rows(ui, {x, body.y + 32, width, body.h - 32}, int(ids.size()), current, follow_,
-                [&](int index, UiRect r, bool on, bool held) { paint(table, ids[size_t(index)], r, on, held); });
-        };
-        panel(primary_, body.x, false, "Sessions");
-        panel(secondary_, body.x + width + 4, true, "Player & connection");
-    } else {
-        // One column, in the same order as D-pad navigation. Headings never take focus.
-        secondary_.reset();
-        const auto section = [&](int i) -> std::string_view {
-            if (i == kCreate) return "Session code";
-            if (i == kHostIp) return "Direct connection";
-            if (i == kName) return "Player & connection";
-            if (lan && i == kServer + 1) return "On this network";
-            if (i > kServer && extra[size_t(i - kServer - 1)].id == kDirectory) return "Community Servers";
-            if (i == kServer + 1 + lan) return "Driving aids";
-            return {};
-        };
-        const float cap = 28;
-        int headers = 0;
-        for (int i = 0; i < end; ++i) headers += !section(i).empty();
-        const float w = std::min(body.w - 24, std::round(menu_body(ui).h * 1.42f));
-        const float labels = cap * float(headers);
-        const float pitch = std::clamp(std::floor((body.h - 24 - labels) / float(end)), 30.0f, 39.0f);
-        const float h = std::min(body.h, labels + pitch * float(end));
-        const UiRect area{body.x + std::floor((body.w - w) / 2), body.y + std::floor((body.h - h) / 2), w, h};
-        primary_.draw(ui, area, end, sel_, follow_,
-            [&](int i) { return pitch + (section(i).empty() ? 0 : cap); },
+    std::string help = status_;
+    for (const auto& item : page)
+        if (item.row.id == sel_ && help.empty()) help = item.row.hint;
+    const auto body = menu_message(ui, menu_body(ui), help, status_bad_, 2);
+    const float cap = 29;
+    const bool races = start_view_ == StartView::Races && b && !b->rooms.empty();
+    const float pitch = ui.touch() ? ui.row_height() : races ? 56.f :
+                        std::clamp(std::floor((body.h - 3 * cap - 18) / (home ? 10 : 8)), 30.f, 43.f);
+    const auto column = [&](MenuTable& table, UiRect area, const auto& items) {
+        int focus = -1;
+        for (size_t i = 0; i < items.size(); ++i)
+            if (items[i].row.id == sel_) focus = int(i);
+        table.draw(ui, area, int(items.size()), focus, follow_,
+            [&](int i) { return pitch + (items[size_t(i)].heading.empty() ? 0 : cap); },
             [&](int i, UiRect r, bool on, bool held) {
-                if (const auto title = section(i); !title.empty()) {
-                    heading({r.x, r.y, r.w, cap}, title);
+                const auto& item = items[size_t(i)];
+                if (!item.heading.empty()) {
+                    ui.fill(r.x, r.y, r.w, cap, palette.chrome);
+                    ui.label(inset({r.x, r.y, r.w, cap}, 13), item.heading, 17, palette.ink, 0, FontFace::Title);
                     r.y += cap;
                     r.h -= cap;
                 }
-                paint(primary_, i, r, on, held);
+                const auto& row = item.row;
+                MenuField field{row.arrows ? MenuField::Style::Choice : MenuField::Style::Action, row.label, row.value};
+                field.enabled = row.enabled && !opening_;
+                field.steps = row.arrows && !pad;
+                auto place = field.draw(ui, r, on, held, row.id);
+                if (field.enabled) table.add(place);
             });
+    };
+    if (home && ui.touch()) {
+        const float width = std::floor(body.w * .5f);
+        const auto rows = std::span(page);
+        const auto direct = std::find_if(rows.begin(), rows.end(), [](const auto& item) { return item.row.id == kHostIp; });
+        const auto split = size_t(direct - rows.begin());
+        column(primary_, {body.x, body.y, width, body.h}, rows.first(split));
+        column(secondary_, {body.x + width + 6, body.y, body.w - width - 6, body.h}, rows.subspan(split));
+    } else {
+        secondary_.reset();
+        // Show one locally known course at a time. The disc picker caches one still.
+        const float w = std::min(body.w - 24, std::round(menu_body(ui).h * (races ? 1.88f : 1.42f)));
+        float h = 0;
+        for (const auto& item : page) h += pitch + (item.heading.empty() ? 0 : cap);
+        const float art = races ? std::floor(w * .42f) : 0;
+        h = std::min(h, body.h);
+        const float x = body.x + std::floor((body.w - w) / 2), y = body.y + std::floor((body.h - h) / 2);
+        column(primary_, {x, y, w - art, h}, page);
+        if (races) {
+            const auto index = size_t(sel_ - kRoom);
+            const auto& room = b->rooms[index < b->rooms.size() ? index : 0];
+            const int course = find_course(room.course, -1);
+            const UiRect area{x + w - art, y, art, h};
+            ui.fill(area.x, area.y, area.w, area.h, palette.chrome);
+            if (course >= 0) draw_course_preview(courses_[size_t(course)].label, {area.x, area.y, area.w, area.h});
+            else ui.label(inset(area, 12), room.course, 19, palette.ink, .5f, FontFace::Title);
+        }
     }
     follow_ = false;
     if (editing_ && !keyboard_.is_open()) {
-        const bool join = after_edit_ != After::Nothing;
-        static constexpr const char* names[] = {"Address", "Name", "Session code", "Relay server", "Membership invitation", "Membership link code"};
-        const std::string value = edit_target() + "_";
+        std::string value = edit_target();
+        if (edit_ == Edit::Invitation || edit_ == Edit::Link) {
+            value = net::normalize_code(value);
+            const size_t group = edit_ == Edit::Invitation ? 5 : 4;
+            for (size_t i = group; i < value.size(); i += group + 1) value.insert(i, 1, '-');
+        }
+        value += "_";
         UiRect no, yes;
-        menu_dialog(ui, names[int(edit_)], std::span(&value, 1), "Cancel", join ? "Join" : "Done", true, no, yes);
+        menu_dialog(ui, edit_title(), std::span(&value, 1), "Cancel", edit_confirm(), true, no, yes);
         hits_.clear();
         hits_.add(no, kHitPromptNo);
         hits_.add(yes, kHitPromptYes);
@@ -1160,12 +1309,24 @@ void OnlineLobby::render_start(Ui& ui) {
     } else {
         std::string hint = "{Up/Down} Select    {Cross} Choose";
         if (sel_ == kJoinCode || sel_ == kJoinIp) hint += "    {Circle} Edit";
-        if (sel_ > kServer + lan && sel_ < end && extra[size_t(sel_ - kServer - 1)].arrows) hint += "    {Left/Right} Change";
+        if (sel_ >= kAid && sel_ < kRoom) hint += "    {Left/Right} Change";
         menu_footer(ui, hint + "    {Triangle} Back");
     }
 }
 
 // ---- Text entry.
+
+const char* OnlineLobby::edit_title() const {
+    static constexpr const char* titles[] = {"Address", "Name", "Session code", "Add server", "Invitation", "Link code"};
+    return titles[int(edit_)];
+}
+
+const char* OnlineLobby::edit_confirm() const {
+    if (after_edit_ != After::Nothing || edit_ == Edit::Invitation) return "Join";
+    if (edit_ == Edit::Link) return "Link";
+    if (edit_ == Edit::Server) return "Add";
+    return "Done";
+}
 
 std::string& OnlineLobby::edit_target() {
     switch (edit_) {
@@ -1174,7 +1335,7 @@ std::string& OnlineLobby::edit_target() {
     case Edit::Code: return code_;
     case Edit::Link:
     case Edit::Invitation: return invitation_;
-    default: return server_;
+    default: return new_server_;
     }
 }
 
@@ -1183,15 +1344,15 @@ void OnlineLobby::begin_edit(Edit which, After then) {
     after_edit_ = then;
     editing_ = true;
     edit_backup_ = edit_target();
-    if (which == Edit::Server && server_.empty()) server_ = suggested_server(); // (Esc leaves none)
+    if (which == Edit::Server) new_server_.clear();
     text_window_ = window();
     start_text_input(text_window_, game_keyboard());
 }
 
 void OnlineLobby::end_edit(MenuInput& m, bool keep) {
     if (keep && edit_ == Edit::Server) {
-        server_ = trim(server_);
-        if (!net::SavedServers::valid(server_)) {
+        new_server_ = trim(new_server_);
+        if (!net::SavedServers::valid(new_server_)) {
             status("Enter a server address, with an optional port.", true);
             keep = false;
         }
@@ -1206,24 +1367,22 @@ void OnlineLobby::end_edit(MenuInput& m, bool keep) {
     keyboard_.close();
     stop_text_input(text_window_);
     m.suppress(); // the keys typed are no menu input
-    remember();
     const After then = std::exchange(after_edit_, After::Nothing);
+    if (edit_ == Edit::Server) {
+        if (keep) select_server(std::exchange(new_server_, {}));
+        return;
+    }
+    remember();
     if (!keep) return;
     if (edit_ == Edit::Link) {
         auto code = std::exchange(invitation_, {});
         if (!browser_ || !browser_->link(false, code))
-            return status("Enter the 20-character link code from your other game.", true);
+            return status("Invalid link code", true);
         return status("Linking membership...", false);
     }
-    if (edit_ == Edit::Invitation) {
-        auto code = to_lower(trim(std::exchange(invitation_, {})));
-        if (!browser_ || net::invite_label(code).empty()) return status("Enter the 32-character membership invitation.", true);
-        browser_->apply(std::move(code));
-        return status("Checking invitation...", false);
-    }
+    if (edit_ == Edit::Invitation) return redeem_invitation(std::exchange(invitation_, {}));
     if (then == After::JoinCode && !code_.empty()) {
-        if (!server_.empty()) join_code();
-        else if (edit_ != Edit::Server) begin_edit(Edit::Server, After::JoinCode); // then the relay server
+        join_code();
     } else if (then == After::JoinAddress && !address_.empty()) {
         join();
     }
@@ -1645,9 +1804,9 @@ void OnlineLobby::render_room_header(Ui& ui, const net::Session& ns, int waiting
     std::string role = host ? "Hosting" : "Guest";
     if (!host && ns.rtt_ms() > 0 && space > 234) role += "   " + std::to_string(int(ns.rtt_ms() + .5)) + " ms";
     const bool full = space >= 161 && status.w > 0;
-    const std::string title = full ? "Online battle" : role;
-    const float title_w = Ui::measure(title, 20, FontFace::Title);
-    ui.label({x, safe.y, space, status.w ? launch.h : launch.h * .55f}, title, 20, p.ink, 0, FontFace::Title);
+    const std::string title = full ? (ns.via_server() ? server_label(ns.server_text()) : "Online battle") : role;
+    const float title_w = std::min(Ui::measure(title, 20, FontFace::Title), full ? space - 74 : space);
+    ui.label({x, safe.y, full ? title_w + 2 : space, status.w ? launch.h : launch.h * .55f}, title, 20, p.ink, 0, FontFace::Title);
     if (full) ui.label({x + title_w + 13, safe.y, space - title_w - 13, launch.h}, role, 16, p.bright);
 
     if (!code.empty()) {
@@ -1671,7 +1830,8 @@ void OnlineLobby::render_room_header(Ui& ui, const net::Session& ns, int waiting
         ui.label(inset(box, 4), text, 15, p.ink, .5f);
         hits_.add(addresses, kHitCode);
     } else {
-        const auto connection = ns.via_server() ? "Getting code..." : host ? "UDP " + std::to_string(ns.port()) : address_;
+        const auto connection = ns.via_server() ? (host ? "Getting code..." : "Public race")
+                                                : host ? "UDP " + std::to_string(ns.port()) : address_;
         ui.label(inset(copy, 3), connection, 14, p.muted, .5f);
     }
 

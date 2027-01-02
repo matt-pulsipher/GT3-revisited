@@ -63,17 +63,19 @@ players as well as new arrivals. Keep a backup of the rules before editing.
 
 * **Open** allows anyone except banned players. Resetting a key creates
   a new player, so use a restricted policy for a closed group.
-* **Approval** lets a player request entry. Compare the number shown
-  in their game with the request using a channel you already trust.
-  The requests command shows recent applications, including ones you
-  already reviewed. Use the membership list to check current access.
+* **Approval** lets a player request entry. Match their short request
+  reference to the `request` field in the operator log over a channel
+  you trust. Use the corresponding `player` number for approval.
+  The reference only helps identify a request. If two requests match,
+  verify which player applied before approving. The requests command
+  includes past applications. Check the membership list for current access.
 * **Invite** lets the first player to redeem a private code register
   their key. Issue one invitation per person. Anyone with the unused
   code can claim it. The invitation label is safe to use for administration.
   You can cancel an unused invitation by label.
 
 For approval, run these commands on the Docker host. Replace the example
-number with the one the player confirmed.
+number with the player number from the matched request.
 
 ```sh
 python3 tools/gt3r-relay/admin.py start "League" --membership approval --stock
@@ -92,12 +94,13 @@ python3 tools/gt3r-relay/admin.py members
 python3 tools/gt3r-relay/admin.py cancel LABEL
 ```
 
-Players select the saved relay on the Online battle screen. Under
-**Community Servers**, choose **Request membership** or **Enter membership
-invitation**. Paste the 32-character code there. Select the pending request to copy your player number. After admission the row
-changes to **Browse public races**. The server name and policy are visible
-before membership. The races, hosting and joins by session code are restricted.
-A race's session code cannot grant membership.
+Players select the club under **Online battle → Community servers**, then
+open **Membership** in **Online battle**. For approval, choose **Request membership**.
+The game checks for approval automatically. For an invitation, choose
+**Enter invitation** or **Paste invitation**. The single-use code has ten
+characters in two groups of five. The game ignores case, spaces and dashes.
+After admission, players can choose **Public races** from **Online battle**.
+A race code alone cannot grant membership.
 
 Existing members keep access when switching between the two restricted
 policies. Revocation removes membership. A ban takes precedence even if
@@ -107,10 +110,10 @@ whether to list a session.
 ### Link another game or device
 
 1. On a client that already has access, select the community in **Online
-   battle**, then **Link membership → Generate link code**. Choose the
-   displayed code to copy it or replace it for the next device.
+   battle → Community servers**, then **Membership → Link another device**.
+   Choose the displayed code to copy it or replace it for the next device.
 2. In the other game or installation, select the same community and choose
-   **Link membership**. On an open server choose **Enter link code**.
+   **Membership → Enter link code**.
    Enter the 20 characters within five minutes. Spaces, dashes and case
    do not matter. No second operator approval or invitation is needed.
 3. The operator can run `python3 tools/gt3r-relay/admin.py devices` to see
@@ -142,9 +145,9 @@ the key. It does not reserve a name, verify the person or encrypt racing.
 
 ### A player shared a backup
 
-Ask for **Link membership → Copy key number** on the affected game. This
-is a public number. Never ask for a link code or key file. Match the
-number against the player's record before changing access.
+Verify the report over a trusted channel. Match the player's session and
+slot to the `device` number in the server's player log, then check the
+device list before revoking it. Never ask for a link code or key file.
 
 ```sh
 python3 tools/gt3r-relay/admin.py devices
@@ -181,7 +184,9 @@ Each Compose project needs its own volume and rules directory.
 
 For a native server, use `membership = approval` and one `member = NUMBER`
 per approved key, or `membership = invite` with one `invite = CODE` per
-invitation. Generate a fresh code with `python3 -c "import secrets; print(secrets.token_hex(16))"`.
+invitation. Generate a code from the repository root with
+`python3 -c "import sys; sys.path.insert(0, 'tools/gt3r-relay'); import admin; print(admin.invitation_code())"`.
+Store the ten uppercase characters without a dash in the rules file.
 The native relay stores claims in a writable `members` folder next to
 the rules file unless given `--members DIR`. Send SIGHUP after edits.
 
@@ -204,19 +209,19 @@ across upgrades, copy [community.env.example](community.env.example) to
 source. The container restarts with Docker. Stop it with `docker compose down`.
 Restarting the relay interrupts relayed games and clears the directory.
 
-1. Try it locally first. Open **Online battle → Relay server → Add server**.
+1. Try it locally first. Open **Online battle → Community servers → Add server**.
    Enter `127.0.0.1` on the server machine or its LAN address on another
-   device. **Browse public races** should appear with your club name, even
-   when there are no races.
+   device. Check that **Online battle** shows the club name. Open **Public races**
+   to see the list, even when there are no races.
 2. To invite people over the internet, allow UDP **47631** through the
    firewall and forward it to this machine if behind a router. A TCP port
    or an HTTP reverse proxy alone won't work. Behind carrier-grade NAT,
    use a host with a reachable UDP port. For a different external port,
    set `RELAY_PORT` in `.env` and share the port too, e.g. `club.example.org:49000`.
-3. Share your address with your group. In **Online battle**, choose the
-   saved server and **Create session**. Open **List publicly** in the lobby's
+3. Share your address with your group. In **Online battle → Community servers**, choose the
+   saved server. Back in **Online battle**, choose **Create session**. Open **List publicly** in the lobby's
    race settings and confirm **Anyone on this server**. A second player with
-   a compatible game and disc can now select the race under **Browse public races**.
+   a compatible game and disc can now select the race under **Public races**.
    If the browser is already open, choose **Refresh**.
 4. Switch back to **Invite code only** to stop new public joins. Friends
    can still join by code. Players already in the room stay connected.

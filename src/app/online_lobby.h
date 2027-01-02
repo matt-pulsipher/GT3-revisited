@@ -23,6 +23,7 @@
 #include "net/lookup.h"
 #include "net/session.h"
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -145,6 +146,7 @@ protected:
     // Some games also offer a link for sessions that can accept a player.
     virtual bool can_invite() const { return false; }
     virtual bool copy_session_text(const std::string& text);
+    virtual std::string paste_session_text();
     virtual std::string default_name() const { return "Player"; }
     virtual void clean_name(std::string&) const {}
     // "host:port" for an address typed (the side adds its port when none is given).
@@ -351,7 +353,11 @@ protected:
     u16 port_ = net::kDefaultPort;
 
 private:
-    enum StartRow { kCreate, kJoinCode, kHostIp, kJoinIp, kName, kServer };
+    enum StartRow {
+        kCreate, kJoinCode, kHostIp, kJoinIp, kName, kServer, kRemove, kRefresh, kNext,
+        kCommunity, kPublic, kMembership, kAccess, kPasteInvite, kIssue, kRedeem, kCopyLink, kLan, kAid = kLan + 3,
+        kRoom = 1000, kSaved = 2000
+    };
     enum class Edit { Address, Name, Code, Server, Invitation, Link };
     enum class After { Nothing, JoinCode, JoinAddress };
     // The lobby page's rows: the grid's scroll, the side's under the grid, Course, Laps, Ghost cars, the side's rules,
@@ -400,29 +406,39 @@ private:
     std::string course_error_;
     void join_through(const std::string& server, const std::string& code); // another relay server, the player's own kept
 
-    static constexpr int kLanRows = 3, kLanRowId = -1000; // (a lobby's row: kLanRowId - its place in lan_found_)
+    static constexpr int kLanRows = kAid - kLan;
     void lan_frame(const MenuInput& m);
-    std::vector<LobbyRow> extra_rows(); // after the relay server: the lobbies found, then the side's
-    void extra_action(int id, int h);
-
+    void join_lan(size_t index);
+    struct StartItem {
+        LobbyRow row;
+        std::string heading;
+    };
+    using StartList = std::vector<StartItem>;
+    enum class StartView { Home, Servers, Races, Membership };
+    StartView start_view_ = StartView::Home;
+    bool community_selected() const;
+    void select_server(std::string address);
+    int active_server_row() const;
+    std::string server_label(const std::string& address) const;
+    void show_start(StartView view, int row);
+    StartList start_page();
+    void redeem_invitation(std::string code);
     void update_start(MenuInput& m);
-    void server_menu(bool remove);
-    void directory_menu();
-    void server_action(int index);
-    std::string browser_server_, invitation_;
+    void server_action(int row);
+    void remember_server_name(const std::string& name);
+    std::map<std::string, std::string> server_names_;
+    std::string browser_server_, new_server_, invitation_;
     std::unique_ptr<net::CommunityBrowser> browser_;
     std::vector<std::string> server_choices_;
-    std::vector<net::CommunityBrowser::Room> room_choices_;
-    u64 more_rooms_ = 0;
     bool public_room_ = false;
     double browse_after_ = 0;
-    static constexpr int kDirectory = -500, kLinkDevice = -501;
     void start_action(int row, bool circle);
-    int start_row_count(const std::vector<LobbyRow>& extra) const { return kServer + 1 + int(extra.size()); }
     void render_start(Ui& ui);
     void copy_code(bool link = false);
     void copy_address(int i);
     void edit_pointer(MenuInput& m);
+    const char* edit_title() const;
+    const char* edit_confirm() const;
     std::string& edit_target();
     void begin_edit(Edit which, After then = After::Nothing);
     void end_edit(MenuInput& m, bool keep);
@@ -463,7 +479,7 @@ private:
     double notice_seconds_ = 0;
     int last_page_ = -1;
     MenuChoices choices_;
-    enum class Choice { Laps, Ghost, Overlays, Address, Server, RemoveServer, Directory, LinkDevice, Visibility, Subject, Reason };
+    enum class Choice { Laps, Ghost, Overlays, Address, RemoveServer, Visibility, Subject, Reason };
     std::vector<std::pair<u8, std::string>> subjects_;
     int subject_ = -1;
     bool stock_applied_ = false;

@@ -498,16 +498,19 @@ the main menu. The disc's Arcade shortcut opens the same lobby.
   **Join with code** and type it. No port forwarding is needed: players
   connect directly where they can, and otherwise through the relay server,
   `gt3r.gameversions.com` by default (UDP 47631). Another server can be set
-  under **Relay server** in the lobby.
-- **Community Servers** lets you save multiple addresses. Choose **Add server**
-  and enter the address your group shared. On a server with discovery enabled,
-  **Browse public races** shows compatible open rooms. A new session starts
-  private. Hosts can choose **List publicly** and confirm **Anyone on this server**.
-  Restricted servers show **Request membership** or **Enter membership invitation**.
-  Use the 32-character invitation here. A race code works only after admission.
-  To use your membership in another game, choose **Link membership → Generate link code**.
-  Select the same server in the other game and enter the code under **Link membership**
-  within five minutes. Desktop Recomp Launcher includes the private `community/` folder
+  under **Community servers** in Online battle.
+- **Community servers** shows your saved servers. Select one or use **Add server**
+  to save the address your group shared. Back in **Online battle**, **Public races**,
+  **Create session** and **Join with code** use that server until you switch.
+  Choose a circuit under **Public races** to join. Hosts can choose **List publicly**
+  in the race rules and confirm **Anyone on this server**.
+  For restricted servers, open **Membership** to request access or enter a
+  ten-character invitation. A race code works after admission.
+  To use your membership in another game, choose **Membership → Link another device**,
+  then **Membership → Enter link code** on the same server in the other game
+  within five minutes. Keep the link code private.
+
+  Desktop Recomp Launcher includes the private `community/` folder
   in save sync. Restoring it restores access for that game. Keep it out of shared backups.
 
   For troubleshooting, choose **Settings → Disc & saves → Export diagnostics**.
@@ -516,9 +519,8 @@ the main menu. The disc's Arcade shortcut opens the same lobby.
   selected video settings and filtered events from available logs. No files are
   uploaded. Server keys, logins and raw logs are excluded. You can attach one GT Mode
   save or replay for the open disc (64 MiB limit). Attachments can include player
-  names. If you shared a backup, give the operator the public number from **Link
-  membership → Copy key number** so they can revoke that key and all synced copies.
-  Other linked keys keep working.
+  names. If a backup containing your community keys was shared, contact the
+  operator to revoke the affected key.
 
   Stock servers require all mods for this disc to be disabled. This includes private sessions.
   Use **Report player** in the lobby to send a complaint to that server’s operator.

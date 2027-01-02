@@ -45,7 +45,10 @@ struct CommunityProof {
     bool matches(std::string_view invite) const;
 };
 
-// Invitations contain 128 random bits. Only their labels and a proof bound
+// A short reference for matching approval requests. Never used to authorize access.
+std::string application_reference(u64 player);
+
+// Invitations use ten random base32 characters. Only the label and a proof bound
 // to the applicant travel on the wire. The label also names the claim file.
 std::string invite_label(std::string_view invite);
 } // namespace gt3r::net

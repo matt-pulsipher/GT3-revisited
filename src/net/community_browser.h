@@ -47,6 +47,8 @@ public:
 
     explicit CommunityBrowser(const std::string& server) : lookup_(server, kDefaultRelayPort) {}
 
+    bool on_later_page() const { return cursor_ != 0; }
+
     void page(u64 cursor) {
         error.clear();
         refreshing = true;
@@ -60,7 +62,8 @@ public:
     void poll(const Session& session) {
         if (!socket_.is_open()) {
             auto r = lookup_.take();
-            if (!r || !r->address.valid() || !socket_.open_for(r->address)) return;
+            if (!r) return;
+            if (!r->address.valid() || !socket_.open_for(r->address)) return fail("Server unavailable");
             address_ = r->address;
         }
         const double t = now_ms();
@@ -98,7 +101,7 @@ public:
                 if (issuing_) {
                     displayed_code = std::exchange(pending_code_, {});
                     code_expiry_ = started_ + 300000;
-                    notice = "Code valid for five minutes. Only use it on your own device.";
+                    notice = "Link code expires in 5 minutes";
                 } else {
                     notice = "Membership linked";
                     locked = requested = false;

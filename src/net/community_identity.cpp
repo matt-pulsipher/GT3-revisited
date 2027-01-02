@@ -60,12 +60,17 @@ std::array<u8, 32> invitation_mac(std::string_view code, ByteSpan message) {
 }
 } // namespace
 
-std::string invite_label(std::string_view invite) {
-    if (invite.size() != 32 || invite.find_first_not_of("0123456789abcdef") != invite.npos) return {};
-    return label(invite);
+std::string application_reference(u64 player) {
+    const auto ref = label("application/" + std::to_string(player));
+    return ref.substr(0, 4) + "-" + ref.substr(4, 4);
 }
 
 static constexpr std::string_view alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+std::string invite_label(std::string_view invite) {
+    if (invite.size() != 10 || invite.find_first_not_of(alphabet) != invite.npos) return {};
+    return label(invite);
+}
 
 std::string CommunityIdentity::link_code() {
     std::array<u8, 20> bytes;
