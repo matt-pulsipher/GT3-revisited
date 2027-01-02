@@ -151,6 +151,18 @@ TEST(mod_shader_depth_reflects_only_active_samples) {
     )");
     // The menu mask wrapper always reads the original scene in slot 1.
     CHECK(unused.samplers == 2);
+    CHECK(unused.view_members == 0);
+    const auto inputs = compile(R"(
+        mat4 unused_inverse() { return gt_inverse_view_projection; }
+        void main() { gt_out = vec4(gt_speed_kmh, gt_brake, gt_motion_vector(gt_uv)); }
+    )");
+    CHECK(inputs.view_members == (ModShaders::Speed | ModShaders::Brake));
+    CHECK(inputs.uniform_buffers == 2);
+    CHECK(compile("void main() { gt_out = vec4(float(gt_is_menu)); }").view_members == ModShaders::Mode);
+    CHECK(compile("void main() { gt_out = gt_inverse_view_projection[0]; }").view_members == ModShaders::Inverse);
+    CHECK(inputs.samplers == 8);
+    CHECK(inputs.active_samplers == ((1u << 1) | (1u << 7)));
+    CHECK(compile("void main() { gt_out = vec4(float(gt_has_masks || gt_has_history)); }").samplers == 2);
     CHECK(compile("void main() { gt_out = vec4(float(gt_has_depth)); }").samplers == 2);
     const auto depth = compile(R"(
         #define READ_Z(uv) gt_depth(uv)
@@ -265,15 +277,16 @@ TEST(mod_shader_gpu_depth) {
                 gt_out = vec4(0);
         }
     )"));
-    opt.shader_game.mode = 2;
-    opt.shader_game.has_car = 1;
-    opt.shader_game.track = 0xfedcba98u;
-    opt.shader_game.speed = 120;
-    opt.shader_game.brake = 0.5f;
-    opt.shader_game.car = translate({3, 0, 0});
+    opt.shader_game.emplace();
+    opt.shader_game->mode = 2;
+    opt.shader_game->has_car = 1;
+    opt.shader_game->track = 0xfedcba98u;
+    opt.shader_game->speed = 120;
+    opt.shader_game->brake = 0.5f;
+    opt.shader_game->car = translate({3, 0, 0});
     CHECK(load({depth, {"test", (dir / "context.glsl").string(), {}}}));
     draw();
-    opt.shader_game = {};
+    opt.shader_game.emplace();
     CHECK(write_text(dir / "history.glsl", R"(
         void main() {
             gt_out = gt_input(gt_uv);
@@ -287,10 +300,10 @@ TEST(mod_shader_gpu_depth) {
     CHECK(!load({history})); // higher bindings do not request depth
     CHECK(load({depth, history}));
     draw();
-    opt.shader_game.brake = 1;
+    opt.shader_game->brake = 1;
     draw();
     ++opt.shader_cut;
-    opt.shader_game.brake = 0;
+    opt.shader_game->brake = 0;
     draw();
     CHECK(write_text(dir / "adapt.glsl", R"(
         void main() { gt_out = gt_state() + vec4(0.25); }
@@ -303,13 +316,16 @@ TEST(mod_shader_gpu_depth) {
     )"));
     ModShaderPass adapt{"test", (dir / "adapt.glsl").string(), {}};
     adapt.state = true;
+    CHECK(!load({adapt, copy}));
+    CHECK(!ctx->mod_shaders()->needs_continuity());
+    CHECK(ctx->mod_shaders()->view_inputs() == 0);
     CHECK(load({adapt, depth, {"test", (dir / "read.glsl").string(), {}}}));
     for (float expected : {0.25f, 0.5f, 0.75f}) {
-        opt.shader_game.brake = expected;
+        opt.shader_game->brake = expected;
         draw();
     }
     ++opt.shader_cut;
-    opt.shader_game.brake = 0.25f;
+    opt.shader_game->brake = 0.25f;
     draw();
     auto small = copy;
     small.divisor = 4;

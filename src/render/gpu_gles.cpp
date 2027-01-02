@@ -1645,7 +1645,11 @@ void gt3r_gl_DrawGPUIndexedPrimitives(SDL_GPURenderPass* pass, Uint32 num_indice
     d.ib = pass->ib;
     d.ib_offset = pass->ib_offset;
     d.ib_type = pass->ib_type;
-    for (int i = 0; i < kTextureSlots; ++i) d.tex[i] = pass->tex[i], d.tex_target[i] = pass->tex_target[i], d.smp[i] = pass->smp[i];
+    for (Uint32 i = 0; i < pass->pipe->fs_samplers; ++i) {
+        d.tex[i] = pass->tex[i];
+        d.tex_target[i] = pass->tex_target[i];
+        d.smp[i] = pass->smp[i];
+    }
     for (int st = 0; st < 2; ++st) {
         const Uint32 n = st == 0 ? pass->pipe->vs_ubos : pass->pipe->fs_ubos;
         for (Uint32 k = 0; k < n; ++k) {
