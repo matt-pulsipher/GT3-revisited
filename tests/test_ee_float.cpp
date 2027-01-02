@@ -273,7 +273,7 @@ TEST(ee_float_digits_match_reference) {
         u32 x = (rng() & kM) | kTop, y = (rng() & kM) | kTop;
         if (i % 4 == 1) y &= 0xFFFFFFu << (rng() % 24) | kTop;
         if (i % 4 == 2) x &= 0xFFFFFFu << (rng() % 24) | kTop;
-        if (i % 4 == 3) x = std::min((reference::product(x, y) + rng() % 3) | kTop, kTop | kM); // (next to a multiple of y)
+        if (i % 4 == 3) x = std::min<u32>((reference::product(x, y) + rng() % 3) | kTop, kTop | kM); // (next to a multiple of y)
         const u32 a = kOne | (x & kM), b = kOne | (y & kM);
         bad += (ee::mul(a, b) & kM) != (reference::product(x, y) & kM);
         if ((u64(x) << 24) % y != 0) bad += (ee::div(a, b) & kM) != (reference::srt_quotient(x, y) & kM); // (an exact one is chopped)
