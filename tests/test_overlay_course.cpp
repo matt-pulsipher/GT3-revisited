@@ -204,7 +204,7 @@ TEST(overlay_course_data_online_policy) {
 
 TEST(overlay_course_map_example) {
     Mods m;
-    std::filesystem::copy(std::filesystem::path(GT3R_SOURCE_DIR) / "examples/mods/course_map", m.root / "course_map",
+    std::filesystem::copy(test::source_dir() / "examples/mods/course_map", m.root / "course_map",
                           std::filesystem::copy_options::recursive);
     m.allow("course_map");
     for (const float length : {2000.f, 25000.f}) {

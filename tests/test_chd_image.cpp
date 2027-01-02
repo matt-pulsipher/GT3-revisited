@@ -17,11 +17,13 @@ Bytes pattern() {
     return b;
 }
 
-std::string fixture(const char* name) {
-    const auto path = std::filesystem::path(GT3R_SOURCE_DIR) / "tests" / "data" / name;
+std::filesystem::path fixture_path(const char* name) {
+    const auto path = test::source_dir() / "tests" / "data" / name;
     if (!std::filesystem::exists(path)) SKIP("CHD fixture missing; run tests/data/make_chd_fixtures.sh");
-    return path.string();
+    return path;
 }
+
+std::string fixture(const char* name) { return test::utf8_path(fixture_path(name)); }
 
 // The FormatError message `fn` throws, "" when it does not throw.
 std::string error_of(const std::function<void()>& fn) {
@@ -133,15 +135,15 @@ TEST(chd_file_system_layouts) {
 
 // Disc::open tells a CHD by its header, whatever the name (an Android content:// URI often has no extension).
 TEST(chd_found_by_content) {
-    const std::string chd = test::temp_path("disc.iso").string();
-    std::filesystem::copy_file(fixture("synthetic-fs-dvd.chd"), chd);
-    CHECK(ChdImage::is_chd(*File::open(chd)));
-    CHECK(error_of([&] { Disc::open(chd); }) == kNotGt3);
+    const std::filesystem::path chd = test::temp_path("disc.iso");
+    std::filesystem::copy_file(fixture_path("synthetic-fs-dvd.chd"), chd);
+    CHECK(ChdImage::is_chd(*File::open(test::utf8_path(chd))));
+    CHECK(error_of([&] { Disc::open(test::utf8_path(chd)); }) == kNotGt3);
 
-    const std::string iso = test::temp_path("plain.chd").string();
-    CHECK(write_host_file(iso, ChdImage::open(File::open(chd))->read_at(0, 37 * 2048)));
-    CHECK(!ChdImage::is_chd(*File::open(iso)));
-    CHECK(error_of([&] { Disc::open(iso); }) == kNotGt3);
+    const std::filesystem::path iso = test::temp_path("plain.chd");
+    CHECK(write_host_file(test::utf8_path(iso), ChdImage::open(File::open(test::utf8_path(chd)))->read_at(0, 37 * 2048)));
+    CHECK(!ChdImage::is_chd(*File::open(test::utf8_path(iso))));
+    CHECK(error_of([&] { Disc::open(test::utf8_path(iso)); }) == kNotGt3);
 }
 
 TEST(chd_not_a_disc_image) {
