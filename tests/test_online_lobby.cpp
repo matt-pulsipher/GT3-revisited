@@ -11,6 +11,7 @@
 #include "vfs/vfs.h"
 #include "net/discovery.h"
 #include "net/rendezvous.h"
+#include "net/relay_server.h"
 #include "net/session.h"
 #include "net/socket.h"
 
@@ -95,13 +96,16 @@ TEST(online_lobby_start_page) {
         ui.set_layout(640, 360, {0, 0, 640, 360}, true);
         side.lobby_render(ui);
     }
-    // The header holds Back. Session controls are on the left, the player,
-    // relay and both game-specific settings on the right.
+    // Back, the server, public races and both private session actions fit alongside Driver.
     CHECK(side.lobby_clickable(35, 22));
     CHECK(side.lobby_clickable(100, 90));
-    CHECK(side.lobby_clickable(460, 90 + 2 * 46));
-    CHECK(side.lobby_clickable(460, 90 + 3 * 46));
-    CHECK(!side.lobby_clickable(460, 90 + 4 * 46));
+    CHECK(side.lobby_clickable(460, 90));
+    CHECK(side.lobby_clickable(100, 136));
+    CHECK(side.lobby_clickable(100, 182));
+    CHECK(side.lobby_clickable(100, 225));
+    CHECK(!side.lobby_clickable(100, 270));
+    CHECK(side.lobby_clickable(460, 136)); // Join by address
+    CHECK(side.lobby_clickable(460, 230)); // Player name
 }
 
 TEST(online_lobby_remembers) {
@@ -162,25 +166,144 @@ TEST(online_lobby_saved_servers) {
     TestSide side("club.example");
     MenuInput m;
     auto press = [&](PadButton b) { lobby_frame(side, m, b); };
-    for (int i = 0; i < 5; ++i) press(PadButton::Down);
-    press(PadButton::Cross); // Relay server, initially the legacy custom address
+    press(PadButton::Up); // Community servers
+    press(PadButton::Cross); // opens on the saved club
     press(PadButton::Up);
-    press(PadButton::Up);
+    press(PadButton::Up); // Official
     press(PadButton::Cross);
     CHECK(side.cfg.get("online", "server") == "gt3r.gameversions.com");
     CHECK(side.cfg.get("community_servers", "server") == "club.example");
-    press(PadButton::Cross);
+    press(PadButton::Up); // confirming returned to Create session
+    press(PadButton::Up); // Community servers
+    press(PadButton::Cross); // reopen on Official
     press(PadButton::Down);
     press(PadButton::Down);
     press(PadButton::Cross);
     CHECK(side.cfg.get("online", "server") == "club.example");
+    press(PadButton::Up); // confirming returned to Public races
     press(PadButton::Cross);
+    press(PadButton::Down); // Add server
     press(PadButton::Down);
+    press(PadButton::Cross); // Remove selected server
     press(PadButton::Down);
-    press(PadButton::Cross); // Remove server
     press(PadButton::Cross);
     CHECK(side.cfg.get("online", "server") == "gt3r.gameversions.com");
     CHECK(!side.cfg.get("community_servers", "server"));
+}
+
+TEST(online_lobby_public_race) {
+    net::online().close();
+    net::RelayServer relay;
+    relay.set_community("Weekend Club");
+    if (!relay.open(0)) SKIP("no UDP sockets here");
+    const auto address = "127.0.0.1:" + std::to_string(relay.port());
+    net::Session host;
+    CHECK(host.host_via(address, "Host", "a", 0));
+    net::Settings settings;
+    settings.course = "one";
+    host.set_settings(settings);
+    struct Side : TestSide {
+        using TestSide::TestSide;
+        using OnlineLobby::load_lobby_config;
+    } side("127.0.0.1:7650");
+    side.cfg.set("community_servers", "server", address);
+    side.cfg.set("online", "code", "ABCD2345");
+    side.load_lobby_config("two");
+    MenuInput m;
+    lobby_frame(side, m, PadButton::Up);
+    lobby_frame(side, m, PadButton::Cross); // saved servers, on the old club
+    lobby_frame(side, m, PadButton::Up); // highlight another saved server
+    CHECK(side.cfg.get("online", "server") == "127.0.0.1:7650");
+    lobby_frame(side, m, PadButton::Cross);
+    CHECK(side.cfg.get("online", "server") == address && side.code().empty());
+    side.load_lobby_config("two"); // same choice when the lobby reopens
+    const auto until = [&](auto ready) {
+        for (int i = 0; i < 2000; ++i) {
+            host.poll();
+            relay.step(0);
+            lobby_frame(side, m);
+            if (ready()) return true;
+            SDL_Delay(2);
+        }
+        return false;
+    };
+    CHECK(until([&] { return !host.code().empty(); }));
+    host.list_publicly(true, 6);
+    CHECK(until([&] { return side.cfg.get("community_names", "server") == address + " Weekend Club"; }));
+    lobby_frame(side, m, PadButton::Cross); // Public races from Online battle
+    lobby_frame(side, m, PadButton::Triangle); // back to the same row
+    lobby_frame(side, m, PadButton::Cross);
+    lobby_frame(side, m, PadButton::Cross); // no intervening picker
+    CHECK(until([&] { return net::online().joined(); }));
+    CHECK(net::online().session_code().empty());
+    CHECK(side.page() == OnlineLobby::kPageLobby);
+    CHECK(net::online().server_text() == address);
+    net::online().close();
+    lobby_frame(side, m); // disconnected back to Public races
+    lobby_frame(side, m, PadButton::Triangle); // Online battle
+    lobby_frame(side, m, PadButton::Down);
+    lobby_frame(side, m, PadButton::Cross); // Create session
+    CHECK(net::online().is_host() && net::online().server_text() == address);
+    CHECK(side.cfg.get("online", "server") == address);
+    net::online().close();
+    lobby_frame(side, m);
+    lobby_frame(side, m, PadButton::Down);
+    lobby_frame(side, m, PadButton::Cross); // Join with code
+    SDL_Event e{};
+    e.type = SDL_EVENT_TEXT_INPUT;
+    e.text.text = host.code().c_str();
+    side.lobby_event(m, e);
+    lobby_frame(side, m, PadButton::Start);
+    CHECK(until([&] { return net::online().joined(); }));
+    CHECK(net::online().session_code() == host.code() && net::online().server_text() == address);
+    net::online().close();
+}
+
+TEST(online_lobby_paste_invitation) {
+    net::online().close();
+    net::RelayServer relay;
+    relay.set_community("Private Club");
+    const auto dir = test::temp_dir("lobby_invitation");
+    const std::string invite = "A8CMZP3NQ6";
+    net::CommunityRules rules;
+    std::string error;
+    CHECK(net::CommunityRules::parse("mods=on\nmembership=invite\ninvite=" + invite, rules, error));
+    CHECK(rules.load_claims(dir / "claims", error));
+    CHECK(relay.apply_rules(rules));
+    if (!relay.open(0)) SKIP("no UDP sockets here");
+    struct Side : TestSide {
+        using TestSide::TestSide;
+        int pastes = 0;
+        std::string data;
+        std::string community_data_dir() const override { return data; }
+        std::string paste_session_text() override {
+            return ++pastes == 1 ? "ABCD-2345" : " a8cmz-P3n q6 ";
+        }
+    } side("127.0.0.1:" + std::to_string(relay.port()));
+    side.data = dir.string();
+    MenuInput m;
+    auto until = [&](auto ready) {
+        for (int i = 0; i < 1500; ++i) {
+            relay.step(0);
+            lobby_frame(side, m);
+            if (ready()) return true;
+            SDL_Delay(2);
+        }
+        return false;
+    };
+    CHECK(until([&] { return side.cfg.get("community_names", "server").has_value(); }));
+    lobby_frame(side, m, PadButton::Down); // Membership
+    lobby_frame(side, m, PadButton::Cross);
+    lobby_frame(side, m, PadButton::Down); // Paste invitation
+    CHECK(side.pastes == 0);
+    lobby_frame(side, m, PadButton::Cross);
+    CHECK(side.pastes == 1 && side.status_text() == "Invalid invitation");
+    const auto claim = dir / "claims" / net::invite_label(invite);
+    CHECK(!std::filesystem::exists(claim));
+    lobby_frame(side, m, PadButton::Cross);
+    CHECK(side.pastes == 2);
+    CHECK(until([&] { return std::filesystem::exists(claim) && side.status_text().empty(); }));
+    std::filesystem::remove_all(dir);
 }
 
 TEST(online_lobby_required_course) {
@@ -1011,7 +1134,7 @@ TEST(online_lobby_slow_name_from_discord) {
 }
 
 TEST(online_lobby_lan) {
-    // A lobby of the local network is a row of the start page after the relay server; Cross joins it by its address.
+    // A lobby of the local network is a row of the start page after direct connections; Cross joins it by its address.
     net::online().close();
     net::DiscoveryWire wire;
     wire.port = 47660; // (the test's own ports: a game running on this machine is not heard)
@@ -1037,18 +1160,21 @@ TEST(online_lobby_lan) {
     if (!renderer) return;
     const auto session_rows = [&](int count) {
         Ui ui(renderer);
-        ui.set_layout(640, 360, {0, 0, 640, 360}, true);
+        ui.set_layout(960, 540, {0, 0, 960, 540}, true);
         side.lobby_render(ui);
-        return side.lobby_clickable(100, 90 + float(count - 1) * 46) && !side.lobby_clickable(100, 90 + float(count) * 46);
+        const float y = ui.header_height() + 3 * 29 + 5.5f * ui.row_height();
+        return side.lobby_clickable(620, y) == (count == 6) && !side.lobby_clickable(620, y + ui.row_height());
     };
     lobby_frame(side, m);
-    CHECK(session_rows(4));
-    for (int k = 0; k < 7; ++k) lobby_frame(side, m, PadButton::Down); // the side's second row
+    CHECK(session_rows(5));
+    lobby_frame(side, m, PadButton::Up);
+    lobby_frame(side, m, PadButton::Up);
+    lobby_frame(side, m, PadButton::Up); // second driving aid
     bool listed = false;
     for (int t = 0; t < 2000 && !listed; t += 5) {
         host.poll(ours), other.poll(foreign);
         lobby_frame(side, m);
-        listed = session_rows(5); // the other disc's is not listed
+        listed = session_rows(6); // the other disc's is not listed
         SDL_Delay(5);
     }
     CHECK(listed);
@@ -1067,40 +1193,40 @@ TEST(online_lobby_lan) {
     lobby_frame(side, m);
     CHECK(side.left == 1);
     lobby_frame(side, m);
-    CHECK(session_rows(4));
+    CHECK(session_rows(5));
     // A room appears between pressing and releasing the second driving aid.
     // The new row must not take its action or shift the selection.
-    e.tfinger.x = 460;
-    e.tfinger.y = 90 + 3 * 46;
+    e.tfinger.x = 620;
+    e.tfinger.y = 90 + 4 * 46 + 29;
     e.type = SDL_EVENT_FINGER_DOWN;
     side.lobby_event(m, e);
     lobby_frame(side, m);
     side.network->disc = "disc-a";
     lobby_frame(side, m);
-    CHECK(session_rows(4));
+    CHECK(session_rows(5));
     e.type = SDL_EVENT_FINGER_UP;
     side.lobby_event(m, e);
     lobby_frame(side, m);
     CHECK(side.last == 8);
     lobby_frame(side, m);
-    CHECK(session_rows(5));
+    CHECK(session_rows(6));
     // The cursor stayed on the side's second row.
     const int before = side.start_actions;
     lobby_frame(side, m, PadButton::Cross);
     CHECK(side.start_actions == before + 1 && side.last == 8);
     // The selected host disappears before confirmation. Never join a stale
     // address or a different host now occupying that row.
-    lobby_frame(side, m, PadButton::Up), lobby_frame(side, m, PadButton::Up);
+    for (int i = 0; i < 3; ++i) lobby_frame(side, m, PadButton::Up);
     side.network->disc = "no matches";
     lobby_frame(side, m, PadButton::Cross);
     CHECK(!net::online().active() && side.page() == OnlineLobby::kPageStart);
     lobby_frame(side, m);
-    CHECK(session_rows(4));
+    CHECK(session_rows(5));
     side.network->disc = "disc-a";
     lobby_frame(side, m);
-    CHECK(session_rows(5));
-    // Focus fell back to Join by address. The returned host is three steps down.
-    for (int i = 0; i < 3; ++i) lobby_frame(side, m, PadButton::Down);
+    CHECK(session_rows(6));
+    // Focus fell back to Join by address. The returned host is one step down.
+    lobby_frame(side, m, PadButton::Down);
     lobby_frame(side, m, PadButton::Cross);
     net::Session& ns = net::online();
     CHECK(side.start_actions == before + 1); // (the lobby's row, not the side's)

@@ -498,7 +498,7 @@ bool RelayServer::admit(const Address& from, Reader tail, ByteSpan packet, Membe
     if (proof.player != id) return deny("membership revoked, contact the operator");
     using Access = CommunityRules::Access;
     if (!result) return deny(rules_->access == Access::Approval ?
-        "request membership on the Community Servers screen" : "enter a membership invitation on the Community Servers screen");
+        "request membership in Online battle" : "enter an invitation in Online battle");
     if (proof.apply) {
         if (!applications_.take(5, 10, now)) return deny("too many membership requests, try later");
         if (rules_->access == Access::Invite) {
@@ -506,7 +506,7 @@ bool RelayServer::admit(const Address& from, Reader tail, ByteSpan packet, Membe
             log("community admitted player=" + std::to_string(id) + " invitation=" + proof.ticket);
             return true;
         }
-        log("community application player=" + std::to_string(id));
+        log("community application player=" + std::to_string(id) + " request=" + application_reference(id));
     }
     *result |= kLocked; // identify the club and its admission mode, withhold rooms
     return true;

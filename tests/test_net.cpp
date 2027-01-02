@@ -4812,6 +4812,7 @@ TEST(community_approval_and_revocation) {
     browser.apply();
     refresh();
     CHECK(browser.locked && logs.find("application player=" + std::to_string(two->player())) != std::string::npos);
+    CHECK(logs.find("request=" + net::application_reference(two->player())) != std::string::npos);
     rules.members.insert(two->player());
     CHECK(relay.apply_rules(rules));
     browser.page(0);
@@ -4845,13 +4846,14 @@ TEST(community_invitation_survives_restart) {
     auto dir = test::temp_dir("community-members");
     std::filesystem::remove_all(dir);
     auto one = net::CommunityIdentity::generate(), two = net::CommunityIdentity::generate();
-    const std::string code = "abcdef0123456789abcdef0123456789";
+    const std::string code = "A8CMZP3NQ6";
     for (bool restart : {false, true}) {
         net::RelayServer relay;
         relay.set_community("League");
         std::string error;
         net::CommunityRules rules;
-        CHECK(!net::CommunityRules::parse("mods=on\ninvite=hello", rules, error));
+        for (const auto* invalid : {"hello", "ABCDEF23", "ABCDEF2340", "abcdef0123456789abcdef0123456789"})
+            CHECK(!net::CommunityRules::parse(std::string("mods=on\ninvite=") + invalid, rules, error));
         CHECK(net::CommunityRules::parse("mods=on\nmembership=invite\ninvite=" + code, rules, error));
         CHECK(rules.load_claims(dir, error));
         CHECK(rules.allows(one->player()) == restart && !rules.allows(two->player()));
@@ -4867,7 +4869,7 @@ TEST(community_invitation_survives_restart) {
         refresh();
         CHECK(browser.invite_only && browser.locked != restart);
         if (!restart) {
-            browser.apply(std::string(32, '0'));
+            browser.apply(std::string(10, '2'));
             refresh();
             CHECK(!browser.error.empty() && browser.locked);
             browser.apply(code);

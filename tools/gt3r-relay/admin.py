@@ -63,6 +63,11 @@ def reload_rules():
     raise SystemExit("No reload confirmation. Check the relay log before retrying.")
 
 
+def invitation_code():
+    alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+    return "".join(secrets.choice(alphabet) for _ in range(10))
+
+
 def invitation_label(code):
     return hashlib.blake2b(code.encode(), digest_size=16).hexdigest()
 
@@ -212,7 +217,7 @@ def main():
     elif action == "invite":
         if mode != "invite":
             parser.error("set membership = invite and reload before issuing invitations")
-        code = secrets.token_hex(16)
+        code = invitation_code()
         lines.append(f"invite = {code}")
     elif action == "approve":
         if mode != "approval":
@@ -239,7 +244,7 @@ def main():
             replace(path, original)
     if action == "invite":
         print(f"Invitation label {invitation_label(code)}")
-        print(f"Share this code privately {code}")
+        print(f"Share this code privately {code[:5]}-{code[5:]}")
 
 
 if __name__ == "__main__":

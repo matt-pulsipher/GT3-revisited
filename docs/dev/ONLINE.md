@@ -561,7 +561,7 @@ a client declaration. Forwarded game traffic uses the existing protocol.
 
 A locked Directory response advertises the policy with no race entries. Only an explicit Browse
 application logs a request or redeems a ticket. The invitation label is the 16-byte BLAKE2b digest of the
-32 lowercase ASCII hex characters. A keyed BLAKE2b proof covers the packet through the label, including
+ten uppercase ASCII letters and digits (alphabet `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`). A keyed BLAKE2b proof covers the packet through the label, including
 the applicant's public key. The code stays off the wire. Claims persist across restarts.
 Directory flags advertise `kLink` on relays with membership storage. Link carries an issue or redeem
 action, a temporary public key, the game tag and the usual signed admission profile. The client
