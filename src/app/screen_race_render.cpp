@@ -34,7 +34,14 @@ void RaceScreen::shader_game(render::DrawOptions& opt, bool p2) const {
     auto& game = opt.shader_game;
     game.mode = replaying_ || demo_ ? 2 : 1;
     game.photo = photo_.has_value();
-    game.camera = float((p2 ? camera2_ : camera_).mode());
+    const auto& camera = p2 ? camera2_ : camera_;
+    game.camera = float(camera.mode());
+    const auto shot = camera.shot();
+    // Include snaps (seek, restart and respawn) even if the same camera stays selected.
+    opt.shader_cut = u64(camera.snaps());
+    for (int part : {int(shot.mode), shot.tv, shot.record, shot.serial, int(shot.intro), int(shot.back),
+                     shot.custom, replay_focus_, int(game.mode), int(game.photo), int(scrubber_.picture_held())})
+        opt.shader_cut = opt.shader_cut * 16777619u ^ u32(part);
     if (size_t(course_sel_) < courses_.size()) {
         game.track = 2166136261u;
         for (char ch : courses_[size_t(course_sel_)].label) game.track = (game.track ^ u8(ch)) * 16777619u;

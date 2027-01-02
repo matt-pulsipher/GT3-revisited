@@ -640,6 +640,7 @@ void View3D::release_target() {
         if (*t) SDL_ReleaseGPUTexture(dev, *t);
         *t = nullptr;
     }
+    mod_history_.release(dev);
     mod_depth_ = {};
     depth_sampleable_ = false;
     shown_ = nullptr;
@@ -805,6 +806,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         return;
     }
     mods_this_draw_ = mods_wanted(opt);
+    if (!mods_this_draw_ && !mod_history_.images.empty()) mod_history_.release(ctx_.device());
     if (mods_this_draw_) {
         mod_view_ = {opt.shader_game, view, proj, inverse(proj * view), {eye.x, eye.y, eye.z, 1}};
         mod_view_.game.mirror = opt.mirrored;
@@ -1175,7 +1177,7 @@ void View3D::present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOp
                          : opt.clear[3] < 1 ? ModShaders::Alpha::Coverage : ModShaders::Alpha::Ignore;
         if (ensure_mod_target(renderer, mod_a_, mod_a_wrapper_) &&
             (mods.chain_size() < 2 || ensure_mod_target(renderer, mod_b_, mod_b_wrapper_)))
-            if (SDL_GPUTexture* out = mods.encode(cmd, color_, mod_a_, mod_b_, pw, ph, width_, height_, cycle, alpha, mod_depth_, mod_view_)) {
+            if (SDL_GPUTexture* out = mods.encode(cmd, color_, mod_a_, mod_b_, pw, ph, width_, height_, cycle, alpha, mod_depth_, mod_view_, mod_history_, opt.shader_cut)) {
                 picture = out;
                 shown = out == mod_a_ ? mod_a_wrapper_ : mod_b_wrapper_;
                 SDL_SetTextureScaleMode(shown, opt.nearest ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);

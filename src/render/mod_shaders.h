@@ -47,6 +47,18 @@ struct ModShaderView {
     float eye[4]{};
 };
 
+// Per View3D. Two banks keep a repeated draw in one frame from feeding itself.
+struct ModShaderHistory {
+    struct Pair {
+        SDL_GPUTexture* bank[2]{};
+        u64 written[2]{~0ull, ~0ull};
+    };
+    std::vector<Pair> images;
+    u64 generation = 0, cut = 0;
+    int width = 0, height = 0;
+    void release(SDL_GPUDevice* device);
+};
+
 // The uniforms of a pass (the prelude's GtModUniforms).
 struct ModShaderUniforms {
     float size[4];      // picture width, height, 1 / width, 1 / height (pixels)
@@ -57,6 +69,7 @@ struct ModShaderUniforms {
     float input[4]; // input size and reciprocal
     float output[4]; // viewport size and reciprocal
     ModShaderView context;
+    float availability[4];
 };
 
 class ModShaders {
@@ -87,11 +100,13 @@ public:
     // targets. Call only when ready().
     enum class Alpha { Ignore = 0, Coverage = 1, Transmission = 2 };
     SDL_GPUTexture* encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src, SDL_GPUTexture* a, SDL_GPUTexture* b, int w,
-                           int h, int tex_w, int tex_h, bool cycle, Alpha alpha, const ModShaderDepth& depth, const ModShaderView& context);
+                           int h, int tex_w, int tex_h, bool cycle, Alpha alpha, const ModShaderDepth& depth, const ModShaderView& context,
+                                   ModShaderHistory& history, u64 cut);
 
 private:
     struct Pass {
         ModShaderPass source;
+        int history = -1;
         CompiledShader compiled;
         SDL_GPUShader* fs = nullptr;
         SDL_GPUGraphicsPipeline* pipeline = nullptr;
@@ -110,6 +125,9 @@ private:
     bool objects_ = false;              // OpenGL ES: created on the main thread
     CompiledShader vs_code_;
     bool needs_depth_ = false;
+    u64 generation_ = 0;
+    int history_count_ = 0;
+    int scene_history_ = -1;
     SDL_GPUSampler* nearest_ = nullptr;
     SDL_GPUShader* vs_ = nullptr;
     SDL_GPUBuffer* indices_ = nullptr;
