@@ -4817,6 +4817,16 @@ TEST(community_approval_and_revocation) {
     CHECK(guest.join_code(server, "", "Two", "b", 0, nullptr, {}, listing));
     guest.set_profile(two, false);
     CHECK(wait([&] { return guest.my_id() == 1 && logs.find("slot=1") != std::string::npos; }));
+    rules.revoked_keys.insert(two->player());
+    CHECK(relay.apply_rules(rules));
+    CHECK(wait([&] { return !guest.active() && host.players().size() == 1; }));
+    CHECK(host.active() && rules.allows(two->player()));
+    rules.revoked_keys.clear();
+    CHECK(relay.apply_rules(rules));
+    logs.clear();
+    CHECK(guest.join_code(server, host.code(), "Two", "b", 0));
+    guest.set_profile(two, false);
+    CHECK(wait([&] { return guest.my_id() == 1 && logs.find("slot=1") != std::string::npos; }));
     rules.members.erase(two->player());
     CHECK(relay.apply_rules(rules));
     CHECK(wait([&] { return !guest.active() && host.players().size() == 1; }));

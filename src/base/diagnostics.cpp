@@ -88,13 +88,15 @@ std::string identifier(const std::string& value) {
 } // namespace
 
 Diagnostics::Diagnostics(std::string data, const IniDocument& config, const Vfs* vfs,
-                         const std::string& serial, const std::string& version) : data_(std::move(data)) {
+                         const std::string& serial, const std::string& version, const std::string& app_revision) : data_(std::move(data)) {
     auto add = [&](const char* name, const std::string& text) {
         reports_.emplace_back(name, Bytes(text.begin(), text.end()));
     };
     const auto& build = build_info();
     std::ostringstream report;
-    report << app_identity().name << " " << app_identity().version << "\n" << build.source.revision_text()
+    report << app_identity().name << " " << app_identity().version << "\n";
+    if (!app_revision.empty()) report << app_revision << "\nBase ";
+    report << build.source.revision_text()
            << "\n" << build.configuration << " " << build.platform << " " << build.compiler << "\n";
     if (build.has_engine) report << "Engine " << build.engine.revision_text() << "\n";
     report << "Disc " << (serial.empty() ? "none" : identifier(serial) + " v" + identifier(version)) << "\nActive mods\n";

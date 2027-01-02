@@ -11,7 +11,7 @@ class Vfs;
 class Diagnostics {
 public:
     Diagnostics(std::string data, const IniDocument& config, const Vfs* vfs,
-                const std::string& serial, const std::string& version);
+                const std::string& serial, const std::string& version, const std::string& app_revision = {});
     enum class Kind { GT3Save, GT3Replay, GT4Replay, Rider, Ride };
     void scan(std::string folder, Kind kind);
     void add_card(const std::string& game_file, const std::string& label);

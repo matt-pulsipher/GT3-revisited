@@ -1235,7 +1235,7 @@ private:
                 } else {
                     diagnostics_.reset();
                     note_ = "Saved diagnostics/" + path.substr(path.find_last_of('/') + 1);
-                    platform::open_user_folder(a->data_dir() + "diagnostics", a->data_dir());
+                    if (!a->windowless()) platform::open_user_folder(a->data_dir() + "diagnostics", a->data_dir());
                 }
                 note_left_ = 6;
             });
