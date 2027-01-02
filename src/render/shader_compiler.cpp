@@ -112,8 +112,12 @@ CompiledShader compile_glsl(std::string_view prelude, std::string_view body, Sha
             // sampler reachable from main, keeping holes (e.g. a depth-only effect still uses slot 2).
             const auto active = reflect.get_active_interface_variables();
             for (const auto& r : res.sampled_images)
-                if (active.count(r.id))
-                    out.samplers = std::max(out.samplers, 1u + reflect.get_decoration(r.id, spv::DecorationBinding));
+                if (active.count(r.id)) {
+                    const u32 slot = reflect.get_decoration(r.id, spv::DecorationBinding);
+                    if (slot >= 32) return out.error = "sampler binding out of range", out;
+                    out.active_samplers |= 1u << slot;
+                    out.samplers = std::max(out.samplers, 1u + slot);
+                }
             out.uniform_buffers = u32(res.uniform_buffers.size());
         }
         {

@@ -255,6 +255,7 @@ struct DrawOptions {
     // Menu cars opt in even when drawn several times for antialiasing or fading over a page.
     // Other intermediate pictures (e.g. the additive floor mirror) stay out of the shader chain.
     enum class ShaderMods : u8 { Off, Opaque, MenuCar };
+    u64 shader_cut = 0;
     ModShaderGame shader_game;
     ShaderMods mod_shaders = ShaderMods::Opaque;
     bool allows_mod_shaders() const {
@@ -895,6 +896,7 @@ private:
     bool mods_this_draw_ = false;
     SDL_GPUTexture *mod_a_ = nullptr, *mod_b_ = nullptr;
     SDL_Texture *mod_a_wrapper_ = nullptr, *mod_b_wrapper_ = nullptr;
+    ModShaderHistory mod_history_;
     ModShaderView mod_view_;
     ModShaderDepth mod_depth_; // this picture's depth, also used when showing a photo again
     SDL_GPUTexture* mod_depth_target_ = nullptr; // one sample when the scene has MSAA

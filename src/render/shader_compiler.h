@@ -25,6 +25,7 @@ struct CompiledShader {
     std::string gles;        // GLSL ES 3.00
     std::string gles_blocks;   // uniform block names in binding order, comma separated
     std::string gles_samplers; // sampler names in binding order, comma separated
+    u32 active_samplers = 0; // bit per reachable binding, independent of gaps
     u32 samplers = 0, uniform_buffers = 0;
     // Why it did not compile: the compiler's messages, with the lines of `body` (compile_glsl)
     // numbered from 1. Empty when it compiled.

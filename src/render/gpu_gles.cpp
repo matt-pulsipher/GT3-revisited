@@ -137,7 +137,8 @@ bool load_gl() {
 
 namespace {
 
-constexpr int kSlots = 4;              // uniform buffers per stage; fragment samplers
+constexpr int kSlots = 4;              // uniform buffers per stage
+constexpr int kTextureSlots = 8;       // fragment samplers, including optional mod inputs
 constexpr GLuint kFragmentUboBase = 4; // uniform binding points: vertex 0..3, fragment 4..7
 
 std::vector<std::string> split_names(const char* s) {
@@ -453,9 +454,9 @@ struct DrawRec {
     GLuint ib;
     Uint32 ib_offset;
     GLenum ib_type;
-    GLuint tex[kSlots];
-    GLenum tex_target[kSlots];
-    GLuint smp[kSlots];
+    GLuint tex[kTextureSlots];
+    GLenum tex_target[kTextureSlots];
+    GLuint smp[kTextureSlots];
     Uint32 ubo_offset[2][kSlots];
     Uint32 ubo_size[2][kSlots];
     Uint32 count, first_index, instances;
@@ -480,9 +481,9 @@ struct SDL_GPURenderPass {
     GLuint ib = 0;
     Uint32 ib_offset = 0;
     GLenum ib_type = GL_UNSIGNED_INT;
-    GLuint tex[kSlots] = {};
-    GLenum tex_target[kSlots] = {};
-    GLuint smp[kSlots] = {};
+    GLuint tex[kTextureSlots] = {};
+    GLenum tex_target[kTextureSlots] = {};
+    GLuint smp[kTextureSlots] = {};
     std::vector<DrawRec> draws;
     GLint vp[4] = {0, 0, 0, 0}, sc[4] = {0, 0, -1, -1}; // SDL_SetGPUViewport / SDL_SetGPUScissor
 };
@@ -549,8 +550,8 @@ struct ReplayState {
     const std::vector<VertexAttr>* attrs = nullptr; // (its pipeline's: the pitch with it)
     Uint32 enabled_attribs = 0;
     GLuint ib = ~0u;
-    GLuint tex[kSlots] = {~0u, ~0u, ~0u, ~0u};
-    GLuint smp[kSlots] = {~0u, ~0u, ~0u, ~0u};
+    GLuint tex[kTextureSlots] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u};
+    GLuint smp[kTextureSlots] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u};
     Uint32 ubo_offset[2][kSlots], ubo_size[2][kSlots];
     GLint vp[4] = {-1, -1, -1, -1}, sc[4] = {-1, -1, -1, -1};
     int scissor = 0; // run_pass turned it off
@@ -624,7 +625,7 @@ void replay(SDL_GPUDevice* dev, const std::vector<DrawRec>& draws, GLsizei w, GL
         }
         if (s.ib != d.ib) glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s.ib = d.ib);
 
-        for (Uint32 i = 0; i < p->fs_samplers && i < kSlots; ++i) {
+        for (Uint32 i = 0; i < p->fs_samplers && i < kTextureSlots; ++i) {
             if (s.tex[i] != d.tex[i]) {
                 glActiveTexture(GL_TEXTURE0 + i);
                 glBindTexture(d.tex_target[i] ? d.tex_target[i] : GL_TEXTURE_2D, s.tex[i] = d.tex[i]);
@@ -669,7 +670,7 @@ void replay(SDL_GPUDevice* dev, const std::vector<DrawRec>& draws, GLsizei w, GL
     glBindVertexArray(0);
     if (s.alpha_coverage == 1) glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE); // (not for SDL's own drawing after)
     glBindBuffer(GL_ARRAY_BUFFER, 0); // SDL's GLES2 renderer draws its vertices from client memory
-    for (GLuint i = 0; i < kSlots; ++i) {
+    for (GLuint i = 0; i < kTextureSlots; ++i) {
         if (s.smp[i] != ~0u && s.smp[i] != 0) glBindSampler(i, 0);
         if (s.tex[i] != ~0u && i > 0) { // unit 0: SDL rebinds its own texture
             glActiveTexture(GL_TEXTURE0 + i);
@@ -1223,7 +1224,7 @@ SDL_GPUGraphicsPipeline* gt3r_gl_CreateGPUGraphicsPipeline(SDL_GPUDevice* device
     }
     p->vs_ubos = std::min<Uint32>(info->vertex_shader->num_uniform_buffers, kSlots);
     p->fs_ubos = std::min<Uint32>(info->fragment_shader->num_uniform_buffers, kSlots);
-    p->fs_samplers = std::min<Uint32>(info->fragment_shader->num_samplers, kSlots);
+    p->fs_samplers = std::min<Uint32>(info->fragment_shader->num_samplers, kTextureSlots);
     return p;
 }
 
@@ -1555,7 +1556,7 @@ SDL_GPURenderPass* gt3r_gl_BeginGPURenderPass(SDL_GPUCommandBuffer* cmd, const S
     p.pipe = nullptr;
     p.vb = p.ib = 0;
     p.vb_offset = p.ib_offset = 0;
-    for (int i = 0; i < kSlots; ++i) p.tex[i] = p.smp[i] = 0, p.tex_target[i] = 0;
+    for (int i = 0; i < kTextureSlots; ++i) p.tex[i] = p.smp[i] = 0, p.tex_target[i] = 0;
     p.draws.clear();
     p.vp[2] = 0, p.sc[2] = -1; // a pass starts with the whole target
     cmd->arena.clear();
@@ -1596,7 +1597,7 @@ void gt3r_gl_BindGPUFragmentSamplers(SDL_GPURenderPass* pass, Uint32 first_slot,
                                      Uint32 n) {
     if (!g_device) return SDL_BindGPUFragmentSamplers(pass, first_slot, b, n);
     if (!pass || !b) return;
-    for (Uint32 i = 0; i < n && first_slot + i < kSlots; ++i) {
+    for (Uint32 i = 0; i < n && first_slot + i < kTextureSlots; ++i) {
         const Uint32 k = first_slot + i;
         SDL_GPUTexture* t = b[i].texture;
         pass->tex[k] = t ? t->tex : 0;
@@ -1644,7 +1645,7 @@ void gt3r_gl_DrawGPUIndexedPrimitives(SDL_GPURenderPass* pass, Uint32 num_indice
     d.ib = pass->ib;
     d.ib_offset = pass->ib_offset;
     d.ib_type = pass->ib_type;
-    for (int i = 0; i < kSlots; ++i) d.tex[i] = pass->tex[i], d.tex_target[i] = pass->tex_target[i], d.smp[i] = pass->smp[i];
+    for (int i = 0; i < kTextureSlots; ++i) d.tex[i] = pass->tex[i], d.tex_target[i] = pass->tex_target[i], d.smp[i] = pass->smp[i];
     for (int st = 0; st < 2; ++st) {
         const Uint32 n = st == 0 ? pass->pipe->vs_ubos : pass->pipe->fs_ubos;
         for (Uint32 k = 0; k < n; ++k) {

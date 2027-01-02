@@ -274,6 +274,24 @@ TEST(mod_shader_gpu_depth) {
     CHECK(load({depth, {"test", (dir / "context.glsl").string(), {}}}));
     draw();
     opt.shader_game = {};
+    CHECK(write_text(dir / "history.glsl", R"(
+        void main() {
+            gt_out = gt_input(gt_uv);
+            if (gt_has_history != (gt_brake > 0.0) || gt_has_previous_scene != gt_has_history ||
+                (gt_has_history && abs(gt_history(gt_uv).b - gt_input(gt_uv).b) > 0.01) ||
+                (gt_has_previous_scene && abs(gt_previous_scene(gt_uv).r - gt_scene(gt_uv).r) > 0.01))
+                gt_out = vec4(0);
+        }
+    )"));
+    const ModShaderPass history{"test", (dir / "history.glsl").string(), {}};
+    CHECK(!load({history})); // higher bindings do not request depth
+    CHECK(load({depth, history}));
+    draw();
+    opt.shader_game.brake = 1;
+    draw();
+    ++opt.shader_cut;
+    opt.shader_game.brake = 0;
+    draw();
     auto small = copy;
     small.divisor = 4;
     CHECK(load({depth, small, copy}));

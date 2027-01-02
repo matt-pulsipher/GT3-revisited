@@ -28,6 +28,8 @@ layout(location = 0) out vec4 gt_out;
 layout(set = 2, binding = 0) uniform sampler2D gt_input_tex;
 layout(set = 2, binding = 1) uniform sampler2D gt_scene_tex;
 layout(set = 2, binding = 2) uniform sampler2D gt_depth_tex;
+layout(set = 2, binding = 3) uniform sampler2D gt_previous_tex;
+layout(set = 2, binding = 4) uniform sampler2D gt_history_tex;
 layout(set = 3, binding = 0) uniform GtModUniforms {
     vec4 gt_size_;
     vec4 gt_uv_;
@@ -44,6 +46,7 @@ layout(set = 3, binding = 0) uniform GtModUniforms {
     mat4 gt_projection_matrix;
     mat4 gt_inverse_view_projection;
     vec4 gt_eye_;
+    vec4 gt_available_;
 };
 #define gt_car_position (gt_car_transform[3].xyz)
 #define gt_camera_position (gt_eye_.xyz)
@@ -77,6 +80,10 @@ vec4 gt_input(vec2 uv) {
     return texture(gt_input_tex, clamp(uv * edge, gt_uv_.zw, edge - gt_uv_.zw));
 }
 vec4 gt_scene(vec2 uv) { return texture(gt_scene_tex, gt_tex_uv_(uv)); }
+#define gt_has_previous_scene (gt_available_.x != 0.0)
+#define gt_has_history (gt_available_.y != 0.0)
+vec4 gt_previous_scene(vec2 uv) { return texture(gt_previous_tex, gt_tex_uv_(uv)); }
+vec4 gt_history(vec2 uv) { return texture(gt_history_tex, gt_tex_uv_(uv)); }
 ivec2 gt_texel_at_(ivec2 p) { return clamp(p, ivec2(0), ivec2(gt_size_.xy) - 1); }
 vec4 gt_input_texel(ivec2 p) { return texelFetch(gt_input_tex, clamp(p, ivec2(0), ivec2(gt_input_resolution) - 1), 0); }
 vec4 gt_scene_texel(ivec2 p) { return texelFetch(gt_scene_tex, gt_texel_at_(p), 0); }
@@ -165,7 +172,7 @@ CompiledShader compile_mod_pass(const ModShaderPass& pass) {
     }
     const std::string_view text(reinterpret_cast<const char*>(data->data()), data->size());
     auto out = compile_glsl(mod_shader_prelude(pass.params), mod_shader_body(text), ShaderStage::Fragment, name);
-    if (out.ok() && out.samplers > 3) out.error = "only the built-in samplers can be used";
+    if (out.ok() && out.samplers > 5) out.error = "only the built-in samplers can be used";
     return out;
 }
 
@@ -237,6 +244,9 @@ void ModShaders::set(std::vector<ModShaderPass> passes) {
     if (passes == wanted_) return;
     stop();
     release();
+    ++generation_;
+    history_count_ = 0;
+    scene_history_ = -1;
     wanted_ = passes;
     if (passes.empty()) return;
     if (!shader_compiler_available()) {
@@ -286,7 +296,16 @@ bool ModShaders::ready() {
             if (ctx_.gles() && p.compiled.ok()) create_objects(p);
             if (!p.pipeline) continue;
             chain_.push_back(p.pipeline);
-            needs_depth_ |= p.compiled.samplers == 3;
+            needs_depth_ |= (p.compiled.active_samplers & (1u << 2)) != 0;
+            if ((p.compiled.active_samplers & (1u << 3)) && scene_history_ < 0) scene_history_ = history_count_++;
+        }
+        for (auto first = passes_.begin(); first != passes_.end();) {
+            auto end = std::find_if(first, passes_.end(), [&](const Pass& p) { return p.source.id != first->source.id; });
+            if (std::any_of(first, end, [](const Pass& p) { return p.pipeline && (p.compiled.active_samplers & (1u << 4)); })) {
+                for (auto it = first; it != end; ++it) it->history = history_count_;
+                ++history_count_;
+            }
+            first = end;
         }
         if (needs_depth_) {
             SDL_GPUSamplerCreateInfo si{};
@@ -313,9 +332,17 @@ std::vector<ModShaders::Error> ModShaders::errors() const {
     return errors_;
 }
 
+void ModShaderHistory::release(SDL_GPUDevice* device) {
+    for (auto& pair : images)
+        for (auto* texture : pair.bank)
+            if (texture) SDL_ReleaseGPUTexture(device, texture);
+    *this = {};
+}
+
 SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src, SDL_GPUTexture* a, SDL_GPUTexture* b,
                                    int w, int h, int tex_w, int tex_h, bool cycle, Alpha alpha,
-                                   const ModShaderDepth& depth, const ModShaderView& context) {
+                                   const ModShaderDepth& depth, const ModShaderView& context,
+                                   ModShaderHistory& history, u64 cut) {
     if (chain_.empty() || !cmd || !src || !a || w <= 0 || h <= 0 || tex_w <= 0 || tex_h <= 0) return nullptr;
     if (chain_.size() > 1 && !b) return nullptr;
     const u64 now = SDL_GetTicksNS();
@@ -325,9 +352,53 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         frame_serial_ = serial;
         last_ns_ = now;
     }
-    static_assert(sizeof(ModShaderUniforms) == 480);
+    if (history.generation != generation_ || history.width != w || history.height != h) {
+        history.release(ctx_.device());
+        history.generation = generation_;
+        history.width = w;
+        history.height = h;
+        // Bound retained pictures across all packages in a view, including both banks.
+        const u64 limit = (256ull << 20) / (8ull * u64(tex_w) * u64(tex_h));
+        history.images.resize(size_t(std::min(u64(history_count_), limit)));
+    }
+    if (history.cut != cut) {
+        for (auto& pair : history.images) pair.written[0] = pair.written[1] = ~0ull;
+        history.cut = cut;
+    }
+    const int bank = int(serial & 1);
+    auto previous = [&](int slot) -> SDL_GPUTexture* {
+        if (size_t(slot) >= history.images.size() || !serial) return nullptr;
+        auto& pair = history.images[size_t(slot)];
+        return pair.written[1 - bank] == serial - 1 ? pair.bank[1 - bank] : nullptr;
+    };
+    auto save = [&](int slot, SDL_GPUTexture* picture) {
+        if (size_t(slot) >= history.images.size()) return;
+        auto& pair = history.images[size_t(slot)];
+        auto*& texture = pair.bank[bank];
+        if (!texture) {
+            SDL_GPUTextureCreateInfo info{};
+            info.type = SDL_GPU_TEXTURETYPE_2D;
+            info.format = GpuContext::kColorFormat;
+            info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+            info.width = u32(tex_w), info.height = u32(tex_h);
+            info.layer_count_or_depth = info.num_levels = 1;
+            info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+            texture = SDL_CreateGPUTexture(ctx_.device(), &info);
+            if (!texture) return;
+        }
+        auto* copy = SDL_BeginGPUCopyPass(cmd);
+        if (!copy) return;
+        SDL_GPUTextureLocation from{}, to{};
+        from.texture = picture, to.texture = texture;
+        SDL_CopyGPUTextureToTexture(copy, &from, &to, u32(w), u32(h), 1, false);
+        SDL_EndGPUCopyPass(copy);
+        pair.written[bank] = serial;
+    };
+    static_assert(sizeof(ModShaderUniforms) == 496);
     ModShaderUniforms u{};
     u.context = context;
+    auto* scene = previous(scene_history_);
+    u.availability[0] = scene ? 1.f : 0.f;
     u.size[0] = float(w), u.size[1] = float(h), u.size[2] = 1.0f / float(w), u.size[3] = 1.0f / float(h);
     u.uv[0] = float(w) / float(tex_w), u.uv[1] = float(h) / float(tex_h);
     u.uv[2] = 0.5f / float(tex_w), u.uv[3] = 0.5f / float(tex_h);
@@ -370,15 +441,20 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         SDL_BindGPUGraphicsPipeline(pass, p.pipeline);
         const SDL_GPUBufferBinding ib{indices_, 0};
         SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+        auto* prior = previous(p.history);
+        u.availability[1] = prior ? 1.f : 0.f;
         const SDL_GPUTextureSamplerBinding sb[] = {{in, sampler}, {src, sampler},
-                                                   {have_depth ? depth.texture : src, have_depth ? nearest_ : sampler}};
+                                                   {have_depth ? depth.texture : src, have_depth ? nearest_ : sampler},
+                                                   {scene ? scene : src, sampler}, {prior ? prior : src, sampler}};
         if (p.compiled.samplers) SDL_BindGPUFragmentSamplers(pass, 0, sb, p.compiled.samplers);
         SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
         SDL_DrawGPUIndexedPrimitives(pass, 3, 1, 0, 0, 0);
         SDL_EndGPURenderPass(pass);
         std::copy_n(u.output, 4, u.input);
         in = out;
+        if (p.history >= 0 && (next == passes_.end() || next->source.id != p.source.id)) save(p.history, out);
     }
+    if (scene_history_ >= 0) save(scene_history_, src);
     return in == src ? nullptr : in;
 }
 

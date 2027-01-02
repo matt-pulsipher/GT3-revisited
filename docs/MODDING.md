@@ -622,6 +622,19 @@ void main() {
 See [Vivid look](../examples/mods/vivid_look), [Soft glow](../examples/mods/soft_glow)
 (two passes) and [Distance fog](../examples/mods/distance_fog) for complete examples.
 
+### Previous frame
+
+`gt_previous_scene(uv)` reads the view before mods in the previous frame.
+`gt_history(uv)` reads this package's final output from that frame, including
+effects earlier in the chain. For trails, mix it with `gt_input(uv)`.
+Both fall back to the current scene when unavailable. Check
+`gt_has_previous_scene` and `gt_has_history` before blending. History resets
+after a missed frame, resize, camera cut, seek or shader reload.
+
+Only sampling requests storage. Each requested picture uses two RGBA8 textures
+per view (about 63 MiB total at 4K). The previous scene is shared. Each view
+limits these textures to 256 MiB, serving the scene first and mods in pass order.
+
 ### View and driving information
 
 Each view supplies `gt_view_matrix`, `gt_projection_matrix`,
