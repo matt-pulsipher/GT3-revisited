@@ -41,3 +41,6 @@ retroachievements.login.tmp
 
 # Local Community Server moderation records
 /.community/
+
+# Local community signing keys
+community-*.key

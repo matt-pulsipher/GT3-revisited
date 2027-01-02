@@ -1,6 +1,6 @@
 // gt3r-relay: the rendezvous / relay server for GT3 Revisited online battles
 // (docs/dev/ONLINE.md "Server"). Session codes, endpoint exchange for UDP hole punching,
-// and a relay for pairs that cannot connect directly. Keeps nothing on disk.
+// and a relay for pairs that cannot connect directly. Only managed communities write invitation claims to disk.
 //
 //   --community NAME         allow hosts to list joinable races in a local directory
 //   gt3r-relay [--port 47631] [--quiet] [--log-ips] [--geoip PATH] [--bench] [limits] [versions]

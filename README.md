@@ -492,6 +492,11 @@ the main menu. The disc's Arcade shortcut opens the same lobby.
   and enter the address your group shared. On a server with discovery enabled,
   **Browse public races** shows compatible open rooms. A new session starts
   private. Hosts can choose **List publicly** and confirm **Anyone on this server**.
+  Restricted servers show **Request membership** or **Enter membership invitation**.
+  Use the 32-character invitation here. A race code works only after admission.
+  Keep the private `community-*.key` files in your game data folder safe.
+  Each game and server address has a separate identity.
+
   Stock servers require all mods for this disc to be disabled. This includes private sessions.
   Use **Report player** in the lobby to send a complaint to that server’s operator.
   [Run a server for your group](tools/gt3r-relay/README.md).

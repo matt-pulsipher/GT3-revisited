@@ -548,10 +548,22 @@ for relay fallback. Browsers receive neither private invite codes nor player end
 ### Managed communities
 
 With `--rules`, the relay advertises `kModerated` in its challenge and adds `kNoMods` for a stock server.
-Register and join requests then include a game tag (an empty string for GT3), the `kProfile` marker,
-a per-server player number and the client's active-mod flag. The relay checks admission for hosts,
-invite codes and public joins. Older clients can still use unmanaged servers. These declarations
-depend on the client and provide no proof of identity or game integrity.
+On a managed server, Register, Lookup and JoinPublic carry a signed profile after the game tag (empty for
+GT3). Browse also requires proof when the challenge advertises approval or invitation membership.
+Older clients can still use unmanaged servers.
+
+The profile includes a version marker, the active-mod and application flags, the public key, a fresh
+random salt and an optional invitation label and proof. Monocypher EdDSA signs the entire request,
+including the address-bound cookie, game, action and target. The relay limits verification work and
+tracks accepted request digests until the cookie expires. The numeric player ID is the little-endian
+eight-byte BLAKE2b digest of the verified public key. This authenticates the key. The mod flag remains
+a client declaration. Forwarded game traffic uses the existing protocol.
+
+A locked Directory response advertises the policy with no race entries. Only an explicit Browse
+application logs a request or redeems a ticket. The invitation label is the 16-byte BLAKE2b digest of the
+32 lowercase ASCII hex characters. A keyed BLAKE2b proof covers the packet through the label, including
+the applicant's public key. The code stays off the wire. Claims persist across restarts.
+See the [operator guide](../../tools/gt3r-relay/README.md#choose-who-can-race) for recovery and policy changes.
 
 The host includes seat numbers and join nonces in its keepalives so the relay can associate a report
 with a participant even when peers connect directly. Report carries a target seat and category.

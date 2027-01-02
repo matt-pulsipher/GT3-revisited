@@ -13,11 +13,14 @@ Python 3.9 or newer. No game installation, disc or account service is needed.
 python3 tools/gt3r-relay/admin.py start "Weekend Club" --stock
 ```
 
-Omit `--stock` to allow mods. The first start creates `.community/rules.ini`.
+Omit `--stock` to allow mods. The first start creates `.community/server/rules.ini`.
 Later starts preserve it. To change the policy, edit that file and run
 `python3 tools/gt3r-relay/admin.py reload`. Keep the directory private.
 For multiple instances, give each a distinct Compose project, host port and
-`COMMUNITY_DIR`. Use the same environment for all admin commands.
+`COMMUNITY_DIR`. Use the same environment for all admin commands. The helper
+keeps using `.community/rules.ini` if it already exists. On Linux, put a
+custom mount under a private parent directory and give the non-root
+container user permission to traverse the mount and read the rules.
 
 **What stock means.** With `mods = off`, every room, including private rooms,
 requires a client with no active mods for the current disc. Disable cars,
@@ -27,6 +30,81 @@ transfers and lock race display mods off. Garage tuning, tires and the
 game's own settings remain host rules. This does not verify a disc against a
 retail image or detect tampering with a client. Players still need matching
 disc groups. With `mods = on`, each game keeps its usual lobby restrictions.
+
+## Choose who can race
+
+The default is **open**. Set a policy on first launch, independently of
+`--stock`. For an existing server, edit `membership` in `.community/server/rules.ini`
+and run `python3 tools/gt3r-relay/admin.py reload`. Changes apply to current
+players as well as new arrivals. Keep a backup of the rules before editing.
+
+* **Open** allows anyone except banned players. Resetting a key creates
+  a new player, so use a restricted policy for a closed group.
+* **Approval** lets a player request entry. Compare the number shown
+  in their game with the request using a channel you already trust.
+  The requests command shows recent applications, including ones you already reviewed. Use the membership list to check current access.
+* **Invite** lets the first player to redeem a private code register
+  their key. Send one code per game profile. Anyone with the unused
+  code can claim it. The invitation label is safe to use for administration.
+  You can cancel an unused invitation by label.
+
+For approval, run these commands on the Docker host. Replace the example
+number with the one the player confirmed.
+
+```sh
+python3 tools/gt3r-relay/admin.py start "League" --membership approval --stock
+python3 tools/gt3r-relay/admin.py requests
+python3 tools/gt3r-relay/admin.py approve 123
+python3 tools/gt3r-relay/admin.py members
+python3 tools/gt3r-relay/admin.py revoke 123
+```
+
+For an invitation-only club, start with this instead.
+
+```sh
+python3 tools/gt3r-relay/admin.py start "League" --membership invite
+python3 tools/gt3r-relay/admin.py invite
+python3 tools/gt3r-relay/admin.py members
+python3 tools/gt3r-relay/admin.py cancel LABEL
+```
+
+Players select the saved relay on the Online battle screen. Under
+**Community Servers**, choose **Request membership** or **Enter membership
+invitation**. Paste the 32-character code there. Select the pending request to copy your player number. After admission the row
+changes to **Browse public races**. The server name and policy are visible
+before membership. The races, hosting and joins by session code are restricted.
+A race's session code cannot grant membership.
+
+Existing members keep access when switching between the two restricted
+policies. Revocation removes membership. A ban takes precedence even if
+a player is still a member. Both apply on reload. The host can still choose
+whether to list a session.
+
+### Keep keys and invitation records safe
+
+Each game saves a private `community-*.key` in its data folder for each
+custom server address. The player number comes from the public key. Keep
+the private file out of bug reports and shared settings. To move to a new
+device, privately transfer the file to the same game's data folder and use
+the same server address. Switching between a hostname and IP address,
+losing the key or using another game requires separate admission. There is
+no central account recovery. A signature proves possession of the key.
+It does not reserve a display name, verify the person or encrypt race traffic.
+
+Keep both the rules file and the Docker Compose **members** volume. Each
+invitation line in the rules authorizes a single claim in this volume.
+The relay writes the claim before granting access. Removing the line revokes
+that grant. The volume survives normal restarts and `docker compose down`.
+**Deleting the volume or restoring an older copy can make used codes
+redeemable again.** If claims are lost, remove the old invitation lines
+before restarting and issue new codes. Never publish the rules or claims.
+Each Compose project needs its own volume and rules directory.
+
+For a native server, use `membership = approval` and one `member = NUMBER`
+per approved key, or `membership = invite` with one `invite = CODE` per
+invitation. Generate a fresh code with `python3 -c "import secrets; print(secrets.token_hex(16))"`.
+The native relay stores claims in a writable `members` folder next to
+the rules file unless given `--members DIR`. Send SIGHUP after edits.
 
 ## Start with Docker Compose alone
 
@@ -66,7 +144,7 @@ Restarting the relay interrupts relayed games and clears the directory.
 
 ## Start without Docker
 
-With CMake 3.21 or newer and a C++20 compiler, build just the relay.
+With CMake 3.21 or newer and C and C++20 compilers, build just the relay.
 
 ```sh
 cmake -S tools/gt3r-relay -B build-relay -DCMAKE_BUILD_TYPE=Release
@@ -115,18 +193,17 @@ python3 tools/gt3r-relay/admin.py close 987
   Invalid files stop startup or leave the previous live rules in force.
   Changing `mods` closes active rooms so everyone reconnects under the new rule.
   Other rooms stay open during individual bans and removals.
-* Player numbers are generated separately for each server and saved locally.
-  A player can reset or change this number. It is not an authenticated account.
-  An exact `block_ip` entry also blocks the address, including other users who
+* An exact `block_ip` entry also blocks the address, including other users who
   share it. Only use that when you know the address the relay sees. A Docker
   gateway can present the same address for many people. Logs mask IPs by
   default. Direct connections depend on clients honoring removals.
-* A managed server requires clients supporting the rules handshake. Running
+* A managed server requires clients supporting signed admission. When upgrading
+  from the unsigned draft, replace old numeric bans with the new key-based numbers. Running
   with `--community` alone enables plain discovery without managed rules.
 
 ## Before you share the address
 
-Anyone who can reach your community relay can browse and create listings.
+On an open server, anyone who can reach the relay can browse and create listings.
 A server name identifies what the operator calls it and carries no verification.
 Use a trusted group or restrict access on your network while testing.
 Hosts can remove guests. There is no chat. The directory shows a course identifier

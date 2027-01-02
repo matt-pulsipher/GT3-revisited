@@ -2,6 +2,8 @@
 """Local Community Server operator commands. Requires Python 3.9+ and Docker Compose."""
 
 import argparse
+import hashlib
+import secrets
 import os
 from pathlib import Path
 import subprocess
@@ -61,41 +63,79 @@ def reload_rules():
     raise SystemExit("No reload confirmation. Check the relay log before retrying.")
 
 
+def invitation_label(code):
+    return hashlib.blake2b(code.encode(), digest_size=16).hexdigest()
+
+
+def memberships(lines):
+    # Read only the claims volume. Never print invitation secrets from rules.ini.
+    claims = compose("exec", "-T", "relay", "sh", "-ec",
+                     'for f in /members/*; do [ -f "$f" ] || continue; '
+                     'printf "%s " "${f##*/}"; cat "$f"; done')
+    used = dict(line.split() for line in claims.decode().splitlines())
+    for line in lines:
+        key, _, value = line.partition("#")[0].partition("=")
+        if key.strip() == "member":
+            yield None, value.strip()
+        if key.strip() == "invite":
+            label = invitation_label(value.strip())
+            yield label, used.get(label)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dir", type=Path, default=Path(os.getenv("COMMUNITY_DIR", ".community")))
+    parser.add_argument("--dir", type=Path, default=os.getenv("COMMUNITY_DIR"))
     commands = parser.add_subparsers(dest="action", required=True)
     start = commands.add_parser("start", help="create a private rules directory and launch the relay")
     start.add_argument("name")
     start.add_argument("--stock", action="store_true", help="disable mods when creating a new rules file")
-    for action in ("ban", "unban", "suspend", "kick", "close"):
+    start.add_argument("--membership", choices=("open", "approval", "invite"), help="new server admission policy")
+    commands.add_parser("invite", help="issue one single-use invitation")
+    commands.add_parser("cancel", help="cancel an invitation by label").add_argument("label")
+    for action in ("ban", "unban", "suspend", "kick", "close", "approve", "revoke"):
         command = commands.add_parser(action)
         command.add_argument("id", type=number, metavar="ROOM" if action == "close" else "PLAYER")
         if action == "suspend":
             command.add_argument("minutes", type=int)
-    for action in ("reports", "players", "reload"):
+    for action in ("reports", "players", "requests", "members", "reload"):
         commands.add_parser(action)
     args = parser.parse_args()
+    if args.dir is None:
+        # Only mount the inner directory. On Linux the non-root container
+        # must be able to traverse it without exposing the parent to other users.
+        private = Path(".community")
+        if args.action == "start":
+            private.mkdir(exist_ok=True, mode=0o700)
+        args.dir = private if (private / "rules.ini").exists() else private / "server"
     path = args.dir.resolve() / "rules.ini"
     if path.parent == Path(__file__).resolve().parent / "defaults":
         parser.error("choose a private directory outside the distributed defaults")
     os.environ["COMMUNITY_DIR"] = str(path.parent)
     action = args.action
     if action == "start":
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not path.parent.exists():
+            path.parent.mkdir(parents=True, mode=0o700)
+            if path.parent == Path(".community/server").resolve():
+                path.parent.chmod(0o755)
         if not path.exists():
             with path.open("x") as f:
                 f.write("mods = off\n" if args.stock else "mods = on\n")
+                f.write(f"membership = {args.membership or 'open'}\n")
             path.chmod(0o644)  # readable by the non-root relay inside the mount
-        elif args.stock:
-            parser.error(f"existing rules kept. Set mods = off in {path} and reload")
+        elif args.stock or args.membership:
+            parser.error(f"existing rules kept. Edit {path} and reload")
         os.environ["COMMUNITY_NAME"] = args.name
         subprocess.run(["docker", "compose", "up", "-d", "--build", "relay"], check=True)
+        visible(path.read_bytes())
         print(f"Using {path}")
         return
-    if action in ("reports", "players"):
+    if action in ("reports", "players", "requests"):
         for line in compose("logs", "--no-color", "relay").decode(errors="replace").splitlines():
-            if "community " in line and ("community report " in line) == (action == "reports"):
+            if "community " not in line:
+                continue
+            kind = ("reports" if "community report " in line else
+                    "requests" if "community application " in line else "players")
+            if kind == action:
                 print(line)
         return
 
@@ -103,31 +143,68 @@ def main():
     visible(original)
     if action == "reload":
         reload_rules()
-    else:
-        transient = action in ("close", "kick")
-        lines = []
-        for line in original.decode().splitlines():
-            key, _, value = line.partition("#")[0].partition("=")
-            if not transient and key.strip() in ("ban", "suspend") and value.split()[:1] == [args.id]:
-                continue
-            lines.append(line)
-        if action != "unban":
-            rule = f"{action} = {args.id}"
-            if action == "suspend":
-                if not 1 <= args.minutes <= 525600:
-                    parser.error("suspension must be between one minute and one year")
-                rule += f" {int(time.time()) + 60 * args.minutes}"
-            lines.append(rule)
-        data = ("\n".join(lines) + "\n").encode()
-        if path.read_bytes() != original:
-            parser.error("rules changed during edit. Retry with the latest file")
-        replace(path, data)
-        try:
-            visible(data)
-            reload_rules()
-        finally:
-            if transient and path.read_bytes() == data:
-                replace(path, original)
+        return
+    previous = original.decode().splitlines()
+    remove = set()
+    if action in ("members", "revoke", "cancel"):
+        for label, player in memberships(previous):
+            if action == "members":
+                print(f"player={player or 'unused'}" + (f" invitation={label}" if label else ""))
+            elif action == "revoke" and player == args.id:
+                remove.add(label)
+            elif action == "cancel" and label == args.label:
+                if player:
+                    parser.error(f"invitation was claimed by {player}. Use revoke instead")
+                remove.add(label)
+        if action == "members":
+            return
+        if not remove:
+            parser.error("no matching membership or invitation")
+
+    transient = action in ("close", "kick")
+    lines = []
+    mode = "open"
+    for line in previous:
+        key, _, value = line.partition("#")[0].partition("=")
+        key, value = key.strip(), value.strip()
+        if key == "membership":
+            mode = value
+        if key == "invite" and invitation_label(value) in remove:
+            continue
+        if action in ("approve", "revoke") and key == "member" and value == args.id:
+            continue
+        if action in ("ban", "suspend", "unban") and key in ("ban", "suspend") and value.split()[:1] == [args.id]:
+            continue
+        lines.append(line)
+    if action == "invite":
+        if mode != "invite":
+            parser.error("set membership = invite and reload before issuing invitations")
+        code = secrets.token_hex(16)
+        lines.append(f"invite = {code}")
+    elif action == "approve":
+        if mode != "approval":
+            parser.error("set membership = approval and reload before approving requests")
+        lines.append(f"member = {args.id}")
+    elif action not in ("unban", "revoke", "cancel"):
+        rule = f"{action} = {args.id}"
+        if action == "suspend":
+            if not 1 <= args.minutes <= 525600:
+                parser.error("suspension must be between one minute and one year")
+            rule += f" {int(time.time()) + 60 * args.minutes}"
+        lines.append(rule)
+    data = ("\n".join(lines) + "\n").encode()
+    if path.read_bytes() != original:
+        parser.error("rules changed during edit. Retry with the latest file")
+    replace(path, data)
+    try:
+        visible(data)
+        reload_rules()
+    finally:
+        if transient and path.read_bytes() == data:
+            replace(path, original)
+    if action == "invite":
+        print(f"Invitation label {invitation_label(code)}")
+        print(f"Share this code privately {code}")
 
 
 if __name__ == "__main__":
