@@ -913,7 +913,13 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     const bool want_depth = mods_this_draw_ && ctx_.mod_shaders()->needs_depth() &&
                             !(opt.accumulate == DrawOptions::Accumulate::Add && opt.accumulate_quiet);
     mod_depth_ = {nullptr, proj.at(2, 2), proj.at(2, 3)};
-    if (want_depth && !opt.cinema.needs_aux() && ensure_mod_depth()) {
+    bool surfaces = mods_this_draw_ && ctx_.mod_shaders()->needs_surfaces() && ctx_.cinema_supported() &&
+                    !(opt.accumulate == DrawOptions::Accumulate::Add && opt.accumulate_quiet);
+    if (surfaces && !ctx_.cinema_ready()) {
+        ctx_.prepare_cinema();
+        surfaces = false;
+    }
+    if (want_depth && !surfaces && !opt.cinema.needs_aux() && ensure_mod_depth()) {
         if (!msaa_) mod_depth_.texture = depth_;
         else if (encode_mod_depth(cmd, view, proj, eye, items, opt, cycle)) mod_depth_.texture = mod_depth_target_;
     }
@@ -1119,7 +1125,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         encode_overlays(single);
         SDL_EndGPURenderPass(pass);
     }
-    if (opt.cinema.any()) {
+    if (opt.cinema.any() || surfaces) {
         // The scene's commands are submitted first: the GPU draws them while CinemaPass's passes are recorded.
         ctx_.note_submit();
         SDL_SubmitGPUCommandBuffer(cmd);
@@ -1127,9 +1133,9 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         if (!cmd) return;
         if (!cinema_) cinema_ = std::make_unique<CinemaPass>(ctx_);
         SDL_GPUTexture* depth = cinema_->encode(cmd, color_, color_, cinema_hdr, pw, ph, width_, height_,
-                                                view, proj, eye, items, opt, cycle);
+                                                view, proj, eye, items, opt, cycle, surfaces);
         if (want_depth && depth) mod_depth_.texture = depth;
-        if (depth && mods_this_draw_ && ctx_.mod_shaders()->needs_surfaces()) {
+        if (depth && surfaces) {
             mod_depth_.normals = cinema_->normals();
             mod_depth_.materials = cinema_->materials();
         }

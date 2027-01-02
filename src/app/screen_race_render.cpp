@@ -499,6 +499,13 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
     // The main view with the optional passes (passes_frame_): its cars marked for them, their thrown shadows and
     // headlamp pools left to the shadow maps and lights.
     const bool passes = view == ItemsView::Main && passes_frame_.cars;
+    const auto* mods = app_ && app_->gpu() ? app_->gpu()->mod_shaders() : nullptr;
+    const bool tag = mods && mods->needs_surfaces() && app_->gpu()->cinema_supported();
+    // Split views and mirrors share the item list builder but must not advance the main camera's body history.
+    auto tag_parts = [&](size_t first) {
+        if (tag && !passes)
+            for (size_t k = first; k < items_.size(); ++k) items_[k].cinema_class = 3;
+    };
     const auto look_of = [&](const sim::VehicleState& s, bool is_player, size_t slot) {
         CarLook look = car_look(s, is_player, slot);
         look.lamp = brake_lamps_.factor(slot); look.brake_now = brake_lamps_.now(slot);
@@ -513,6 +520,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
         CarLook look = look_of(render_state_, true, 0);
         const size_t body = car_visual_->add_items(items_, render_state_, vehicle_->setup(), eye, look);
         player_items_[1] = items_.size();
+        tag_parts(body);
         if (passes) mark_car(0, body, items_.size(), car_visual_->body_matrix(render_state_, vehicle_->setup()));
         detail_plan_.add_items(0, player_items_[0], player_items_[1]);
     }
@@ -522,6 +530,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
         const size_t first = items_.size();
         const size_t body = v2->add_items(items_, render_state2_, field_->second_setup(), eye, look);
         detail_plan_.add_items(1, first, items_.size());
+        tag_parts(body);
         if (passes) mark_car(1, body, items_.size(), v2->body_matrix(render_state2_, field_->second_setup()));
     }
     if (const RaceField* f = exact_field()) // (the opponents on the course: a race's, a free practice's)
@@ -533,6 +542,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
                 size_t first = items_.size();
                 const size_t body = opp_visuals_[size_t(i)]->add_items(items_, os, f->opponent_setup(i), eye, look);
                 detail_plan_.add_items(2 + size_t(i), first, items_.size());
+                tag_parts(body);
                 if (passes)
                     mark_car(2 + size_t(i), body, items_.size(), opp_visuals_[size_t(i)]->body_matrix(os, f->opponent_setup(i)));
                 if (f->opponent_ghost(i)) // online: a ghosted remote car (no contact)
@@ -1716,14 +1726,16 @@ bool RaceScreen::night_for_passes() const {
 void RaceScreen::decide_passes(App& app, bool flat_view) {
     PassesFrame& p = passes_frame_;
     p = {};
-    if (!passes_.any() || !flat_view || !app.gpu()) return;
+    if (!app.gpu()) return;
+    auto* mods = app.gpu()->mod_shaders();
+    p.cars = mods && mods->ready() && mods->needs_surfaces() && app.gpu()->cinema_supported();
+    if (!passes_.any() || !flat_view) return;
     app.gpu()->prepare_cinema(passes_.rt_mode() > 0); // (started at startup or in the settings; here when neither did)
     if (!app.gpu()->cinema_ready()) return;
     p.on = true;
     p.full = passes_.full();
     p.spray = passes_.volumetric_spray && vol_spray_.loaded();
-    const auto* mods = app.gpu()->mod_shaders();
-    p.cars = p.full || p.spray || (mods && mods->needs_surfaces());
+    p.cars = p.cars || p.full || p.spray;
     p.night = night_for_passes();
     p.shadow_maps = p.full && !p.night && shadows_on_ && shadow_params().enabled;
 }
