@@ -112,11 +112,20 @@ body:
       required: true
       accept: ".log,.txt,.zip"
 
+  - type: upload
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: Attach an image of the problem or the exact error message. Hide personal details and private codes first.
+    validations:
+      required: false
+      accept: ".png,.jpg,.jpeg,.webp,.gif"
+
   - type: textarea
     id: files
     attributes:
-      label: Screenshots, video or replay
-      description: Attach a screenshot or short clip if it helps show the problem. Review saves and replays for personal information before sharing.
+      label: Video, save or replay
+      description: Attach a short clip, save or replay if it helps reproduce the problem. Review files for personal information before sharing.
 
   - type: checkboxes
     id: searched
