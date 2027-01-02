@@ -9,7 +9,7 @@
 // linearly and clamped to the picture), gt_depth() and gt_depth_raw() (view depth and reversed Z, nearest,
 // gt_has_depth when available), gt_input_texel() and gt_scene_texel() (one texel, clamped), gt_resolution,
 // gt_texel_size, gt_time, gt_frame, gt_frame_seconds, and the mod's parameters by their names. The passes run in order,
-// each mod's own in the order it lists them, the mods from the lowest priority up, at the size the view draws at.
+// each mod's own in the order it lists them, the mods from the lowest priority up, at full size unless scaled.
 //
 // set() compiles them on a thread, and on SDL_GPU creates their pipelines there too. On OpenGL ES, whose objects belong
 // to the context on the main thread, ready() creates them the first time it is asked. A pass that does not compile is
@@ -39,6 +39,8 @@ struct ModShaderUniforms {
     float time[4];      // seconds since the passes were loaded, frames since then, the last frame's seconds, final pass Alpha
     float depth[4];     // projection p22, p23, available, unused
     float params[kModShaderMaxParams];
+    float input[4]; // input size and reciprocal
+    float output[4]; // viewport size and reciprocal
 };
 
 class ModShaders {

@@ -246,6 +246,11 @@ TEST(mod_shader_gpu_depth) {
         CHECK((pixels[0] & 0xffffff) == (opt.transmission ? 0u : 0xff00ffu));
     };
     draw();
+    auto small = copy;
+    small.divisor = 4;
+    CHECK(load({depth, small, copy}));
+    draw(); // 120x90 -> 30x23 -> 120x90, with a larger backing texture
+    CHECK(load({depth, copy, verify}));
     // A depth effect that writes opaque alpha must leave the menu background transparent.
     opt.mod_shaders = DrawOptions::ShaderMods::MenuCar;
     opt.clear[0] = opt.clear[1] = opt.clear[2] = 0;
@@ -330,7 +335,7 @@ TEST(mod_shader_scan_reads_shader_sections) {
     // Its passes in the order it lists them (a comment after the list), its parameters; bad ones left out.
     write_text(mods / "look" / "mod.ini",
                "[mod]\nname = Look\npriority = 5\n[shader]\npasses = b.glsl, a.glsl, missing.glsl, ../x.glsl ; two\n"
-               "[shader.parameters]\nstrength = 0.5 ; half\ngt_time = 1\nbad name = 2\nnot_a_number = x\n");
+               "[shader.scale]\nb.glsl = 0.25\na.glsl = -1\n[shader.parameters]\nstrength = 0.5 ; half\ngt_time = 1\nbad name = 2\nnot_a_number = x\n");
     write_text(mods / "look" / "shaders" / "a.glsl", "void main() { gt_out = vec4(strength); }\n");
     write_text(mods / "look" / "shaders" / "b.glsl", "void main() { gt_out = gt_input(gt_uv); }\n");
     write_text(mods / "look" / "shaders" / "unused.glsl", "void main() {}\n");
@@ -367,6 +372,8 @@ TEST(mod_shader_scan_reads_shader_sections) {
     CHECK(passes[0].path.ends_with("bare/shaders/only.glsl"));
     CHECK(passes[1].path.ends_with("early/shaders/m.GLSL"));
     CHECK(passes[2].path.ends_with("early/shaders/z.glsl"));
+    CHECK(passes[3].divisor == 4);
+    CHECK(passes[4].divisor == 1);
     CHECK(passes[3].mod == std::string("Look"));
     CHECK(passes[3].path.ends_with("look/shaders/b.glsl"));
     CHECK(passes[4].params.size() == size_t(1));
