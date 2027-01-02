@@ -589,6 +589,8 @@ void OnlineLobby::announce_session() {
 void OnlineLobby::to_start() {
     if (page_ >= kFirstSidePage) close_side_page();
     page_ = kPageStart, sel_ = start_row_;
+    browser_.reset(); // discard stale results after a session
+    browser_server_.clear();
     course_download_ = {};
     course_error_.clear();
     reset_views();
@@ -734,14 +736,18 @@ void OnlineLobby::server_action(int index) {
 void OnlineLobby::update_start(MenuInput& m) {
     if (choices_.active()) return server_action(choices_.update(m, pointer_.take(), m.dt()));
     if (browser_server_ != server_) {
+        browse_after_ = net::now_ms() + 500; // settle selection before looking up a community
         browser_.reset();
         browser_server_ = server_;
-        if (!server_.empty() && !net::official_server(server_))
-            browser_ = std::make_unique<net::CommunityBrowser>(server_);
     }
+    if (!browser_ && !opening_ && !server_.empty() && !net::official_server(server_) &&
+        net::now_ms() >= browse_after_ && server_ == config().get("online", "server").value_or(""))
+        browser_ = std::make_unique<net::CommunityBrowser>(server_);
     if (browser_ && !opening_ && !pointer_.contact_pending() && !m.pressed(PadButton::Cross)) {
+        const bool pending = browser_->refreshing;
         browser_->poll(net::online());
-        if (status_ == "Refreshing public races..." && !browser_->name.empty() && (!browser_->rooms.empty() || browser_->next)) {
+        if (pending && !browser_->refreshing) {
+            if (browser_->name.empty()) return status("The server did not answer.", true);
             status("", false);
             return directory_menu();
         }
@@ -853,7 +859,6 @@ void OnlineLobby::open_session_at(const Opening& o, const net::Address& at, std:
         status((host ? "Cannot create a session: " : "Cannot join: ") + err, true);
         return;
     }
-    community_host_ = host && browser_ && browser_server_ == o.server && !browser_->name.empty();
     public_room_ = false;
     session_opened(host);
     to_lobby(o.row, host);
@@ -1030,11 +1035,13 @@ void OnlineLobby::render_start(Ui& ui) {
             if (i == kHostIp) return "Direct connection";
             if (i == kName) return "Player & connection";
             if (lan && i == kServer + 1) return "On this network";
+            if (i > kServer && extra[size_t(i - kServer - 1)].id == kDirectory) return "Community Servers";
             if (i == kServer + 1 + lan) return "Driving aids";
             return {};
         };
         const float cap = 28;
-        const int headers = 3 + int(lan > 0) + int(end > kServer + 1 + lan);
+        const int headers = 3 + int(lan > 0) + int(end > kServer + 1 + lan) +
+                            int(end > kServer + 2 + lan && extra.back().id == kDirectory);
         const float w = std::min(body.w - 24, std::round(menu_body(ui).h * 1.42f));
         const float labels = cap * float(headers);
         const float pitch = std::clamp(std::floor((body.h - 24 - labels) / float(end)), 30.0f, 39.0f);
@@ -1067,7 +1074,7 @@ void OnlineLobby::render_start(Ui& ui) {
     } else {
         std::string hint = "{Up/Down} Select    {Cross} Choose";
         if (sel_ == kJoinCode || sel_ == kJoinIp) hint += "    {Circle} Edit";
-        if (sel_ > kServer + lan) hint += "    {Left/Right} Change";
+        if (sel_ > kServer + lan && sel_ < end && extra[size_t(sel_ - kServer - 1)].arrows) hint += "    {Left/Right} Change";
         menu_footer(ui, hint + "    {Triangle} Back");
     }
 }
@@ -1094,6 +1101,13 @@ void OnlineLobby::begin_edit(Edit which, After then) {
 }
 
 void OnlineLobby::end_edit(MenuInput& m, bool keep) {
+    if (keep && edit_ == Edit::Server) {
+        server_ = trim(server_);
+        if (!net::SavedServers::valid(server_)) {
+            status("Enter a server address, with an optional port.", true);
+            keep = false;
+        }
+    }
     if (!keep) edit_target() = edit_backup_;
     if (edit_ == Edit::Name) {
         clean_name(name_);
@@ -1125,7 +1139,7 @@ std::vector<OnlineLobby::Row> OnlineLobby::rows() const {
     r.push_back({Slot::Laps});
     r.push_back({Slot::Ghost});
     r.push_back({Slot::Overlays});
-    if (community_host_ && net::online().is_host() && net::online().via_server()) r.push_back({Slot::Visibility});
+    if (net::online().can_list()) r.push_back({Slot::Visibility});
     for (int id : l.rules) r.push_back({Slot::Rules, id});
     for (int id : l.car) r.push_back({Slot::Car, id});
     r.push_back({Slot::Go});
@@ -1217,6 +1231,13 @@ void OnlineLobby::update_lobby(MenuInput& m) {
         const int i = choices_.update(m, pointer_.take(), m.dt());
         if (i >= 0 && ns.is_host()) {
             if (choice_ == Choice::Address) return copy_address(i);
+            if (choice_ == Choice::Visibility) {
+                if (!ns.can_list()) return;
+                public_room_ = i == 1;
+                ns.list_publicly(public_room_, room_limit_);
+                status(public_room_ ? "Anyone on this server can join" : "Invite code only", false);
+                return;
+            }
             if (choice_ == Choice::Laps) laps_ = std::clamp(i + 1, 1, 99);
             else if (choice_ == Choice::Ghost && i < kGhostSteps) ghost_ms_ = kGhostMs[i];
             else if (choice_ == Choice::Overlays && size_t(i) < std::size(kOverlays) && can_change_overlays())
@@ -1359,10 +1380,9 @@ void OnlineLobby::lobby_action(int index, int h, bool cross) {
     }
     switch (row.slot) {
     case Slot::Visibility:
-        if (ns.is_host() && (cross || h)) {
-            public_room_ = !public_room_;
-            ns.list_publicly(public_room_, room_limit_);
-            status(public_room_ ? "Listed on this community server" : "Invite code only", false);
+        if (ns.can_list() && cross) {
+            choice_ = Choice::Visibility;
+            choices_.open("Who can join?", {"Invite code only", "Anyone on this server"}, public_room_ ? 1 : 0);
         }
         return;
     case Slot::Roster:
@@ -1781,7 +1801,8 @@ void OnlineLobby::render_lobby(Ui& ui, const net::Session& ns) {
             break;
         case Slot::Laps: r = lobby_row_of(0, "Laps", std::to_string(host ? laps_ : shown_laps()), host, host); break;
         case Slot::Visibility:
-            r = lobby_row_of(0, "List publicly", public_room_ ? "Yes" : "No", host, host);
+            r = lobby_row_of(0, "List publicly", public_room_ ? "Yes" : "No", host, false);
+            r.opens = true;
             break;
         case Slot::Ghost: r = lobby_row_of(0, bike ? "Ghost bikes" : "Ghost cars", ghost_text(shown_ghost_ms()), host, host); break;
         case Slot::Overlays: {

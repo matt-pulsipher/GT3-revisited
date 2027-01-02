@@ -190,6 +190,7 @@ public:
                   std::string* error = nullptr, const Address& at = {});
     bool join_code(const std::string& server, const std::string& code, const std::string& name, const std::string& car,
                    u8 paint, std::string* error = nullptr, const Address& at = {}, u64 listing = 0);
+    bool can_list() const { return community_ && host_; }
     Writer browse_request(u64 cookie, u64 cursor) const;
     void list_publicly(bool show, int limit = kMaxPlayers);
     const std::string& code() const { return code_; } // empty until the server registered the host
@@ -421,7 +422,7 @@ private:
     double listing_sent_ = -1e9;
     bool advertised_ = false;
     void publish(bool visible, double t);
-    bool registered_ = false;
+    bool registered_ = false, community_ = false;
     double server_started_ = 0, server_sent_ = 0;
     u64 cookie_ = 0; // the server's return-routability cookie for our address (from its last Challenge)
     struct Join { // host: a join the server announced (client: our own join to the host)

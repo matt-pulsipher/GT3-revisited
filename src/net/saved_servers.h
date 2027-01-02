@@ -25,9 +25,14 @@ inline bool official_server(std::string_view address) { return server_key(addres
 struct SavedServers {
     std::vector<std::string> addresses{kOfficialServer, ""};
 
-    void add(std::string_view address) {
+    static bool valid(std::string_view address) {
         const std::string key = server_key(address);
-        if (key.empty() || key.size() > 255 || key.find_first_of(" \t\r\n/#;") != std::string::npos) return;
+        return !key.empty() && address.size() <= 255 && key.find_first_of(" \t\r\n/#;") == std::string::npos;
+    }
+
+    void add(std::string_view address) {
+        if (!valid(address)) return;
+        const std::string key = server_key(address);
         if (std::none_of(addresses.begin(), addresses.end(), [&](auto& s) { return server_key(s) == key; }))
             addresses.emplace_back(trim(address));
     }

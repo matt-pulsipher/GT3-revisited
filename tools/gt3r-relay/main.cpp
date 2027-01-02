@@ -2,6 +2,7 @@
 // (docs/dev/ONLINE.md "Server"). Session codes, endpoint exchange for UDP hole punching,
 // and a relay for pairs that cannot connect directly. Keeps nothing on disk.
 //
+//   --community NAME         allow hosts to list joinable races in a local directory
 //   gt3r-relay [--port 47631] [--quiet] [--log-ips] [--geoip PATH] [--bench] [limits] [versions]
 //
 // Link slots (docs/dev/ONLINE.md "Link slots and the queue"):
@@ -210,6 +211,7 @@ int main(int argc, char** argv) {
     gt3r::net::RelayServer srv;
     srv.set_limits(lim);
     srv.set_community(community);
+    if (!community.empty()) line("Community Servers enabled for " + community + " (hosts opt in to listing)");
     {
         gt3r::net::RelayServer::Versions v = flag_versions;
         std::string note;

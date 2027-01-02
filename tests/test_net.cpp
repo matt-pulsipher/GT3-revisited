@@ -3,7 +3,9 @@
 
 #include "test_framework.h"
 
+#include "net/community_browser.h"
 #include "net/discovery.h"
+#include "net/saved_servers.h"
 #include "net/protocol.h"
 #include "base/file.h"
 #include "base/sha256.h"
@@ -4569,4 +4571,75 @@ TEST(net_glb_images_reencoded) {
         threw = true;
     }
     CHECK(threw);
+}
+
+TEST(community_saved_servers) {
+    IniDocument cfg = IniDocument::parse("[online]\nserver = first.example\n");
+    net::SavedServers(cfg).select(cfg, "second.example:47631");
+    net::SavedServers(cfg).select(cfg, "FIRST.example:47631");
+    net::SavedServers(cfg).select(cfg, "");
+    auto saved = net::SavedServers(IniDocument::parse(cfg.serialize()));
+    CHECK(saved.addresses.size() == 4);
+    CHECK(saved.addresses.back() == "second.example:47631");
+    CHECK(net::official_server("GT3R.gameversions.com:47631"));
+    CHECK(!net::official_server("gt3r.gameversions.com:47632"));
+    CHECK(!net::official_server("gt3r.gameversions.com.example"));
+}
+
+TEST(community_public_join_and_withdrawal) {
+    FakeClock clock;
+    net::RelayServer relay;
+    relay.set_community("Weekend Club");
+    if (!relay.open(0)) SKIP("no UDP sockets here");
+    const std::string server = "127.0.0.1:" + std::to_string(relay.port());
+    net::Session host, guest, other;
+    CHECK(host.host_via(server, "Host", "a", 0));
+    net::Settings settings;
+    settings.course = "midfield";
+    host.set_settings(settings);
+    net::CommunityBrowser browser(server);
+    auto browse = [&](auto ready) {
+        browser.page(0);
+        return pump_rv(relay, {&host, &guest}, [&] {
+            browser.poll(guest);
+            return ready();
+        });
+    };
+    CHECK(browse([&] { return browser.name == "Weekend Club" && !host.code().empty(); }));
+    CHECK(browser.rooms.empty());
+    host.list_publicly(true, 6);
+    host.poll();
+    relay.step(0);
+    guest.set_disc({"other", "Another disc"});
+    CHECK(browse([&] { return !browser.refreshing; }));
+    CHECK(browser.rooms.empty());
+    guest.set_disc({});
+    guest.set_game_tag(net::GameTag{"ttr", {1, 0, 0, ""}});
+    CHECK(browse([&] { return !browser.refreshing; }));
+    CHECK(browser.rooms.empty());
+    guest.set_game_tag(std::nullopt);
+    CHECK(browse([&] { return !browser.rooms.empty(); }));
+    if (browser.rooms.empty()) return;
+    const auto first = browser.rooms.front();
+    CHECK(first.course == "midfield" && first.players == 1 && first.limit == 6);
+    guest.set_block_direct(true);
+    CHECK(guest.join_code(server, "", "Guest", "b", 0, nullptr, {}, first.id));
+    CHECK(pump_rv(relay, {&host, &guest}, [&] { return guest.my_id() == 1; }));
+    CHECK(guest.session_code().empty());
+    host.list_publicly(false);
+    CHECK(other.join_code(server, "", "Late", "c", 0, nullptr, {}, first.id));
+    CHECK(pump_rv(relay, {&host, &guest, &other}, [&] { return !other.active(); }));
+    CHECK(other.my_id() < 0 && guest.joined());
+    CHECK(other.join_code(server, host.code(), "Friend", "c", 0));
+    CHECK(pump_rv(relay, {&host, &guest, &other}, [&] { return other.my_id() == 2; }));
+    CHECK(guest.joined() && host.players().size() == 3);
+}
+
+TEST(community_ordinary_relay_ignores_browse) {
+    FakeClock clock;
+    net::RelayServer relay;
+    if (!relay.open(0)) SKIP("no UDP sockets here");
+    RvProbe probe(relay);
+    probe.send(net::Rv::Browse, [](auto&) {});
+    CHECK(!probe.recv(50));
 }

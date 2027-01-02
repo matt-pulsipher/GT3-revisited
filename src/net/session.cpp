@@ -297,7 +297,7 @@ Writer Session::browse_request(u64 cookie, u64 cursor) const {
 }
 
 void Session::list_publicly(bool show, int limit) {
-    if (!host_ || !server_.valid()) return;
+    if (!can_list()) return;
     public_limit_ = show ? std::clamp(limit, 2, kMaxPlayers) : 0;
     if (!show && advertised_) publish(false, now());
 }
@@ -339,7 +339,7 @@ bool Session::join_code(const std::string& server, const std::string& code, cons
     server_started_ = now();
     server_sent_ = 0;
     start_rx();
-    LOG_INFO("Online: joining %s through %s", c.c_str(), srv.to_string().c_str());
+    LOG_INFO("Online: joining %s through %s", listing ? "a public race" : c.c_str(), srv.to_string().c_str());
     return true;
 }
 
@@ -382,7 +382,7 @@ void Session::close() {
     lookup_code_.clear();
     public_join_ = listing_revision_ = 0;
     public_limit_ = 0;
-    advertised_ = false;
+    advertised_ = community_ = false;
     listing_sent_ = -1e9;
     registered_ = false;
     cookie_ = 0;
@@ -938,6 +938,7 @@ void Session::handle_server(Rv type, Reader& r) {
         std::string pub = r.str();
         if (!r.ok() || !host_) return;
         if (!registered_) LOG_INFO("Online: session code %s (public address %s)", code.c_str(), pub.c_str());
+        community_ = r.remaining() && r.u8_() == 1;
         code_ = code;
         registered_ = true;
         push(kind_event(Event::Kind::Roster)); // the lobby shows the code

@@ -2578,9 +2578,9 @@ private:
         // needs a newer version: no Download update or Release notes (the player updates in the launcher).
         const bool launcher = up.launcher();
         toggle(launcher ? "Online version check" : "Check for updates at startup",
-               launcher ? "Send your game version and platform to the relay server at startup to check online compatibility. "
+               launcher ? "Send your game version and platform to the official server at startup to check online compatibility. "
                           "Your launcher installs updates."
-                        : "Send your game version and platform to the relay server at startup to check for updates. "
+                        : "Send your game version and platform to the official server at startup to check for updates. "
                           "You can also select Check now.",
                up.enabled(app), [a](bool v) { updates().set_enabled(*a, v); });
         action("Check now",
@@ -2635,7 +2635,7 @@ private:
                    });
         }
         std::string server = app.config().get("online", "server").value_or(kDefaultServer);
-        info("Relay server", server.empty() ? kDefaultServer : server);
+        info("Relay server", server.empty() ? "None" : server);
 
         heading("Startup");
         bool hub = to_lower(app.config().get("app", "start").value_or("")) == "hub";

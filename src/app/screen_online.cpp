@@ -59,6 +59,7 @@
 #include "base/sha256.h"
 #include "menu/flow/menu_set.h"
 #include "menu/flow/game_hooks.h"
+#include "net/saved_servers.h"
 #include "net/session.h"
 #include "race/exact_setup.h"
 #include "vfs/vfs.h"
@@ -397,7 +398,8 @@ private:
         net::online().set_disc(disc);
         lan_disc_ = disc.id;
         // Too old for the relay: say so at once (every time Online battle opens).
-        if (updates().required() && !script_.have) updates().open_dialog(net::UpdatePrompt::Required);
+        if (updates().required() && !script_.have && net::official_server(app.config().get("online", "server").value_or(kDefaultServer)))
+            updates().open_dialog(net::UpdatePrompt::Required);
         app_ = &app;
         sources_ = std::async(std::launch::async, [data = app.data_dir()] {
             return std::make_shared<game::GameBananaSources>(data);

@@ -3,6 +3,8 @@
 #include "net/lookup.h"
 #include "net/session.h"
 
+#include <algorithm>
+
 namespace gt3r::net {
 
 // A separate socket keeps browsing independent of the current race and never
@@ -17,10 +19,12 @@ public:
     std::string name;
     std::vector<Room> rooms;
     u64 next = 0;
+    bool refreshing = false;
 
     explicit CommunityBrowser(const std::string& server) : lookup_(server, kDefaultRelayPort) {}
 
     void page(u64 cursor) {
+        refreshing = true;
         cursor_ = cursor;
         rooms.clear();
         next = 0;
@@ -35,6 +39,7 @@ public:
         }
         const double t = now_ms();
         if (t - heard_ > 15000) {
+            refreshing = false;
             rooms.clear();
             name.clear();
             next = 0;
@@ -53,16 +58,17 @@ public:
                 if (r.ok() && cookie != cookie_) cookie_ = cookie, sent_ = -1e9;
             } else if (type == Rv::Directory) {
                 std::string title = r.str();
-                if (get_u64(r) != cursor_ || title.empty() || title.size() > 48) continue;
+                if (get_u64(r) != cursor_ || !label(title, 48)) continue;
                 std::vector<Room> found;
                 while (const u64 id = get_u64(r)) {
                     Room room{id, r.str(), r.u8_(), r.u8_()};
-                    if (room.course.empty() || room.course.size() > 64 || !room.players ||
+                    if (!label(room.course, 64) || !room.players ||
                         room.players >= room.limit || room.limit > kMaxPlayers) return;
                     found.push_back(std::move(room));
                 }
                 const u64 more = get_u64(r);
                 if (!r.ok() || r.remaining() || (more && more <= cursor_)) continue;
+                refreshing = false;
                 rooms = std::move(found);
                 next = more;
                 name = std::move(title);
@@ -77,6 +83,11 @@ public:
     }
 
 private:
+    static bool label(const std::string& text, size_t limit) {
+        return !text.empty() && text.size() <= limit &&
+               std::none_of(text.begin(), text.end(), [](unsigned char c) { return c < 32 || c == 127; });
+    }
+
     Lookup lookup_;
     Address address_;
     UdpSocket socket_;

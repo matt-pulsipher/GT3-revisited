@@ -203,6 +203,7 @@ private:
         u64 serial = 0;
         double created = 0;
         std::string ip; // ip_key of the joining player
+        bool listed = false;
     };
     struct Channel {
         Address end[2];

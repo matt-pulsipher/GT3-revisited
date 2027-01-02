@@ -26,6 +26,12 @@
 //              [UpdateRequired: then ver latest, str release page URL]
 //   Challenge  S -> *      u8 request type, u64 cookie (resend that request with it; also sent ahead of the answer to a
 //              Keepalive or Bind whose cookie is about to go stale)
+//   Community relays append u8 1 to Registered. Incoming appends u8 1 for public joins.
+//   Browse     * -> S      u64 cookie, ver, u16 game protocol, str disc, u64 cursor, optional game tag
+//   Directory  S -> *      str server, u64 cursor, [u64 id, str course, u8 players, u8 limit]*, u64 0, u64 next
+//   Publish    host -> S   u64 cookie, ver, str code, u64 token, u32 revision, u16 game protocol,
+//                          str disc, str course (empty withdraws), u8 players, u8 limit
+//   JoinPublic * -> S      like Lookup with u64 listing id and str disc in place of the code
 //   Reserve    host -> S   u64 cookie, ver, str code, u64 token, u8 links -> Reservation / Error
 //              (race start: link slots for the lobby's relayed pairs; granted or queued)
 //   Reservation S -> host  u8 RvSlot state, u8 links, u16 position (queued: 1 = next), u16 wait s

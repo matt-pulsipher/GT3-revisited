@@ -203,6 +203,7 @@ void RelayServer::registered(const Address& to, const std::string& code) {
     Writer w = rv_begin(Rv::Registered);
     w.str(code);
     w.str(to.to_string());
+    if (!community_.empty()) w.u8_(1); // listing supported, even if registration beat the browser
     send(to, w);
 }
 
@@ -593,7 +594,7 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         }
         u64 nonce = 0;
         while (nonce == 0 || nonces_.count(nonce) || channels_.count(nonce)) nonce = random();
-        nonces_[nonce] = {code, s.serial, now, key};
+        nonces_[nonce] = {code, s.serial, now, key, listed};
         ++s.pending;
         std::vector<std::string> host_eps{s.host.to_string()};
         for (const std::string& e : s.host_eps) host_eps.push_back(e);
@@ -629,7 +630,7 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         // Public guests never receive the private invite code. Resolve their
         // binding from the server-issued join nonce or established pair token.
         if (code.empty() && !community_.empty()) {
-            if (auto n = nonces_.find(key); n != nonces_.end()) code = n->second.code;
+            if (auto n = nonces_.find(key); n != nonces_.end() && n->second.listed) code = n->second.code;
             else if (auto s = by_token_.find(token); s != by_token_.end()) code = s->second;
         }
         if (auto n = nonces_.find(key); n != nonces_.end() && n->second.code == code)

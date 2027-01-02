@@ -410,7 +410,8 @@ private:
     std::vector<std::string> server_choices_;
     std::vector<net::CommunityBrowser::Room> room_choices_;
     u64 more_rooms_ = 0;
-    bool community_host_ = false, public_room_ = false;
+    bool public_room_ = false;
+    double browse_after_ = 0;
     static constexpr int kDirectory = -500;
     void start_action(int row, bool circle);
     int start_row_count(const std::vector<LobbyRow>& extra) const { return kServer + 1 + int(extra.size()); }
@@ -458,7 +459,7 @@ private:
     double notice_seconds_ = 0;
     int last_page_ = -1;
     MenuChoices choices_;
-    enum class Choice { Laps, Ghost, Overlays, Address, Server, RemoveServer, Directory };
+    enum class Choice { Laps, Ghost, Overlays, Address, Server, RemoveServer, Directory, Visibility };
     Choice choice_ = Choice::Laps;
     int kick_sel_ = 0;
     bool in_race_ = false;
