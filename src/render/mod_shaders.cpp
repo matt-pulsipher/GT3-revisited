@@ -34,18 +34,27 @@ layout(set = 3, binding = 0) uniform GtModUniforms {
     vec4 gt_time_;
     vec4 gt_depth_;
     vec4 gt_params_[4];
+    vec4 gt_in_size_;
+    vec4 gt_out_size_;
 };
 #define gt_has_depth (gt_depth_.z != 0.0)
+#define gt_input_resolution (gt_in_size_.xy)
+#define gt_input_texel_size (gt_in_size_.zw)
+#define gt_output_resolution (gt_out_size_.xy)
+#define gt_output_texel_size (gt_out_size_.zw)
 #define gt_resolution (gt_size_.xy)
 #define gt_texel_size (gt_size_.zw)
 #define gt_time (gt_time_.x)
 #define gt_frame (int(gt_time_.y))
 #define gt_frame_seconds (gt_time_.z)
 vec2 gt_tex_uv_(vec2 uv) { return clamp(uv * gt_uv_.xy, gt_uv_.zw, gt_uv_.xy - gt_uv_.zw); }
-vec4 gt_input(vec2 uv) { return texture(gt_input_tex, gt_tex_uv_(uv)); }
+vec4 gt_input(vec2 uv) {
+    vec2 edge = gt_uv_.xy * (gt_input_resolution * gt_texel_size);
+    return texture(gt_input_tex, clamp(uv * edge, gt_uv_.zw, edge - gt_uv_.zw));
+}
 vec4 gt_scene(vec2 uv) { return texture(gt_scene_tex, gt_tex_uv_(uv)); }
 ivec2 gt_texel_at_(ivec2 p) { return clamp(p, ivec2(0), ivec2(gt_size_.xy) - 1); }
-vec4 gt_input_texel(ivec2 p) { return texelFetch(gt_input_tex, gt_texel_at_(p), 0); }
+vec4 gt_input_texel(ivec2 p) { return texelFetch(gt_input_tex, clamp(p, ivec2(0), ivec2(gt_input_resolution) - 1), 0); }
 vec4 gt_scene_texel(ivec2 p) { return texelFetch(gt_scene_tex, gt_texel_at_(p), 0); }
 float gt_depth_raw(vec2 uv) {
     if (!gt_has_depth) return 0.0;
@@ -200,15 +209,8 @@ bool ModShaders::create_objects(Pass& p) {
     return p.pipeline != nullptr;
 }
 
-static bool same_passes(const std::vector<ModShaderPass>& a, const std::vector<ModShaderPass>& b) {
-    if (a.size() != b.size()) return false;
-    for (size_t i = 0; i < a.size(); ++i)
-        if (a[i].mod != b[i].mod || a[i].path != b[i].path || a[i].params != b[i].params) return false;
-    return true;
-}
-
 void ModShaders::set(std::vector<ModShaderPass> passes) {
-    if (same_passes(passes, wanted_)) return;
+    if (passes == wanted_) return;
     stop();
     release();
     wanted_ = passes;
@@ -299,7 +301,7 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         frame_serial_ = serial;
         last_ns_ = now;
     }
-    static_assert(sizeof(ModShaderUniforms) == 128);
+    static_assert(sizeof(ModShaderUniforms) == 160);
     ModShaderUniforms u{};
     u.size[0] = float(w), u.size[1] = float(h), u.size[2] = 1.0f / float(w), u.size[3] = 1.0f / float(h);
     u.uv[0] = float(w) / float(tex_w), u.uv[1] = float(h) / float(tex_h);
@@ -307,8 +309,7 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
     u.time[0] = float(double(now - start_ns_) / 1e9);
     u.time[1] = float(frames_);
     u.time[2] = frame_seconds_;
-    const SDL_GPUViewport viewport{0, 0, float(w), float(h), 0, 1};
-    const SDL_Rect scissor{0, 0, w, h};
+    std::copy_n(u.size, 4, u.input);
     SDL_GPUSampler* sampler = ctx_.sampler(true, true, true);
     SDL_GPUTexture* in = src;
     const bool have_depth = depth.texture && nearest_;
@@ -316,8 +317,17 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
     u.depth[1] = depth.p23;
     u.depth[2] = have_depth ? 1.0f : 0.0f;
     size_t k = 0;
-    for (const Pass& p : passes_) {
+    for (auto it = passes_.begin(); it != passes_.end(); ++it) {
+        const Pass& p = *it;
         if (!p.pipeline) continue;
+        // A failed composite must never leave a reduced picture for another mod or presentation.
+        auto next = std::find_if(it + 1, passes_.end(), [](const Pass& pass) { return pass.pipeline != nullptr; });
+        const int div = next != passes_.end() && next->source.id == p.source.id ? std::max(1, p.source.divisor) : 1;
+        const int pw = (w + div - 1) / div, ph = (h + div - 1) / div;
+        const SDL_GPUViewport viewport{0, 0, float(pw), float(ph), 0, 1};
+        const SDL_Rect scissor{0, 0, pw, ph};
+        u.output[0] = float(pw), u.output[1] = float(ph);
+        u.output[2] = 1.f / float(pw), u.output[3] = 1.f / float(ph);
         SDL_GPUTexture* out = (k++ & 1) ? b : a;
         u.time[3] = k == chain_.size() ? float(alpha) : 0.0f;
         // (the pass's own parameters: each mod gives its own)
@@ -341,6 +351,7 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
         SDL_DrawGPUIndexedPrimitives(pass, 3, 1, 0, 0, 0);
         SDL_EndGPURenderPass(pass);
+        std::copy_n(u.output, 4, u.input);
         in = out;
     }
     return in == src ? nullptr : in;

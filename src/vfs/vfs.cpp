@@ -139,6 +139,15 @@ bool read_mod_shaders(const IniDocument& ini, const std::string& root, ModInfo& 
             mod.shader_params.emplace_back(name, v);
         }
     }
+    if (const auto* scales = ini.find("shader.scale")) {
+        for (const auto& [key, value] : scales->entries) {
+            const auto scale = trim(value);
+            const int divisor = scale == "0.5" ? 2 : scale == "0.25" ? 4 : scale == "0.125" ? 8 : 1;
+            if (divisor == 1 && scale != "1")
+                LOG_WARN("Mod %s: unknown scale for %s, using full resolution", mod.id.c_str(), key.c_str());
+            mod.shader_divisors[root + "/shaders/" + std::string(trim(key))] = divisor;
+        }
+    }
     std::optional<std::string> list = ini.get("shader", "passes");
     if (!list) return false;
     for (const char* comment : {" ;", "\t;", " #", "\t#"}) // (a comment after the list)
@@ -334,7 +343,10 @@ std::vector<render::ModShaderPass> Vfs::shader_passes() const {
     std::vector<render::ModShaderPass> out;
     for (const ModInfo& m : mods_) // (sorted by priority, then id)
         if (m.active())
-            for (const std::string& path : m.shaders) out.push_back({m.name, path, m.shader_params});
+            for (const std::string& path : m.shaders) {
+                const auto scale = m.shader_divisors.find(path);
+                out.push_back({m.name, path, m.shader_params, scale == m.shader_divisors.end() ? 1 : scale->second, m.id});
+            }
     return out;
 }
 

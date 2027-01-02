@@ -20,6 +20,9 @@ struct ModShaderPass {
     std::string mod;  // the mod's name, for messages
     std::string path; // the GLSL file (host path)
     ModShaderParams params;
+    int divisor = 1;
+    std::string id{}; // package identity, independent of display name
+    bool operator==(const ModShaderPass&) const = default;
 };
 
 // The prelude a pass's body is compiled after (#version 450 first). The parameters become names for their uniforms.

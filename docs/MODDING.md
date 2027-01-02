@@ -622,6 +622,26 @@ void main() {
 See [Vivid look](../examples/mods/vivid_look), [Soft glow](../examples/mods/soft_glow)
 (two passes) and [Distance fog](../examples/mods/distance_fog) for complete examples.
 
+### Smaller intermediate passes
+
+For a cheaper blur, list shader filenames (including the extension) under
+`[shader.scale]` in mod.ini. Use 1 (default), 0.5, 0.25 or 0.125 per axis.
+Dimensions round up. The last working pass of each mod always draws at full
+size, so finish with a composite that adds the blur to `gt_scene(gt_uv)`.
+
+```ini
+[shader]
+passes = horizontal.glsl, vertical.glsl, composite.glsl
+[shader.scale]
+horizontal.glsl = 0.25
+vertical.glsl = 0.25
+```
+
+`gt_resolution` and `gt_texel_size` describe the original scene. Use
+`gt_input_resolution` and `gt_input_texel_size` for the previous pass,
+`gt_output_resolution` and `gt_output_texel_size` for the current pass.
+UVs stay normalized. `gt_input_texel` takes pixels in the input image.
+
 ### Scene depth
 
 Call either depth helper to request depth automatically. There is no setting in
@@ -663,7 +683,7 @@ different surface from some of the colour samples.
   line numbers.
 - The passes are compiled while the game opens, with the other shaders ("Building
   shaders"); turning a shader mod on or off on the Mods screen compiles them again.
-- Each pass costs a draw over the whole picture, plus what its own code does: a
+- Each pass costs a draw at its chosen resolution, plus what its own code does: a
   simple grade is a fraction of a millisecond on a computer, more on a phone. A
   blur that reads many pixels for each one costs more.
 
