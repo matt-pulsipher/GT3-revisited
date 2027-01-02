@@ -53,7 +53,7 @@ struct ModShaderHistory {
         SDL_GPUTexture* bank[2]{};
         u64 written[2]{~0ull, ~0ull};
     };
-    std::vector<Pair> images;
+    std::vector<Pair> images, states;
     u64 generation = 0, cut = 0;
     int width = 0, height = 0;
     void release(SDL_GPUDevice* device);
@@ -106,7 +106,7 @@ public:
 private:
     struct Pass {
         ModShaderPass source;
-        int history = -1;
+        int history = -1, state = -1;
         CompiledShader compiled;
         SDL_GPUShader* fs = nullptr;
         SDL_GPUGraphicsPipeline* pipeline = nullptr;
@@ -126,7 +126,7 @@ private:
     CompiledShader vs_code_;
     bool needs_depth_ = false;
     u64 generation_ = 0;
-    int history_count_ = 0;
+    int history_count_ = 0, state_count_ = 0;
     int scene_history_ = -1;
     SDL_GPUSampler* nearest_ = nullptr;
     SDL_GPUShader* vs_ = nullptr;

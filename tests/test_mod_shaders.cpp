@@ -292,6 +292,25 @@ TEST(mod_shader_gpu_depth) {
     ++opt.shader_cut;
     opt.shader_game.brake = 0;
     draw();
+    CHECK(write_text(dir / "adapt.glsl", R"(
+        void main() { gt_out = gt_state() + vec4(0.25); }
+    )"));
+    CHECK(write_text(dir / "read.glsl", R"(
+        void main() {
+            gt_out = gt_input(gt_uv);
+            if (!gt_has_state || abs(gt_state().a - gt_brake) > 0.01) gt_out = vec4(0);
+        }
+    )"));
+    ModShaderPass adapt{"test", (dir / "adapt.glsl").string(), {}};
+    adapt.state = true;
+    CHECK(load({adapt, depth, {"test", (dir / "read.glsl").string(), {}}}));
+    for (float expected : {0.25f, 0.5f, 0.75f}) {
+        opt.shader_game.brake = expected;
+        draw();
+    }
+    ++opt.shader_cut;
+    opt.shader_game.brake = 0.25f;
+    draw();
     auto small = copy;
     small.divisor = 4;
     CHECK(load({depth, small, copy}));
@@ -380,7 +399,7 @@ TEST(mod_shader_scan_reads_shader_sections) {
     const std::filesystem::path mods = temp_dir("mod_shader_scan");
     // Its passes in the order it lists them (a comment after the list), its parameters; bad ones left out.
     write_text(mods / "look" / "mod.ini",
-               "[mod]\nname = Look\npriority = 5\n[shader]\npasses = b.glsl, a.glsl, missing.glsl, ../x.glsl ; two\n"
+               "[mod]\nname = Look\npriority = 5\n[shader]\nstate = adapt.glsl\npasses = b.glsl, a.glsl, missing.glsl, ../x.glsl ; two\n"
                "[shader.scale]\nb.glsl = 0.25\na.glsl = -1\n[shader.parameters]\nstrength = 0.5 ; half\ngt_time = 1\nbad name = 2\nnot_a_number = x\n");
     write_text(mods / "look" / "shaders" / "a.glsl", "void main() { gt_out = vec4(strength); }\n");
     write_text(mods / "look" / "shaders" / "b.glsl", "void main() { gt_out = gt_input(gt_uv); }\n");
@@ -391,6 +410,7 @@ TEST(mod_shader_scan_reads_shader_sections) {
     write_text(mods / "early" / "shaders" / "m.GLSL", "void main() { gt_out = vec4(0.0); }\n");
     write_text(mods / "early" / "shaders" / "notes.txt", "not a pass\n");
     write_text(mods / "bare" / "shaders" / "only.glsl", "void main() { gt_out = vec4(0.0); }\n");
+    write_text(mods / "look" / "shaders" / "adapt.glsl", "void main() { gt_out = gt_state(); }");
     // An empty list: none drawn.
     write_text(mods / "none" / "mod.ini", "[mod]\nname = None\n[shader]\npasses =\n");
     write_text(mods / "none" / "shaders" / "x.glsl", "void main() {}\n");
@@ -413,20 +433,21 @@ TEST(mod_shader_scan_reads_shader_sections) {
 
     // Lowest priority first, each mod's own order.
     std::vector<ModShaderPass> passes = vfs.shader_passes();
-    CHECK(passes.size() == size_t(5));
-    if (!(passes.size() == size_t(5))) return;
+    CHECK(passes.size() == size_t(6));
+    if (!(passes.size() == size_t(6))) return;
     CHECK(passes[0].path.ends_with("bare/shaders/only.glsl"));
     CHECK(passes[1].path.ends_with("early/shaders/m.GLSL"));
     CHECK(passes[2].path.ends_with("early/shaders/z.glsl"));
-    CHECK(passes[3].divisor == 4);
-    CHECK(passes[4].divisor == 1);
-    CHECK(passes[3].mod == std::string("Look"));
-    CHECK(passes[3].path.ends_with("look/shaders/b.glsl"));
-    CHECK(passes[4].params.size() == size_t(1));
+    CHECK(passes[3].state && passes[3].path.ends_with("look/shaders/adapt.glsl"));
+    CHECK(passes[4].divisor == 4);
+    CHECK(passes[5].divisor == 1);
+    CHECK(passes[4].mod == std::string("Look"));
+    CHECK(passes[4].path.ends_with("look/shaders/b.glsl"));
+    CHECK(passes[5].params.size() == size_t(1));
 
     // A mod turned off draws none.
     vfs.set_mod_enabled("early", false);
-    CHECK(vfs.shader_passes().size() == size_t(3));
+    CHECK(vfs.shader_passes().size() == size_t(4));
 
     if (!shader_compiler_available()) return;
     for (const ModShaderPass& p : vfs.shader_passes()) {
