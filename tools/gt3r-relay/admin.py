@@ -149,6 +149,13 @@ def main():
 
     original = path.read_bytes()
     visible(original)
+    if hasattr(args, "id") and action != "close":
+        # A pending request may have been linked after the operator read the
+        # log. Never add a second membership or moderate just that credential.
+        owner = compose("exec", "-T", "relay", "sh", "-ec",
+                        'if [ -f "$1" ]; then cat "$1"; fi', "sh", f"/members/devices/{args.id}").strip()
+        if owner:
+            parser.error(f"that device is linked to player {number(owner.decode())}. Use the player number")
     if action == "devices":
         records = compose("exec", "-T", "relay", "sh", "-ec",
                           'for f in /members/devices/*; do [ -f "$f" ] || continue; '
