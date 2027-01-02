@@ -338,6 +338,10 @@ TEST(mod_shader_gpu_depth) {
         items[0].cinema_class = 3;
         CHECK(load({depth, {"test", (dir / "surface.glsl").string(), {}}}));
         CHECK(ctx->mod_shaders()->needs_surfaces());
+        draw(); // standalone geometry pass, no Cinema colour effects
+        opt.cinema.tier1 = true;
+        draw(); // bloom without built-in geometry effects
+        opt.cinema = {};
         opt.cinema.tier2 = true;
         draw();
     }

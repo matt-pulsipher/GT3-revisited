@@ -624,7 +624,11 @@ See [Vivid look](../examples/mods/vivid_look), [Soft glow](../examples/mods/soft
 
 ### Surface inputs
 
-With Cinema auxiliary data available, `gt_has_masks`, `gt_has_normals` and
+On supported Metal and Vulkan views, sampling a surface helper requests
+one geometry pass when Cinema hasn't already produced the data. This keeps
+the original colour processing. The four auxiliary targets cost roughly
+20–24 bytes per pixel before driver buffering. While pipelines warm up or
+on unsupported devices, check the availability flags. With data available, `gt_has_masks`, `gt_has_normals` and
 `gt_has_motion_vectors` are true. Test them before use. Checking availability
 alone requests no textures. All helpers take normalized scene UVs.
 
