@@ -21,6 +21,7 @@ public:
     u64 next = 0;
     bool refreshing = false;
     bool stock = false, locked = false, invite_only = false;
+    bool requested = false;
     CommunityIdentity::Ptr identity;
     std::string error;
 
@@ -92,10 +93,11 @@ public:
                 const u8 flags = r.remaining() ? r.u8_() : 0;
                 if (!r.ok() || r.remaining() || (more && more <= cursor_)) continue;
                 if (applying_ && !(flags & kApplied)) continue;
-                applying_ = false;
-                invite_.clear();
                 locked = flags & kLocked;
                 invite_only = flags & kInvite;
+                requested = locked && !invite_only && (applying_ || requested);
+                applying_ = false;
+                invite_.clear();
                 restricted_ = flags & (kApproval | kInvite);
                 refreshing = false;
                 rooms = std::move(found);

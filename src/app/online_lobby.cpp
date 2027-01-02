@@ -665,10 +665,16 @@ std::vector<LobbyRow> OnlineLobby::extra_rows() {
                                     std::to_string(f.players) + " of " + std::to_string(f.limit) + (f.open ? "" : ", racing"), true, false));
     }
     for (LobbyRow& r : start_rows()) rows.push_back(std::move(r));
-    if (browser_ && browser_server_ == server_ && !browser_->name.empty())
-        rows.push_back(lobby_row_of(kDirectory, !browser_->locked ? "Browse public races" :
-            browser_->invite_only ? "Enter membership invitation" : "Request membership",
-            browser_->name + (browser_->stock ? " (no mods)" : ""), true, false));
+    if (browser_ && browser_server_ == server_ && !browser_->name.empty()) {
+        if (browser_->requested && browser_->identity) {
+            rows.push_back(lobby_row_of(kDirectory, "Awaiting approval - copy number",
+                                        std::to_string(browser_->identity->player()), true, false));
+        } else {
+            const char* action = !browser_->locked ? "Browse public races" :
+                                 browser_->invite_only ? "Enter membership invitation" : "Request membership";
+            rows.push_back(lobby_row_of(kDirectory, action, browser_->name + (browser_->stock ? " (no mods)" : ""), true, false));
+        }
+    }
     return rows;
 }
 
@@ -676,6 +682,10 @@ void OnlineLobby::extra_action(int id, int h) {
     if (id == kDirectory) {
         if (!browser_ || !browser_->locked) return directory_menu();
         if (browser_->invite_only) return begin_edit(Edit::Invitation);
+        if (browser_->requested && browser_->identity) {
+            const bool copied = copy_session_text(std::to_string(browser_->identity->player()));
+            return status(copied ? "Player number copied" : "Could not copy to the clipboard", !copied);
+        }
         browser_->apply();
         return status("Requesting membership...", false);
     }
@@ -772,8 +782,8 @@ void OnlineLobby::update_start(MenuInput& m) {
         browser_->poll(net::online());
         if (!browser_->error.empty()) return status(std::exchange(browser_->error, {}), true);
         if (pending && !browser_->refreshing) {
-            if (browser_->locked && browser_->identity)
-                return status("Awaiting approval. Your player number is " + std::to_string(browser_->identity->player()), false);
+            if (browser_->requested) return status("Share your player number with the operator.", false);
+            if (browser_->locked) return;
             if (browser_->name.empty()) return status("The server did not answer.", true);
             status("", false);
             return directory_menu();

@@ -4761,7 +4761,8 @@ TEST(community_identity_storage_and_signed_admission) {
     CHECK(relay.any_code().empty());
     w.data.back() ^= 1;
     send(net::Rv::Registered);
-    send(net::Rv::Error); // exact duplicate, even during the same cookie window
+    client.sock.send_to(client.sa, w.data);
+    CHECK(!client.recv(50)); // a duplicate during the same cookie window is ignored
     std::filesystem::remove_all(dir);
 }
 

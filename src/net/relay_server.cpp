@@ -410,7 +410,7 @@ bool RelayServer::admit(const Address& from, Reader tail, ByteSpan packet, u64& 
     const auto win = window(now);
     while (!accepted_.empty() && accepted_.begin()->first + 1 < win) accepted_.erase(accepted_.begin());
     for (const auto& [w, seen] : accepted_)
-        if (seen.count(proof.digest)) return deny("request already used");
+        if (seen.count(proof.digest)) return false; // a duplicate UDP packet must not undo a successful admission
     auto& seen = accepted_[win];
     if (seen.size() >= 32768) return deny("server busy, try again");
     seen.insert(proof.digest);
