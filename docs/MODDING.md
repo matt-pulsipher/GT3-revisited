@@ -622,6 +622,23 @@ void main() {
 See [Vivid look](../examples/mods/vivid_look), [Soft glow](../examples/mods/soft_glow)
 (two passes) and [Distance fog](../examples/mods/distance_fog) for complete examples.
 
+### View and driving information
+
+Each view supplies `gt_view_matrix`, `gt_projection_matrix`,
+`gt_inverse_view_projection` (mat4, reversed Z from 0 to 1) and
+`gt_camera_position` (world-space vec3). Use `gt_is_menu`, `gt_is_race`,
+`gt_is_replay`, `gt_is_mirror` and `gt_is_photo_mode` to select effects.
+Demos count as replays. The HUD and flat menu pages have no pass.
+
+The driving views follow the camera's car, including split screen and replay
+opponents. `gt_speed_kmh`, `gt_rpm`, `gt_throttle`, `gt_brake` and
+`gt_steering` are floats (pedals 0–1, steering positive right), `gt_gear`
+is an int. Unavailable values are zero. When `gt_has_car`, use the mat4
+`gt_car_transform` (body to world) and vec3 `gt_car_position` (body origin).
+`gt_camera_type` is an int (−1 unknown, 0 chase, 1 far chase, 2 bumper,
+3 roof, 4 orbit, 5 TV, 6 custom). `gt_track_id` is the unsigned 32-bit
+FNV-1a hash of the course label (e.g. `trialmt`), or 0 outside a race.
+
 ### Smaller intermediate passes
 
 For a cheaper blur, list shader filenames (including the extension) under

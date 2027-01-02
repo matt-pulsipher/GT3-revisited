@@ -30,6 +30,50 @@ RaceScreen::MapCar RaceScreen::env_map_car(bool p2) const {
     return {render_state_, 0};
 }
 
+void RaceScreen::shader_game(render::DrawOptions& opt, bool p2) const {
+    if (!app_ || !app_->gpu() || !app_->gpu()->mod_shaders()) return;
+    auto& game = opt.shader_game;
+    game.mode = replaying_ || demo_ ? 2 : 1;
+    game.photo = photo_.has_value();
+    game.camera = float((p2 ? camera2_ : camera_).mode());
+    if (size_t(course_sel_) < courses_.size()) {
+        game.track = 2166136261u;
+        for (char ch : courses_[size_t(course_sel_)].label) game.track = (game.track ^ u8(ch)) * 16777619u;
+    }
+    const MapCar car = env_map_car(p2);
+    const auto& state = car.state;
+    game.speed = state.speed_kmh;
+    game.rpm = state.engine_rpm;
+    game.gear = float(state.gear);
+    const auto& input = p2 ? last_in2_ : last_in_;
+    const sim::VehicleTelemetry* telemetry = nullptr;
+    const CarVisual* visual = nullptr;
+    const sim::VehicleSetup* setup = nullptr;
+    if (car.slot >= 2) {
+        const int i = int(car.slot - 2);
+        const RaceField* f = exact_field();
+        telemetry = f->opponent_telemetry(i);
+        if (size_t(i) < opp_visuals_.size()) visual = opp_visuals_[size_t(i)].get();
+        setup = &f->opponent_setup(i);
+    } else {
+        game.throttle = input.throttle;
+        game.brake = input.brake;
+        game.steering = input.steer;
+        telemetry = p2 ? field_->second_telemetry() : vehicle_->telemetry();
+        visual = p2 && car2_visual_ ? car2_visual_.get() : car_visual_.get();
+        setup = p2 ? &field_->second_setup() : &vehicle_->setup();
+    }
+    if (telemetry && telemetry->steer_pct > -1000) {
+        game.throttle = telemetry->throttle_pedal;
+        game.brake = telemetry->brake_pedal;
+        game.steering = -float(telemetry->steer_pct) / 100.f;
+    }
+    if (visual) {
+        game.car = visual->body_matrix(state, *setup);
+        game.has_car = 1;
+    }
+}
+
 // The car reflection map (GT3 renders the course around the view car into a 256x256 sphere map
 // every frame, one per 2P half; we render a cube): course only, 0.8 m above that car, scenery
 // within 200 m. [video] car_reflections = off falls back to the sky/scenery gradient.
@@ -150,6 +194,7 @@ void RaceScreen::draw_mirror(App& app, Ui& ui, const SDL_FRect& frame, const ren
     // VR HUD panel.
     SDL_SetRenderDrawColor(ui.renderer(), 0, 0, 0, 255);
     SDL_RenderFillRect(ui.renderer(), &mr);
+    shader_game(o, p2);
     mv->draw(ui.renderer(), mr, view, proj, eye, items_, o);
     SDL_SetRenderDrawColor(ui.renderer(), 0, 0, 0, 255);
     SDL_RenderRect(ui.renderer(), &mr);
@@ -1191,6 +1236,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
             update_env_cube();
             render::DrawOptions bo = draw_options();
             if (!licence_box) apply_depth_of_field(bo); // (the licence box: GT3's 2P-style pass, none)
+            shader_game(bo, false);
             view_->draw(ui.renderer(), box, camera_.view(), camera_.projection(box.w / box.h), eye, items_, bo);
         }
         menu_frame_ = menu_dst;
@@ -1394,6 +1440,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     if (photo_add && view_->pixel_width() > 0 && view_->pixel_height() > 0) // (clip space: 2 across the picture)
         proj = render::translate({2.0f * photo.sample.dx / float(view_->pixel_width()),
                                   2.0f * photo.sample.dy / float(view_->pixel_height()), 0}) * proj;
+    shader_game(ov, false);
     view_->draw(ui.renderer(), rect, camera_.view(), proj, eye, items_, ov);
     if (photo_add && export_) end_tick_render(export_->pose, export_->state);
     else if (photo_add && ss) end_tick_render(ss_->pose, ss_->state);
@@ -1431,6 +1478,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
         o2.guard_near = camera2_.gt3_near();
         o2.keep_last = true; // (held as the first half is while a seek runs)
         if (picture_held) o2.snapshot = picture_freeze, o2.dissolve = 1.0f;
+        shader_game(o2, true);
         view2_->draw(ui.renderer(), rect2, camera2_.view(), camera2_.projection(rect2.w / rect2.h), eye2, items_, o2);
         if (horizontal && !replaying_ && camera2_.shows_mirror())
             draw_mirror(app, ui, rect2, o_p2, true, true);

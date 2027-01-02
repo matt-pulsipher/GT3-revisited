@@ -36,7 +36,31 @@ layout(set = 3, binding = 0) uniform GtModUniforms {
     vec4 gt_params_[4];
     vec4 gt_in_size_;
     vec4 gt_out_size_;
+    mat4 gt_car_transform;
+    vec4 gt_vehicle_;
+    vec4 gt_controls_;
+    uvec4 gt_mode_;
+    mat4 gt_view_matrix;
+    mat4 gt_projection_matrix;
+    mat4 gt_inverse_view_projection;
+    vec4 gt_eye_;
 };
+#define gt_car_position (gt_car_transform[3].xyz)
+#define gt_camera_position (gt_eye_.xyz)
+#define gt_speed_kmh (gt_vehicle_.x)
+#define gt_rpm (gt_vehicle_.y)
+#define gt_gear (int(gt_vehicle_.z))
+#define gt_camera_type (int(gt_vehicle_.w))
+#define gt_throttle (gt_controls_.x)
+#define gt_brake (gt_controls_.y)
+#define gt_steering (gt_controls_.z)
+#define gt_has_car (gt_controls_.w != 0.0)
+#define gt_track_id (gt_mode_.x)
+#define gt_is_menu (gt_mode_.y == 0u)
+#define gt_is_race (gt_mode_.y == 1u)
+#define gt_is_replay (gt_mode_.y == 2u)
+#define gt_is_mirror (gt_mode_.z != 0u)
+#define gt_is_photo_mode (gt_mode_.w != 0u)
 #define gt_has_depth (gt_depth_.z != 0.0)
 #define gt_input_resolution (gt_in_size_.xy)
 #define gt_input_texel_size (gt_in_size_.zw)
@@ -291,7 +315,7 @@ std::vector<ModShaders::Error> ModShaders::errors() const {
 
 SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src, SDL_GPUTexture* a, SDL_GPUTexture* b,
                                    int w, int h, int tex_w, int tex_h, bool cycle, Alpha alpha,
-                                   const ModShaderDepth& depth) {
+                                   const ModShaderDepth& depth, const ModShaderView& context) {
     if (chain_.empty() || !cmd || !src || !a || w <= 0 || h <= 0 || tex_w <= 0 || tex_h <= 0) return nullptr;
     if (chain_.size() > 1 && !b) return nullptr;
     const u64 now = SDL_GetTicksNS();
@@ -301,8 +325,9 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         frame_serial_ = serial;
         last_ns_ = now;
     }
-    static_assert(sizeof(ModShaderUniforms) == 160);
+    static_assert(sizeof(ModShaderUniforms) == 480);
     ModShaderUniforms u{};
+    u.context = context;
     u.size[0] = float(w), u.size[1] = float(h), u.size[2] = 1.0f / float(w), u.size[3] = 1.0f / float(h);
     u.uv[0] = float(w) / float(tex_w), u.uv[1] = float(h) / float(tex_h);
     u.uv[2] = 0.5f / float(tex_w), u.uv[3] = 0.5f / float(tex_h);

@@ -466,6 +466,7 @@ private:
         size_t slot; // car_look's slot: 0 the player, 1 player 2, 2 + i opponent i
     };
     MapCar env_map_car(bool p2) const;
+    void shader_game(render::DrawOptions& opt, bool p2) const;
     bool update_env_cube(bool p2 = false);
     void draw_mirror(App& app, Ui& ui, const SDL_FRect& frame, const render::DrawOptions& main, bool p2 = false,
                      bool half = false);

@@ -16,6 +16,7 @@
 // left out (its messages logged and kept: errors()), the others are drawn.
 
 #include "render/gpu_context.h"
+#include "render/math3d.h"
 #include "render/mod_shader_source.h"
 
 #include <atomic>
@@ -32,6 +33,20 @@ struct ModShaderDepth {
     float p22 = 0, p23 = 0;
 };
 
+struct ModShaderGame {
+    Mat4 car;
+    float speed = 0, rpm = 0, gear = 0, camera = -1;
+    float throttle = 0, brake = 0, steering = 0, has_car = 0;
+    u32 track = 0, mode = 0, mirror = 0, photo = 0;
+    bool operator==(const ModShaderGame&) const = default;
+};
+
+struct ModShaderView {
+    ModShaderGame game;
+    Mat4 view, projection, inverse_vp;
+    float eye[4]{};
+};
+
 // The uniforms of a pass (the prelude's GtModUniforms).
 struct ModShaderUniforms {
     float size[4];      // picture width, height, 1 / width, 1 / height (pixels)
@@ -41,6 +56,7 @@ struct ModShaderUniforms {
     float params[kModShaderMaxParams];
     float input[4]; // input size and reciprocal
     float output[4]; // viewport size and reciprocal
+    ModShaderView context;
 };
 
 class ModShaders {
@@ -71,7 +87,7 @@ public:
     // targets. Call only when ready().
     enum class Alpha { Ignore = 0, Coverage = 1, Transmission = 2 };
     SDL_GPUTexture* encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src, SDL_GPUTexture* a, SDL_GPUTexture* b, int w,
-                           int h, int tex_w, int tex_h, bool cycle, Alpha alpha, const ModShaderDepth& depth);
+                           int h, int tex_w, int tex_h, bool cycle, Alpha alpha, const ModShaderDepth& depth, const ModShaderView& context);
 
 private:
     struct Pass {
