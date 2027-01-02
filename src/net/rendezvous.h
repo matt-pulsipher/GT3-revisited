@@ -100,6 +100,7 @@ enum class Rv : u8 {
     // Optional Community Servers extension. Legacy servers ignore these.
     Browse = 17, Directory = 18, Publish = 19, JoinPublic = 20,
     Report = 21, Remove = 22, ReportResult = 23, Link = 24, LinkResult = 25,
+    CancelJoin = 26, // relay -> guest, lookup nonce only (no room secret)
 };
 
 // A Reservation's state.

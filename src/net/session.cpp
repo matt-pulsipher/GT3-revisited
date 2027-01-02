@@ -1074,6 +1074,14 @@ void Session::handle_server(Rv type, Reader& r) {
         if (auto it = binds_.find(key); r.ok() && it != binds_.end()) it->second.bound = true;
         return;
     }
+    case Rv::CancelJoin: {
+        // From the configured relay. A direct connection may already have
+        // finished while the host's next roster is still in flight.
+        const auto nonce = get_u64(r);
+        if (r.ok() && !host_ && moderated() && nonce && nonce == join_nonce_)
+            server_failed("Removed by server operator");
+        return;
+    }
     case Rv::Remove: {
         if (!moderated() || get_u64(r) != token_) return;
         const u64 nonce = get_u64(r);

@@ -4718,9 +4718,14 @@ TEST(community_moderation_and_stock_admission) {
     CHECK(wait([&] { return !guest.active(); }));
     rules.bans.clear();
     relay.apply_rules(rules);
+    logs.clear();
     CHECK(guest.join_code(server, host.code(), "Guest", "b", 0));
     guest.set_profile(two, false);
-    CHECK(wait([&] { return guest.my_id() == 1; }));
+    // Let the direct connection finish before the relay processes the
+    // next host roster. A policy change still has to reach both endpoints.
+    CHECK(wait([&] { return logs.find("join " + host.code()) != std::string::npos; }));
+    CHECK(pump({&host, &guest}, [&] { return guest.my_id() == 1; }));
+    CHECK(logs.find("slot=1") == std::string::npos);
     rules.stock = false;
     relay.apply_rules(rules);
     CHECK(wait([&] { return !guest.active() && !host.active(); }));

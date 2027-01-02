@@ -587,6 +587,36 @@ bool RelayServer::apply_rules(CommunityRules rules) {
                !rules_->allows(m.id) || rules_->banned(m.id) || rules_->kicks.count(m.id) ||
                rules_->blocked_ips.count(CommunityRules::ip(m.address));
     };
+    auto closing = [&](const Session& s) {
+        return changed || !rules_->supports(s.game) || rules_->closures.count(s.room->id) || remove(s.room->members.at(0));
+    };
+    // The host may accept a guest before its roster reaches us. Cancel
+    // unreported joins at both ends before deleting rooms. A lookup alone
+    // does not entitle a guest to the session secret in a Remove packet.
+    for (auto n = nonces_.begin(); n != nonces_.end();) {
+        const auto& join = n->second;
+        auto it = sessions_.find(join.code);
+        if (it == sessions_.end() || it->second.serial != join.serial || !it->second.room ||
+            (!closing(it->second) && !remove(join.member))) {
+            ++n;
+            continue;
+        }
+        auto& s = it->second;
+        const auto& seats = s.room->members;
+        if (std::none_of(seats.begin(), seats.end(), [&](const auto& seat) { return seat.second.nonce == n->first; })) {
+            Writer host = rv_begin(Rv::Remove), guest = rv_begin(Rv::CancelJoin);
+            put_u64(host, s.token);
+            put_u64(host, n->first);
+            put_u64(guest, n->first);
+            for (int copy = 0; copy < 3; ++copy) {
+                send(s.host, host);
+                send(join.member.address, guest);
+            }
+        }
+        channels_.erase(n->first);
+        forget_nonce(join);
+        n = nonces_.erase(n);
+    }
     // Re-admit everyone after a policy change. A lobby never changes its
     // content contract mid-race. Actions apply only at this reload.
     const double now = now_ms();
@@ -594,12 +624,11 @@ bool RelayServer::apply_rules(CommunityRules rules) {
         Session& s = it->second;
         if (!s.room) { ++it; continue; }
         Room& room = *s.room;
-        if (changed || !rules_->supports(s.game) || rules_->closures.count(room.id) || remove(room.members.at(0))) {
+        if (closing(s)) {
             for (const auto& [slot, m] : room.members) remove_member(s, m);
             const auto serial = s.serial;
             erase_session(it++, now);
             std::erase_if(channels_, [&](const auto& item) { return item.second.serial == serial; });
-            std::erase_if(nonces_, [&](const auto& item) { return item.second.serial == serial; });
             continue;
         }
         log("community active room=" + std::to_string(room.id) + " host=" + std::to_string(room.members.at(0).id) +
@@ -614,14 +643,6 @@ bool RelayServer::apply_rules(CommunityRules rules) {
             });
         }
         ++it;
-    }
-    for (auto n = nonces_.begin(); n != nonces_.end();) {
-        const auto& m = n->second.member;
-        if (remove(m)) {
-            channels_.erase(n->first);
-            forget_nonce(n->second);
-            n = nonces_.erase(n);
-        } else ++n;
     }
     schedule(now);
     return true;
