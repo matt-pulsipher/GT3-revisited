@@ -325,9 +325,23 @@ TEST(mod_shader_gpu_depth) {
         while (!ctx->cinema_ready() && SDL_GetTicks() < end) SDL_Delay(1);
         CHECK(ctx->cinema_ready());
         if (!ctx->cinema_ready()) return;
+        CHECK(write_text(dir / "surface.glsl", R"(
+            void main() {
+                gt_out = gt_input(gt_uv);
+                if (!gt_has_masks || !gt_has_normals || !gt_has_motion_vectors ||
+                    (gt_depth_raw(gt_uv) > 0.0 && (gt_car_mask(gt_uv) != 1.0 ||
+                     gt_road_mask(gt_uv) + gt_scenery_mask(gt_uv) != 0.0 ||
+                     length(gt_normal(gt_uv)) < 0.95 || length(gt_motion_vector(gt_uv)) > 0.3)) ||
+                    (gt_depth_raw(gt_uv) == 0.0 && gt_sky_mask(gt_uv) != 1.0)) gt_out = vec4(0);
+            }
+        )"));
+        items[0].cinema_class = 3;
+        CHECK(load({depth, {"test", (dir / "surface.glsl").string(), {}}}));
+        CHECK(ctx->mod_shaders()->needs_surfaces());
         opt.cinema.tier2 = true;
         draw();
     }
+    CHECK(load({depth, copy, verify}));
     // Switching away from Cinema must use fresh scene depth, including for a redisplayed photo.
     opt.cinema = {};
     opt.accumulate = DrawOptions::Accumulate::Add;

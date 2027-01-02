@@ -1129,6 +1129,10 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         SDL_GPUTexture* depth = cinema_->encode(cmd, color_, color_, cinema_hdr, pw, ph, width_, height_,
                                                 view, proj, eye, items, opt, cycle);
         if (want_depth && depth) mod_depth_.texture = depth;
+        if (depth && mods_this_draw_ && ctx_.mod_shaders()->needs_surfaces()) {
+            mod_depth_.normals = cinema_->normals();
+            mod_depth_.materials = cinema_->materials();
+        }
     }
     if (hdr_overlay_post) {
         // The overlays over CinemaPass's picture (color_), in one single-sample pass.

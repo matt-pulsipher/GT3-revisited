@@ -1710,7 +1710,8 @@ void RaceScreen::decide_passes(App& app, bool flat_view) {
     p.on = true;
     p.full = passes_.full();
     p.spray = passes_.volumetric_spray && vol_spray_.loaded();
-    p.cars = p.full || p.spray;
+    const auto* mods = app.gpu()->mod_shaders();
+    p.cars = p.full || p.spray || (mods && mods->needs_surfaces());
     p.night = night_for_passes();
     p.shadow_maps = p.full && !p.night && shadows_on_ && shadow_params().enabled;
 }
