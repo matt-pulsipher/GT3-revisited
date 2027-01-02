@@ -246,6 +246,24 @@ TEST(mod_shader_gpu_depth) {
         CHECK((pixels[0] & 0xffffff) == (opt.transmission ? 0u : 0xff00ffu));
     };
     draw();
+    CHECK(write_text(dir / "context.glsl", R"(
+        void main() {
+            gt_out = gt_input(gt_uv);
+            if (!gt_is_replay || !gt_has_car || gt_track_id != 0xfedcba98u ||
+                gt_speed_kmh != 120.0 || gt_brake != 0.5 || gt_camera_position.z != 5.0 ||
+                gt_car_position.x != 3.0 || abs((gt_view_matrix * vec4(gt_camera_position, 1)).z) > 0.001)
+                gt_out = vec4(0);
+        }
+    )"));
+    opt.shader_game.mode = 2;
+    opt.shader_game.has_car = 1;
+    opt.shader_game.track = 0xfedcba98u;
+    opt.shader_game.speed = 120;
+    opt.shader_game.brake = 0.5f;
+    opt.shader_game.car = translate({3, 0, 0});
+    CHECK(load({depth, {"test", (dir / "context.glsl").string(), {}}}));
+    draw();
+    opt.shader_game = {};
     auto small = copy;
     small.divisor = 4;
     CHECK(load({depth, small, copy}));
