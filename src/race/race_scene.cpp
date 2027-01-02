@@ -262,7 +262,7 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan data, const std::stri
 void CourseScene::set_moving(Moving& m, render::GpuContext& ctx, const render::GpuModel* textures,
                              std::vector<gtm1::AnimatedNodes>&& nodes) {
     if (!textures || nodes.empty()) return;
-    m.nodes = std::move(nodes);
+    m.nodes = std::move(nodes), m.kept.clear();
     m.gpu = std::make_unique<render::GpuModel>(ctx, *textures);
     m.gpu->keep_geometry();
     size_t n = 0, parts = 0;
@@ -307,10 +307,12 @@ void CourseScene::upload_animations() {
     moving_changed_ = false;
     for (Moving* m : {&scenery_moving_, &backdrop_moving_}) {
         if (!m->gpu) continue;
-        std::vector<scene::Mesh> meshes;
-        for (const gtm1::AnimatedNodes& a : m->nodes) {
-            std::vector<scene::Mesh> part = a.meshes();
-            for (scene::Mesh& mesh : part) meshes.push_back(std::move(mesh));
+        m->kept.resize(m->nodes.size());
+        std::vector<render::GpuModel::MeshUpdate> meshes;
+        for (size_t i = 0; i < m->nodes.size(); ++i) {
+            m->nodes[i].update_meshes(m->kept[i]);
+            for (const gtm1::AnimatedNodes::KeptNode& k : m->kept[i])
+                if (!k.mesh.primitives.empty()) meshes.push_back({&k.mesh, k.changed});
         }
         m->gpu->update_geometry(meshes);
     }

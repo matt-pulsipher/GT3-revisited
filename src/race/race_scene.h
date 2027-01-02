@@ -94,9 +94,10 @@ public:
     void set_animation_state(const AnimationState& s);
 
 private:
-    // Moving nodes, rebuilt every frame into a model sharing `textures`' textures.
+    // Moving nodes, those that moved rebuilt every frame into a model sharing `textures`' textures.
     struct Moving {
         std::vector<gtm1::AnimatedNodes> nodes;
+        std::vector<std::vector<gtm1::AnimatedNodes::KeptNode>> kept; // by `nodes`: as they were last drawn
         std::unique_ptr<render::GpuModel> gpu;
     };
     void set_moving(Moving& m, render::GpuContext& ctx, const render::GpuModel* textures,

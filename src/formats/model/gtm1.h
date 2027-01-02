@@ -169,6 +169,8 @@ struct RunParams {
     // Operand values written by the +0x3C animators (AnimatedNodes), by operand offset in the
     // block, as raw bits: f32 for ops 0x14 / 0x15 / 0x16 / 0x34, u16 for op 0x05.
     const std::map<u32, u32>* operands = nullptr;
+    // Told which of `operands` the run reads, with their values, in order (null: not wanted).
+    std::vector<std::pair<u32, u32>>* operands_read = nullptr;
     // Car models: the car's callback values for op 0x06 ids 1-10 (CarCallback). nullptr: they are
     // plain switches (selector).
     const CarCallback* callback = nullptr;
@@ -505,6 +507,15 @@ public:
 
     // The nodes as drawn now: one mesh per node ("node<N>"), in model space.
     std::vector<scene::Mesh> meshes() const;
+    // The same meshes, kept from one call to the next: a node is made again only when an operand its program read has
+    // another value (a flip-book holds a chunk for many frames). Kept for one AnimatedNodes, its parts as they are.
+    struct KeptNode {
+        scene::Mesh mesh;                        // (no primitives: the node draws nothing now)
+        std::vector<std::pair<u32, u32>> read;   // the operands and values it was made with
+        size_t operands = 0;                     // how many there were, plus one (0: not made yet)
+        bool changed = false;                    // made again by the last call
+    };
+    void update_meshes(std::vector<KeptNode>& kept) const;
     // Adds `base` to the parts' texture indices (their model's textures appended to others).
     void rebase_textures(int base);
     // The same nodes as data, at the animators' start values (throws FormatError for a draw two
@@ -516,6 +527,8 @@ private:
     using Part = MovingParts::Piece;
     using Key = std::vector<u32>; // the chunk and the draw state its primitives depend on
     static Key key(const Draw& d);
+    // Node `node` as drawn now, into `mesh` (its vectors reused).
+    void node_mesh(u32 node, const RunParams& run, scene::Mesh& mesh) const;
 
     std::shared_ptr<const Bytes> programs_; // the block up to the end of the animated nodes' programs
     Gtm1 g_;                                // over programs_

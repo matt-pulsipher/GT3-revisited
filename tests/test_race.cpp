@@ -3370,6 +3370,22 @@ TEST(race_occlusion_history) {
     for (int c = 0; c < many; ++c) CHECK((h.test(&other, 10 + c, covered) == 0.0f) == (c < race::OcclusionHistory::kAhead));
     h.begin({0, 0, 0}, view);
     for (int c = 0; c < many; ++c) CHECK(h.test(&other, 10 + c, covered) == 0.0f);
+    // The cycle's other grids asked only whether they are all one: the same means, whatever comes.
+    race::OcclusionHistory whole, asked;
+    float x = 0;
+    int differ = 0;
+    for (int i = 0; i < 400; ++i) {
+        x = i % 50 == 0 ? -1.0f : i % 90 == 0 ? 2.0f : x + 0.02f; // (an edge that jumps and creeps)
+        const auto grid = [&](const std::array<float, 2>& s) {
+            int n = 0;
+            for (int k = 0; k < 3; ++k) n += float(k) / 3 + s[0] / 3 < x;
+            return float(n) / 3.0f;
+        };
+        whole.begin({0, 0, 0}, view), asked.begin({0, 0, 0}, view);
+        const float want = whole.test(&light, 0, grid);
+        differ += want != asked.test(&light, 0, grid, [&](const std::array<float, 2>& s, float f) { return grid(s) == f; });
+    }
+    CHECK(differ == 0);
 }
 
 // The course occluder's tree answers as a test of every triangle: random rays and segments
@@ -3421,6 +3437,7 @@ TEST(race_occluder_matches_every_triangle) {
         return false;
     };
     int mismatches = 0, hits = 0;
+    u32 last = race::Occluder::kNone; // (the triangle hit before, looked at first)
     for (int i = 0; i < 4000; ++i) {
         const render::Vec3 a{rnd() * 500 - 250, rnd() * 80 - 10, rnd() * 500 - 250};
         render::Vec3 b{rnd() * 500 - 250, rnd() * 80 - 10, rnd() * 500 - 250};
@@ -3432,6 +3449,8 @@ TEST(race_occluder_matches_every_triangle) {
         const bool want = brute(a, b);
         hits += want;
         mismatches += o.segment_blocked(a, b) != want;
+        mismatches += o.segment_blocked(a, b, &last) != want;
+        mismatches += o.segment_blocked(a, b, &last) != want;
     }
     CHECK(mismatches == 0);
     CHECK(hits > 1000);

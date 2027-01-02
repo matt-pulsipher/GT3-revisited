@@ -837,7 +837,7 @@ course nodes: flags and banners, spinning parts, flip-book crowds and pit crews.
 key frames 0 and 1, the model's texture indices) and a copy of the node programs.
 `AnimatedNodes::update` advances the animators as the game does; `meshes()` re-runs the programs
 with their values (`RunParams::operands`) and places the parts drawn (matrices, op 0x35 morph
-weights). `CourseScene` rebuilds them once per drawn frame into models that share the scenery's
+weights). `CourseScene` rebuilds those whose values changed (`update_meshes`) once per drawn frame into models that share the scenery's
 and backdrop's textures (`GpuModel(ctx, textures)`, `GpuModel::update_geometry`), restarts them
 with every run and advances them by the race steps. The scenery's moving model is drawn with the
 scenery's in-order item (`DrawItem::in_order_join`): its opaque passes before the scenery's

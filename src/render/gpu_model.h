@@ -87,6 +87,13 @@ public:
     // Replaces the geometry: the meshes and the vertex and index buffers (grown when needed);
     // no wireframe lines. E.g. the course's animated nodes, every frame.
     bool update_geometry(const std::vector<scene::Mesh>& meshes);
+    // The same for meshes the caller keeps between the calls: of a list of the same Mesh objects as the last call's only
+    // those marked `changed` are read, and nothing is uploaded when none is.
+    struct MeshUpdate {
+        const scene::Mesh* mesh;
+        bool changed;
+    };
+    bool update_geometry(const std::vector<MeshUpdate>& meshes);
     size_t vertex_count() const { return vertex_count_; }
     // The buffers' contents on the CPU (MeshInfo::vertex_offset / index_offset into them), when
     // kept: the constructor's keep_geometry, or keep_geometry() before update_geometry.
@@ -204,8 +211,8 @@ public:
     // What is known of the textures, all but the textures themselves: sampled_texture() is the only way to one.
     const std::vector<TextureInfo>& textures() const { return texture_source_ ? texture_source_->textures_ : textures_; }
     // Texture `index` (null: none) for a draw of this frame, to be asked for again in the next: its latest colors are
-    // uploaded first when they are not there yet, in a command buffer submitted at once and so ahead of the one the draw is
-    // recorded in. On the thread that draws.
+    // uploaded first when they are not there yet, in a command buffer submitted ahead of the one the draw is recorded in (at
+    // once, or with the frame's: GpuContext::gather_uploads). On the thread that draws.
     SDL_GPUTexture* sampled_texture(size_t index) const {
         const GpuModel& m = texture_source_ ? *texture_source_ : *this;
         if (index < m.indexed_.size() && m.indexed_[index]) m.sample_indexed(index);
@@ -253,6 +260,8 @@ private:
     bool same_update(const std::vector<scene::Vertex>& vertices, const std::vector<u32>* indices = nullptr,
                      const std::vector<MeshInfo>* before = nullptr);
     bool same_range_update(const VertexRange* ranges, size_t range_count);
+    // Mesh `i` made again in scratch_verts_ / scratch_indices_ and meshes_, the ones after it moved along.
+    void replace_mesh(size_t i, const scene::Mesh& mesh);
     // Fills node_start_ / node_meshes_ from meshes_.
     void index_nodes();
     // update_geometry's and update_geometry_raw's upload of the new meshes_' vertices and u32 indices. `before` is the
@@ -286,6 +295,11 @@ private:
     bool index_baked_ = false; // the GPU index buffer has mesh.vertex_offset baked in (draw vertex_offset = 0)
     std::vector<scene::Vertex> scratch_verts_; // reused across update_geometry() calls
     std::vector<u32> scratch_indices_;
+    std::vector<const scene::Mesh*> updated_meshes_; // update_geometry(MeshUpdate)'s last list
+    bool scratch_current_ = false; // that list's are in scratch_verts_, scratch_indices_ and meshes_
+    std::vector<scene::Vertex> mesh_verts_; // replace_mesh's, reused
+    std::vector<u32> mesh_indices_;
+    std::vector<MeshInfo> mesh_info_;
     // The updates' transfer buffer, kept between them (mapped with cycling: one an upload still
     // reads is set aside, so after a few frames none is created). A new one per update allocated
     // device memory every frame, ~7% of a Hiby R4's frame on Trial Mountain.

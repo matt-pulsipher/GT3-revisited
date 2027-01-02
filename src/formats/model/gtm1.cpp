@@ -249,14 +249,18 @@ void Gtm1::run_at(u32 node, const RunParams& p, std::vector<Matrix>& stack, std:
     u8 phase_id = 0;                                              // the callback id that set it
     CallbackBranches when = entered;                              // RunParams::every_branch: the branches taken
     // Operands the +0x3C animators rewrite: their current value when given.
+    auto told = [&](const std::pair<const u32, u32>& operand) {
+        if (p.operands_read) p.operands_read->push_back(operand);
+        return operand.second;
+    };
     auto operand32 = [&](size_t o) {
         if (p.operands)
-            if (auto it = p.operands->find(u32(o)); it != p.operands->end()) return it->second;
+            if (auto it = p.operands->find(u32(o)); it != p.operands->end()) return told(*it);
         return rd32(data, o);
     };
     auto operand16 = [&](size_t o) -> u32 {
         if (p.operands)
-            if (auto it = p.operands->find(u32(o)); it != p.operands->end()) return it->second & 0xFFFF;
+            if (auto it = p.operands->find(u32(o)); it != p.operands->end()) return told(*it) & 0xFFFF;
         return rd16(data, o);
     };
     auto operand_f = [&](size_t o) {
@@ -2344,26 +2348,50 @@ void AnimatedNodes::update(float seconds) {
     }
 }
 
+void AnimatedNodes::node_mesh(u32 node, const RunParams& run, scene::Mesh& mesh) const {
+    mesh.name = "node" + std::to_string(node);
+    mesh.node = int(node);
+    mesh.lod = run_.lod;
+    mesh.vertices.clear(), mesh.indices.clear(), mesh.primitives.clear();
+    std::vector<Draw> draws;
+    try {
+        draws = g_.run(node, run);
+    } catch (const FormatError&) {
+        return; // (a value its data does not cover, e.g. a chunk number past the table)
+    }
+    for (const Draw& d : draws)
+        if (auto it = parts_.find(key(d)); it != parts_.end()) append_part(mesh, it->second, d.morph, d.matrix, d.has_matrix);
+}
+
 std::vector<scene::Mesh> AnimatedNodes::meshes() const {
     RunParams r = run_;
     r.operands = &operands_;
     std::vector<scene::Mesh> out;
     for (u32 n : nodes_) {
         scene::Mesh mesh;
-        mesh.name = "node" + std::to_string(n);
-        mesh.node = int(n);
-        mesh.lod = run_.lod;
-        std::vector<Draw> draws;
-        try {
-            draws = g_.run(n, r);
-        } catch (const FormatError&) {
-            continue; // (a value its data does not cover, e.g. a chunk number past the table)
-        }
-        for (const Draw& d : draws)
-            if (auto it = parts_.find(key(d)); it != parts_.end()) append_part(mesh, it->second, d.morph, d.matrix, d.has_matrix);
+        node_mesh(n, r, mesh);
         if (!mesh.primitives.empty()) out.push_back(std::move(mesh));
     }
     return out;
+}
+
+void AnimatedNodes::update_meshes(std::vector<KeptNode>& kept) const {
+    kept.resize(nodes_.size());
+    RunParams r = run_;
+    r.operands = &operands_;
+    for (size_t i = 0; i < nodes_.size(); ++i) {
+        KeptNode& k = kept[i];
+        // (A program that reads the same values runs the same way.)
+        k.changed = k.operands != operands_.size() + 1 || !std::ranges::all_of(k.read, [&](const std::pair<u32, u32>& o) {
+            auto it = operands_.find(o.first);
+            return it != operands_.end() && it->second == o.second;
+        });
+        if (!k.changed) continue;
+        k.read.clear();
+        k.operands = operands_.size() + 1;
+        r.operands_read = &k.read;
+        node_mesh(nodes_[i], r, k.mesh);
+    }
 }
 
 void AnimatedNodes::rebase_textures(int base) {

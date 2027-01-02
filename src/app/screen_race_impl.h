@@ -529,6 +529,9 @@ private:
     struct GlowCars {
         std::vector<CarLampGlows::Car> lamps;
         std::vector<race::CarOccluder> bodies;
+        // What hid the ray before (glow_blocked): of `bodies`, and of the course's triangles. Looked at first.
+        mutable size_t last_body = 0;
+        mutable u32 last_tri = race::Occluder::kNone;
     };
     GlowCars glow_cars(bool player, bool second, int hidden_opponent) const;
     bool has_glows() const { return lamps_.count() > 0 || car_lamps_.active(); }
