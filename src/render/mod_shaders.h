@@ -31,6 +31,7 @@ namespace gt3r::render {
 struct ModShaderDepth {
     SDL_GPUTexture* texture = nullptr;
     float p22 = 0, p23 = 0;
+    SDL_GPUTexture *normals = nullptr, *materials = nullptr;
 };
 
 struct ModShaderGame {
@@ -64,7 +65,7 @@ struct ModShaderUniforms {
     float size[4];      // picture width, height, 1 / width, 1 / height (pixels)
     float uv[4];        // the picture's corner of its texture: u and v at its far edge, half a texel in u and v
     float time[4];      // seconds since the passes were loaded, frames since then, the last frame's seconds, final pass Alpha
-    float depth[4];     // projection p22, p23, available, unused
+    float depth[4];     // projection p22, p23, depth available, surface data available
     float params[kModShaderMaxParams];
     float input[4]; // input size and reciprocal
     float output[4]; // viewport size and reciprocal
@@ -86,6 +87,7 @@ public:
     // Main thread: the passes are ready to draw (none: false). On OpenGL ES the first call after they compiled creates them.
     bool ready();
     // The passes drawn (after ready()).
+    bool needs_surfaces() const { return needs_surfaces_; }
     bool needs_depth() const { return needs_depth_; }
     size_t chain_size() const { return chain_.size(); }
     // The passes that are not drawn: they do not compile, or the GPU did not take them.
@@ -124,7 +126,7 @@ private:
     std::atomic<int> done_{0}, total_{0};
     bool objects_ = false;              // OpenGL ES: created on the main thread
     CompiledShader vs_code_;
-    bool needs_depth_ = false;
+    bool needs_depth_ = false, needs_surfaces_ = false;
     u64 generation_ = 0;
     int history_count_ = 0, state_count_ = 0;
     int scene_history_ = -1;

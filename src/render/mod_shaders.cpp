@@ -31,6 +31,8 @@ layout(set = 2, binding = 2) uniform sampler2D gt_depth_tex;
 layout(set = 2, binding = 3) uniform sampler2D gt_previous_tex;
 layout(set = 2, binding = 4) uniform sampler2D gt_history_tex;
 layout(set = 2, binding = 5) uniform sampler2D gt_state_tex;
+layout(set = 2, binding = 6) uniform sampler2D gt_normal_tex;
+layout(set = 2, binding = 7) uniform sampler2D gt_material_tex;
 layout(set = 3, binding = 0) uniform GtModUniforms {
     vec4 gt_size_;
     vec4 gt_uv_;
@@ -97,6 +99,30 @@ float gt_depth_raw(vec2 uv) {
 }
 float gt_depth(vec2 uv) {
     return gt_depth_.y / max(gt_depth_raw(uv) + gt_depth_.x, 1e-30);
+}
+
+#define gt_has_masks (gt_depth_.w != 0.0)
+#define gt_has_normals gt_has_masks
+#define gt_has_motion_vectors gt_has_masks
+vec3 gt_normal(vec2 uv) {
+    if (!gt_has_normals) return vec3(0);
+    return texelFetch(gt_normal_tex, gt_texel_at_(ivec2(uv * gt_resolution)), 0).xyz * 2.0 - 1.0;
+}
+vec4 gt_surface_(vec2 uv) {
+    if (!gt_has_masks) return vec4(0);
+    return texelFetch(gt_material_tex, gt_texel_at_(ivec2(uv * gt_resolution)), 0);
+}
+vec2 gt_motion_vector(vec2 uv) { return gt_surface_(uv).xy; }
+float gt_material_class(vec2 uv) { return gt_surface_(uv).w; }
+float gt_car_mask(vec2 uv) { return float(gt_material_class(uv) > 0.65); }
+float gt_glass_mask(vec2 uv) { return float(gt_material_class(uv) > 1.5); }
+float gt_road_mask(vec2 uv) {
+    float m = gt_material_class(uv);
+    return float(m > 0.25 && m < 0.65);
+}
+float gt_sky_mask(vec2 uv) { return float(gt_has_depth && gt_depth_raw(uv) == 0.0); }
+float gt_scenery_mask(vec2 uv) {
+    return float(gt_has_masks && gt_material_class(uv) < 0.25 && gt_depth_raw(uv) > 0.0);
 }
 
 // Only the last pass on a menu car restores the original mask. Transmission
@@ -176,7 +202,7 @@ CompiledShader compile_mod_pass(const ModShaderPass& pass) {
     }
     const std::string_view text(reinterpret_cast<const char*>(data->data()), data->size());
     auto out = compile_glsl(mod_shader_prelude(pass.params), mod_shader_body(text), ShaderStage::Fragment, name);
-    if (out.ok() && out.samplers > 6) out.error = "only the built-in samplers can be used";
+    if (out.ok() && out.samplers > 8) out.error = "only the built-in samplers can be used";
     return out;
 }
 
@@ -201,7 +227,7 @@ void ModShaders::release() {
     }
     passes_.clear();
     chain_.clear();
-    needs_depth_ = false;
+    needs_depth_ = needs_surfaces_ = false;
     if (nearest_) SDL_ReleaseGPUSampler(dev, nearest_), nearest_ = nullptr;
     if (vs_) SDL_ReleaseGPUShader(dev, vs_), vs_ = nullptr;
     if (indices_) SDL_ReleaseGPUBuffer(dev, indices_), indices_ = nullptr;
@@ -300,6 +326,7 @@ bool ModShaders::ready() {
             if (ctx_.gles() && p.compiled.ok()) create_objects(p);
             if (!p.pipeline) continue;
             if (!p.source.state) chain_.push_back(p.pipeline);
+            needs_surfaces_ |= (p.compiled.active_samplers & ((1u << 6) | (1u << 7))) != 0;
             needs_depth_ |= (p.compiled.active_samplers & (1u << 2)) != 0;
             if ((p.compiled.active_samplers & (1u << 3)) && scene_history_ < 0) scene_history_ = history_count_++;
         }
@@ -315,7 +342,7 @@ bool ModShaders::ready() {
             }
             first = end;
         }
-        if (needs_depth_) {
+        if (needs_depth_ || needs_surfaces_) {
             SDL_GPUSamplerCreateInfo si{};
             si.min_filter = si.mag_filter = SDL_GPU_FILTER_NEAREST;
             si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
@@ -323,7 +350,7 @@ bool ModShaders::ready() {
             nearest_ = SDL_CreateGPUSampler(ctx_.device(), &si);
             if (!nearest_) {
                 LOG_WARN("Shader mods: depth sampler unavailable: %s", SDL_GetError());
-                needs_depth_ = false;
+                needs_depth_ = needs_surfaces_ = false;
             }
         }
         start_ns_ = last_ns_ = SDL_GetTicksNS();
@@ -427,6 +454,8 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
     u.depth[0] = depth.p22;
     u.depth[1] = depth.p23;
     u.depth[2] = have_depth ? 1.0f : 0.0f;
+    const bool surfaces = depth.normals && depth.materials && nearest_;
+    u.depth[3] = surfaces ? 1.f : 0.f;
     size_t k = 0;
     for (auto it = passes_.begin(); it != passes_.end(); ++it) {
         const Pass& p = *it;
@@ -470,7 +499,9 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         const SDL_GPUTextureSamplerBinding sb[] = {{in, sampler}, {src, sampler},
                                                    {have_depth ? depth.texture : src, have_depth ? nearest_ : sampler},
                                                    {scene ? scene : src, sampler}, {prior ? prior : src, sampler},
-                                                   {state ? state : src, sampler}};
+                                                   {state ? state : src, sampler},
+                                                   {surfaces ? depth.normals : src, surfaces ? nearest_ : sampler},
+                                                   {surfaces ? depth.materials : src, surfaces ? nearest_ : sampler}};
         if (p.compiled.samplers) SDL_BindGPUFragmentSamplers(pass, 0, sb, p.compiled.samplers);
         SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
         SDL_DrawGPUIndexedPrimitives(pass, 3, 1, 0, 0, 0);

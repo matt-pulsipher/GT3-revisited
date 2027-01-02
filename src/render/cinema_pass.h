@@ -313,6 +313,10 @@ public:
                            int pw, int ph, int cap_w, int cap_h, const Mat4& view, const Mat4& proj, const Vec3& eye,
                            std::span<const DrawItem> items, const DrawOptions& opt, bool cycle);
 
+    // Valid only with a successful auxiliary depth result from this view.
+    SDL_GPUTexture* normals() const { return aux_dn_; }
+    SDL_GPUTexture* materials() const { return aux_vm_; }
+
     void reset_history() {
         has_prev_ = false;
         autoexp_initialized_ = false;

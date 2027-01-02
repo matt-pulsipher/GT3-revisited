@@ -622,6 +622,25 @@ void main() {
 See [Vivid look](../examples/mods/vivid_look), [Soft glow](../examples/mods/soft_glow)
 (two passes) and [Distance fog](../examples/mods/distance_fog) for complete examples.
 
+### Surface inputs
+
+With Cinema auxiliary data available, `gt_has_masks`, `gt_has_normals` and
+`gt_has_motion_vectors` are true. Test them before use. Checking availability
+alone requests no textures. All helpers take normalized scene UVs.
+
+- `gt_normal(uv)` gives a view-space vec3. `gt_motion_vector(uv)` gives
+  current minus previous UV, clamped to ±0.2 per axis, zero on the first view.
+- `gt_car_mask`, `gt_glass_mask`, `gt_road_mask` and `gt_scenery_mask`
+  return 0 or 1. Glass is part of the car. Road is estimated from slope
+  and colour, so some concrete can count as asphalt.
+- `gt_material_class(uv)` returns approximately 0 for scenery or background,
+  0.5 for road, 0.85 for matte car parts, 1 for paint and 2 for glass.
+- `gt_sky_mask(uv)` independently uses clear depth as a sky estimate.
+
+Missing inputs read zero. Transparent effects and overlays may leave the
+underlying surface visible in these textures. Car classification depends on
+the view tagging its cars. OpenGL ES lacks Cinema surface data.
+
 ### Persistent values
 
 With an explicit `passes` list, add `state = adapt.glsl` under `[shader]`.
