@@ -8,6 +8,7 @@
 #include "render/gpu_model.h"
 #include "render/guard_band.h"
 #include "render/math3d.h"
+#include "render/replay_depth.h"
 #include "render/shaders/generated/gamma_vert.h"
 #include "render/shaders/generated/model_vert_depth.h"
 #include "render/shaders/generated/present_vert.h"
@@ -1023,6 +1024,29 @@ TEST(render_pipeline_key_pack_no_discard_and_offscreen) {
     CHECK(f.pack() != a.pack() && f.pack() != b.pack() && f.pack() != fo.pack() && f.pack() != fu.pack());
     CHECK(fo.pack() != a.pack() && fo.pack() != b.pack() && fo.pack() != fuo.pack());
     CHECK(fu.pack() != fuo.pack() && az.pack() != a.pack() && st6.pack() != a.pack());
+}
+
+TEST(render_replay_depth_lens_and_foreground) {
+    const Frustum f = Frustum::symmetric(0.08f, 16.0f / 9);
+    const Vec3 eye{1, 2, 3};
+    CHECK(replay_vehicle_near(eye, {1, 2, 14}));
+    CHECK(!replay_vehicle_near(eye, {1, 2, 15}));
+    int calls = 0;
+    bool clear = true;
+    auto query = [&](Vec3 origin, Vec3 forward, float distance, float radius) {
+        ++calls;
+        CHECK(origin == eye && forward == Vec3(0, 0, -1));
+        CHECK(near(radius, distance * std::hypot(f.up, f.right)));
+        return clear;
+    };
+    // GT4 and TT already use the lens near plane for both guard and projection.
+    CHECK(replay_near(1, 1, 25, f, eye, Mat4{}, query) == 1);
+    CHECK(replay_near(7, 7, 300, f, eye, Mat4{}, query) == 7);
+    CHECK(calls == 0);
+    CHECK(replay_near(1, 1, 200, f, eye, Mat4{}, query) == 4);
+    clear = false;
+    CHECK(replay_near(1, 1, 200, f, eye, Mat4{}, query) == 1);
+    CHECK(calls == 2);
 }
 
 TEST(render_gles_clip_control) {

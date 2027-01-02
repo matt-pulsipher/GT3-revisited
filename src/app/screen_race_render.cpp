@@ -14,6 +14,7 @@
 #include "base/frame_clock.h"
 #include "platform/render_scale.h"
 #include "race/car_icon_camera.h"
+#include "render/replay_depth.h"
 
 namespace gt3r::race_screen {
 
@@ -1328,16 +1329,11 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     const bool own_car = !(hide_target && ridden == 0);
     const int hidden = hide_target && ridden > 0 ? ridden - 1 : -1;
     hidden_opponent_ = hidden;
-    // The wheels: GT3 blurs them in the 1P frame, not in the 2P halves (docs/formats/car_model.md
-    // "Wheel spin blur").
     const race::Occluder* scenery = nullptr;
     if (render::gles::remaps_depth() && !split && course_scene_ && camera_.mode() == CameraMode::Tv && camera_.focus() > 25) {
-        // The course tree excludes moving cars. Keep the shorter near plane if
-        // any car could enter the first 6 m (allow another 6 m for its body).
         auto nearby = [&](const sim::VehicleState& car) {
             const auto& p = car.position;
-            const render::Vec3 delta = render::Vec3{p.x, p.y, p.z} - eye;
-            return render::dot(delta, delta) < 12 * 12;
+            return render::replay_vehicle_near(eye, {p.x, p.y, p.z});
         };
         bool clear = !nearby(render_state_);
         if (const RaceField* field = exact_field())
@@ -1345,6 +1341,8 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
         if (clear) scenery = &course_scene_->occluder();
     }
     render::Mat4 proj = camera_.projection(rect.w / rect.h, render::gles::remaps_depth(), scenery);
+    // The wheels: GT3 blurs them in the 1P frame, not in the 2P halves (docs/formats/car_model.md
+    // "Wheel spin blur").
     const WheelView wv{camera_.view(), proj, eye, !split && spin_blur_on(), wheel_env_,
                        split ? rect.h / H : 1.0f};
     wheel_view_ = &wv;

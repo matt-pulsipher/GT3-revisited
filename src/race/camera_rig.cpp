@@ -3,6 +3,7 @@
 #include "base/config.h"
 #include "race/interp.h"
 #include "race/occluder.h"
+#include "render/replay_depth.h"
 
 #include <algorithm>
 #include <cmath>
@@ -660,24 +661,10 @@ CameraCar CameraRig::camera_car(const sim::VehicleState& s, const sim::VehicleSe
 render::Mat4 CameraRig::projection(float aspect, bool remapped_depth, const Occluder* scenery) const {
     float zn = near_plane;
     if (remapped_depth && mode_ == CameraMode::Tv && !intro_ && !free_ && !modded_ && !replay_car_mount_ && !replay_on_board_) {
-        // Legacy GLES loses reversed-Z precision in the [-w,w] conversion.
-        // Keep GT3's guard limit when foreground geometry may be visible.
-        const float guard = gt3_near();
-        const float desired = near_plane + (focus_ - 25.0f) * 0.01f;
-        zn = std::max(zn, std::min({desired, guard, 2.0f}));
-        if (scenery && focus_ > 25.0f) {
-            // For a fixed depth step, world-space error grows as distance squared
-            // divided by the near distance. Aim for a millimetre at the subject
-            // (about 1e-7 depth resolution), only in a clear, narrow field of view.
-            const float target = near_plane + (focus_ * focus_ - 25.0f * 25.0f) * 1e-4f;
-            const float limit = std::min({target, 4 * guard, 6.0f});
-            if (limit > zn) {
-                const auto f = frustum(aspect);
-                const float radius = limit * std::sqrt(f.right * f.right + f.up * f.up);
-                const render::Vec3 forward{-view_.at(2, 0), -view_.at(2, 1), -view_.at(2, 2)};
-                if (scenery->clear_foreground(eye_, forward, limit, radius)) zn = limit;
-            }
-        }
+        zn = render::replay_near(near_plane, gt3_near(), focus_, frustum(aspect), eye_, view_,
+            [&](render::Vec3 eye, render::Vec3 forward, float distance, float radius) {
+                return scenery && scenery->clear_foreground(eye, forward, distance, radius);
+            });
     }
     return render::perspective(fovy_, aspect * kPixelAspect, zn, far_plane);
 }
