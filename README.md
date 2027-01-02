@@ -5,9 +5,17 @@ modern platforms: **Windows, macOS, Linux, Android, iOS, Meta Quest and PC VR**.
 
 [Download the latest release](../../releases/latest) ·
 [Installing](#installing) · [FAQ](#faq) · [Modding](docs/MODDING.md) · [Publish your mod](docs/MODDING.md#publish-your-mod) ·
-[Controllers](docs/INPUT.md) · [Discussions](../../discussions)
+[Controllers](docs/INPUT.md)
 
-[Join the official GT Revisited Discord](https://discord.gg/BaxPA5DRA7)
+[Discord announcements](https://discord.gg/BaxPA5DRA7)
+
+**Project and support** · This is the official GT3 Revisited repository, maintained by
+[Matthew Pulsipher](https://github.com/matt-pulsipher) with help from contributors.
+Revisited is free. I don’t accept donations. Fundraisers for third-party builds are independent of Revisited.
+
+I’m pausing public bug reports and feature requests to spend more of my spare time on the engine.
+[Pull requests](https://github.com/matt-pulsipher/GT3-revisited/pulls) are welcome. Thanks to everyone who has tested the game,
+reported bugs or contributed fixes. You can follow [releases](https://github.com/matt-pulsipher/GT3-revisited/releases) for updates.
 
 **Mods on GameBanana** · [GT3 Revisited](https://gamebanana.com/games/26834) ·
 [GT4 Revisited](https://gamebanana.com/games/26837) · [TT Revisited](https://gamebanana.com/games/26838)
@@ -126,8 +134,9 @@ Mods screen, and import saves or PCSX2 memory cards from the Load game page
 **Is it finished?** The whole game is playable. The few differences from the
 original are [listed below](#differences-from-the-original).
 
-**Found a bug?** Open an [issue](../../issues) and attach the log (Settings →
-Disc & saves → Open log folder).
+**Where can I find the log?** Go to Settings → Disc & saves → Open log folder.
+For a fix, include the steps to reproduce the problem and how you tested the change
+in your [pull request](CONTRIBUTING.md).
 
 **Is it free?** Yes. It's open source, with no account and nothing to buy.
 
@@ -293,7 +302,7 @@ play needs a newer version ([Updates](#online)). A release package says how to s
 | `music_playlist.txt` | your songs' playlist (their order and check marks) |
 | `music_songs.txt` | your songs as the last scan found them, and how loud each is (so the next start has them at once and opens only new and changed files) |
 | `screenshots/` | F12 screenshots |
-| `gt3r.log` | this session's log, for bug reports (Settings → Disc & saves → **Open log folder**); it starts with the version and what it was built from; after a crash it ends with why the game closed. Your home folder shows as `~` and your user name as `<user>`; it stops at a few MB |
+| `gt3r.log` | this session's log, for troubleshooting (Settings → Disc & saves → **Open log folder**); it starts with the version and what it was built from; after a crash it ends with why the game closed. Your home folder shows as `~` and your user name as `<user>`; it stops at a few MB |
 | `gt3r.prev.log` | the session before this one's log (the one that crashed, once you start the game again) |
 | `vulkan_pipelines.cache` | the graphics driver's compiled shaders, so races start sooner (safe to delete; `cache/` under a launcher) |
 
@@ -585,9 +594,7 @@ open until pending unlocks sync. RetroAchievements may show an
 [Unknown Emulator warning](https://docs.retroachievements.org/general/recomps-and-decomps#registering-your-user-agent)
 until it recognizes this app's name.
 
-Report problems specific to GT3 Revisited on the
-[project issue tracker](https://github.com/matt-pulsipher/GT3-revisited/issues).
-Include your disc region, game version and the name of the achievement.
+When testing a fix, note the disc region, game version and achievement name in your pull request.
 Keep login files and account details private.
 
 ### Discord
