@@ -494,8 +494,10 @@ the main menu. The disc's Arcade shortcut opens the same lobby.
   private. Hosts can choose **List publicly** and confirm **Anyone on this server**.
   Restricted servers show **Request membership** or **Enter membership invitation**.
   Use the 32-character invitation here. A race code works only after admission.
-  Keep the private `community-*.key` files in your game data folder safe.
-  Each game and server address has a separate identity.
+  To use your membership in another game, choose **Link membership → Generate link code**.
+  Select the same server in the other game and enter the code under **Link membership**
+  within five minutes. Desktop Recomp Launcher includes the private `community/` folder
+  in save sync. Restoring it restores access for that game. Keep it out of shared backups.
 
   Stock servers require all mods for this disc to be disabled. This includes private sessions.
   Use **Report player** in the lobby to send a complaint to that server’s operator.

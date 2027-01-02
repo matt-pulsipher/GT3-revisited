@@ -31,6 +31,29 @@ game's own settings remain host rules. This does not verify a disc against a
 retail image or detect tampering with a client. Players still need matching
 disc groups. With `mods = on`, each game keeps its usual lobby restrictions.
 
+## Choose the games
+
+One relay can host GT3, GT4 and Tourist Trophy on the same UDP port.
+Each game lists its own compatible rooms. Leave out `--games` for the
+existing all-games behavior. To run a GT3 and GT4 club, start with
+
+```sh
+python3 tools/gt3r-relay/admin.py start "Weekend Club" --games gt3 gt4
+```
+
+To change the list on a running server, give the complete new list.
+This example adds TT and stops supporting GT3.
+
+```sh
+python3 tools/gt3r-relay/admin.py games gt4 tt
+```
+
+Native operators can set `games = gt4, tt` in the rules file and reload.
+Removing the line restores all games. Disabled games cannot browse, create
+rooms, link devices or join by session code. Reloading closes their active
+rooms and leaves the other games running. The mod policy applies to every
+enabled game. The game identifier is a client declaration.
+
 ## Choose who can race
 
 The default is **open**. Set a policy on first launch, independently of
@@ -42,9 +65,10 @@ players as well as new arrivals. Keep a backup of the rules before editing.
   a new player, so use a restricted policy for a closed group.
 * **Approval** lets a player request entry. Compare the number shown
   in their game with the request using a channel you already trust.
-  The requests command shows recent applications, including ones you already reviewed. Use the membership list to check current access.
+  The requests command shows recent applications, including ones you
+  already reviewed. Use the membership list to check current access.
 * **Invite** lets the first player to redeem a private code register
-  their key. Send one code per game profile. Anyone with the unused
+  their key. Issue one invitation per person. Anyone with the unused
   code can claim it. The invitation label is safe to use for administration.
   You can cancel an unused invitation by label.
 
@@ -80,18 +104,43 @@ policies. Revocation removes membership. A ban takes precedence even if
 a player is still a member. Both apply on reload. The host can still choose
 whether to list a session.
 
-### Keep keys and invitation records safe
+### Link another game or device
 
-Each game saves a private `community-*.key` in its data folder for each
-custom server address. The player number comes from the public key. Keep
-the private file out of bug reports and shared settings. To move to a new
-device, privately transfer the file to the same game's data folder and use
-the same server address. Switching between a hostname and IP address,
-losing the key or using another game requires separate admission. There is
-no central account recovery. A signature proves possession of the key.
-It does not reserve a display name, verify the person or encrypt race traffic.
+1. On a client that already has access, select the community in **Online
+   battle**, then **Link membership → Generate link code**. Choose the
+   displayed code to copy it or replace it for the next device.
+2. In the other game or installation, select the same community and choose
+   **Link membership**. On an open server choose **Enter link code**.
+   Enter the 20 characters within five minutes. Spaces, dashes and case
+   do not matter. No second operator approval or invitation is needed.
+3. The operator can run `python3 tools/gt3r-relay/admin.py devices` to see
+   which credentials share a player number. Use that player number for
+   bans, suspensions and revocation. All linked clients share the result.
 
-Keep both the rules file and the Docker Compose **members** volume. Each
+Only use the code on your own devices. Someone who gets it before you
+can join as you. A new code replaces the previous one. Codes are single
+use and expire at the next rules reload or restart. The link itself persists.
+Each membership can have seven additional keys. Existing memberships
+cannot be merged. Revoking membership keeps the associations, so approving
+the original number again restores access for all its linked devices.
+
+### Saves and backups
+
+Each game saves a private key per server address under `community/` in
+the game's data folder. Desktop Recomp Launcher includes this folder in
+save backups and cloud sync. Restoring the same game's saves on another
+device restores access with the same address, without a link code. Old
+`community-*.key` files migrate the next time that address is used. A
+restored key takes precedence. Games keep separate server lists. Use the
+linking flow for a different game, an Android installation or another
+device without those saves.
+
+**Do not share the community folder or a full backup containing it.**
+A copied key grants the same access. A signature proves possession of
+the key. It does not reserve a name, verify the person or encrypt racing.
+
+Keep both the rules file and the Docker Compose **members** volume. Linked
+credentials are stored in the volume’s `devices/` directory. Each
 invitation line in the rules authorizes a single claim in this volume.
 The relay writes the claim before granting access. Removing the line revokes
 that grant. The volume survives normal restarts and `docker compose down`.

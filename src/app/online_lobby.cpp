@@ -680,7 +680,7 @@ std::vector<LobbyRow> OnlineLobby::extra_rows() {
             auto code = browser_->displayed_code;
             if (!code.empty()) {
                 for (size_t i = 4; i < code.size(); i += 5) code.insert(i, 1, '-');
-                rows.push_back(lobby_row_of(kLinkDevice, "Copy link code", code, true, false));
+                rows.push_back(lobby_row_of(kLinkDevice, "Link code", code, true, false));
             } else {
                 rows.push_back(lobby_row_of(kLinkDevice, "Link membership", "Another game or device", true, false));
             }
@@ -692,13 +692,12 @@ std::vector<LobbyRow> OnlineLobby::extra_rows() {
 void OnlineLobby::extra_action(int id, int h) {
     if (id == kLinkDevice && browser_) {
         if (browser_->refreshing) return;
-        if (!browser_->displayed_code.empty()) {
-            const bool copied = copy_session_text(browser_->displayed_code);
-            return status(copied ? "Link code copied" : "Could not copy the link code", !copied);
-        }
         if (browser_->locked) return begin_edit(Edit::Link);
         choice_ = Choice::LinkDevice;
-        choices_.open("Link membership", {"Generate link code", "Enter link code"}, 0);
+        if (!browser_->displayed_code.empty())
+            choices_.open("Link membership", {"Copy link code", "Replace link code"}, 0);
+        else
+            choices_.open("Link membership", {"Generate link code", "Enter link code"}, 0);
         return;
     }
     if (id == kDirectory) {
@@ -764,8 +763,14 @@ void OnlineLobby::server_action(int index) {
     if (index < 0) return;
     const size_t i = size_t(index);
     if (choice_ == Choice::LinkDevice) {
-        if (i == 1) return begin_edit(Edit::Link);
-        if (!browser_ || !browser_->link(true)) return status("Unable to create link code", true);
+        if (!browser_) return;
+        if (!browser_->displayed_code.empty()) {
+            if (i == 0) {
+                const bool copied = copy_session_text(browser_->displayed_code);
+                return status(copied ? "Link code copied" : "Could not copy the link code", !copied);
+            }
+        } else if (i == 1) return begin_edit(Edit::Link);
+        if (!browser_->link(true)) return status("Unable to create link code", true);
         return status("Creating link code...", false);
     }
     if (choice_ == Choice::Directory) {

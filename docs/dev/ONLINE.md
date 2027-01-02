@@ -563,6 +563,20 @@ A locked Directory response advertises the policy with no race entries. Only an 
 application logs a request or redeems a ticket. The invitation label is the 16-byte BLAKE2b digest of the
 32 lowercase ASCII hex characters. A keyed BLAKE2b proof covers the packet through the label, including
 the applicant's public key. The code stays off the wire. Claims persist across restarts.
+Directory flags advertise `kLink` on relays with membership storage. Link carries an issue or redeem
+action, a temporary public key, the game tag and the usual signed admission profile. The client
+generates 20 random base32 characters and uses BLAKE2b to turn the code into an ephemeral signing
+seed. A second signature covers the entire device-signed request. Both endpoints prove possession
+of the code without transmitting the code itself. LinkResult echoes the action and temporary public
+key. A retry from the same device can receive a lost acknowledgement. Another key cannot use the
+spent offer. The relay keeps at most 1,024 offers for five minutes and records up to 32,768 links in
+the membership directory. A linked key resolves to the original player number before admission,
+roster and moderation checks.
+
+An optional `games` list selects GT3 (untagged), GT4 (`gt4r`) and TT (`ttr`). Admission, linking
+and directory requests check the selected games. On reload the relay removes sessions for disabled
+games. Version queries are independent of the selection.
+
 See the [operator guide](../../tools/gt3r-relay/README.md#choose-who-can-race) for recovery and policy changes.
 
 The host includes seat numbers and join nonces in its keepalives so the relay can associate a report

@@ -85,8 +85,10 @@ bool CommunityRules::link(u64 device, u64 member) {
         devices.count(member) || devices.count(device) || devices.size() >= 32768 ||
         !allows(member) || banned(device) || banned(member)) return false;
     int count = 0;
-    for (auto [key, owner] : devices)
-        if (owner == device || (owner == member && ++count > 7)) return false;
+    for (const auto& entry : devices) {
+        if (entry.second == device) return false; // do not merge two memberships
+        if (entry.second == member && ++count >= 7) return false;
+    }
     std::error_code ec;
     std::filesystem::create_directories(directory / "devices", ec);
     if (ec || !record_member(directory / "devices" / std::to_string(device), member)) return false;

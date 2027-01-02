@@ -5014,3 +5014,19 @@ TEST(community_link_across_games) {
     CHECK(wait([&] { return !tt.active(); }));
     std::filesystem::remove_all(dir);
 }
+
+TEST(community_link_limit_and_independent_members) {
+    auto dir = test::temp_dir("community-link-count");
+    std::filesystem::remove_all(dir);
+    std::string error;
+    net::CommunityRules rules;
+    CHECK(net::CommunityRules::parse("mods=on\nmembership=approval\nmember=1\nmember=2", rules, error));
+    CHECK(rules.load_claims(dir, error));
+    CHECK(!rules.link(2, 1));
+    for (u64 id = 3; id <= 9; ++id) CHECK(rules.link(id, 1));
+    CHECK(!rules.link(10, 1));
+    CHECK(!rules.link(4, 2));
+    CHECK(!rules.link(10, 4));
+    CHECK(rules.owner(4) == 1 && rules.owner(10) == 10);
+    std::filesystem::remove_all(dir);
+}
