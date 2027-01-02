@@ -5,4 +5,7 @@ contact_links:
     about: Read the setup instructions and check how the game works.
   - name: Official releases
     url: https://github.com/matt-pulsipher/GT3-revisited/releases
-    about: Find builds and release notes. Public bug reports and feature requests are paused.
+    about: Find builds and release notes.
+  - name: Run a community server
+    url: https://github.com/matt-pulsipher/GT3-revisited/blob/master/tools/gt3r-relay/README.md
+    about: Read the shared relay setup and administration guide.

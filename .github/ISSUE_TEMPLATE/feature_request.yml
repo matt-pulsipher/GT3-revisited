@@ -1,62 +1,51 @@
-name: Feature request (collaborators)
-description: Suggest a new option or feature.
+name: Focused feature proposal
+description: Explain one problem, who it affects and what would improve it.
 labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        GT3 Revisited aims to play exactly like GT3 on the PS2: where GT3 has its own way of doing something (physics, AI, rules, GT Mode), that comes first.
+        GT3 Revisited aims to preserve how GT3 plays on the PS2. Please suggest one focused change.
+        Search [open and closed issues](https://github.com/matt-pulsipher/GT3-revisited/issues?q=is%3Aissue) first. If the idea already exists, react to it instead of opening a duplicate.
+        For incorrect behavior, use [Bug report](https://github.com/matt-pulsipher/GT3-revisited/issues/new?template=bug_report.yml). Individual support requests and wish lists are out of scope.
+        Proposals help guide development. There is no promise of a reply or implementation.
 
-        Please request **one feature per issue**.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Give one concrete example. Where does the current behavior get in the way?
+    validations:
+      required: true
 
-        Keep replies focused on this request. Examples, logs and test results are welcome. Please avoid tagging maintainers for status updates.
+  - type: input
+    id: audience
+    attributes:
+      label: Who would use this?
+      description: Mention the affected players, platforms, input devices or server setup as appropriate.
+    validations:
+      required: true
+
+  - type: textarea
+    id: workaround
+    attributes:
+      label: What have you tried?
+      description: Explain why existing settings, mods or workarounds fall short. If there is no workaround, say what is missing.
+    validations:
+      required: true
 
   - type: textarea
     id: request
     attributes:
-      label: What you'd like
-      description: The option or feature, and where in the game it would go.
+      label: What is the smallest change that would help?
+      description: Describe the result you want and how someone could tell it works.
     validations:
       required: true
-
-  - type: textarea
-    id: why
-    attributes:
-      label: Why
-      description: What it would let you do, or the problem it solves.
-    validations:
-      required: true
-
-  - type: dropdown
-    id: platforms
-    attributes:
-      label: Platforms
-      description: Leave empty if it's for every platform.
-      multiple: true
-      options:
-        - Windows
-        - macOS
-        - Linux
-        - Android
-        - iPhone / iPad
-        - Meta Quest
-    validations:
-      required: false
-
-  - type: textarea
-    id: more
-    attributes:
-      label: Anything else
-      description: Mockups, screenshots, or how other games do it.
-    validations:
-      required: false
 
   - type: checkboxes
     id: searched
     attributes:
       label: Before you send
       options:
-        - label: I searched the open and closed issues for this request.
-          required: true
-        - label: This request covers one feature.
+        - label: I searched existing issues and this proposal covers one change.
           required: true

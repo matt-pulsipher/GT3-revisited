@@ -1,15 +1,15 @@
-name: Bug report (collaborators)
+name: Bug report
 description: Something doesn't work, crashes, or plays differently from GT3 on the PS2.
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Please report **one problem per issue**.
+        Report **one problem** in an official GT3 Revisited build or a build from this repository.
+        If you use a fork, reproduce the issue here first. Search [existing issues](https://github.com/matt-pulsipher/GT3-revisited/issues?q=is%3Aissue) and add evidence to a matching open report if you can.
+        For server setup or unclear instructions, use [Community server feedback](https://github.com/matt-pulsipher/GT3-revisited/issues/new?template=community_server.yml).
 
-        Don't attach or link disc images or files taken from the game.
-
-        Keep replies focused on this problem. Examples, logs and test results are welcome. Please avoid tagging maintainers for status updates.
+        Attachments are public. Review them for personal data. Never share disc images, extracted assets, credentials, private codes or your community folder.
 
   - type: textarea
     id: what-happened
@@ -23,6 +23,7 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
+      description: If it happens intermittently, describe what you did just before it happened and how often you see it.
       placeholder: |
         1. GT Mode, Beginner League, Sunday Cup
         2. Win race 2
@@ -43,7 +44,6 @@ body:
     attributes:
       label: GT3 Revisited version
       description: Shown at the top right of the GT3 Revisited menu (press Select on the title menu). For a build from source, the commit.
-      placeholder: v0.7.2
     validations:
       required: true
 
@@ -58,6 +58,7 @@ body:
         - Android
         - iPhone / iPad
         - Meta Quest
+        - PC VR (Windows)
     validations:
       required: true
 
@@ -92,27 +93,37 @@ body:
     id: mods
     attributes:
       label: Mods enabled
+      description: List any patches and mods, and say if it also happens with them disabled.
       placeholder: None
     validations:
       required: false
 
+  - type: upload
+    id: log
+    attributes:
+      label: Game log or diagnostic file
+      description: |
+        Open **Settings → Disc & saves → Open log folder** and attach `gt3r.log` from the affected session.
+        After a crash, restart once and attach both `gt3r.prev.log` (the crash) and `gt3r.log`. Restarting again can overwrite the crash log.
+        For a device benchmark problem, also attach `gt3r-device-test.log`.
+        If your build has **Settings → Disc & saves → Export diagnostics**, review the contents and select **Create local ZIP**. You can upload that ZIP instead.
+        If the game cannot produce a log, attach the system crash report as a text file or a .txt file explaining what prevented collection and the exact error you saw.
+    validations:
+      required: true
+      accept: ".log,.txt,.zip"
+
   - type: textarea
     id: files
     attributes:
-      label: Screenshots, video, logs
-      description: |
-        Drag files here. F12 saves a screenshot to the `screenshots` folder in the game's user data folder.
-        Attach the game's log: Settings → Disc & saves → Show the log opens its folder. After a crash, attach both `gt3r.log` and `gt3r.prev.log` (the session that crashed, if you started the game again since). Your user name is left out of the folders they list, but look them over before you attach them. For a problem with the performance benchmark, add `gt3r-device-test.log` from the same folder.
-        A save or replay that shows the problem helps too: zip it first.
-    validations:
-      required: false
+      label: Screenshots, video or replay
+      description: Attach a screenshot or short clip if it helps show the problem. Review saves and replays for personal information before sharing.
 
   - type: checkboxes
     id: searched
     attributes:
       label: Before you send
       options:
-        - label: I searched the open and closed issues for this problem.
+        - label: I searched open and closed issues for this problem.
           required: true
-        - label: This report covers one problem.
+        - label: I checked the attached files for sensitive information.
           required: true

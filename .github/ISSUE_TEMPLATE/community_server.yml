@@ -1,0 +1,53 @@
+name: Community server feedback
+description: Flag a setup problem, confusing server behavior or a gap in the instructions.
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [server guide](https://github.com/matt-pulsipher/GT3-revisited/blob/master/tools/gt3r-relay/README.md) and [relay instructions](https://github.com/matt-pulsipher/GT3-revisited/blob/master/tools/gt3r-relay/README.md) first.
+        For a reproducible game bug, use [Bug report](https://github.com/matt-pulsipher/GT3-revisited/issues/new?template=bug_report.yml). For a new capability, use [Focused feature proposal](https://github.com/matt-pulsipher/GT3-revisited/issues/new?template=feature_request.yml).
+        Contact the server operator about membership, players or bans. There is no individual support or guaranteed reply here.
+
+        **This report is public.** Remove addresses, usernames, credentials, keys, invitations and join codes. Never upload the community folder or a complete server configuration.
+
+  - type: dropdown
+    id: role
+    attributes:
+      label: What were you doing?
+      options:
+        - Running or configuring a server
+        - Hosting or joining a race
+        - Following the documentation
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Game and relay versions
+      description: Include the platform and versions you know. For a documentation question, link the relevant section.
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: What did you try?
+      description: Identify the step or setting. For a connection problem, include the join method, player count and whether the race was public or private.
+    validations:
+      required: true
+
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What happened or was unclear?
+      description: Explain what you expected, where you got stuck and what would have helped.
+    validations:
+      required: true
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Sanitized evidence
+      description: Include a short error message, a relevant configuration excerpt or a redacted log if available.
