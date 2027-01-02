@@ -13,6 +13,14 @@ public:
     using Ptr = std::shared_ptr<CommunityIdentity>;
     static Ptr load(const std::string& directory, const std::string& server);
     static Ptr generate();
+    // An ephemeral second signature proves possession of a one-use code.
+    // Neither participant sends the code itself or its installation's secret.
+    using Public = std::array<u8, 32>;
+    static std::string link_code();
+    static Ptr link_key(std::string_view code);
+    const Public& public_key() const { return public_; }
+    void countersign(Writer& packet) const;
+    static bool check_link(const Public& key, ByteSpan packet);
     ~CommunityIdentity();
     CommunityIdentity(const CommunityIdentity&) = delete;
     CommunityIdentity& operator=(const CommunityIdentity&) = delete;

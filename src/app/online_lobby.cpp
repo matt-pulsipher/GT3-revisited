@@ -357,7 +357,7 @@ void OnlineLobby::lobby_render(Ui& ui) {
     }
     // Use the device for this frame, including a controller picked up mid-edit.
     if (editing_ && !keyboard_.is_open() && (game_keyboard() || ui.touch() || ui.menu_device() == MenuDevice::Controller)) {
-        static const char* const kTitles[] = {"Address", "Name", "Session code", "Relay server", "Membership invitation"};
+        static const char* const kTitles[] = {"Address", "Name", "Session code", "Relay server", "Membership invitation", "Membership link code"};
         keyboard_.open(kTitles[int(edit_)], after_edit_ == After::Nothing ? "OK" : "Join", edit_ == Edit::Code);
     }
     if (page_ == kPageStart) {
@@ -665,6 +665,8 @@ std::vector<LobbyRow> OnlineLobby::extra_rows() {
                                     std::to_string(f.players) + " of " + std::to_string(f.limit) + (f.open ? "" : ", racing"), true, false));
     }
     for (LobbyRow& r : start_rows()) rows.push_back(std::move(r));
+    if (browser_ && browser_server_ == server_ && browser_->disabled)
+        rows.push_back(lobby_row_of(kDirectory, "Game not supported", server_, false, false));
     if (browser_ && browser_server_ == server_ && !browser_->name.empty()) {
         if (browser_->requested && browser_->identity) {
             rows.push_back(lobby_row_of(kDirectory, "Awaiting approval - copy number",
@@ -674,12 +676,33 @@ std::vector<LobbyRow> OnlineLobby::extra_rows() {
                                  browser_->invite_only ? "Enter membership invitation" : "Request membership";
             rows.push_back(lobby_row_of(kDirectory, action, browser_->name + (browser_->stock ? " (no mods)" : ""), true, false));
         }
+        if (browser_->can_link) {
+            auto code = browser_->displayed_code;
+            if (!code.empty()) {
+                for (size_t i = 4; i < code.size(); i += 5) code.insert(i, 1, '-');
+                rows.push_back(lobby_row_of(kLinkDevice, "Copy link code", code, true, false));
+            } else {
+                rows.push_back(lobby_row_of(kLinkDevice, "Link membership", "Another game or device", true, false));
+            }
+        }
     }
     return rows;
 }
 
 void OnlineLobby::extra_action(int id, int h) {
+    if (id == kLinkDevice && browser_) {
+        if (browser_->refreshing) return;
+        if (!browser_->displayed_code.empty()) {
+            const bool copied = copy_session_text(browser_->displayed_code);
+            return status(copied ? "Link code copied" : "Could not copy the link code", !copied);
+        }
+        if (browser_->locked) return begin_edit(Edit::Link);
+        choice_ = Choice::LinkDevice;
+        choices_.open("Link membership", {"Generate link code", "Enter link code"}, 0);
+        return;
+    }
     if (id == kDirectory) {
+        if (browser_ && (browser_->refreshing || browser_->disabled)) return;
         if (!browser_ || !browser_->locked) return directory_menu();
         if (browser_->invite_only) return begin_edit(Edit::Invitation);
         if (browser_->requested && browser_->identity) {
@@ -740,6 +763,11 @@ void OnlineLobby::directory_menu() {
 void OnlineLobby::server_action(int index) {
     if (index < 0) return;
     const size_t i = size_t(index);
+    if (choice_ == Choice::LinkDevice) {
+        if (i == 1) return begin_edit(Edit::Link);
+        if (!browser_ || !browser_->link(true)) return status("Unable to create link code", true);
+        return status("Creating link code...", false);
+    }
     if (choice_ == Choice::Directory) {
         if (i < room_choices_.size()) {
             open_session({kJoinCode, server_, {}, room_choices_[i].id});
@@ -781,6 +809,8 @@ void OnlineLobby::update_start(MenuInput& m) {
         const bool pending = browser_->refreshing;
         browser_->poll(net::online());
         if (!browser_->error.empty()) return status(std::exchange(browser_->error, {}), true);
+        if (!browser_->notice.empty()) return status(std::exchange(browser_->notice, {}), false);
+        if (browser_->disabled && pending) return status("This community does not support this game.", true);
         if (pending && !browser_->refreshing) {
             if (browser_->requested) return status("Share your player number with the operator.", false);
             if (browser_->locked) return;
@@ -1086,8 +1116,8 @@ void OnlineLobby::render_start(Ui& ui) {
             return {};
         };
         const float cap = 28;
-        const int headers = 3 + int(lan > 0) + int(end > kServer + 1 + lan) +
-                            int(end > kServer + 2 + lan && extra.back().id == kDirectory);
+        int headers = 0;
+        for (int i = 0; i < end; ++i) headers += !section(i).empty();
         const float w = std::min(body.w - 24, std::round(menu_body(ui).h * 1.42f));
         const float labels = cap * float(headers);
         const float pitch = std::clamp(std::floor((body.h - 24 - labels) / float(end)), 30.0f, 39.0f);
@@ -1107,7 +1137,7 @@ void OnlineLobby::render_start(Ui& ui) {
     follow_ = false;
     if (editing_ && !keyboard_.is_open()) {
         const bool join = after_edit_ != After::Nothing;
-        static constexpr const char* names[] = {"Address", "Name", "Session code", "Relay server", "Membership invitation"};
+        static constexpr const char* names[] = {"Address", "Name", "Session code", "Relay server", "Membership invitation", "Membership link code"};
         const std::string value = edit_target() + "_";
         UiRect no, yes;
         menu_dialog(ui, names[int(edit_)], std::span(&value, 1), "Cancel", join ? "Join" : "Done", true, no, yes);
@@ -1132,6 +1162,7 @@ std::string& OnlineLobby::edit_target() {
     case Edit::Address: return address_;
     case Edit::Name: return name_;
     case Edit::Code: return code_;
+    case Edit::Link:
     case Edit::Invitation: return invitation_;
     default: return server_;
     }
@@ -1168,6 +1199,12 @@ void OnlineLobby::end_edit(MenuInput& m, bool keep) {
     remember();
     const After then = std::exchange(after_edit_, After::Nothing);
     if (!keep) return;
+    if (edit_ == Edit::Link) {
+        auto code = std::exchange(invitation_, {});
+        if (!browser_ || !browser_->link(false, code))
+            return status("Enter the 20-character link code from your other game.", true);
+        return status("Linking membership...", false);
+    }
     if (edit_ == Edit::Invitation) {
         auto code = to_lower(trim(std::exchange(invitation_, {})));
         if (!browser_ || net::invite_label(code).empty()) return status("Enter the 32-character membership invitation.", true);

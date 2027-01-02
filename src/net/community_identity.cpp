@@ -65,6 +65,30 @@ std::string invite_label(std::string_view invite) {
     return label(invite);
 }
 
+static constexpr std::string_view alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+std::string CommunityIdentity::link_code() {
+    std::array<u8, 20> bytes;
+    if (!entropy(bytes)) return {};
+    std::string code;
+    static_assert(alphabet.size() == 32);
+    for (auto b : bytes) code += alphabet[b & 31];
+    return code;
+}
+
+CommunityIdentity::Ptr CommunityIdentity::link_key(std::string_view code) {
+    if (code.size() != 20 || code.find_first_not_of(alphabet) != code.npos) return {};
+    Seed seed;
+    crypto_blake2b(seed.data(), seed.size(), reinterpret_cast<const u8*>(code.data()), code.size());
+    Ptr key(new CommunityIdentity);
+    crypto_eddsa_key_pair(key->secret_.data(), key->public_.data(), seed.data());
+    return key;
+}
+
+bool CommunityIdentity::check_link(const Public& key, ByteSpan packet) {
+    return packet.size() >= 64 && !crypto_eddsa_check(packet.last(64).data(), key.data(), packet.data(), packet.size() - 64);
+}
+
 CommunityIdentity::~CommunityIdentity() { crypto_wipe(secret_.data(), secret_.size()); }
 
 CommunityIdentity::Ptr CommunityIdentity::generate() {
@@ -77,21 +101,37 @@ CommunityIdentity::Ptr CommunityIdentity::generate() {
 
 CommunityIdentity::Ptr CommunityIdentity::load(const std::string& directory, const std::string& server) {
     if (directory.empty() || server.empty()) return {};
-    auto path = std::filesystem::path(std::u8string(directory.begin(), directory.end())) / ("community-" + label(server) + ".key");
-    std::ifstream input(path, std::ios::binary);
-    if (input) {
+    namespace fs = std::filesystem;
+    const fs::path root(std::u8string(directory.begin(), directory.end()));
+    const auto folder = root / "community"; // separate Recomp Launcher save entry
+    const auto legacy = root / ("community-" + label(server) + ".key");
+    const auto path = folder / legacy.filename();
+    std::error_code ec;
+    if (fs::create_directory(folder, ec)) {
+#ifndef _WIN32
+        fs::permissions(folder, fs::perms::owner_all, ec);
+#endif
+    }
+    if (ec) return {};
+    // A restored key wins. Import a valid legacy key with the same exclusive
+    // create as a new key, and only retire the old copy after a successful save.
+    const bool restored = fs::exists(path, ec);
+    if (ec) return {};
+    const bool migrate = !restored && fs::exists(legacy, ec);
+    if (ec) return {};
+    Ptr key;
+    if (restored || migrate) {
+        std::ifstream input(restored ? path : legacy, std::ios::binary);
         Seed seed{};
         input.read(reinterpret_cast<char*>(seed.data()), seed.size());
         if (!input || input.peek() != EOF) {
             crypto_wipe(seed.data(), seed.size());
             return {};
         }
-        Ptr key(new CommunityIdentity);
+        key.reset(new CommunityIdentity);
         crypto_eddsa_key_pair(key->secret_.data(), key->public_.data(), seed.data());
-        return key;
-    }
-    // Never truncate an existing key, including one another running game just created.
-    auto key = generate();
+        if (restored) return key;
+    } else key = generate();
     if (!key) return {};
 #ifdef _WIN32
     auto* out = _wfopen(path.c_str(), L"wbx");
@@ -103,7 +143,11 @@ CommunityIdentity::Ptr CommunityIdentity::load(const std::string& directory, con
 #endif
     if (!out) return {};
     bool written = std::fwrite(key->secret_.data(), 1, 32, out) == 32;
-    if (std::fclose(out) || !written) return {};
+    if (std::fclose(out) || !written) {
+        fs::remove(path, ec);
+        return {};
+    }
+    if (migrate) fs::remove(legacy, ec);
     return key;
 }
 
@@ -121,10 +165,14 @@ bool CommunityIdentity::sign(Writer& w, bool mods, bool apply, std::string_view 
     if (!invite.empty() && ticket.empty()) return false;
     w.str(ticket);
     if (!ticket.empty()) w.bytes(invitation_mac(invite, w.data));
+    countersign(w);
+    return true;
+}
+
+void CommunityIdentity::countersign(Writer& w) const {
     std::array<u8, 64> signature;
     crypto_eddsa_sign(signature.data(), secret_.data(), w.data.data(), w.data.size());
     w.bytes(signature);
-    return true;
 }
 
 bool CommunityProof::verify(ByteSpan packet, Reader r) {

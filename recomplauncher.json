@@ -192,7 +192,7 @@
   },
   "folders": {"mods": [{"path":"{data}/mods"}]},
   "actions": [{"id":"mods","label":"Open Mods Folder","open":"mods"}],
-  "saves": ["{data}/saves", "{data}/replays", "{data}/config.ini"],
+  "saves": ["{data}/saves", "{data}/replays", "{data}/config.ini", "{data}/community"],
   "system": {
     "windows": {
       "minimum": { "gpu": "3D runs on Vulkan, or on GPUs without it (e.g. GeForce 400/500, Intel HD 2000–4000) on OpenGL ES through ANGLE, which the package includes" }

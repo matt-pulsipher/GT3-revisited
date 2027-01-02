@@ -90,6 +90,10 @@ def main():
     start.add_argument("name")
     start.add_argument("--stock", action="store_true", help="disable mods when creating a new rules file")
     start.add_argument("--membership", choices=("open", "approval", "invite"), help="new server admission policy")
+    games = ("gt3", "gt4", "tt")
+    start.add_argument("--games", nargs="+", choices=games, help="games to support on a new server")
+    select = commands.add_parser("games", help="set supported games and close rooms of disabled games")
+    select.add_argument("games", nargs="+", choices=games)
     commands.add_parser("invite", help="issue one single-use invitation")
     commands.add_parser("cancel", help="cancel an invitation by label").add_argument("label")
     for action in ("ban", "unban", "suspend", "kick", "close", "approve", "revoke"):
@@ -97,9 +101,11 @@ def main():
         command.add_argument("id", type=number, metavar="ROOM" if action == "close" else "PLAYER")
         if action == "suspend":
             command.add_argument("minutes", type=int)
-    for action in ("reports", "players", "requests", "members", "reload"):
+    for action in ("reports", "players", "requests", "members", "devices", "reload"):
         commands.add_parser(action)
     args = parser.parse_args()
+    if getattr(args, "games", None) and len(args.games) != len(set(args.games)):
+        parser.error("specify each game only once")
     if args.dir is None:
         # Only mount the inner directory. On Linux the non-root container
         # must be able to traverse it without exposing the parent to other users.
@@ -121,8 +127,10 @@ def main():
             with path.open("x") as f:
                 f.write("mods = off\n" if args.stock else "mods = on\n")
                 f.write(f"membership = {args.membership or 'open'}\n")
+                if args.games:
+                    f.write("games = " + ", ".join(args.games) + "\n")
             path.chmod(0o644)  # readable by the non-root relay inside the mount
-        elif args.stock or args.membership:
+        elif args.stock or args.membership or args.games:
             parser.error(f"existing rules kept. Edit {path} and reload")
         os.environ["COMMUNITY_NAME"] = args.name
         subprocess.run(["docker", "compose", "up", "-d", "--build", "relay"], check=True)
@@ -141,6 +149,12 @@ def main():
 
     original = path.read_bytes()
     visible(original)
+    if action == "devices":
+        records = compose("exec", "-T", "relay", "sh", "-ec",
+                          'for f in /members/devices/*; do [ -f "$f" ] || continue; '
+                          'printf "device=%s player=" "${f##*/}"; cat "$f"; done')
+        print(records.decode(), end="")
+        return
     if action == "reload":
         reload_rules()
         return
@@ -169,6 +183,8 @@ def main():
         key, value = key.strip(), value.strip()
         if key == "membership":
             mode = value
+        if action == "games" and key == "games":
+            continue
         if key == "invite" and invitation_label(value) in remove:
             continue
         if action in ("approve", "revoke") and key == "member" and value == args.id:
@@ -176,7 +192,9 @@ def main():
         if action in ("ban", "suspend", "unban") and key in ("ban", "suspend") and value.split()[:1] == [args.id]:
             continue
         lines.append(line)
-    if action == "invite":
+    if action == "games":
+        lines.append("games = " + ", ".join(args.games))
+    elif action == "invite":
         if mode != "invite":
             parser.error("set membership = invite and reload before issuing invitations")
         code = secrets.token_hex(16)

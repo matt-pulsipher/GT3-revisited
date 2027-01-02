@@ -242,9 +242,16 @@ int main(int argc, char** argv) {
             line("Community rules: " + error);
             return false;
         }
+        std::string games;
+        for (const auto& tag : rules.games) {
+            if (!games.empty()) games += " ";
+            games += tag.empty() ? "gt3" : tag == "gt4r" ? "gt4" : "tt";
+        }
         const auto summary = std::string("Community moderation enabled, mods ") + (rules.stock ? "off" : "on") +
             ", membership " + (rules.access == gt3r::net::CommunityRules::Access::Open ? "open" :
                                 rules.access == gt3r::net::CommunityRules::Access::Approval ? "approval" : "invite") +
+            ", games " + (games.empty() ? "all" : games) +
+            ", linked devices " + std::to_string(rules.devices.size()) +
             ", admitted " + std::to_string(rules.members.size()) +
             ", player bans " + std::to_string(rules.bans.size()) + ", IP blocks " + std::to_string(rules.blocked_ips.size());
         if (!srv.apply_rules(std::move(rules))) {

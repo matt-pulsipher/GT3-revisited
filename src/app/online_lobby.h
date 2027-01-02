@@ -352,7 +352,7 @@ protected:
 
 private:
     enum StartRow { kCreate, kJoinCode, kHostIp, kJoinIp, kName, kServer };
-    enum class Edit { Address, Name, Code, Server, Invitation };
+    enum class Edit { Address, Name, Code, Server, Invitation, Link };
     enum class After { Nothing, JoinCode, JoinAddress };
     // The lobby page's rows: the grid's scroll, the side's under the grid, Course, Laps, Ghost cars, the side's rules,
     // the side's car rows, Start / Ready, Remove a player.
@@ -416,7 +416,7 @@ private:
     u64 more_rooms_ = 0;
     bool public_room_ = false;
     double browse_after_ = 0;
-    static constexpr int kDirectory = -500;
+    static constexpr int kDirectory = -500, kLinkDevice = -501;
     void start_action(int row, bool circle);
     int start_row_count(const std::vector<LobbyRow>& extra) const { return kServer + 1 + int(extra.size()); }
     void render_start(Ui& ui);
@@ -463,7 +463,7 @@ private:
     double notice_seconds_ = 0;
     int last_page_ = -1;
     MenuChoices choices_;
-    enum class Choice { Laps, Ghost, Overlays, Address, Server, RemoveServer, Directory, Visibility, Subject, Reason };
+    enum class Choice { Laps, Ghost, Overlays, Address, Server, RemoveServer, Directory, LinkDevice, Visibility, Subject, Reason };
     std::vector<std::pair<u8, std::string>> subjects_;
     int subject_ = -1;
     bool stock_applied_ = false;

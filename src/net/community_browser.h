@@ -4,6 +4,7 @@
 #include "net/session.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace gt3r::net {
 
@@ -21,7 +22,20 @@ public:
     u64 next = 0;
     bool refreshing = false;
     bool stock = false, locked = false, invite_only = false;
-    bool requested = false;
+    bool requested = false, can_link = false, disabled = false;
+    std::string displayed_code, notice;
+
+    bool link(bool issue, std::string code = {}) {
+        if (!can_link || !identity || refreshing || (issue && locked)) return false;
+        if (issue) code = CommunityIdentity::link_code();
+        linking_ = CommunityIdentity::link_key(normalize_code(code));
+        if (!linking_) return false;
+        issuing_ = issue;
+        pending_code_ = issue ? code : "";
+        displayed_code.clear();
+        page(0);
+        return true;
+    }
     CommunityIdentity::Ptr identity;
     std::string error;
 
@@ -50,6 +64,7 @@ public:
             address_ = r->address;
         }
         const double t = now_ms();
+        if (t >= code_expiry_) displayed_code.clear();
         if (!refreshing && t - heard_ > 15000) {
             refreshing = false;
             rooms.clear();
@@ -66,7 +81,7 @@ public:
             Reader r({});
             Rv type;
             if (!rv_parse(ByteSpan(buf, size), type, r)) continue;
-            if (type == Rv::Challenge && r.u8_() == u8(Rv::Browse)) {
+            if (type == Rv::Challenge && r.u8_() == u8(linking_ ? Rv::Link : Rv::Browse)) {
                 const u64 cookie = get_u64(r);
                 const u8 flags = r.remaining() ? r.u8_() : 0;
                 if (r.ok() && cookie != cookie_) {
@@ -74,12 +89,33 @@ public:
                     cookie_ = cookie;
                     sent_ = -1e9;
                 }
+            } else if (type == Rv::LinkResult && linking_) {
+                if (r.u8_() != u8(issuing_)) continue;
+                auto key = r.bytes(32);
+                if (!r.ok() || r.remaining() || !std::equal(key.begin(), key.end(), linking_->public_key().begin())) continue;
+                linking_.reset();
+                refreshing = false;
+                if (issuing_) {
+                    displayed_code = std::exchange(pending_code_, {});
+                    code_expiry_ = started_ + 300000;
+                    notice = "Code valid for five minutes. Only use it on your own device.";
+                } else {
+                    notice = "Membership linked";
+                    locked = requested = false;
+                }
+                sent_ = -1e9;
             } else if (type == Rv::Error) {
-                r.u8_();
+                if (r.u8_() == u8(RvError::GameDisabled)) {
+                    disabled = true;
+                    name.clear();
+                    displayed_code.clear();
+                    can_link = false;
+                    return fail({});
+                }
                 auto text = r.str();
                 cookie_ = 0;
                 if (r.ok() && label(text, 160)) return fail(text);
-            } else if (type == Rv::Directory) {
+            } else if (type == Rv::Directory && !linking_) {
                 std::string title = r.str();
                 if (get_u64(r) != cursor_ || !label(title, 48)) continue;
                 std::vector<Room> found;
@@ -93,7 +129,10 @@ public:
                 const u8 flags = r.remaining() ? r.u8_() : 0;
                 if (!r.ok() || r.remaining() || (more && more <= cursor_)) continue;
                 if (applying_ && !(flags & kApplied)) continue;
+                disabled = false;
+                can_link = flags & kLink;
                 locked = flags & kLocked;
+                if (locked || !can_link) displayed_code.clear();
                 invite_only = flags & kInvite;
                 requested = locked && !invite_only && (applying_ || requested);
                 applying_ = false;
@@ -110,8 +149,8 @@ public:
         if (t - sent_ >= 4000) {
             sent_ = t;
             if (restricted_ && !identity) return fail("Cannot load the community key. Check the game data folder.");
-            auto w = session.browse_request(cookie_, cursor_, restricted_ ? identity.get() : nullptr,
-                                            applying_, invite_);
+            auto w = linking_ ? session.link_request(cookie_, issuing_, *identity, *linking_) :
+                               session.browse_request(cookie_, cursor_, restricted_ ? identity.get() : nullptr, applying_, invite_);
             if (w.data.empty()) return fail("Cannot sign this membership request.");
             socket_.send_to(address_, w.data);
         }
@@ -124,12 +163,18 @@ private:
     }
 
     void fail(std::string why) {
+        linking_.reset();
+        pending_code_.clear();
         refreshing = applying_ = false;
         invite_.clear();
         rooms.clear();
         error = std::move(why);
     }
 
+    CommunityIdentity::Ptr linking_;
+    bool issuing_ = false;
+    std::string pending_code_;
+    double code_expiry_ = 0;
     bool restricted_ = false, applying_ = false;
     std::string invite_;
     double started_ = 0;

@@ -77,7 +77,7 @@ constexpr size_t kTaggedVersionQuerySize = kVersionQuerySize + 1 + kMaxGameId + 
 constexpr size_t kRvHeader = 7;       // magic + version + type
 
 // Optional tail on community challenges, registration, HostInfo and directory pages.
-constexpr u8 kModerated = 2, kNoMods = 4, kApproval = 8, kInvite = 16, kLocked = 32, kApplied = 64, kProfile = 0xC1;
+constexpr u8 kModerated = 2, kNoMods = 4, kApproval = 8, kInvite = 16, kLocked = 32, kApplied = 64, kLink = 128, kProfile = 0xC1;
 enum class ReportReason : u8 { Name = 1, Livery, Conduct, Cheating };
 
 enum class Rv : u8 {
@@ -99,7 +99,7 @@ enum class Rv : u8 {
     VersionInfo = 16,
     // Optional Community Servers extension. Legacy servers ignore these.
     Browse = 17, Directory = 18, Publish = 19, JoinPublic = 20,
-    Report = 21, Remove = 22, ReportResult = 23,
+    Report = 21, Remove = 22, ReportResult = 23, Link = 24, LinkResult = 25,
 };
 
 // A Reservation's state.
@@ -107,7 +107,7 @@ enum class RvSlot : u8 { Granted = 0, Queued = 1, Released = 2, Refused = 3 };
 constexpr u16 kWaitUnknown = 0xFFFF;
 constexpr int kMaxLinks = kMaxPlayers * (kMaxPlayers - 1) / 2; // relayed pairs in one race (120)
 
-enum class RvError : u8 { BadRequest = 1, NotFound = 2, Version = 3, Busy = 4, Denied = 5, UpdateRequired = 6 };
+enum class RvError : u8 { BadRequest = 1, NotFound = 2, Version = 3, Busy = 4, Denied = 5, UpdateRequired = 6, GameDisabled = 7 };
 
 // What a VersionQuery says it runs on (the server only counts them).
 enum class RvPlatform : u8 { Unknown = 0, Windows = 1, MacOS = 2, Linux = 3, Android = 4, Other = 5 };

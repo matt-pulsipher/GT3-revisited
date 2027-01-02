@@ -307,6 +307,17 @@ void Session::report(u8 target, ReportReason reason) {
     send_server(std::move(w));
 }
 
+Writer Session::link_request(u64 cookie, bool issue, const CommunityIdentity& device, const CommunityIdentity& code) const {
+    Writer w = rv_request(Rv::Link, cookie, relay_version());
+    w.u8_(issue);
+    w.bytes(code.public_key());
+    if (tag_) put_game_tag(w, *tag_);
+    else w.str("");
+    if (!device.sign(w, false)) return {};
+    code.countersign(w);
+    return w;
+}
+
 Writer Session::browse_request(u64 cookie, u64 cursor, const CommunityIdentity* key,
                                bool apply, std::string_view invite) const {
     Writer w = rv_request(Rv::Browse, cookie, relay_version());

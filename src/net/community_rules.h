@@ -19,6 +19,17 @@ struct CommunityRules {
     enum class Access { Open, Approval, Invite };
     Access access = Access::Open;
     bool stock = false;
+    // GT3 has no wire tag. An omitted list retains the legacy relay's support
+    // for every game, including third-party games on this engine.
+    std::set<std::string> games;
+    bool supports(const std::string& tag) const { return games.empty() || games.count(tag); }
+    std::map<u64, u64> devices; // credential -> original member, never another alias
+    u64 owner(u64 device) const {
+        auto it = devices.find(device);
+        return it == devices.end() ? device : it->second;
+    }
+    bool link(u64 device, u64 member);
+
     std::set<u64> members;
     std::map<std::string, std::string> invites; // label -> secret, held only by the operator and recipient
     std::map<std::string, u64> claims;
@@ -68,6 +79,23 @@ struct CommunityRules {
             if (key == "mods" && !policy && (value == "on" || value == "off")) {
                 policy = true;
                 next.stock = value == "off";
+                continue;
+            }
+            if (key == "games" && next.games.empty()) {
+                for (;;) {
+                    auto comma = value.find(',');
+                    auto game = trim(value.substr(0, comma));
+                    if (game != "gt3" && game != "gt4" && game != "tt") {
+                        error = "games must list gt3, gt4 or tt";
+                        return false;
+                    }
+                    if (!next.games.insert(game == "gt3" ? "" : game == "gt4" ? "gt4r" : "ttr").second) {
+                        error = "duplicate game";
+                        return false;
+                    }
+                    if (comma == value.npos) break;
+                    value.remove_prefix(comma + 1);
+                }
                 continue;
             }
             if (key == "membership" && !membership) {

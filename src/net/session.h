@@ -200,6 +200,7 @@ public:
     bool no_mods() const { return (policy_ & kNoMods) != 0; }
     void report(u8 target, ReportReason reason);
     std::string take_report_status() { return std::exchange(report_status_, {}); }
+    Writer link_request(u64 cookie, bool issue, const CommunityIdentity& device, const CommunityIdentity& code) const;
     Writer browse_request(u64 cookie, u64 cursor, const CommunityIdentity* key = nullptr,
                           bool apply = false, std::string_view invite = {}) const;
     void list_publicly(bool show, int limit = kMaxPlayers);

@@ -4869,3 +4869,148 @@ TEST(community_invitation_survives_restart) {
     }
     std::filesystem::remove_all(dir);
 }
+
+TEST(community_cloud_restore_and_migration) {
+    namespace fs = std::filesystem;
+    const auto dir = test::temp_dir("community-sync");
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    auto key = net::CommunityIdentity::load(dir.string(), "club.test");
+    CHECK(key);
+    if (!key) return;
+    const auto path = fs::directory_iterator(dir / "community")->path();
+    const auto old = dir / path.filename();
+    fs::rename(path, old);
+    auto migrated = net::CommunityIdentity::load(dir.string(), "club.test");
+    CHECK(migrated && migrated->player() == key->player());
+    CHECK(fs::exists(path) && !fs::exists(old));
+    // A restored credential takes precedence over an unrelated pre-upgrade copy.
+    std::ofstream(old, std::ios::binary) << std::string(32, 'x');
+    auto restored = net::CommunityIdentity::load(dir.string(), "club.test");
+    CHECK(restored && restored->player() == key->player());
+    std::ofstream(path, std::ios::binary) << "partial";
+    CHECK(!net::CommunityIdentity::load(dir.string(), "club.test"));
+    CHECK(fs::file_size(path) == 7);
+    fs::remove_all(dir);
+}
+
+TEST(community_game_selection) {
+    FakeClock clock;
+    net::RelayServer relay;
+    relay.set_community("Cars");
+    if (!relay.open(0)) SKIP("no UDP sockets here");
+    std::string error;
+    net::CommunityRules rules;
+    CHECK(net::CommunityRules::parse("mods=on\ngames = gt3, gt4", rules, error));
+    CHECK(rules.supports("") && rules.supports("gt4r") && !rules.supports("ttr") && !rules.supports("other"));
+    for (auto bad : {"", "GT", "gt4,", "tt,tt", "gt4\ngames=tt", "gt3,unknown"})
+        CHECK(!net::CommunityRules::parse(std::string("mods=on\ngames=") + bad, rules, error));
+    CHECK(relay.apply_rules(rules));
+    const std::string server = "127.0.0.1:" + std::to_string(relay.port());
+    net::Session host, rider;
+    auto wait = [&](auto done) { return pump_rv(relay, {&host, &rider}, done); };
+    auto one = net::CommunityIdentity::generate(), two = net::CommunityIdentity::generate();
+    rider.set_game_tag(net::GameTag{"ttr", {1, 0, 0, ""}});
+    net::CommunityBrowser browser(server);
+    browser.page(0);
+    CHECK(wait([&] { browser.poll(rider); return browser.disabled; }));
+    CHECK(browser.rooms.empty() && browser.name.empty());
+    CHECK(rider.host_via(server, "Rider", "a", 0));
+    rider.set_profile(two, false);
+    CHECK(wait([&] { return !rider.active(); }));
+    CHECK(host.host_via(server, "Driver", "a", 0));
+    host.set_profile(one, false);
+    CHECK(wait([&] { return host.can_list(); }));
+    CHECK(net::CommunityRules::parse("mods=on\ngames=gt3, tt", rules, error));
+    CHECK(relay.apply_rules(rules));
+    browser.page(0);
+    CHECK(wait([&] { browser.poll(rider); return !browser.refreshing; }));
+    CHECK(!browser.disabled && browser.name == "Cars");
+    CHECK(rider.host_via(server, "Rider", "b", 0));
+    rider.set_profile(two, false);
+    CHECK(wait([&] { return rider.can_list(); }));
+    CHECK(net::CommunityRules::parse("mods=on\ngames=gt3", rules, error));
+    CHECK(relay.apply_rules(rules));
+    CHECK(wait([&] { return !rider.active(); }));
+    CHECK(host.active() && relay.stats().sessions == 1);
+    for (u64 listing : {0, 123}) {
+        CHECK(rider.join_code(server, listing ? "" : host.code(), "Rider", "b", 0, nullptr, {}, listing));
+        rider.set_profile(two, false);
+        CHECK(wait([&] { return !rider.active(); }));
+    }
+}
+
+TEST(community_link_across_games) {
+    FakeClock clock;
+    const auto dir = test::temp_dir("community-link");
+    std::filesystem::remove_all(dir);
+    auto one = net::CommunityIdentity::generate(), two = net::CommunityIdentity::generate(), three = net::CommunityIdentity::generate();
+    std::string rules_text = "mods=on\ngames=gt3,gt4,tt\nmembership=approval\nmember=" + std::to_string(one->player());
+    std::string error, logs;
+    auto load = [&](net::RelayServer& relay, const std::string& text) {
+        net::CommunityRules rules;
+        CHECK(net::CommunityRules::parse(text, rules, error));
+        CHECK(rules.load_claims(dir, error));
+        CHECK(relay.apply_rules(std::move(rules)));
+    };
+    {
+        net::RelayServer relay;
+        relay.set_community("League");
+        relay.set_log([&](const std::string& s) { logs += s + "\n"; });
+        load(relay, rules_text);
+        if (!relay.open(0)) SKIP("no UDP sockets here");
+        const std::string address = "127.0.0.1:" + std::to_string(relay.port());
+        net::Session gt3, gt4, tt;
+        gt4.set_game_tag(net::GameTag{"gt4r", {1, 0, 0, ""}});
+        tt.set_game_tag(net::GameTag{"ttr", {1, 0, 0, ""}});
+        net::CommunityBrowser a(address), b(address), c(address);
+        a.identity = one;
+        b.identity = two;
+        c.identity = three;
+        auto poll = [&](auto& browser, auto& session) {
+            CHECK(pump_rv(relay, {&session}, [&] { browser.poll(session); return !browser.refreshing; }));
+        };
+        a.page(0); b.page(0); c.page(0);
+        poll(a, gt3); poll(b, gt4); poll(c, tt);
+        CHECK(a.can_link && !a.locked && b.locked && c.locked);
+        CHECK(!b.link(true));
+        CHECK(a.link(true)); poll(a, gt3);
+        auto expired = a.displayed_code;
+        CHECK(expired.size() == 20);
+        FakeClock::advance(300001);
+        CHECK(b.link(false, expired)); poll(b, gt4);
+        CHECK(!b.error.empty() && b.locked);
+        CHECK(a.link(true)); poll(a, gt3);
+        const auto code = a.displayed_code;
+        CHECK(code.size() == 20 && code != expired);
+        CHECK(b.link(false, code)); poll(b, gt4);
+        CHECK(b.error.empty() && !b.locked);
+        CHECK(c.link(false, code)); poll(c, tt);
+        CHECK(!c.error.empty() && c.locked);
+        CHECK(!code.empty() && logs.find(code) == std::string::npos);
+        CHECK(b.link(true)); poll(b, gt4);
+        CHECK(c.link(false, b.displayed_code)); poll(c, tt);
+        CHECK(c.error.empty() && !c.locked);
+    }
+    net::RelayServer restarted;
+    restarted.set_community("League");
+    load(restarted, rules_text);
+    if (!restarted.open(0)) SKIP("no UDP sockets here");
+    const std::string address = "127.0.0.1:" + std::to_string(restarted.port());
+    net::Session gt4, tt;
+    gt4.set_game_tag(net::GameTag{"gt4r", {1, 0, 0, ""}});
+    tt.set_game_tag(net::GameTag{"ttr", {1, 0, 0, ""}});
+    auto wait = [&](auto done) { return pump_rv(restarted, {&gt4, &tt}, done); };
+    CHECK(gt4.host_via(address, "One", "a", 0));
+    gt4.set_profile(two, false);
+    CHECK(tt.host_via(address, "Two", "b", 0));
+    tt.set_profile(three, false);
+    CHECK(wait([&] { return gt4.can_list() && tt.can_list(); }));
+    load(restarted, rules_text + "\nban=" + std::to_string(one->player()));
+    CHECK(wait([&] { return !gt4.active() && !tt.active(); }));
+    load(restarted, "mods=on\nmembership=approval");
+    CHECK(tt.host_via(address, "Two", "b", 0));
+    tt.set_profile(three, false);
+    CHECK(wait([&] { return !tt.active(); }));
+    std::filesystem::remove_all(dir);
+}

@@ -326,7 +326,7 @@ void RelayServer::handle(const Address& from, ByteSpan data, double now) {
     // Creates nothing and answers with less than it was sent (no cookie needed).
     if (type == Rv::VersionQuery) return version_info(from, r, data.size());
     if (type != Rv::Register && type != Rv::Keepalive && type != Rv::Lookup && type != Rv::Bind &&
-        type != Rv::Unregister && type != Rv::Reserve && type != Rv::Release &&
+        type != Rv::Unregister && type != Rv::Reserve && type != Rv::Release && !(type == Rv::Link && rules_) &&
         (community_.empty() || (type != Rv::Browse && type != Rv::Publish && type != Rv::JoinPublic && type != Rv::Report)))
         return; // replies (or unknown types) sent to us: silence
     get_u64(r); // the cookie (checked above)
@@ -396,16 +396,22 @@ void RelayServer::other_line(const Address& to, const GameVersion& ours, const G
     return error(to, RvError::Denied, (versions + ": the host needs to update").c_str());
 }
 
+bool RelayServer::supported(const Address& from, Reader tag) {
+    if (!rules_ || rules_->games.empty()) return true;
+    const auto id = tag.str();
+    if (tag.ok() && (id.empty() || valid_game_id(id)) && rules_->supports(id)) return true;
+    error(from, RvError::GameDisabled, "this community does not support this game");
+    return false;
+}
+
 // The cookie in the signed packet binds this request to the source endpoint.
 // Never trust an unsigned player number, even on an open managed server.
-bool RelayServer::admit(const Address& from, Reader tail, ByteSpan packet, u64& id, double now, u8* result) {
-    if (!rules_) return true;
+bool RelayServer::authenticate(const Address& from, Reader tail, ByteSpan packet, CommunityProof& proof, double now) {
     auto deny = [&](const char* why) {
         error(from, RvError::Denied, why);
         return false;
     };
     if (!signatures_.take(750, 200, now)) return deny("server busy, try again");
-    CommunityProof proof;
     if (!proof.verify(packet, tail)) return deny("this server requires a signed Community Servers profile");
     const auto win = window(now);
     while (!accepted_.empty() && accepted_.begin()->first + 1 < win) accepted_.erase(accepted_.begin());
@@ -414,11 +420,79 @@ bool RelayServer::admit(const Address& from, Reader tail, ByteSpan packet, u64& 
     auto& seen = accepted_[win];
     if (seen.size() >= 32768) return deny("server busy, try again");
     seen.insert(proof.digest);
-    id = proof.player;
-    if (rules_->banned(id)) return deny("banned from this community");
+    if (rules_->banned(proof.player) || rules_->banned(rules_->owner(proof.player)))
+        return deny("banned from this community");
+    return true;
+}
+
+void RelayServer::link_device(const Address& from, Reader r, ByteSpan packet, const GameVersion& game, double now) {
+    const u8 issue = r.u8_();
+    CommunityIdentity::Public key;
+    auto bytes = r.bytes(key.size());
+    if (issue > 1 || !r.ok() || r.remaining() < 64 || rules_->directory.empty()) return;
+    std::copy(bytes.begin(), bytes.end(), key.begin());
+    Reader tail(r.bytes(r.remaining() - 64));
+    if (!supported(from, tail)) return;
+    const auto tag = get_game_tag(tail);
+    if (outdated(game, tag)) return update_required(from, tag);
+    CommunityProof proof;
+    if (!authenticate(from, tail, packet.first(packet.size() - 64), proof, now)) return;
+    if (!linking_.take(10, 20, now)) return error(from, RvError::Busy, "too many link requests, try later");
+    if (!CommunityIdentity::check_link(key, packet)) return error(from, RvError::Denied, "invalid link proof");
+
+    const u64 device = proof.player, owner = rules_->owner(device);
+    std::erase_if(codes_, [now](const auto& pair) { return pair.second.expires <= now; });
+    auto it = codes_.find(key);
+    if (issue) {
+        if (!rules_->allows(owner)) return error(from, RvError::Denied, "membership required to create a link code");
+        if (it == codes_.end()) {
+            // Only one outstanding offer per member. A retry never extends it.
+            std::erase_if(codes_, [owner](const auto& p) { return p.second.owner == owner; });
+            if (codes_.size() >= 1024) return error(from, RvError::Busy, "try again in five minutes");
+            codes_.emplace(key, LinkCode{owner, 0, now + 300000});
+        } else if (it->second.owner != owner || it->second.claimed) {
+            return error(from, RvError::Denied, "create another link code");
+        }
+    } else {
+        if (it == codes_.end() || (it->second.claimed && it->second.claimed != device))
+            return error(from, RvError::Denied, "invalid, expired or used link code");
+        auto& offer = it->second;
+        if (!offer.claimed) {
+            if (rules_->owner(offer.owner) != offer.owner || !rules_->allows(offer.owner) || rules_->banned(offer.owner))
+                return error(from, RvError::Denied, "membership unavailable");
+            if (owner == offer.owner || owner != device || rules_->members.count(device))
+                return error(from, RvError::Denied, "this key already belongs to a membership");
+            // Do not change the number associated with an active seat.
+            for (const auto& [code, session] : sessions_)
+                if (session.room)
+                    for (const auto& [slot, seat] : session.room->members)
+                        if (seat.id == device) return error(from, RvError::Busy, "leave the active room before linking");
+            for (const auto& [nonce, join] : nonces_)
+                if (join.member.id == device) return error(from, RvError::Busy, "wait for the previous join to expire");
+            if (!rules_->link(device, offer.owner)) return error(from, RvError::Denied, "cannot save link, contact the operator");
+            offer.claimed = device; // repeated delivery can acknowledge only this key
+            log("community linked player=" + std::to_string(offer.owner) + " device=" + std::to_string(device));
+        }
+    }
+    Writer reply = rv_begin(Rv::LinkResult);
+    reply.u8_(issue);
+    reply.bytes(key);
+    send(from, reply);
+}
+
+bool RelayServer::admit(const Address& from, Reader tail, ByteSpan packet, u64& id, double now, u8* result) {
+    if (!rules_) return true;
+    CommunityProof proof;
+    if (!authenticate(from, tail, packet, proof, now)) return false;
+    id = rules_->owner(proof.player);
+    auto deny = [&](const char* why) {
+        error(from, RvError::Denied, why);
+        return false;
+    };
     if (!result && rules_->stock && proof.mods) return deny("stock server: disable all mods for this disc");
     if (result && proof.apply) *result |= kApplied;
     if (rules_->allows(id)) return true;
+    if (proof.player != id) return deny("membership revoked, contact the operator");
     using Access = CommunityRules::Access;
     if (!result) return deny(rules_->access == Access::Approval ?
         "request membership on the Community Servers screen" : "enter a membership invitation on the Community Servers screen");
@@ -504,6 +578,7 @@ bool RelayServer::apply_rules(CommunityRules rules) {
     const bool changed = rules_ && rules_->stock != rules.stock;
     if (community_.empty() || (!rules_ && !sessions_.empty())) return false;
     rules_ = std::move(rules);
+    codes_.clear(); // no outstanding offer survives a policy change
     // Re-admit everyone after a policy change. A lobby never changes its
     // content contract mid-race. Actions apply only at this reload.
     const double now = now_ms();
@@ -515,7 +590,7 @@ bool RelayServer::apply_rules(CommunityRules rules) {
             return !rules_->allows(m.id) || rules_->banned(m.id) || rules_->kicks.count(m.id) ||
                    rules_->blocked_ips.count(CommunityRules::ip(m.address));
         };
-        if (changed || rules_->closures.count(room.id) || remove(room.members.at(0))) {
+        if (changed || !rules_->supports(s.game) || rules_->closures.count(room.id) || remove(room.members.at(0))) {
             for (const auto& [slot, m] : room.members) remove_member(s, m);
             const auto serial = s.serial;
             erase_session(it++, now);
@@ -550,6 +625,7 @@ bool RelayServer::apply_rules(CommunityRules rules) {
 void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const GameVersion& game, double now,
                                  IpSlot& ip, ByteSpan packet) {
     switch (type) {
+    case Rv::Link: return link_device(from, r, packet, game, now);
     case Rv::Report: return report(from, r, now);
     case Rv::Publish: {
         auto it = sessions_.find(r.str());
@@ -585,6 +661,7 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         const u16 protocol = r.u16_();
         const std::string disc = r.str();
         const u64 cursor = get_u64(r);
+        if (!supported(from, r)) return;
         const auto tag = get_game_tag(r);
         if (!r.ok() || outdated(game, tag)) return;
         u8 result = 0;
@@ -609,13 +686,14 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         }
         put_u64(w, 0);
         put_u64(w, it == listings_.end() ? 0 : last);
-        if (rules_) w.u8_(flags() | result);
+        if (rules_) w.u8_(flags() | result | (rules_->directory.empty() ? 0 : kLink));
         send(from, w);
         return;
     }
     case Rv::Register: {
         u64 token = get_u64(r);
         std::vector<std::string> eps = local_endpoints(get_endpoints(r, 4), from);
+        if (!supported(from, r)) return;
         std::optional<GameTag> tag = get_game_tag(r);
         if (outdated(game, tag)) return update_required(from, tag);
         if (!r.ok() || token == 0) return error(from, RvError::BadRequest, "malformed register");
@@ -719,6 +797,7 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         } else code = normalize_code(r.str());
         const u16 protocol = r.u16_(); // the game's protocol (the host checks it in Hello)
         std::vector<std::string> eps = local_endpoints(get_endpoints(r, 5), from);
+        if (!supported(from, r)) return;
         std::optional<GameTag> tag = get_game_tag(r);
         u64 profile = 0;
         if (!admit(from, r, packet, profile, now)) return;

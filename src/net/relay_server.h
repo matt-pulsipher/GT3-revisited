@@ -189,7 +189,15 @@ private:
     // requests through that interval. Never evict a live entry to make space.
     using Digest = std::array<u8, 16>;
     std::map<u64, std::set<Digest>> accepted_;
-    Bucket signatures_, applications_;
+    Bucket signatures_, applications_, linking_;
+    struct LinkCode {
+        u64 owner, claimed;
+        double expires;
+    };
+    std::map<CommunityIdentity::Public, LinkCode> codes_;
+    bool supported(const Address& from, Reader tag);
+    bool authenticate(const Address& from, Reader tail, ByteSpan packet, CommunityProof& proof, double now);
+    void link_device(const Address& from, Reader r, ByteSpan packet, const GameVersion& game, double now);
     bool admit(const Address& from, Reader tail, ByteSpan packet, u64& id, double now, u8* result = nullptr);
     struct Member {
         u64 id = 0, nonce = 0;
