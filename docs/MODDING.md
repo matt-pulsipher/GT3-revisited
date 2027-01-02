@@ -622,6 +622,11 @@ void main() {
 See [Vivid look](../examples/mods/vivid_look), [Soft glow](../examples/mods/soft_glow)
 (two passes) and [Distance fog](../examples/mods/distance_fog) for complete examples.
 
+The compiler identifies the inputs each pass actually reads. A helper never
+called from main adds no work. An input inside a runtime branch still counts.
+The renderer skips a state pass if no working colour pass reads its values.
+Ordinary colour passes need no extra scene draw, history copy or camera data.
+
 ### Surface inputs
 
 On supported Metal and Vulkan views, sampling a surface helper requests

@@ -806,10 +806,20 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         return;
     }
     mods_this_draw_ = mods_wanted(opt);
-    if (!mods_this_draw_ && !mod_history_.images.empty()) mod_history_.release(ctx_.device());
+    if (!mods_this_draw_ && mod_history_.generation) mod_history_.release(ctx_.device());
     if (mods_this_draw_) {
-        mod_view_ = {opt.shader_game, view, proj, inverse(proj * view), {eye.x, eye.y, eye.z, 1}};
-        mod_view_.game.mirror = opt.mirrored;
+        const u32 inputs = ctx_.mod_shaders()->view_inputs();
+        if (inputs & ModShaders::Game) {
+            mod_view_.game = opt.shader_game.value_or(ModShaderGame{});
+            mod_view_.game.mirror = opt.mirrored;
+        }
+        if (inputs & ModShaders::View) mod_view_.view = view;
+        if (inputs & ModShaders::Projection) mod_view_.projection = proj;
+        if (inputs & ModShaders::Inverse) mod_view_.inverse_vp = inverse(proj * view);
+        if (inputs & ModShaders::Eye) {
+            mod_view_.eye[0] = eye.x, mod_view_.eye[1] = eye.y, mod_view_.eye[2] = eye.z;
+            mod_view_.eye[3] = 1;
+        }
     }
     // Logical (UI) rectangle -> physical pixels.
     float sx = 1, sy = 1;

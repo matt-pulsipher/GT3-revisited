@@ -256,7 +256,7 @@ struct DrawOptions {
     // Other intermediate pictures (e.g. the additive floor mirror) stay out of the shader chain.
     enum class ShaderMods : u8 { Off, Opaque, MenuCar };
     u64 shader_cut = 0;
-    ModShaderGame shader_game;
+    std::optional<ModShaderGame> shader_game;
     ShaderMods mod_shaders = ShaderMods::Opaque;
     bool allows_mod_shaders() const {
         return mod_shaders == ShaderMods::MenuCar ||

@@ -30,53 +30,60 @@ RaceScreen::MapCar RaceScreen::env_map_car(bool p2) const {
 }
 
 void RaceScreen::shader_game(render::DrawOptions& opt, bool p2) const {
-    if (!app_ || !app_->gpu() || !app_->gpu()->mod_shaders()) return;
-    auto& game = opt.shader_game;
-    game.mode = replaying_ || demo_ ? 2 : 1;
-    game.photo = photo_.has_value();
+    using Inputs = render::ModShaders;
+    auto* mods = app_ && app_->gpu() ? app_->gpu()->mod_shaders() : nullptr;
+    if (!mods || !opt.allows_mod_shaders() || !mods->ready()) return;
     const auto& camera = p2 ? camera2_ : camera_;
-    game.camera = float(camera.mode());
-    const auto shot = camera.shot();
-    // Include snaps (seek, restart and respawn) even if the same camera stays selected.
-    opt.shader_cut = u64(camera.snaps());
-    for (int part : {int(shot.mode), shot.tv, shot.record, shot.serial, int(shot.intro), int(shot.back),
-                     shot.custom, replay_focus_, int(game.mode), int(game.photo), int(scrubber_.picture_held())})
-        opt.shader_cut = opt.shader_cut * 16777619u ^ u32(part);
-    if (size_t(course_sel_) < courses_.size()) {
+    if (mods->needs_continuity()) {
+        const auto shot = camera.shot();
+        // Snaps cover seek, restart and respawn even when the selected camera stays the same.
+        opt.shader_cut = u64(camera.snaps());
+        for (int part : {int(shot.mode), shot.tv, shot.record, shot.serial, int(shot.intro), int(shot.back),
+                         shot.custom, replay_focus_, int(replaying_ || demo_), int(photo_.has_value()),
+                         int(scrubber_.picture_held())})
+            opt.shader_cut = opt.shader_cut * 16777619u ^ u32(part);
+    }
+    const u32 inputs = mods->view_inputs();
+    if (!(inputs & (Inputs::Game & ~Inputs::Mirror))) return;
+    auto& game = opt.shader_game.emplace();
+    if (inputs & Inputs::Mode) game.mode = replaying_ || demo_ ? 2 : 1;
+    if (inputs & Inputs::Photo) game.photo = photo_.has_value();
+    if (inputs & Inputs::Camera) game.camera = float(camera.mode());
+    if ((inputs & Inputs::Track) && size_t(course_sel_) < courses_.size()) {
         game.track = 2166136261u;
         for (char ch : courses_[size_t(course_sel_)].label) game.track = (game.track ^ u8(ch)) * 16777619u;
     }
+    if (!(inputs & (Inputs::Car | Inputs::HasCar | Inputs::Vehicle | Inputs::Controls))) return;
     const MapCar car = env_map_car(p2);
     const auto& state = car.state;
-    game.speed = state.speed_kmh;
-    game.rpm = state.engine_rpm;
-    game.gear = float(state.gear);
-    const auto& input = p2 ? last_in2_ : last_in_;
-    const sim::VehicleTelemetry* telemetry = nullptr;
-    const CarVisual* visual = nullptr;
-    const sim::VehicleSetup* setup = nullptr;
-    if (car.slot >= 2) {
-        const int i = int(car.slot - 2);
-        const RaceField* f = exact_field();
-        telemetry = f->opponent_telemetry(i);
-        if (size_t(i) < opp_visuals_.size()) visual = opp_visuals_[size_t(i)].get();
-        setup = &f->opponent_setup(i);
-    } else {
-        game.throttle = input.throttle;
-        game.brake = input.brake;
-        game.steering = input.steer;
-        telemetry = p2 ? field_->second_telemetry() : vehicle_->telemetry();
-        visual = p2 && car2_visual_ ? car2_visual_.get() : car_visual_.get();
-        setup = p2 ? &field_->second_setup() : &vehicle_->setup();
+    if (inputs & Inputs::Speed) game.speed = state.speed_kmh;
+    if (inputs & Inputs::Rpm) game.rpm = state.engine_rpm;
+    if (inputs & Inputs::Gear) game.gear = float(state.gear);
+    const int opponent = car.slot >= 2 ? int(car.slot - 2) : -1;
+    if (inputs & Inputs::Controls) {
+        const auto* telemetry = opponent >= 0 ? exact_field()->opponent_telemetry(opponent)
+                              : p2 ? field_->second_telemetry() : vehicle_->telemetry();
+        if (telemetry && telemetry->steer_pct > -1000) {
+            game.throttle = telemetry->throttle_pedal;
+            game.brake = telemetry->brake_pedal;
+            game.steering = -float(telemetry->steer_pct) / 100.f;
+        } else if (opponent < 0) {
+            const auto& input = p2 ? last_in2_ : last_in_;
+            game.throttle = input.throttle;
+            game.brake = input.brake;
+            game.steering = input.steer;
+        }
     }
-    if (telemetry && telemetry->steer_pct > -1000) {
-        game.throttle = telemetry->throttle_pedal;
-        game.brake = telemetry->brake_pedal;
-        game.steering = -float(telemetry->steer_pct) / 100.f;
-    }
-    if (visual) {
-        game.car = visual->body_matrix(state, *setup);
-        game.has_car = 1;
+    if (!(inputs & (Inputs::Car | Inputs::HasCar))) return;
+    const CarVisual* visual = p2 && car2_visual_ ? car2_visual_.get() : car_visual_.get();
+    if (opponent >= 0)
+        visual = size_t(opponent) < opp_visuals_.size() ? opp_visuals_[size_t(opponent)].get() : nullptr;
+    if (!visual) return;
+    game.has_car = 1;
+    if (inputs & Inputs::Car) {
+        const auto& setup = opponent >= 0 ? exact_field()->opponent_setup(opponent)
+                          : p2 ? field_->second_setup() : vehicle_->setup();
+        game.car = visual->body_matrix(state, setup);
     }
 }
 

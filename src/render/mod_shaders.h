@@ -67,9 +67,8 @@ struct ModShaderUniforms {
     float time[4];      // seconds since the passes were loaded, frames since then, the last frame's seconds, final pass Alpha
     float depth[4];     // projection p22, p23, depth available, surface data available
     float params[kModShaderMaxParams];
-    float input[4]; // input size and reciprocal
+    float input[4]; // input size and its far UV edge, computed once per pass
     float output[4]; // viewport size and reciprocal
-    ModShaderView context;
     float availability[4];
 };
 
@@ -87,6 +86,17 @@ public:
     // Main thread: the passes are ready to draw (none: false). On OpenGL ES the first call after they compiled creates them.
     bool ready();
     // The passes drawn (after ready()).
+    // Bit positions follow GtModView declarations. Reflection ignores unreachable helpers.
+    enum ViewInput : u32 {
+        Car = 1u << 0, Speed = 1u << 1, Rpm = 1u << 2, Gear = 1u << 3, Camera = 1u << 4,
+        Throttle = 1u << 5, Brake = 1u << 6, Steering = 1u << 7, HasCar = 1u << 8,
+        Track = 1u << 9, Mode = 1u << 10, Mirror = 1u << 11, Photo = 1u << 12,
+        View = 1u << 13, Projection = 1u << 14, Inverse = 1u << 15, Eye = 1u << 16,
+        Controls = Throttle | Brake | Steering, Vehicle = Speed | Rpm | Gear,
+        Game = Car | Vehicle | Camera | Controls | HasCar | Track | Mode | Mirror | Photo
+    };
+    u32 view_inputs() const { return view_inputs_; }
+    bool needs_continuity() const { return history_count_ || state_count_ || needs_surfaces_; }
     bool needs_surfaces() const { return needs_surfaces_; }
     bool needs_depth() const { return needs_depth_; }
     size_t chain_size() const { return chain_.size(); }
@@ -109,6 +119,7 @@ private:
     struct Pass {
         ModShaderPass source;
         int history = -1, state = -1;
+        bool last_in_mod = false;
         CompiledShader compiled;
         SDL_GPUShader* fs = nullptr;
         SDL_GPUGraphicsPipeline* pipeline = nullptr;
@@ -127,6 +138,7 @@ private:
     bool objects_ = false;              // OpenGL ES: created on the main thread
     CompiledShader vs_code_;
     bool needs_depth_ = false, needs_surfaces_ = false;
+    u32 view_inputs_ = 0;
     u64 generation_ = 0;
     int history_count_ = 0, state_count_ = 0;
     int scene_history_ = -1;

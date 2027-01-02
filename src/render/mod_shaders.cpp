@@ -41,35 +41,40 @@ layout(set = 3, binding = 0) uniform GtModUniforms {
     vec4 gt_params_[4];
     vec4 gt_in_size_;
     vec4 gt_out_size_;
+    vec4 gt_available_;
+};
+layout(set = 3, binding = 1) uniform GtModView {
     mat4 gt_car_transform;
-    vec4 gt_vehicle_;
-    vec4 gt_controls_;
-    uvec4 gt_mode_;
+    float gt_speed_kmh;
+    float gt_rpm;
+    float gt_gear_;
+    float gt_camera_type_;
+    float gt_throttle;
+    float gt_brake;
+    float gt_steering;
+    float gt_car_valid_;
+    uint gt_track_id;
+    uint gt_mode_;
+    uint gt_mirror_;
+    uint gt_photo_;
     mat4 gt_view_matrix;
     mat4 gt_projection_matrix;
     mat4 gt_inverse_view_projection;
     vec4 gt_eye_;
-    vec4 gt_available_;
 };
 #define gt_car_position (gt_car_transform[3].xyz)
 #define gt_camera_position (gt_eye_.xyz)
-#define gt_speed_kmh (gt_vehicle_.x)
-#define gt_rpm (gt_vehicle_.y)
-#define gt_gear (int(gt_vehicle_.z))
-#define gt_camera_type (int(gt_vehicle_.w))
-#define gt_throttle (gt_controls_.x)
-#define gt_brake (gt_controls_.y)
-#define gt_steering (gt_controls_.z)
-#define gt_has_car (gt_controls_.w != 0.0)
-#define gt_track_id (gt_mode_.x)
-#define gt_is_menu (gt_mode_.y == 0u)
-#define gt_is_race (gt_mode_.y == 1u)
-#define gt_is_replay (gt_mode_.y == 2u)
-#define gt_is_mirror (gt_mode_.z != 0u)
-#define gt_is_photo_mode (gt_mode_.w != 0u)
+#define gt_gear (int(gt_gear_))
+#define gt_camera_type (int(gt_camera_type_))
+#define gt_has_car (gt_car_valid_ != 0.0)
+#define gt_is_menu (gt_mode_ == 0u)
+#define gt_is_race (gt_mode_ == 1u)
+#define gt_is_replay (gt_mode_ == 2u)
+#define gt_is_mirror (gt_mirror_ != 0u)
+#define gt_is_photo_mode (gt_photo_ != 0u)
 #define gt_has_depth (gt_depth_.z != 0.0)
 #define gt_input_resolution (gt_in_size_.xy)
-#define gt_input_texel_size (gt_in_size_.zw)
+#define gt_input_texel_size (1.0 / gt_input_resolution)
 #define gt_output_resolution (gt_out_size_.xy)
 #define gt_output_texel_size (gt_out_size_.zw)
 #define gt_resolution (gt_size_.xy)
@@ -79,7 +84,7 @@ layout(set = 3, binding = 0) uniform GtModUniforms {
 #define gt_frame_seconds (gt_time_.z)
 vec2 gt_tex_uv_(vec2 uv) { return clamp(uv * gt_uv_.xy, gt_uv_.zw, gt_uv_.xy - gt_uv_.zw); }
 vec4 gt_input(vec2 uv) {
-    vec2 edge = gt_uv_.xy * (gt_input_resolution * gt_texel_size);
+    vec2 edge = gt_in_size_.zw;
     return texture(gt_input_tex, clamp(uv * edge, gt_uv_.zw, edge - gt_uv_.zw));
 }
 vec4 gt_scene(vec2 uv) { return texture(gt_scene_tex, gt_tex_uv_(uv)); }
@@ -227,6 +232,7 @@ void ModShaders::release() {
     }
     passes_.clear();
     chain_.clear();
+    view_inputs_ = 0;
     needs_depth_ = needs_surfaces_ = false;
     if (nearest_) SDL_ReleaseGPUSampler(dev, nearest_), nearest_ = nullptr;
     if (vs_) SDL_ReleaseGPUShader(dev, vs_), vs_ = nullptr;
@@ -324,7 +330,27 @@ bool ModShaders::ready() {
         if (thread_.joinable()) thread_.join();
         for (Pass& p : passes_) {
             if (ctx_.gles() && p.compiled.ok()) create_objects(p);
-            if (!p.pipeline) continue;
+        }
+        // A declared state pass has no visible output unless a colour pass consumes it.
+        for (auto first = passes_.begin(); first != passes_.end();) {
+            auto end = std::find_if(first, passes_.end(), [&](const Pass& p) { return p.source.id != first->source.id; });
+            Pass* last = nullptr;
+            bool reads_state = false;
+            for (auto it = first; it != end; ++it) {
+                if (!it->pipeline || it->source.state) continue;
+                last = &*it;
+                reads_state |= (it->compiled.active_samplers & (1u << 5)) != 0;
+            }
+            if (last) last->last_in_mod = true;
+            if (reads_state && first->source.state && first->pipeline) {
+                for (auto it = first; it != end; ++it) it->state = state_count_;
+                ++state_count_;
+            }
+            first = end;
+        }
+        for (Pass& p : passes_) {
+            if (!p.pipeline || (p.source.state && p.state < 0)) continue;
+            view_inputs_ |= p.compiled.view_members;
             if (!p.source.state) chain_.push_back(p.pipeline);
             needs_surfaces_ |= (p.compiled.active_samplers & ((1u << 6) | (1u << 7))) != 0;
             needs_depth_ |= (p.compiled.active_samplers & (1u << 2)) != 0;
@@ -332,13 +358,9 @@ bool ModShaders::ready() {
         }
         for (auto first = passes_.begin(); first != passes_.end();) {
             auto end = std::find_if(first, passes_.end(), [&](const Pass& p) { return p.source.id != first->source.id; });
-            if (std::any_of(first, end, [](const Pass& p) { return p.pipeline && (p.compiled.active_samplers & (1u << 4)); })) {
+            if (std::any_of(first, end, [](const Pass& p) { return p.pipeline && (!p.source.state || p.state >= 0) && (p.compiled.active_samplers & (1u << 4)); })) {
                 for (auto it = first; it != end; ++it) it->history = history_count_;
                 ++history_count_;
-            }
-            if (first->source.state && first->pipeline) {
-                for (auto it = first; it != end; ++it) it->state = state_count_;
-                ++state_count_;
             }
             first = end;
         }
@@ -436,9 +458,8 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         SDL_EndGPUCopyPass(copy);
         pair.written[bank] = serial;
     };
-    static_assert(sizeof(ModShaderUniforms) == 496);
+    static_assert(sizeof(ModShaderUniforms) == 176 && sizeof(ModShaderView) == 320);
     ModShaderUniforms u{};
-    u.context = context;
     auto* scene = previous(scene_history_);
     u.availability[0] = scene ? 1.f : 0.f;
     u.size[0] = float(w), u.size[1] = float(h), u.size[2] = 1.0f / float(w), u.size[3] = 1.0f / float(h);
@@ -447,7 +468,8 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
     u.time[0] = float(double(now - start_ns_) / 1e9);
     u.time[1] = float(frames_);
     u.time[2] = frame_seconds_;
-    std::copy_n(u.size, 4, u.input);
+    std::copy_n(u.size, 2, u.input);
+    std::copy_n(u.uv, 2, u.input + 2);
     SDL_GPUSampler* sampler = ctx_.sampler(true, true, true);
     SDL_GPUTexture* in = src;
     const bool have_depth = depth.texture && nearest_;
@@ -457,12 +479,9 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
     const bool surfaces = depth.normals && depth.materials && nearest_;
     u.depth[3] = surfaces ? 1.f : 0.f;
     size_t k = 0;
-    for (auto it = passes_.begin(); it != passes_.end(); ++it) {
-        const Pass& p = *it;
-        if (!p.pipeline) continue;
-        // A failed composite must never leave a reduced picture for another mod or presentation.
-        auto next = std::find_if(it + 1, passes_.end(), [](const Pass& pass) { return pass.pipeline && !pass.source.state; });
-        const int div = next != passes_.end() && next->source.id == p.source.id ? std::max(1, p.source.divisor) : 1;
+    for (const Pass& p : passes_) {
+        if (!p.pipeline || (p.source.state && p.state < 0)) continue;
+        const int div = p.last_in_mod ? 1 : std::max(1, p.source.divisor);
         const bool update = p.source.state;
         auto* values = p.state >= 0 ? &history.states[size_t(p.state)] : nullptr;
         const int read = update ? 1 - bank : bank;
@@ -475,7 +494,6 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         const SDL_Rect scissor{0, 0, pw, ph};
         u.output[0] = float(pw), u.output[1] = float(ph);
         u.output[2] = 1.f / float(pw), u.output[3] = 1.f / float(ph);
-        if (update && !values) continue;
         SDL_GPUTexture* out = update ? target(*values, true) : ((k++ & 1) ? b : a);
         if (!out) continue;
         u.time[3] = !update && k == chain_.size() ? float(alpha) : 0.0f;
@@ -496,23 +514,32 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_16BIT);
         auto* prior = previous(p.history);
         u.availability[1] = prior ? 1.f : 0.f;
-        const SDL_GPUTextureSamplerBinding sb[] = {{in, sampler}, {src, sampler},
-                                                   {have_depth ? depth.texture : src, have_depth ? nearest_ : sampler},
-                                                   {scene ? scene : src, sampler}, {prior ? prior : src, sampler},
-                                                   {state ? state : src, sampler},
-                                                   {surfaces ? depth.normals : src, surfaces ? nearest_ : sampler},
-                                                   {surfaces ? depth.materials : src, surfaces ? nearest_ : sampler}};
+        // SDL requires contiguous slots. Fill gaps with the already-bound scene so a
+        // high binding cannot pull unrelated textures into this pass.
+        SDL_GPUTextureSamplerBinding sb[8];
+        for (u32 i = 0; i < p.compiled.samplers; ++i) sb[i] = {src, sampler};
+        const u32 reads = p.compiled.active_samplers;
+        if (reads & 1u) sb[0] = {in, sampler};
+        if ((reads & (1u << 2)) && have_depth) sb[2] = {depth.texture, nearest_};
+        if ((reads & (1u << 3)) && scene) sb[3] = {scene, sampler};
+        if ((reads & (1u << 4)) && prior) sb[4] = {prior, sampler};
+        if ((reads & (1u << 5)) && state) sb[5] = {state, sampler};
+        if ((reads & (1u << 6)) && surfaces) sb[6] = {depth.normals, nearest_};
+        if ((reads & (1u << 7)) && surfaces) sb[7] = {depth.materials, nearest_};
         if (p.compiled.samplers) SDL_BindGPUFragmentSamplers(pass, 0, sb, p.compiled.samplers);
         SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
+        if (p.compiled.view_members) SDL_PushGPUFragmentUniformData(cmd, 1, &context, sizeof(context));
         SDL_DrawGPUIndexedPrimitives(pass, 3, 1, 0, 0, 0);
         SDL_EndGPURenderPass(pass);
         if (update) {
             values->written[bank] = serial;
             continue; // preserve the preceding colour input
         }
-        std::copy_n(u.output, 4, u.input);
+        std::copy_n(u.output, 2, u.input);
+        u.input[2] = div == 1 ? u.uv[0] : float(pw) / float(tex_w);
+        u.input[3] = div == 1 ? u.uv[1] : float(ph) / float(tex_h);
         in = out;
-        if (p.history >= 0 && (next == passes_.end() || next->source.id != p.source.id)) save(p.history, out);
+        if (p.history >= 0 && p.last_in_mod) save(p.history, out);
     }
     if (scene_history_ >= 0) save(scene_history_, src);
     return in == src ? nullptr : in;
