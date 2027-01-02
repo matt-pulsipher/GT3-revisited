@@ -63,6 +63,16 @@ bool gles_compiles(const std::string& source, bool vertex, std::string* log) {
 
 } // namespace
 
+#if GT3R_SHADER_MODS
+TEST(mod_shader_gles_clip_control) {
+    auto v = compile_glsl("#version 450\nvoid main() { gl_Position = vec4(0,0,0,1); }", "", ShaderStage::Vertex, "test");
+    CHECK_NOTE(v.ok(), v.error);
+    CHECK(gles::remove_depth_fixup(v.gles));
+    std::string log;
+    CHECK_NOTE(gles_compiles(v.gles, true, &log), log);
+}
+#endif
+
 TEST(mod_shader_menu_cars_keep_their_mask) {
     DrawOptions o;
     CHECK(o.allows_mod_shaders());

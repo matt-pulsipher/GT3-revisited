@@ -2,6 +2,8 @@
 
 #include "base/config.h"
 #include "race/interp.h"
+#include "race/occluder.h"
+#include "render/replay_depth.h"
 
 #include <algorithm>
 #include <cmath>
@@ -656,8 +658,15 @@ CameraCar CameraRig::camera_car(const sim::VehicleState& s, const sim::VehicleSe
     return c;
 }
 
-render::Mat4 CameraRig::projection(float aspect) const {
-    return render::perspective(fovy_, aspect * kPixelAspect, near_plane, far_plane);
+render::Mat4 CameraRig::projection(float aspect, bool remapped_depth, const Occluder* scenery) const {
+    float zn = near_plane;
+    if (remapped_depth && mode_ == CameraMode::Tv && !intro_ && !free_ && !modded_ && !replay_car_mount_ && !replay_on_board_) {
+        zn = render::replay_near(near_plane, gt3_near(), focus_, frustum(aspect), eye_, view_,
+            [&](render::Vec3 eye, render::Vec3 forward, float distance, float radius) {
+                return scenery && scenery->clear_foreground(eye, forward, distance, radius);
+            });
+    }
+    return render::perspective(fovy_, aspect * kPixelAspect, zn, far_plane);
 }
 
 } // namespace gt3r::race

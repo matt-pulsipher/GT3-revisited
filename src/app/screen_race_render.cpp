@@ -14,6 +14,7 @@
 #include "base/frame_clock.h"
 #include "platform/render_scale.h"
 #include "race/car_icon_camera.h"
+#include "render/replay_depth.h"
 
 namespace gt3r::race_screen {
 
@@ -1328,9 +1329,21 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     const bool own_car = !(hide_target && ridden == 0);
     const int hidden = hide_target && ridden > 0 ? ridden - 1 : -1;
     hidden_opponent_ = hidden;
+    const race::Occluder* scenery = nullptr;
+    if (render::gles::remaps_depth() && !split && course_scene_ && camera_.mode() == CameraMode::Tv && camera_.focus() > 25) {
+        auto nearby = [&](const sim::VehicleState& car) {
+            const auto& p = car.position;
+            return render::replay_vehicle_near(eye, {p.x, p.y, p.z});
+        };
+        bool clear = !nearby(render_state_);
+        if (const RaceField* field = exact_field())
+            for (int i = 0; clear && i < field->opponents(); ++i) clear = !nearby(opponent_view_state(i));
+        if (clear) scenery = &course_scene_->occluder();
+    }
+    render::Mat4 proj = camera_.projection(rect.w / rect.h, render::gles::remaps_depth(), scenery);
     // The wheels: GT3 blurs them in the 1P frame, not in the 2P halves (docs/formats/car_model.md
     // "Wheel spin blur").
-    const WheelView wv{camera_.view(), camera_.projection(rect.w / rect.h), eye, !split && spin_blur_on(), wheel_env_,
+    const WheelView wv{camera_.view(), proj, eye, !split && spin_blur_on(), wheel_env_,
                        split ? rect.h / H : 1.0f};
     wheel_view_ = &wv;
     spark_pass_ = !split, spark_view_ = camera_.view(); // (the split-screen halves draw none)
@@ -1377,7 +1390,6 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     ov.accumulate = photo.mode;
     // (Super Sampled PS2: only its last render shows the mean; the video export: only the app frame's last)
     ov.accumulate_quiet = photo_add && ((ss && !ss_->last) || (export_ && export_->render.quiet));
-    render::Mat4 proj = camera_.projection(rect.w / rect.h);
     if (photo_add) proj = proj * photo_shear_; // (the lens: its plane of focus kept in place)
     if (photo_add && view_->pixel_width() > 0 && view_->pixel_height() > 0) // (clip space: 2 across the picture)
         proj = render::translate({2.0f * photo.sample.dx / float(view_->pixel_width()),
