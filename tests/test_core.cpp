@@ -139,6 +139,44 @@ std::vector<std::string> targets_of(const Profile& p, std::string_view source) {
 }
 } // namespace
 
+TEST(photo_keyboard) {
+    using V = std::vector<std::string>;
+    const Profile menu = make_preset("pad");
+    for (const Profile& race : {make_race_preset("modern", "pad"), menu}) {
+        const Profile photo = photo_profile(menu, race);
+        CHECK(targets_of(photo, "key.W") == V{"LY-"});
+        CHECK(targets_of(photo, "key.S") == V{"LY+"});
+        CHECK(targets_of(photo, "key.A") == V{"LX-"});
+        CHECK(targets_of(photo, "key.D") == V{"LX+"});
+        CHECK(targets_of(photo, "key.Up") == V{"Up"});
+        CHECK(targets_of(photo, "key.Down") == V{"Down"});
+        CHECK(targets_of(photo, "key.Return") == V{"Cross"});
+        CHECK(targets_of(photo, "key.V") == V{"Square"});
+        CHECK(targets_of(photo, "pad.lefty") == V{"LY"});
+        CHECK(targets_of(photo, "pad.righttrigger") == V{"R2"});
+    }
+    Profile race, keys;
+    race.add("Cross", "key.E");
+    race.add("Square", "key.D");
+    race.add("Left", "key.S");
+    race.add("Right", "key.F");
+    keys.add("R1", "key.E | key.Q");
+    keys.add("Square", "key.D");
+    keys.add("L2", "key.S");
+    keys.add("R2", "key.F");
+    keys.add("Triangle", "key.V");
+    const Profile photo = photo_profile(keys, race);
+    CHECK(targets_of(photo, "key.E") == V{"LY-"});
+    CHECK(targets_of(photo, "key.D") == V{"LY+"});
+    CHECK(targets_of(photo, "key.S") == V{"LX-"});
+    CHECK(targets_of(photo, "key.F") == V{"LX+"});
+    CHECK(targets_of(photo, "key.Q") == V{"R1"});
+    CHECK(targets_of(photo, "key.V") == V{"Triangle"});
+    CHECK(targets_of(photo, "key.Z") == V{"L2"});
+    CHECK(targets_of(photo, "key.C") == V{"R2"});
+    CHECK(targets_of(photo, "key.A") == V{"Square"});
+}
+
 TEST(race_layout_presets) {
     using V = std::vector<std::string>;
     // The menu pad is the DualShock 2 1:1: triggers on L2/R2, Triangle on north, and the back

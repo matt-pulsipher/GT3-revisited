@@ -640,6 +640,7 @@ void View3D::release_target() {
         if (*t) SDL_ReleaseGPUTexture(dev, *t);
         *t = nullptr;
     }
+    mod_history_.release(dev);
     mod_depth_ = {};
     depth_sampleable_ = false;
     shown_ = nullptr;
@@ -805,6 +806,21 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         return;
     }
     mods_this_draw_ = mods_wanted(opt);
+    if (!mods_this_draw_ && mod_history_.generation) mod_history_.release(ctx_.device());
+    if (mods_this_draw_) {
+        const u32 inputs = ctx_.mod_shaders()->view_inputs();
+        if (inputs & ModShaders::Game) {
+            mod_view_.game = opt.shader_game.value_or(ModShaderGame{});
+            mod_view_.game.mirror = opt.mirrored;
+        }
+        if (inputs & ModShaders::View) mod_view_.view = view;
+        if (inputs & ModShaders::Projection) mod_view_.projection = proj;
+        if (inputs & ModShaders::Inverse) mod_view_.inverse_vp = inverse(proj * view);
+        if (inputs & ModShaders::Eye) {
+            mod_view_.eye[0] = eye.x, mod_view_.eye[1] = eye.y, mod_view_.eye[2] = eye.z;
+            mod_view_.eye[3] = 1;
+        }
+    }
     // Logical (UI) rectangle -> physical pixels.
     float sx = 1, sy = 1;
     int lw = 0, lh = 0;
@@ -907,7 +923,13 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     const bool want_depth = mods_this_draw_ && ctx_.mod_shaders()->needs_depth() &&
                             !(opt.accumulate == DrawOptions::Accumulate::Add && opt.accumulate_quiet);
     mod_depth_ = {nullptr, proj.at(2, 2), proj.at(2, 3)};
-    if (want_depth && !opt.cinema.needs_aux() && ensure_mod_depth()) {
+    bool surfaces = mods_this_draw_ && ctx_.mod_shaders()->needs_surfaces() && ctx_.cinema_supported() &&
+                    !(opt.accumulate == DrawOptions::Accumulate::Add && opt.accumulate_quiet);
+    if (surfaces && !ctx_.cinema_ready()) {
+        ctx_.prepare_cinema();
+        surfaces = false;
+    }
+    if (want_depth && !surfaces && !opt.cinema.needs_aux() && ensure_mod_depth()) {
         if (!msaa_) mod_depth_.texture = depth_;
         else if (encode_mod_depth(cmd, view, proj, eye, items, opt, cycle)) mod_depth_.texture = mod_depth_target_;
     }
@@ -1113,7 +1135,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         encode_overlays(single);
         SDL_EndGPURenderPass(pass);
     }
-    if (opt.cinema.any()) {
+    if (opt.cinema.any() || surfaces) {
         // The scene's commands are submitted first: the GPU draws them while CinemaPass's passes are recorded.
         ctx_.note_submit();
         SDL_SubmitGPUCommandBuffer(cmd);
@@ -1121,8 +1143,12 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         if (!cmd) return;
         if (!cinema_) cinema_ = std::make_unique<CinemaPass>(ctx_);
         SDL_GPUTexture* depth = cinema_->encode(cmd, color_, color_, cinema_hdr, pw, ph, width_, height_,
-                                                view, proj, eye, items, opt, cycle);
+                                                view, proj, eye, items, opt, cycle, surfaces);
         if (want_depth && depth) mod_depth_.texture = depth;
+        if (depth && surfaces) {
+            mod_depth_.normals = cinema_->normals();
+            mod_depth_.materials = cinema_->materials();
+        }
     }
     if (hdr_overlay_post) {
         // The overlays over CinemaPass's picture (color_), in one single-sample pass.
@@ -1171,7 +1197,7 @@ void View3D::present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOp
                          : opt.clear[3] < 1 ? ModShaders::Alpha::Coverage : ModShaders::Alpha::Ignore;
         if (ensure_mod_target(renderer, mod_a_, mod_a_wrapper_) &&
             (mods.chain_size() < 2 || ensure_mod_target(renderer, mod_b_, mod_b_wrapper_)))
-            if (SDL_GPUTexture* out = mods.encode(cmd, color_, mod_a_, mod_b_, pw, ph, width_, height_, cycle, alpha, mod_depth_)) {
+            if (SDL_GPUTexture* out = mods.encode(cmd, color_, mod_a_, mod_b_, pw, ph, width_, height_, cycle, alpha, mod_depth_, mod_view_, mod_history_, opt.shader_cut)) {
                 picture = out;
                 shown = out == mod_a_ ? mod_a_wrapper_ : mod_b_wrapper_;
                 SDL_SetTextureScaleMode(shown, opt.nearest ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);

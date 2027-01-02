@@ -311,7 +311,11 @@ public:
     // when the auxiliary pass did not run. Owned by CinemaPass until the next encode.
     SDL_GPUTexture* encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SDL_GPUTexture* dst_color, bool src_is_hdr,
                            int pw, int ph, int cap_w, int cap_h, const Mat4& view, const Mat4& proj, const Vec3& eye,
-                           std::span<const DrawItem> items, const DrawOptions& opt, bool cycle);
+                           std::span<const DrawItem> items, const DrawOptions& opt, bool cycle, bool mod_surfaces = false);
+
+    // Valid only with a successful auxiliary depth result from this view.
+    SDL_GPUTexture* normals() const { return aux_dn_; }
+    SDL_GPUTexture* materials() const { return aux_vm_; }
 
     void reset_history() {
         has_prev_ = false;
@@ -321,6 +325,7 @@ public:
     }
 
 private:
+    bool ensure_aux_targets(int pw, int ph);
     bool ensure_pipelines();
     bool ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bool need_ao, bool need_dof, bool need_mblur,
                         bool need_tier3, bool need_fluid, bool need_bloom, int rt_mode);
@@ -401,6 +406,7 @@ private:
     SDL_GPUTexture* sh_blur_ = nullptr; // half-res RGBA8, blurred across and down
 
     // Per-resolution render targets
+    Uint64 surface_frame_ = ~0ull, surface_cut_ = 0;
     SDL_GPUTexture* aux_dn_ = nullptr;    // dn_fmt_: view_normal.xyz (* 0.5 + 0.5), w 1 (depth: aux_depth_)
     SDL_GPUTexture* aux_vm_ = nullptr;    // RGBA16F: velocity.xy + roughness + mat_class
     SDL_GPUTexture* aux_alb_ = nullptr;   // RGBA8: surface albedo + metallic/road mask

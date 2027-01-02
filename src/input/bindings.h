@@ -157,6 +157,9 @@ using MenuRaceCopy = std::function<std::vector<Binding>(const Binding& menu)>;
 void set_menu_race_copy(MenuRaceCopy copy);
 std::vector<Binding> menu_race_copy(const Binding& menu);
 
+// Temporary menu pad with race keys on the left stick for photo mode.
+Profile photo_profile(const Profile& menu, const Profile& race);
+
 // A connected device as tags know it: its name, and its serial number and USB port path when the
 // system reports them (empty otherwise).
 struct DeviceId {

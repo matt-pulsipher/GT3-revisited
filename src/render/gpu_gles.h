@@ -18,6 +18,23 @@
 
 #include <SDL3/SDL.h>
 
+#include <string>
+#include <string_view>
+
+namespace gt3r::render::gles {
+
+// Both built-in and mod vertex shaders come from SPIRV-Cross with fixup_clipspace.
+// With EXT_clip_control leave reversed depth in [0,w]. Keep the independent Y flip.
+inline bool remove_depth_fixup(std::string& source) {
+    constexpr std::string_view fixup = "gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;";
+    const auto pos = source.find(fixup);
+    if (pos == std::string::npos) return false;
+    source.erase(pos, fixup.size());
+    return true;
+}
+
+} // namespace gt3r::render::gles
+
 #if GT3R_GLES
 
 // Shader properties for SDL_GPU_SHADERFORMAT_PRIVATE (GLSL ES 3.00 source in `code`): the
@@ -35,6 +52,8 @@ namespace gt3r::render::gles {
 SDL_GPUDevice* create_device(bool debug, bool angle);
 // True while the OpenGL ES device is the one in use.
 bool active();
+// Only legacy GLES needs extra depth precision in distant TV shots.
+bool remaps_depth();
 // True when the device in use asked for ANGLE (create_device).
 bool angle();
 // The context's largest sampler anisotropy (GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT); 1 without
@@ -176,4 +195,8 @@ SDL_WindowFlags gt3r_gl_window_flags();
 #define SDL_DrawGPUIndexedPrimitives gt3r_gl_DrawGPUIndexedPrimitives
 #endif
 
+#else
+namespace gt3r::render::gles {
+inline constexpr bool remaps_depth() { return false; }
+} // namespace gt3r::render::gles
 #endif // GT3R_GLES

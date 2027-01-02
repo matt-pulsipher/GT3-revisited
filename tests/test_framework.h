@@ -51,6 +51,23 @@ std::filesystem::path temp_path(const std::string& name);
 // <temp root>/<name> as a new empty folder.
 std::filesystem::path temp_dir(const std::string& name);
 
+// The checkout's own folder, as a path (UTF-8: MSVC reads a narrow path in the ANSI code page, so a
+// path with non-ASCII characters, in a user's name, would be mangled). Empty without GT3R_SOURCE_DIR.
+inline std::filesystem::path source_dir() {
+#ifdef GT3R_SOURCE_DIR
+    const std::string s(GT3R_SOURCE_DIR);
+    return std::filesystem::path(std::u8string(s.begin(), s.end()));
+#else
+    return {};
+#endif
+}
+// A path as the UTF-8 string the host file functions take (a narrow one would be read in the ANSI
+// code page on Windows).
+inline std::string utf8_path(const std::filesystem::path& path) {
+    const std::u8string s = path.u8string();
+    return std::string(s.begin(), s.end());
+}
+
 struct Registrar {
     Registrar(const char* name, std::function<void()> fn) { registry().push_back({name, std::move(fn)}); }
 };

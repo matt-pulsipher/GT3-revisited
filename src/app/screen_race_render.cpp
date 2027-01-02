@@ -14,6 +14,7 @@
 #include "base/frame_clock.h"
 #include "platform/render_scale.h"
 #include "race/car_icon_camera.h"
+#include "render/replay_depth.h"
 
 namespace gt3r::race_screen {
 
@@ -27,6 +28,64 @@ RaceScreen::MapCar RaceScreen::env_map_car(bool p2) const {
         return {opponent_view_state(replay_focus_),
                 2 + size_t(replay_focus_)};
     return {render_state_, 0};
+}
+
+void RaceScreen::shader_game(render::DrawOptions& opt, bool p2) const {
+    using Inputs = render::ModShaders;
+    auto* mods = app_ && app_->gpu() ? app_->gpu()->mod_shaders() : nullptr;
+    if (!mods || !opt.allows_mod_shaders() || !mods->ready()) return;
+    const auto& camera = p2 ? camera2_ : camera_;
+    if (mods->needs_continuity()) {
+        const auto shot = camera.shot();
+        // Snaps cover seek, restart and respawn even when the selected camera stays the same.
+        opt.shader_cut = u64(camera.snaps());
+        for (int part : {int(shot.mode), shot.tv, shot.record, shot.serial, int(shot.intro), int(shot.back),
+                         shot.custom, replay_focus_, int(replaying_ || demo_), int(photo_.has_value()),
+                         int(scrubber_.picture_held())})
+            opt.shader_cut = opt.shader_cut * 16777619u ^ u32(part);
+    }
+    const u32 inputs = mods->view_inputs();
+    if (!(inputs & (Inputs::Game & ~Inputs::Mirror))) return;
+    auto& game = opt.shader_game.emplace();
+    if (inputs & Inputs::Mode) game.mode = replaying_ || demo_ ? 2 : 1;
+    if (inputs & Inputs::Photo) game.photo = photo_.has_value();
+    if (inputs & Inputs::Camera) game.camera = float(camera.mode());
+    if ((inputs & Inputs::Track) && size_t(course_sel_) < courses_.size()) {
+        game.track = 2166136261u;
+        for (char ch : courses_[size_t(course_sel_)].label) game.track = (game.track ^ u8(ch)) * 16777619u;
+    }
+    if (!(inputs & (Inputs::Car | Inputs::HasCar | Inputs::Vehicle | Inputs::Controls))) return;
+    const MapCar car = env_map_car(p2);
+    const auto& state = car.state;
+    if (inputs & Inputs::Speed) game.speed = state.speed_kmh;
+    if (inputs & Inputs::Rpm) game.rpm = state.engine_rpm;
+    if (inputs & Inputs::Gear) game.gear = float(state.gear);
+    const int opponent = car.slot >= 2 ? int(car.slot - 2) : -1;
+    if (inputs & Inputs::Controls) {
+        const auto* telemetry = opponent >= 0 ? exact_field()->opponent_telemetry(opponent)
+                              : p2 ? field_->second_telemetry() : vehicle_->telemetry();
+        if (telemetry && telemetry->steer_pct > -1000) {
+            game.throttle = telemetry->throttle_pedal;
+            game.brake = telemetry->brake_pedal;
+            game.steering = -float(telemetry->steer_pct) / 100.f;
+        } else if (opponent < 0) {
+            const auto& input = p2 ? last_in2_ : last_in_;
+            game.throttle = input.throttle;
+            game.brake = input.brake;
+            game.steering = input.steer;
+        }
+    }
+    if (!(inputs & (Inputs::Car | Inputs::HasCar))) return;
+    const CarVisual* visual = p2 && car2_visual_ ? car2_visual_.get() : car_visual_.get();
+    if (opponent >= 0)
+        visual = size_t(opponent) < opp_visuals_.size() ? opp_visuals_[size_t(opponent)].get() : nullptr;
+    if (!visual) return;
+    game.has_car = 1;
+    if (inputs & Inputs::Car) {
+        const auto& setup = opponent >= 0 ? exact_field()->opponent_setup(opponent)
+                          : p2 ? field_->second_setup() : vehicle_->setup();
+        game.car = visual->body_matrix(state, setup);
+    }
 }
 
 // The car reflection map (GT3 renders the course around the view car into a 256x256 sphere map
@@ -149,6 +208,7 @@ void RaceScreen::draw_mirror(App& app, Ui& ui, const SDL_FRect& frame, const ren
     // VR HUD panel.
     SDL_SetRenderDrawColor(ui.renderer(), 0, 0, 0, 255);
     SDL_RenderFillRect(ui.renderer(), &mr);
+    shader_game(o, p2);
     mv->draw(ui.renderer(), mr, view, proj, eye, items_, o);
     SDL_SetRenderDrawColor(ui.renderer(), 0, 0, 0, 255);
     SDL_RenderRect(ui.renderer(), &mr);
@@ -446,6 +506,13 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
     // The main view with the optional passes (passes_frame_): its cars marked for them, their thrown shadows and
     // headlamp pools left to the shadow maps and lights.
     const bool passes = view == ItemsView::Main && passes_frame_.cars;
+    const auto* mods = app_ && app_->gpu() ? app_->gpu()->mod_shaders() : nullptr;
+    const bool tag = mods && mods->needs_surfaces() && app_->gpu()->cinema_supported();
+    // Split views and mirrors share the item list builder but must not advance the main camera's body history.
+    auto tag_parts = [&](size_t first) {
+        if (tag && !passes)
+            for (size_t k = first; k < items_.size(); ++k) items_[k].cinema_class = 3;
+    };
     const auto look_of = [&](const sim::VehicleState& s, bool is_player, size_t slot) {
         CarLook look = car_look(s, is_player, slot);
         look.lamp = brake_lamps_.factor(slot); look.brake_now = brake_lamps_.now(slot);
@@ -460,6 +527,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
         CarLook look = look_of(render_state_, true, 0);
         const size_t body = car_visual_->add_items(items_, render_state_, vehicle_->setup(), eye, look);
         player_items_[1] = items_.size();
+        tag_parts(body);
         if (passes) mark_car(0, body, items_.size(), car_visual_->body_matrix(render_state_, vehicle_->setup()));
         detail_plan_.add_items(0, player_items_[0], player_items_[1]);
     }
@@ -469,6 +537,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
         const size_t first = items_.size();
         const size_t body = v2->add_items(items_, render_state2_, field_->second_setup(), eye, look);
         detail_plan_.add_items(1, first, items_.size());
+        tag_parts(body);
         if (passes) mark_car(1, body, items_.size(), v2->body_matrix(render_state2_, field_->second_setup()));
     }
     if (const RaceField* f = exact_field()) // (the opponents on the course: a race's, a free practice's)
@@ -480,6 +549,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
                 size_t first = items_.size();
                 const size_t body = opp_visuals_[size_t(i)]->add_items(items_, os, f->opponent_setup(i), eye, look);
                 detail_plan_.add_items(2 + size_t(i), first, items_.size());
+                tag_parts(body);
                 if (passes)
                     mark_car(2 + size_t(i), body, items_.size(), opp_visuals_[size_t(i)]->body_matrix(os, f->opponent_setup(i)));
                 if (f->opponent_ghost(i)) // online: a ghosted remote car (no contact)
@@ -1191,6 +1261,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
             update_env_cube();
             render::DrawOptions bo = draw_options();
             if (!licence_box) apply_depth_of_field(bo); // (the licence box: GT3's 2P-style pass, none)
+            shader_game(bo, false);
             view_->draw(ui.renderer(), box, camera_.view(), camera_.projection(box.w / box.h), eye, items_, bo);
         }
         menu_frame_ = menu_dst;
@@ -1329,9 +1400,21 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     const bool own_car = !(hide_target && ridden == 0);
     const int hidden = hide_target && ridden > 0 ? ridden - 1 : -1;
     hidden_opponent_ = hidden;
+    const race::Occluder* scenery = nullptr;
+    if (render::gles::remaps_depth() && !split && course_scene_ && camera_.mode() == CameraMode::Tv && camera_.focus() > 25) {
+        auto nearby = [&](const sim::VehicleState& car) {
+            const auto& p = car.position;
+            return render::replay_vehicle_near(eye, {p.x, p.y, p.z});
+        };
+        bool clear = !nearby(render_state_);
+        if (const RaceField* field = exact_field())
+            for (int i = 0; clear && i < field->opponents(); ++i) clear = !nearby(opponent_view_state(i));
+        if (clear) scenery = &course_scene_->occluder();
+    }
+    render::Mat4 proj = camera_.projection(rect.w / rect.h, render::gles::remaps_depth(), scenery);
     // The wheels: GT3 blurs them in the 1P frame, not in the 2P halves (docs/formats/car_model.md
     // "Wheel spin blur").
-    const WheelView wv{camera_.view(), camera_.projection(rect.w / rect.h), eye, !split && spin_blur_on(), wheel_env_,
+    const WheelView wv{camera_.view(), proj, eye, !split && spin_blur_on(), wheel_env_,
                        split ? rect.h / H : 1.0f};
     wheel_view_ = &wv;
     spark_pass_ = !split, spark_view_ = camera_.view(); // (the split-screen halves draw none)
@@ -1378,11 +1461,11 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     ov.accumulate = photo.mode;
     // (Super Sampled PS2: only its last render shows the mean; the video export: only the app frame's last)
     ov.accumulate_quiet = photo_add && ((ss && !ss_->last) || (export_ && export_->render.quiet));
-    render::Mat4 proj = camera_.projection(rect.w / rect.h);
     if (photo_add) proj = proj * photo_shear_; // (the lens: its plane of focus kept in place)
     if (photo_add && view_->pixel_width() > 0 && view_->pixel_height() > 0) // (clip space: 2 across the picture)
         proj = render::translate({2.0f * photo.sample.dx / float(view_->pixel_width()),
                                   2.0f * photo.sample.dy / float(view_->pixel_height()), 0}) * proj;
+    shader_game(ov, false);
     view_->draw(ui.renderer(), rect, camera_.view(), proj, eye, items_, ov);
     if (photo_add && export_) end_tick_render(export_->pose, export_->state);
     else if (photo_add && ss) end_tick_render(ss_->pose, ss_->state);
@@ -1420,6 +1503,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
         o2.guard_near = camera2_.gt3_near();
         o2.keep_last = true; // (held as the first half is while a seek runs)
         if (picture_held) o2.snapshot = picture_freeze, o2.dissolve = 1.0f;
+        shader_game(o2, true);
         view2_->draw(ui.renderer(), rect2, camera2_.view(), camera2_.projection(rect2.w / rect2.h), eye2, items_, o2);
         if (horizontal && !replaying_ && camera2_.shows_mirror())
             draw_mirror(app, ui, rect2, o_p2, true, true);
@@ -1650,13 +1734,16 @@ bool RaceScreen::night_for_passes() const {
 void RaceScreen::decide_passes(App& app, bool flat_view) {
     PassesFrame& p = passes_frame_;
     p = {};
-    if (!passes_.any() || !flat_view || !app.gpu()) return;
+    if (!app.gpu()) return;
+    auto* mods = app.gpu()->mod_shaders();
+    p.cars = mods && mods->ready() && mods->needs_surfaces() && app.gpu()->cinema_supported();
+    if (!passes_.any() || !flat_view) return;
     app.gpu()->prepare_cinema(passes_.rt_mode() > 0); // (started at startup or in the settings; here when neither did)
     if (!app.gpu()->cinema_ready()) return;
     p.on = true;
     p.full = passes_.full();
     p.spray = passes_.volumetric_spray && vol_spray_.loaded();
-    p.cars = p.full || p.spray;
+    p.cars = p.cars || p.full || p.spray;
     p.night = night_for_passes();
     p.shadow_maps = p.full && !p.night && shadows_on_ && shadow_params().enabled;
 }

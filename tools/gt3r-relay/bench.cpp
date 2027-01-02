@@ -20,6 +20,7 @@
 // No SDL, no game code: builds with tools/gt3r-relay/CMakeLists.txt. POSIX only.
 
 #include "net/rendezvous.h"
+#include "net/community_identity.h"
 #include "net/socket.h"
 
 #include <algorithm>
@@ -55,6 +56,8 @@ struct Player {
     int fd = -1;
     int lobby = 0;
     u64 cookie = 0;
+    bool moderated = false;
+    net::CommunityIdentity::Ptr key;
     std::vector<std::pair<int, u8>> out; // (link, direction) it sends on
     double next_due = 0;
     u32 seq = 0;
@@ -72,6 +75,7 @@ struct Lobby {
     int links = 0;
     bool granted = false;
     double keepalive = 0;
+    std::vector<u64> members;
 };
 
 struct Window { // one ramp step's measurement
@@ -184,6 +188,11 @@ bool request(int player, net::Rv type, const std::function<void(net::Writer&)>& 
     for (int attempt = 0; attempt < 6; ++attempt) {
         net::Writer w = net::rv_request(type, p.cookie);
         fill(w);
+        if (p.moderated && (type == net::Rv::Register || type == net::Rv::Lookup)) {
+            w.str("");
+            if (!p.key) p.key = net::CommunityIdentity::generate();
+            if (!p.key || !p.key->sign(w, false)) return false;
+        }
         net::rv_pad(w);
         ::send(p.fd, w.data.data(), w.data.size(), 0);
         double until = net::now_ms() + 300;
@@ -200,6 +209,7 @@ bool request(int player, net::Rv type, const std::function<void(net::Writer&)>& 
         if (t == net::Rv::Challenge) {
             r.u8_();
             p.cookie = net::get_u64(r);
+            p.moderated = r.remaining() && (r.u8_() & net::kModerated);
             continue;
         }
         if (t == net::Rv::Error) {
@@ -247,6 +257,23 @@ void handle_data(const u8* p, size_t n, double now) {
 }
 
 // One lobby of `links` relayed links (1..15). False: the relay refused something (printed).
+void keepalive(const Lobby& l) {
+    const Player& h = g_players[size_t(l.host)];
+    net::Writer w = net::rv_request(net::Rv::Keepalive, h.cookie);
+    w.str(l.code);
+    net::put_u64(w, l.token);
+    if (h.moderated) {
+        w.u8_(net::kProfile);
+        for (size_t i = 1; i < l.members.size(); ++i) {
+            w.u8_(u8(i));
+            net::put_u64(w, l.members[i]);
+        }
+        w.u8_(0);
+    }
+    net::rv_pad(w);
+    ::send(h.fd, w.data.data(), w.data.size(), 0);
+}
+
 bool add_lobby(int links) {
     int players = 2;
     while (players * (players - 1) / 2 < links) ++players;
@@ -296,6 +323,10 @@ bool add_lobby(int links) {
         net::Reader r(reply);
         net::rv_parse(reply, t, r);
         nonce[size_t(i)] = net::get_u64(r);
+    }
+    if (g_players[size_t(lob.host)].moderated) {
+        lob.members = nonce;
+        keepalive(lob);
     }
     drain(lob.host, net::Rv::Incoming, nullptr, net::now_ms()); // the host's Incoming notices
     int made = 0;
@@ -429,12 +460,7 @@ void run(double until) {
         for (Lobby& l : g_lobbies) // keepalives (a queued lobby keeps its place with them)
             if (now - l.keepalive > (l.granted ? 5000 : 2000)) {
                 l.keepalive = now;
-                Player& h = g_players[size_t(l.host)];
-                net::Writer w = net::rv_request(net::Rv::Keepalive, h.cookie);
-                w.str(l.code);
-                net::put_u64(w, l.token);
-                net::rv_pad(w);
-                ::send(h.fd, w.data.data(), w.data.size(), 0);
+                keepalive(l);
             }
         int wait = int(std::clamp(std::ceil(next - net::now_ms()), 0.0, 5.0));
         if (::poll(fds.data(), nfds_t(fds.size()), wait) > 0) receive_ready(fds, net::now_ms());

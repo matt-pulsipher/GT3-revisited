@@ -8,14 +8,6 @@ on:
     tags: ['v*']
   pull_request:
     types: [opened, synchronize, reopened, closed] # closed: cancels the pull request's run (no jobs run)
-  # The nightly build (job `nightly`; docs/dev/RELEASE.md "Nightly builds"), once a day. GitHub starts
-  # scheduled runs late or not at all when it is busy, so there are three starts, 90 minutes apart:
-  # the first that runs makes the day's nightly, the later ones do nothing (or try again after a
-  # failure).
-  schedule:
-    - cron: '17 8 * * *'
-    - cron: '47 9 * * *'
-    - cron: '17 11 * * *'
   workflow_dispatch: # also builds the release packages
     inputs:
       nightly:

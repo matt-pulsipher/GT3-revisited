@@ -1255,6 +1255,7 @@ SDL_AppResult App::iterate() {
     touch_.controls().set_menu_top_row(!top || top->touch_top_row());
     touch_.controls().set_switches(top ? top->touch_switches() : TouchSwitches{});
     touch_.update(dt, touch_layout, !modal && top && top->touch_fades(), *input_);
+    input_->set_photo_mode(!modal && !was_waiting && top && top->uses_photo_keys());
     input_->update(dt);
 #if GT3R_XR
     if (xr_)

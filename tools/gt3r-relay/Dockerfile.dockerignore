@@ -1,0 +1,6 @@
+**
+!src/net/**
+!third_party/monocypher/**
+!src/base/bytes.h
+!src/sim/sim_types.h
+!tools/gt3r-relay/**

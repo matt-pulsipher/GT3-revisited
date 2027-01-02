@@ -1959,3 +1959,44 @@ TEST(mod_car_tire_picture_per_axle_model) {
         opt.body_mod = {};
     }
 }
+
+// Per-triangle reflections: the Elise 190's clear tint used to replace one triangle
+// of the glass. The Corvette's inner glass only sometimes found its outer shell.
+TEST(car_reflection_windshield_layers_disc) {
+    Disc* disc = test::any_region_disc();
+    if (!disc) SKIP("needs GT3R_DISC");
+    for (const char* id : {"lo0009", "lo0025", "cv0022"}) {
+        const bool corvette = id[0] == 'c';
+        const auto* e = disc->volume().find(std::string("cars/day/") + id);
+        CHECK(e != nullptr);
+        if (!e) continue;
+        CarModelOptions o;
+        o.wheels = false;
+        for (o.lod = 0; o.lod <= 1; ++o.lod) {
+            scene::Model m = load_car_model(disc->volume().read(*e), o, id);
+            size_t glass = 0;
+            int texture = -1;
+            for (const scene::Primitive* p : reflection_prims(m)) {
+                if (p->flags & scene::kDestAlphaTest) continue;
+                const auto& body = m.meshes[0];
+                for (u32 i = p->first_index; i + 2 < p->first_index + p->index_count; i += 3) {
+                    float c[3] = {};
+                    for (u32 j = 0; j < 3; ++j) {
+                        const auto& v = body.vertices[body.indices[i + j]];
+                        for (int k = 0; k < 3; ++k) c[k] += v.pos[k] / 3;
+                    }
+                    if (std::fabs(c[0]) > 0.43f || c[1] < 0.68f || c[1] > 0.91f || c[2] < -0.76f || c[2] > -0.35f) continue;
+                    if (corvette) {
+                        CHECK(p->texture == -1);
+                        for (u32 j = 0; j < 3; ++j) CHECK((body.vertices[body.indices[i + j]].color >> 24) == 255);
+                    } else {
+                        if (!glass) texture = p->texture;
+                        CHECK(texture >= 0 && p->texture == texture);
+                    }
+                    ++glass;
+                }
+            }
+            CHECK(glass >= 4);
+        }
+    }
+}

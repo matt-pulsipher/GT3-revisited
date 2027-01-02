@@ -622,6 +622,104 @@ void main() {
 See [Vivid look](../examples/mods/vivid_look), [Soft glow](../examples/mods/soft_glow)
 (two passes) and [Distance fog](../examples/mods/distance_fog) for complete examples.
 
+The compiler identifies the inputs each pass actually reads. A helper never
+called from main adds no work. An input inside a runtime branch still counts.
+The renderer skips a state pass if no working colour pass reads its values.
+Ordinary colour passes need no extra scene draw, history copy or camera data.
+
+### Surface inputs
+
+On supported Metal and Vulkan views, sampling a surface helper requests
+one geometry pass when Cinema hasn't already produced the data. This keeps
+the original colour processing. The four auxiliary targets cost roughly
+20–24 bytes per pixel before driver buffering. While pipelines warm up or
+on unsupported devices, check the availability flags. With data available, `gt_has_masks`, `gt_has_normals` and
+`gt_has_motion_vectors` are true. Test them before use. Checking availability
+alone requests no textures. All helpers take normalized scene UVs.
+
+- `gt_normal(uv)` gives a view-space vec3. `gt_motion_vector(uv)` gives
+  current minus previous UV, clamped to ±0.2 per axis, zero on the first view.
+- `gt_car_mask`, `gt_glass_mask`, `gt_road_mask` and `gt_scenery_mask`
+  return 0 or 1. Glass is part of the car. Road is estimated from slope
+  and colour, so some concrete can count as asphalt.
+- `gt_material_class(uv)` returns approximately 0 for scenery or background,
+  0.5 for road, 0.85 for matte car parts, 1 for paint and 2 for glass.
+- `gt_sky_mask(uv)` independently uses clear depth as a sky estimate.
+
+Missing inputs read zero. Transparent effects and overlays may leave the
+underlying surface visible in these textures. Car classification depends on
+the view tagging its cars. OpenGL ES lacks Cinema surface data.
+
+### Persistent values
+
+With an explicit `passes` list, add `state = adapt.glsl` under `[shader]`.
+Keep this file out of the colour pass list. It runs first at 1×1 and writes
+four values without replacing the colour input. For example, to ease focus
+towards the centre distance in metres, encoded over a 100 m range:
+
+```glsl
+void main() {
+    float target = clamp(gt_depth(vec2(0.5)) / 100.0, 0.0, 1.0);
+    float weight = gt_has_state ? 1.0 - exp(-4.0 * gt_frame_seconds) : 1.0;
+    gt_out = vec4(mix(gt_state().x, target, weight));
+}
+```
+
+In the state pass `gt_state()` reads the previous frame. The package's other
+passes read the new vec4. Missing state reads zero with `gt_has_state` false.
+Storage is per view and package with the same resets as history. It uses
+RGBA16F when `gt_state_is_float`, otherwise normalized RGBA8.
+
+### Previous frame
+
+`gt_previous_scene(uv)` reads the view before mods in the previous frame.
+`gt_history(uv)` reads this package's final output from that frame, including
+effects earlier in the chain. For trails, mix it with `gt_input(uv)`.
+Both fall back to the current scene when unavailable. Check
+`gt_has_previous_scene` and `gt_has_history` before blending. History resets
+after a missed frame, resize, camera cut, seek or shader reload.
+
+Only sampling requests storage. Each requested picture uses two RGBA8 textures
+per view (about 63 MiB total at 4K). The previous scene is shared. Each view
+limits these textures to 256 MiB, serving the scene first and mods in pass order.
+
+### View and driving information
+
+Each view supplies `gt_view_matrix`, `gt_projection_matrix`,
+`gt_inverse_view_projection` (mat4, reversed Z from 0 to 1) and
+`gt_camera_position` (world-space vec3). Use `gt_is_menu`, `gt_is_race`,
+`gt_is_replay`, `gt_is_mirror` and `gt_is_photo_mode` to select effects.
+Demos count as replays. The HUD and flat menu pages have no pass.
+
+The driving views follow the camera's car, including split screen and replay
+opponents. `gt_speed_kmh`, `gt_rpm`, `gt_throttle`, `gt_brake` and
+`gt_steering` are floats (pedals 0–1, steering positive right), `gt_gear`
+is an int. Unavailable values are zero. When `gt_has_car`, use the mat4
+`gt_car_transform` (body to world) and vec3 `gt_car_position` (body origin).
+`gt_camera_type` is an int (−1 unknown, 0 chase, 1 far chase, 2 bumper,
+3 roof, 4 orbit, 5 TV, 6 custom). `gt_track_id` is the unsigned 32-bit
+FNV-1a hash of the course label (e.g. `trialmt`), or 0 outside a race.
+
+### Smaller intermediate passes
+
+For a cheaper blur, list shader filenames (including the extension) under
+`[shader.scale]` in mod.ini. Use 1 (default), 0.5, 0.25 or 0.125 per axis.
+Dimensions round up. The last working pass of each mod always draws at full
+size, so finish with a composite that adds the blur to `gt_scene(gt_uv)`.
+
+```ini
+[shader]
+passes = horizontal.glsl, vertical.glsl, composite.glsl
+[shader.scale]
+horizontal.glsl = 0.25
+vertical.glsl = 0.25
+```
+
+`gt_resolution` and `gt_texel_size` describe the original scene. Use
+`gt_input_resolution` and `gt_input_texel_size` for the previous pass,
+`gt_output_resolution` and `gt_output_texel_size` for the current pass.
+UVs stay normalized. `gt_input_texel` takes pixels in the input image.
+
 ### Scene depth
 
 Call either depth helper to request depth automatically. There is no setting in
@@ -663,7 +761,7 @@ different surface from some of the colour samples.
   line numbers.
 - The passes are compiled while the game opens, with the other shaders ("Building
   shaders"); turning a shader mod on or off on the Mods screen compiles them again.
-- Each pass costs a draw over the whole picture, plus what its own code does: a
+- Each pass costs a draw at its chosen resolution, plus what its own code does: a
   simple grade is a fraction of a millisecond on a computer, more on a phone. A
   blur that reads many pixels for each one costs more.
 

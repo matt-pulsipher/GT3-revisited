@@ -22,7 +22,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/gt3r-relay/src/net" "$work/gt3r-relay/src/base" "$work/gt3r-relay/src/sim" "$work/gt3r-relay/tools"
-cp "$root"/src/net/socket.* "$root"/src/net/protocol.* "$root"/src/net/rendezvous.* "$root"/src/net/relay_server.* "$root"/src/net/geoip.* \
+mkdir -p "$work/gt3r-relay/third_party"
+cp -R "$root/third_party/monocypher" "$work/gt3r-relay/third_party/"
+cp "$root"/src/net/community_identity.* "$root"/src/net/community_rules.* "$root"/src/net/socket.* "$root"/src/net/protocol.* "$root"/src/net/rendezvous.* "$root"/src/net/relay_server.* "$root"/src/net/geoip.* \
    "$work/gt3r-relay/src/net/"
 cp "$root/src/base/bytes.h" "$work/gt3r-relay/src/base/"
 cp "$root/src/sim/sim_types.h" "$work/gt3r-relay/src/sim/"

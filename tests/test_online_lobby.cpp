@@ -158,6 +158,31 @@ void lobby_frame(OnlineLobby& l, MenuInput& m, std::optional<PadButton> b = std:
 
 } // namespace
 
+TEST(online_lobby_saved_servers) {
+    TestSide side("club.example");
+    MenuInput m;
+    auto press = [&](PadButton b) { lobby_frame(side, m, b); };
+    for (int i = 0; i < 5; ++i) press(PadButton::Down);
+    press(PadButton::Cross); // Relay server, initially the legacy custom address
+    press(PadButton::Up);
+    press(PadButton::Up);
+    press(PadButton::Cross);
+    CHECK(side.cfg.get("online", "server") == "gt3r.gameversions.com");
+    CHECK(side.cfg.get("community_servers", "server") == "club.example");
+    press(PadButton::Cross);
+    press(PadButton::Down);
+    press(PadButton::Down);
+    press(PadButton::Cross);
+    CHECK(side.cfg.get("online", "server") == "club.example");
+    press(PadButton::Cross);
+    press(PadButton::Down);
+    press(PadButton::Down);
+    press(PadButton::Cross); // Remove server
+    press(PadButton::Cross);
+    CHECK(side.cfg.get("online", "server") == "gt3r.gameversions.com");
+    CHECK(!side.cfg.get("community_servers", "server"));
+}
+
 TEST(online_lobby_required_course) {
     struct Side : TestSide {
         Vfs vfs{nullptr};

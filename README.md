@@ -5,9 +5,17 @@ modern platforms: **Windows, macOS, Linux, Android, iOS, Meta Quest and PC VR**.
 
 [Download the latest release](../../releases/latest) ·
 [Installing](#installing) · [FAQ](#faq) · [Modding](docs/MODDING.md) · [Publish your mod](docs/MODDING.md#publish-your-mod) ·
-[Controllers](docs/INPUT.md) · [Discussions](../../discussions)
+[Controllers](docs/INPUT.md)
 
-[Join the official GT Revisited Discord](https://discord.gg/BaxPA5DRA7)
+[Discord announcements](https://discord.gg/BaxPA5DRA7)
+
+**Project and support** · This is the official GT3 Revisited repository, maintained by
+[Matthew Pulsipher](https://github.com/matt-pulsipher) with help from contributors.
+Revisited is free. I don’t accept donations. Fundraisers for third-party builds are independent of Revisited.
+
+I’m pausing public bug reports and feature requests to spend more of my spare time on the engine.
+[Pull requests](https://github.com/matt-pulsipher/GT3-revisited/pulls) are welcome. Thanks to everyone who has tested the game,
+reported bugs or contributed fixes. You can follow [releases](https://github.com/matt-pulsipher/GT3-revisited/releases) for updates.
 
 **Mods on GameBanana** · [GT3 Revisited](https://gamebanana.com/games/26834) ·
 [GT4 Revisited](https://gamebanana.com/games/26837) · [TT Revisited](https://gamebanana.com/games/26838)
@@ -126,8 +134,9 @@ Mods screen, and import saves or PCSX2 memory cards from the Load game page
 **Is it finished?** The whole game is playable. The few differences from the
 original are [listed below](#differences-from-the-original).
 
-**Found a bug?** Open an [issue](../../issues) and attach the log (Settings →
-Disc & saves → Open log folder).
+**Where can I find the log?** Go to Settings → Disc & saves → Open log folder.
+For a fix, include the steps to reproduce the problem and how you tested the change
+in your [pull request](CONTRIBUTING.md).
 
 **Is it free?** Yes. It's open source, with no account and nothing to buy.
 
@@ -293,7 +302,7 @@ play needs a newer version ([Updates](#online)). A release package says how to s
 | `music_playlist.txt` | your songs' playlist (their order and check marks) |
 | `music_songs.txt` | your songs as the last scan found them, and how loud each is (so the next start has them at once and opens only new and changed files) |
 | `screenshots/` | F12 screenshots |
-| `gt3r.log` | this session's log, for bug reports (Settings → Disc & saves → **Open log folder**); it starts with the version and what it was built from; after a crash it ends with why the game closed. Your home folder shows as `~` and your user name as `<user>`; it stops at a few MB |
+| `gt3r.log` | this session's log, for troubleshooting (Settings → Disc & saves → **Open log folder**); it starts with the version and what it was built from; after a crash it ends with why the game closed. Your home folder shows as `~` and your user name as `<user>`; it stops at a few MB |
 | `gt3r.prev.log` | the session before this one's log (the one that crashed, once you start the game again) |
 | `vulkan_pipelines.cache` | the graphics driver's compiled shaders, so races start sooner (safe to delete; `cache/` under a launcher) |
 
@@ -393,7 +402,7 @@ You can also edit `config.ini` by hand. Keys marked *(file)* appear only there.
 | `[ffb]` | see [INPUT](docs/INPUT.md) | DualSense/Xbox triggers and wheel force feedback |
 | `[touch]` | see [INPUT](docs/INPUT.md#touch-controls-phones-and-tablets) | on-screen controls on phones and tablets; Customize layout moves, resizes and hides each one |
 | `[online] server` | host name | relay server (default `gt3r.gameversions.com`; set in the lobby) |
-| `[online] update_check` | `on` / `off` | ask the relay server for a newer version at startup (Settings → General) |
+| `[online] update_check` | `on` / `off` | ask the official server for a newer version at startup (Settings → General) |
 | `[options]` | | the game's own Options menu (set in game); ours: `music_source` (`original` / `custom` / `both`; unset: `custom`) and `music_mix` (Both's `order` / `shuffle`), the music list's tabs |
 | `[mods.<disc key>]`, `[mods]` | | each disc's mod choices, and earlier versions' ([MODDING](docs/MODDING.md)) |
 
@@ -479,6 +488,30 @@ the main menu. The disc's Arcade shortcut opens the same lobby.
   connect directly where they can, and otherwise through the relay server,
   `gt3r.gameversions.com` by default (UDP 47631). Another server can be set
   under **Relay server** in the lobby.
+- **Community Servers** lets you save multiple addresses. Choose **Add server**
+  and enter the address your group shared. On a server with discovery enabled,
+  **Browse public races** shows compatible open rooms. A new session starts
+  private. Hosts can choose **List publicly** and confirm **Anyone on this server**.
+  Restricted servers show **Request membership** or **Enter membership invitation**.
+  Use the 32-character invitation here. A race code works only after admission.
+  To use your membership in another game, choose **Link membership → Generate link code**.
+  Select the same server in the other game and enter the code under **Link membership**
+  within five minutes. Desktop Recomp Launcher includes the private `community/` folder
+  in save sync. Restoring it restores access for that game. Keep it out of shared backups.
+
+  For troubleshooting, choose **Settings → Disc & saves → Export diagnostics**.
+  Review the contents, then select **Create local ZIP**. The `diagnostics/` folder in
+  the game data folder gets build and disc details, active mod IDs and versions,
+  selected video settings and filtered events from available logs. No files are
+  uploaded. Server keys, logins and raw logs are excluded. You can attach one GT Mode
+  save or replay for the open disc (64 MiB limit). Attachments can include player
+  names. If you shared a backup, give the operator the public number from **Link
+  membership → Copy key number** so they can revoke that key and all synced copies.
+  Other linked keys keep working.
+
+  Stock servers require all mods for this disc to be disabled. This includes private sessions.
+  Use **Report player** in the lobby to send a complaint to that server’s operator.
+  [Run a server for your group](tools/gt3r-relay/README.md).
 - **Host a race** and **Join by address** work without a server, on a LAN
   or with UDP port 47630 forwarded to the host.
   Pick a lobby listed under the relay server to join it directly.
@@ -537,7 +570,7 @@ the main menu. The disc's Arcade shortcut opens the same lobby.
   names both discs. A Gran Turismo Concept disc races online on its own
   physics.
 - The other players can see your IP address, as in any peer-to-peer game.
-- **Updates.** At startup the game asks the relay server whether a newer
+- **Updates.** At startup the game asks the official server whether a newer
   version exists. That is one small message with the game's version and
   platform (Windows, macOS, Linux, Android or other), nothing else.
   - When a newer version exists, a dialog says so once per version:
@@ -585,9 +618,7 @@ open until pending unlocks sync. RetroAchievements may show an
 [Unknown Emulator warning](https://docs.retroachievements.org/general/recomps-and-decomps#registering-your-user-agent)
 until it recognizes this app's name.
 
-Report problems specific to GT3 Revisited on the
-[project issue tracker](https://github.com/matt-pulsipher/GT3-revisited/issues).
-Include your disc region, game version and the name of the achievement.
+When testing a fix, note the disc region, game version and achievement name in your pull request.
 Keep login files and account details private.
 
 ### Discord

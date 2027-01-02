@@ -24,6 +24,8 @@
 
 namespace gt3r::race {
 
+class Occluder;
+
 // Custom: one of the player's own cameras (CameraRig::custom()).
 enum class CameraMode : u8 { Chase, ChaseFar, Bumper, Roof, Orbit, Tv, Custom, Count };
 
@@ -178,7 +180,7 @@ public:
     // `aspect` wide per unit of height takes a frustum aspect x kPixelAspect wide: the
     // projection and every overlay placed with it (frustum()).
     static constexpr float kPixelAspect = (640.0f / 448.0f) / (ReplayDirector::kYScale * 4.0f / 3.0f);
-    render::Mat4 projection(float aspect) const;
+    render::Mat4 projection(float aspect, bool remapped_depth = false, const Occluder* scenery = nullptr) const;
     render::Frustum frustum(float aspect) const { return render::Frustum::symmetric(fovy_, aspect * kPixelAspect); }
     float fovy() const { return fovy_; }
     void set_orbit(float yaw, float pitch, float dist) { orbit_yaw_ = yaw, orbit_pitch_ = pitch, orbit_dist_ = dist; }

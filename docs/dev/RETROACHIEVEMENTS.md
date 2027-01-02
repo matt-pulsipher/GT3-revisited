@@ -124,5 +124,5 @@ For an interactive check, open RetroAchievements from the home menu,
 verify the title and previous unlock count, then play a locked challenge.
 Check the progress indicator, a single unlock and the updated list. Return
 to the game, confirm that a replay earns nothing, then restart and verify
-the same achievement is still unlocked. Report port-specific issues on
-the appropriate project's issue tracker.
+the same achievement is still unlocked. For a port-specific fix, include the test results
+in the pull request for that game.
