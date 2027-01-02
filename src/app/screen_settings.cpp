@@ -19,6 +19,9 @@
 #include "app/updates.h"
 
 #include "base/build_info.h"
+#include "base/diagnostics.h"
+#include "game/save_library.h"
+#include "race/replay_library.h"
 #include "base/file.h"
 #include "disc/region.h"
 #include "base/log.h"
@@ -438,6 +441,7 @@ private:
         rows_.clear();
         page_title_.clear();
         expert_row_ = bench_row_ = bench_columns_ = -1;
+        if (tab_ != kDisc) diagnostics_.reset();
         switch (tab_) {
         case kGeneral: build_general(app); break;
         case kDisplay:
@@ -1159,6 +1163,7 @@ private:
     }
 
     // The save folder (game/save_folder.h): GT Mode's saves and the replays.
+    std::optional<Diagnostics> diagnostics_;
     void build_saves(App& app) {
         App* a = &app;
         heading("Saves and replays");
@@ -1168,6 +1173,7 @@ private:
         // Looked at again when the folder changes or the game comes back to the foreground (a
         // picked folder's name and access are its provider's).
         if (saves_view_.folder != app.save_folder()) {
+            diagnostics_.reset();
             saves_view_.folder = app.save_folder();
             saves_view_.reachable = app.save_folder_reachable();
             std::string shown = saves_view_.folder;
@@ -1206,10 +1212,37 @@ private:
                        note_ = "Could not open " + dir;
                        note_left_ = 4;
                    });
+        if (!diagnostics_) {
+            action("Export diagnostics", "Review a local ZIP of build, disc, active mods, video settings and filtered logs. Nothing is uploaded.",
+                   "Preview", [this, a] {
+                const auto* disc = a->disc() ? &a->disc()->info() : nullptr;
+                diagnostics_.emplace(a->data_dir(), a->config(), a->vfs(), disc ? disc->serial : "", disc ? disc->version : "");
+                if (disc) {
+                    diagnostics_->scan(game::SaveLibrary::user_dir(disc->key), Diagnostics::Kind::GT3Save);
+                    diagnostics_->scan(race::replay_dir(a->save_folder(), disc->key), Diagnostics::Kind::GT3Replay);
+                }
+            });
+        } else {
+            action("Cancel export", "Discard this preview. No ZIP has been written.", "", [this] { diagnostics_.reset(); });
+            auto& d = *diagnostics_;
+            if (d.choices.size() > 1)
+                choice("Attach one file", "Optional. The original save or replay can include player names.", d.choices,
+                       int(d.selected), [this](int i) { diagnostics_->selected = size_t(i); });
+            action("Create local ZIP", d.contents() + (d.selected ? ". Attachment may include player names." : ""), "Save", [this, a] {
+                const auto path = diagnostics_->write();
+                if (path.empty()) {
+                    note_ = "Export failed. Check storage and the selected file.";
+                } else {
+                    diagnostics_.reset();
+                    note_ = "Saved diagnostics/" + path.substr(path.find_last_of('/') + 1);
+                    if (!a->windowless()) platform::open_user_folder(a->data_dir() + "diagnostics", a->data_dir());
+                }
+                note_left_ = 6;
+            });
+        }
         // The log file (base/log_file.h), in the user data folder.
         action("Open log folder",
-               "Include gt3r.log with bug reports. After a crash, also include gt3r.prev.log from the previous session. "
-               "The logs omit your username from file paths.",
+               "Raw logs may contain personal information. Review them before sharing.",
                "", [this, a] {
                    if (platform::open_user_folder(a->data_dir(), a->data_dir())) return;
                    note_ = "Could not open " + a->data_dir();
@@ -2369,6 +2402,7 @@ private:
         std::vector<std::string> library = app.recent_discs();
         if (!v.stale && v.disc == app.disc() && v.library == library) return;
         v.stale = false;
+        if (v.disc != app.disc()) diagnostics_.reset();
         v.disc = app.disc();
         v.library = std::move(library);
         v.there.clear(), v.records.clear();
@@ -2578,9 +2612,9 @@ private:
         // needs a newer version: no Download update or Release notes (the player updates in the launcher).
         const bool launcher = up.launcher();
         toggle(launcher ? "Online version check" : "Check for updates at startup",
-               launcher ? "Send your game version and platform to the relay server at startup to check online compatibility. "
+               launcher ? "Send your game version and platform to the official server at startup to check online compatibility. "
                           "Your launcher installs updates."
-                        : "Send your game version and platform to the relay server at startup to check for updates. "
+                        : "Send your game version and platform to the official server at startup to check for updates. "
                           "You can also select Check now.",
                up.enabled(app), [a](bool v) { updates().set_enabled(*a, v); });
         action("Check now",
@@ -2635,7 +2669,7 @@ private:
                    });
         }
         std::string server = app.config().get("online", "server").value_or(kDefaultServer);
-        info("Relay server", server.empty() ? kDefaultServer : server);
+        info("Relay server", server.empty() ? "None" : server);
 
         heading("Startup");
         bool hub = to_lower(app.config().get("app", "start").value_or("")) == "hub";

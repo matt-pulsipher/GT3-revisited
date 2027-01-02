@@ -26,6 +26,12 @@
 //              [UpdateRequired: then ver latest, str release page URL]
 //   Challenge  S -> *      u8 request type, u64 cookie (resend that request with it; also sent ahead of the answer to a
 //              Keepalive or Bind whose cookie is about to go stale)
+//   Community relays append u8 1 to Registered. Incoming appends u8 1 for public joins.
+//   Browse     * -> S      u64 cookie, ver, u16 game protocol, str disc, u64 cursor, optional game tag
+//   Directory  S -> *      str server, u64 cursor, [u64 id, str course, u8 players, u8 limit]*, u64 0, u64 next
+//   Publish    host -> S   u64 cookie, ver, str code, u64 token, u32 revision, u16 game protocol,
+//                          str disc, str course (empty withdraws), u8 players, u8 limit
+//   JoinPublic * -> S      like Lookup with u64 listing id and str disc in place of the code
 //   Reserve    host -> S   u64 cookie, ver, str code, u64 token, u8 links -> Reservation / Error
 //              (race start: link slots for the lobby's relayed pairs; granted or queued)
 //   Reservation S -> host  u8 RvSlot state, u8 links, u16 position (queued: 1 = next), u16 wait s
@@ -70,6 +76,10 @@ constexpr size_t kMaxGameId = 32;         // a game tag's id: 1 to 32 of a-z 0-9
 constexpr size_t kTaggedVersionQuerySize = kVersionQuerySize + 1 + kMaxGameId + 6;
 constexpr size_t kRvHeader = 7;       // magic + version + type
 
+// Optional tail on community challenges, registration, HostInfo and directory pages.
+constexpr u8 kModerated = 2, kNoMods = 4, kApproval = 8, kInvite = 16, kLocked = 32, kApplied = 64, kLink = 128, kProfile = 0xC1;
+enum class ReportReason : u8 { Name = 1, Livery, Conduct, Cheating };
+
 enum class Rv : u8 {
     Register = 1,
     Registered = 2,
@@ -87,6 +97,10 @@ enum class Rv : u8 {
     Release = 14,
     VersionQuery = 15,
     VersionInfo = 16,
+    // Optional Community Servers extension. Legacy servers ignore these.
+    Browse = 17, Directory = 18, Publish = 19, JoinPublic = 20,
+    Report = 21, Remove = 22, ReportResult = 23, Link = 24, LinkResult = 25,
+    CancelJoin = 26, // relay -> guest, lookup nonce only (no room secret)
 };
 
 // A Reservation's state.
@@ -94,7 +108,7 @@ enum class RvSlot : u8 { Granted = 0, Queued = 1, Released = 2, Refused = 3 };
 constexpr u16 kWaitUnknown = 0xFFFF;
 constexpr int kMaxLinks = kMaxPlayers * (kMaxPlayers - 1) / 2; // relayed pairs in one race (120)
 
-enum class RvError : u8 { BadRequest = 1, NotFound = 2, Version = 3, Busy = 4, Denied = 5, UpdateRequired = 6 };
+enum class RvError : u8 { BadRequest = 1, NotFound = 2, Version = 3, Busy = 4, Denied = 5, UpdateRequired = 6, GameDisabled = 7 };
 
 // What a VersionQuery says it runs on (the server only counts them).
 enum class RvPlatform : u8 { Unknown = 0, Windows = 1, MacOS = 2, Linux = 3, Android = 4, Other = 5 };

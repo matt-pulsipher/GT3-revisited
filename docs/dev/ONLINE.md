@@ -517,7 +517,7 @@ arrows, hover, paint chips).
 
 While the start page is open it lists up to three lobbies of the local network under the relay server: "Join Anna's
 lobby", with the players in it and the most it holds ("2 of 16", and ", racing" during a race). Cross joins one by its
-address. Only lobbies of the same disc id are listed. A lobby on a relay server is not listed: its code is what joins it.
+address. Only lobbies of the same disc id are listed. Relay sessions never appear in LAN discovery.
 
 - A session hosted by address answers on the first free UDP port of 47644 .. 47647, for as long as it is open.
 - The start page asks once a second: a 10-byte question to each of those four ports on 127.0.0.1 and on every network's
@@ -529,6 +529,60 @@ address. Only lobbies of the same disc id are listed. A lobby on a relay server 
 - A scripted run (`GT3R_ONLINE`) asks and answers on 127.0.0.1 only.
 
 The cursor stays on its row when a lobby comes or goes above it. The rows stand closer together when the page is full.
+
+## Community Servers
+
+[Operator setup and smoke test](../../tools/gt3r-relay/README.md). A custom server selected under Relay server
+is saved in `[online] server`. The repeated `server` entries in `[community_servers]` keep the other addresses.
+Only the selected custom address is queried. The official address and None skip browsing entirely.
+
+With `--community NAME`, Registered advertises support for listing. A host can opt in for that session.
+Publish carries a monotonically increasing revision to order refreshes and withdrawals. The relay checks the
+host endpoint, session code and token. It assigns an independent random listing id. Empty courses withdraw.
+A host refreshes every four seconds while joinable. The relay ignores entries after 15 seconds and removes the
+index when a session ends. Browse uses the relay cookie and rate limits. Each request scans at most 128
+entries and returns a single datagram, filtered by game, protocol, release line and disc group. The result carries
+a cursor for the next page. JoinPublic exchanges a listing id for the usual rendezvous, with the nonce used
+for relay fallback. Browsers receive neither private invite codes nor player endpoints in directory replies.
+
+### Managed communities
+
+With `--rules`, the relay advertises `kModerated` in its challenge and adds `kNoMods` for a stock server.
+On a managed server, Register, Lookup and JoinPublic carry a signed profile after the game tag (empty for
+GT3). Browse also requires proof when the challenge advertises approval or invitation membership.
+Older clients can still use unmanaged servers.
+
+The profile includes a version marker, the active-mod and application flags, the public key, a fresh
+random salt and an optional invitation label and proof. Monocypher EdDSA signs the entire request,
+including the address-bound cookie, game, action and target. The relay limits verification work and
+tracks accepted request digests until the cookie expires. The numeric player ID is the little-endian
+eight-byte BLAKE2b digest of the verified public key. This authenticates the key. The mod flag remains
+a client declaration. Forwarded game traffic uses the existing protocol.
+
+A locked Directory response advertises the policy with no race entries. Only an explicit Browse
+application logs a request or redeems a ticket. The invitation label is the 16-byte BLAKE2b digest of the
+32 lowercase ASCII hex characters. A keyed BLAKE2b proof covers the packet through the label, including
+the applicant's public key. The code stays off the wire. Claims persist across restarts.
+Directory flags advertise `kLink` on relays with membership storage. Link carries an issue or redeem
+action, a temporary public key, the game tag and the usual signed admission profile. The client
+generates 20 random base32 characters and uses BLAKE2b to turn the code into an ephemeral signing
+seed. A second signature covers the entire device-signed request. Both endpoints prove possession
+of the code without transmitting the code itself. LinkResult echoes the action and temporary public
+key. A retry from the same device can receive a lost acknowledgement. Another key cannot use the
+spent offer. The relay keeps at most 1,024 offers for five minutes and records up to 32,768 links in
+the membership directory. A linked key resolves to the original player number before admission,
+roster and moderation checks.
+
+An optional `games` list selects GT3 (untagged), GT4 (`gt4r`) and TT (`ttr`). Admission, linking
+and directory requests check the selected games. On reload the relay removes sessions for disabled
+games. Version queries are independent of the selection.
+
+See the [operator guide](../../tools/gt3r-relay/README.md#choose-who-can-race) for recovery and policy changes.
+
+The host includes seat numbers and join nonces in its keepalives so the relay can associate a report
+with a participant even when peers connect directly. Report carries a target seat and category.
+ReportResult acknowledges the outcome. Remove identifies the session by token and the guest by
+join nonce. The relay drops affected forwarding paths and the host disconnects the guest.
 
 ## Join links (`src/net/join_link.*`)
 
@@ -1392,11 +1446,11 @@ a nightly's x.y.z comes from `GT3R_VERSION_NUMBER` ([RELEASE](RELEASE.md#nightly
 **The update check** (`net::VersionCheck`, `src/app/updates.*`):
 - When: at startup unless `[online] update_check = off` (Settings → General),
   and on Settings → General → Check now.
-- How: one VersionQuery to `[online] server` on a background thread (the name
+- How: one VersionQuery to `gt3r.gameversions.com` on a background thread (the name
   lookup can block). Up to 3 tries a second apart, then it gives up. It never
   holds up the menus. What is sent: the game's version and platform (windows,
   macos, linux, android), nothing else.
-- Cache: the answer is kept in config.ini (`update_latest`,
+- Cache: only answers marked with the official `update_source` are read from config.ini (`update_latest`,
   `update_min_online`, `update_url`, `update_checked`), so a start without a
   network still knows. `--shot` and other scripted runs ([TESTING.md](TESTING.md#scripted-runs))
   use only the cache unless `GT3R_UPDATE_CHECK=1`, so they never reach a live server.
@@ -1665,7 +1719,7 @@ sudo systemctl enable --now gt3r-relay
 - Point a DNS name at the server (e.g. `relay.example.org`).
 - Either set `kDefaultServer` in `src/app/screen_online.h` before building
   the game, or have players enter it under "Relay server" (`[online] server`).
-  The update check asks the same server.
+  Update checks always use the official server. A custom relay can refuse a version but cannot supply an update link.
 - The server logs one line per session event, plus a stats line every minute
   (sessions, channels, pending joins, links in use / capacity, racing and
   queued lobbies, relayed / dropped, the busiest channel, challenges, rate

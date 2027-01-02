@@ -4,7 +4,7 @@
 // "Online").
 //
 // The check: at startup unless [online] update_check = off, and from Settings. One small message
-// to the relay server ([online] server) with this game's version and platform; the answer is the
+// to the official update server with this game's version and platform; the answer is the
 // latest release, the oldest version that may play online (min_online) and the release URL. The
 // last answer is kept in config.ini ([online] update_latest, update_min_online, update_url,
 // update_checked), so a start without a network still knows. --shot runs (screenshots, tests)

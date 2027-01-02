@@ -402,7 +402,7 @@ You can also edit `config.ini` by hand. Keys marked *(file)* appear only there.
 | `[ffb]` | see [INPUT](docs/INPUT.md) | DualSense/Xbox triggers and wheel force feedback |
 | `[touch]` | see [INPUT](docs/INPUT.md#touch-controls-phones-and-tablets) | on-screen controls on phones and tablets; Customize layout moves, resizes and hides each one |
 | `[online] server` | host name | relay server (default `gt3r.gameversions.com`; set in the lobby) |
-| `[online] update_check` | `on` / `off` | ask the relay server for a newer version at startup (Settings → General) |
+| `[online] update_check` | `on` / `off` | ask the official server for a newer version at startup (Settings → General) |
 | `[options]` | | the game's own Options menu (set in game); ours: `music_source` (`original` / `custom` / `both`; unset: `custom`) and `music_mix` (Both's `order` / `shuffle`), the music list's tabs |
 | `[mods.<disc key>]`, `[mods]` | | each disc's mod choices, and earlier versions' ([MODDING](docs/MODDING.md)) |
 
@@ -488,6 +488,30 @@ the main menu. The disc's Arcade shortcut opens the same lobby.
   connect directly where they can, and otherwise through the relay server,
   `gt3r.gameversions.com` by default (UDP 47631). Another server can be set
   under **Relay server** in the lobby.
+- **Community Servers** lets you save multiple addresses. Choose **Add server**
+  and enter the address your group shared. On a server with discovery enabled,
+  **Browse public races** shows compatible open rooms. A new session starts
+  private. Hosts can choose **List publicly** and confirm **Anyone on this server**.
+  Restricted servers show **Request membership** or **Enter membership invitation**.
+  Use the 32-character invitation here. A race code works only after admission.
+  To use your membership in another game, choose **Link membership → Generate link code**.
+  Select the same server in the other game and enter the code under **Link membership**
+  within five minutes. Desktop Recomp Launcher includes the private `community/` folder
+  in save sync. Restoring it restores access for that game. Keep it out of shared backups.
+
+  For troubleshooting, choose **Settings → Disc & saves → Export diagnostics**.
+  Review the contents, then select **Create local ZIP**. The `diagnostics/` folder in
+  the game data folder gets build and disc details, active mod IDs and versions,
+  selected video settings and filtered events from available logs. No files are
+  uploaded. Server keys, logins and raw logs are excluded. You can attach one GT Mode
+  save or replay for the open disc (64 MiB limit). Attachments can include player
+  names. If you shared a backup, give the operator the public number from **Link
+  membership → Copy key number** so they can revoke that key and all synced copies.
+  Other linked keys keep working.
+
+  Stock servers require all mods for this disc to be disabled. This includes private sessions.
+  Use **Report player** in the lobby to send a complaint to that server’s operator.
+  [Run a server for your group](tools/gt3r-relay/README.md).
 - **Host a race** and **Join by address** work without a server, on a LAN
   or with UDP port 47630 forwarded to the host.
   Pick a lobby listed under the relay server to join it directly.
@@ -546,7 +570,7 @@ the main menu. The disc's Arcade shortcut opens the same lobby.
   names both discs. A Gran Turismo Concept disc races online on its own
   physics.
 - The other players can see your IP address, as in any peer-to-peer game.
-- **Updates.** At startup the game asks the relay server whether a newer
+- **Updates.** At startup the game asks the official server whether a newer
   version exists. That is one small message with the game's version and
   platform (Windows, macOS, Linux, Android or other), nothing else.
   - When a newer version exists, a dialog says so once per version:
