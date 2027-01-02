@@ -145,7 +145,7 @@ int main(int argc, char** argv) {
         {"--misses-per-s", &lim.misses_per_s},
     };
     gt3r::net::RelayServer::Versions flag_versions;
-    std::string versions_file, geoip_file, community, rules_file;
+    std::string versions_file, geoip_file, community, rules_file, members_dir;
     bool bad_value = false;
     for (int i = 1; i < argc; ++i) {
         bool known = false;
@@ -161,6 +161,11 @@ int main(int argc, char** argv) {
         if (!known && !std::strcmp(argv[i], "--release-url") && i + 1 < argc) flag_versions.release_url = argv[++i], known = true;
         if (!known && !std::strcmp(argv[i], "--versions-file") && i + 1 < argc) versions_file = argv[++i], known = true;
         if (!known && !std::strcmp(argv[i], "--geoip") && i + 1 < argc) geoip_file = argv[++i], known = true;
+        if (!known && !std::strcmp(argv[i], "--members") && i + 1 < argc) {
+            members_dir = argv[++i];
+            if (members_dir.empty()) return 2;
+            known = true;
+        }
         if (!known && !std::strcmp(argv[i], "--rules") && i + 1 < argc) {
             rules_file = argv[++i];
             if (rules_file.empty()) return 2;
@@ -190,7 +195,7 @@ int main(int argc, char** argv) {
             }
         if (!known) {
             std::fprintf(stderr,
-                         "usage: gt3r-relay [--community NAME [--rules FILE]] [--port N] [--quiet] [--log-ips] [--geoip PATH] [--bench]\n"
+                         "usage: gt3r-relay [--community NAME [--rules FILE [--members DIR]]] [--port N] [--quiet] [--log-ips] [--geoip PATH] [--bench]\n"
                          "  link slots: [--relay-links 1200] [--max-queue 100]\n"
                          "  guards:     [--channel-mbit 3] [--idle-channel-kbit 256] [--idle-mbit 20]\n"
                          "  limits:     [--max-sessions 4000] [--sessions-per-ip 8] [--max-channels 20000] [--max-pending 8192]\n"
@@ -231,11 +236,16 @@ int main(int argc, char** argv) {
         text.resize(size_t(file.gcount()));
         gt3r::net::CommunityRules rules;
         std::string error;
-        if (!gt3r::net::CommunityRules::parse(text, rules, error)) {
+        const auto dir = members_dir.empty() ? std::filesystem::path(rules_file).parent_path() / "members" :
+                                              std::filesystem::path(members_dir);
+        if (!gt3r::net::CommunityRules::parse(text, rules, error) || !rules.load_claims(dir, error)) {
             line("Community rules: " + error);
             return false;
         }
         const auto summary = std::string("Community moderation enabled, mods ") + (rules.stock ? "off" : "on") +
+            ", membership " + (rules.access == gt3r::net::CommunityRules::Access::Open ? "open" :
+                                rules.access == gt3r::net::CommunityRules::Access::Approval ? "approval" : "invite") +
+            ", admitted " + std::to_string(rules.members.size()) +
             ", player bans " + std::to_string(rules.bans.size()) + ", IP blocks " + std::to_string(rules.blocked_ips.size());
         if (!srv.apply_rules(std::move(rules))) {
             line("Failed to apply community rules");

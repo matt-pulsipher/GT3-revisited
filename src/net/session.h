@@ -25,6 +25,7 @@
 #include "net/gamebanana_source.h"
 #include "net/protocol.h"
 #include "net/rendezvous.h"
+#include "net/community_identity.h"
 #include "net/socket.h"
 
 #include <array>
@@ -194,12 +195,13 @@ public:
                    u8 paint, std::string* error = nullptr, const Address& at = {}, u64 listing = 0);
     bool can_list() const { return community_ && host_; }
     // Set by the game immediately after opening a relay session, before polling.
-    void set_profile(u64 id, bool mods) { profile_ = id; mods_active_ = mods; }
+    void set_profile(CommunityIdentity::Ptr key, bool mods) { profile_ = std::move(key); mods_active_ = mods; }
     bool moderated() const { return (policy_ & kModerated) != 0; }
     bool no_mods() const { return (policy_ & kNoMods) != 0; }
     void report(u8 target, ReportReason reason);
     std::string take_report_status() { return std::exchange(report_status_, {}); }
-    Writer browse_request(u64 cookie, u64 cursor) const;
+    Writer browse_request(u64 cookie, u64 cursor, const CommunityIdentity* key = nullptr,
+                          bool apply = false, std::string_view invite = {}) const;
     void list_publicly(bool show, int limit = kMaxPlayers);
     const std::string& code() const { return code_; } // empty until the server registered the host
     // The code players join this session with: the host's once the server registered it, a player's the
@@ -360,7 +362,7 @@ private:
     bool alive(const Conn* c) const;
     void handle_server(Rv type, Reader& r);
     void server_tick(double now);
-    u64 profile_ = 0;
+    CommunityIdentity::Ptr profile_;
     u8 policy_ = 0;
     bool mods_active_ = true, profile_requested_ = false;
     std::string report_status_;

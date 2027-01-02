@@ -207,6 +207,7 @@ private:
     // ---- The lobby's side (app/online_lobby.h).
 
     IniDocument& config() override { return app_->config(); }
+    std::string community_data_dir() const override { return app_->data_dir(); }
     void save_config() override { app_->save_config(); }
     SDL_Window* window() const override { return app_ ? app_->window() : nullptr; }
     bool game_keyboard() const override { return app_ && use_game_keyboard(*app_); }

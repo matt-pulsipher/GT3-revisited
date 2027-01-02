@@ -290,10 +290,8 @@ void Session::send_admission(Writer w) {
     if (!profile_requested_) return send_server(std::move(w));
     if (tag_) put_game_tag(w, *tag_);
     else w.str("");
-    w.u8_(kProfile);
-    put_u64(w, profile_);
-    w.u8_(mods_active_);
-    rv_pad(w);
+    if (!profile_ || !profile_->sign(w, mods_active_))
+        return server_failed("Cannot sign in. Check the community key in the game data folder.");
     send_to(server_, w.data);
 }
 
@@ -309,12 +307,15 @@ void Session::report(u8 target, ReportReason reason) {
     send_server(std::move(w));
 }
 
-Writer Session::browse_request(u64 cookie, u64 cursor) const {
+Writer Session::browse_request(u64 cookie, u64 cursor, const CommunityIdentity* key,
+                               bool apply, std::string_view invite) const {
     Writer w = rv_request(Rv::Browse, cookie, relay_version());
     w.u16_(kProtocolVersion);
     w.str(disc_.id);
     put_u64(w, cursor);
     if (tag_) put_game_tag(w, *tag_);
+    else if (key) w.str("");
+    if (key && !key->sign(w, false, apply, invite)) return {};
     rv_pad(w);
     return w;
 }
@@ -407,7 +408,7 @@ void Session::close() {
     public_limit_ = 0;
     advertised_ = community_ = false;
     policy_ = 0;
-    profile_ = 0;
+    profile_.reset();
     mods_active_ = true;
     profile_requested_ = false;
     report_status_.clear();

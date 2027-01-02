@@ -20,6 +20,7 @@
 // No SDL, no game code: builds with tools/gt3r-relay/CMakeLists.txt. POSIX only.
 
 #include "net/rendezvous.h"
+#include "net/community_identity.h"
 #include "net/socket.h"
 
 #include <algorithm>
@@ -56,6 +57,7 @@ struct Player {
     int lobby = 0;
     u64 cookie = 0;
     bool moderated = false;
+    net::CommunityIdentity::Ptr key;
     std::vector<std::pair<int, u8>> out; // (link, direction) it sends on
     double next_due = 0;
     u32 seq = 0;
@@ -188,9 +190,8 @@ bool request(int player, net::Rv type, const std::function<void(net::Writer&)>& 
         fill(w);
         if (p.moderated && (type == net::Rv::Register || type == net::Rv::Lookup)) {
             w.str("");
-            w.u8_(net::kProfile);
-            net::put_u64(w, u64(player + 1));
-            w.u8_(0);
+            if (!p.key) p.key = net::CommunityIdentity::generate();
+            if (!p.key || !p.key->sign(w, false)) return false;
         }
         net::rv_pad(w);
         ::send(p.fd, w.data.data(), w.data.size(), 0);

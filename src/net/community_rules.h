@@ -1,6 +1,10 @@
 #pragma once
 
 #include "net/socket.h"
+#include "net/community_identity.h"
+
+#include <filesystem>
+#include <fstream>
 
 #include <charconv>
 #include <ctime>
@@ -10,9 +14,20 @@
 namespace gt3r::net {
 
 // Local operator file. Parse into a fresh object, then replace the live rules
-// atomically. Player numbers are installation preferences, not proof of identity.
+// atomically. Player numbers are derived from verified public keys.
 struct CommunityRules {
+    enum class Access { Open, Approval, Invite };
+    Access access = Access::Open;
     bool stock = false;
+    std::set<u64> members;
+    std::map<std::string, std::string> invites; // label -> secret, held only by the operator and recipient
+    std::map<std::string, u64> claims;
+    std::filesystem::path directory;
+
+    bool allows(u64 id) const { return access == Access::Open || members.count(id); }
+    bool load_claims(const std::filesystem::path& dir, std::string& error);
+    bool redeem(const CommunityProof& proof);
+
     std::map<u64, u64> bans; // player number -> UTC expiry, zero for permanent
     std::set<std::string> blocked_ips;
     std::set<u64> kicks, closures; // one-shot actions on reload
@@ -36,7 +51,7 @@ struct CommunityRules {
 
     static bool parse(std::string_view text, CommunityRules& result, std::string& error) {
         CommunityRules next;
-        bool policy = false;
+        bool policy = false, membership = false;
         auto trim = [](std::string_view s) {
             const auto start = s.find_first_not_of(" \t\r");
             return start == s.npos ? std::string_view{} : s.substr(start, s.find_last_not_of(" \t\r") - start + 1);
@@ -55,6 +70,16 @@ struct CommunityRules {
                 next.stock = value == "off";
                 continue;
             }
+            if (key == "membership" && !membership) {
+                membership = true;
+                if (value == "open") continue;
+                if (value == "approval") { next.access = Access::Approval; continue; }
+                if (value == "invite") { next.access = Access::Invite; continue; }
+            }
+            if (key == "invite") {
+                auto label = invite_label(value);
+                if (!label.empty() && next.invites.emplace(label, value).second) continue;
+            }
             u64 id = 0, until = 0;
             if (key == "block_ip") {
                 Address address;
@@ -67,6 +92,7 @@ struct CommunityRules {
                 if (space != value.npos && number(value.substr(0, space), id) &&
                     number(trim(value.substr(space)), until) && next.bans.emplace(id, until).second) continue;
             } else if (number(value, id)) {
+                if (key == "member" && next.members.insert(id).second) continue;
                 if (key == "ban" && next.bans.emplace(id, 0).second) continue;
                 if (key == "kick") { next.kicks.insert(id); continue; }
                 if (key == "close") { next.closures.insert(id); continue; }

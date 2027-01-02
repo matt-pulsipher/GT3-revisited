@@ -27,7 +27,7 @@
 //   game has its own versions, its own sessions (a code is found only by players of the game
 //   that registered it) and its own counts; requests without a tag are the main game's.
 //
-// The server never sees game state it needs to understand; it keeps no data on disk.
+// Only managed servers persist invitation claims. No game state is stored on disk.
 // Single threaded: call step() in a loop.
 
 #include "net/community_rules.h"
@@ -179,8 +179,18 @@ private:
     };
     std::string community_;
     std::optional<CommunityRules> rules_;
-    u8 flags() const { return rules_ ? u8(kModerated | (rules_->stock ? kNoMods : 0)) : 0; }
-    bool admit(const Address& from, Reader tail, u64& id);
+    u8 flags() const {
+        if (!rules_) return 0;
+        using Access = CommunityRules::Access;
+        return kModerated | (rules_->stock ? kNoMods : 0) |
+               (rules_->access == Access::Approval ? kApproval : rules_->access == Access::Invite ? kInvite : 0);
+    }
+    // Cookie validity spans the current and previous windows. Keep all accepted
+    // requests through that interval. Never evict a live entry to make space.
+    using Digest = std::array<u8, 16>;
+    std::map<u64, std::set<Digest>> accepted_;
+    Bucket signatures_, applications_;
+    bool admit(const Address& from, Reader tail, ByteSpan packet, u64& id, double now, u8* result = nullptr);
     struct Member {
         u64 id = 0, nonce = 0;
         Address address;
@@ -252,7 +262,7 @@ private:
     };
 
     void handle(const Address& from, ByteSpan data, double now);
-    void handle_control(const Address& from, Rv type, Reader& r, const GameVersion& game, double now, IpSlot& ip);
+    void handle_control(const Address& from, Rv type, Reader& r, const GameVersion& game, double now, IpSlot& ip, ByteSpan packet);
     void version_info(const Address& from, Reader& r, size_t request_size);
     // The versions a request is held to: its game tag's game (none listed: no versions), else the main game's.
     GameVersions versions_for(const std::optional<GameTag>& tag) const;

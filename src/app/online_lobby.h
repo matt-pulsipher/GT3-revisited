@@ -115,6 +115,7 @@ protected:
     virtual const Vfs* online_vfs() const { return nullptr; }
     bool has_mods() const;
     virtual void save_config() = 0;
+    virtual std::string community_data_dir() const { return {}; }
     virtual SDL_Window* window() const = 0;
     virtual bool game_keyboard() const = 0; // the game's own keyboard for text (a headset, a phone or a tablet)
     virtual void leave_screen() = 0;        // the start page's Back
@@ -351,7 +352,7 @@ protected:
 
 private:
     enum StartRow { kCreate, kJoinCode, kHostIp, kJoinIp, kName, kServer };
-    enum class Edit { Address, Name, Code, Server };
+    enum class Edit { Address, Name, Code, Server, Invitation };
     enum class After { Nothing, JoinCode, JoinAddress };
     // The lobby page's rows: the grid's scroll, the side's under the grid, Course, Laps, Ghost cars, the side's rules,
     // the side's car rows, Start / Ready, Remove a player.
@@ -408,7 +409,7 @@ private:
     void server_menu(bool remove);
     void directory_menu();
     void server_action(int index);
-    std::string browser_server_;
+    std::string browser_server_, invitation_;
     std::unique_ptr<net::CommunityBrowser> browser_;
     std::vector<std::string> server_choices_;
     std::vector<net::CommunityBrowser::Room> room_choices_;

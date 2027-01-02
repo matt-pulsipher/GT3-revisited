@@ -3,11 +3,8 @@
 #include "app/lobby_pickers.h"
 
 #include "base/config.h"
-#include "base/sha256.h"
 #include "vfs/vfs.h"
 
-#include <random>
-#include <charconv>
 #include "base/log.h"
 #include "net/join_link.h"
 #include "net/saved_servers.h"
@@ -360,7 +357,7 @@ void OnlineLobby::lobby_render(Ui& ui) {
     }
     // Use the device for this frame, including a controller picked up mid-edit.
     if (editing_ && !keyboard_.is_open() && (game_keyboard() || ui.touch() || ui.menu_device() == MenuDevice::Controller)) {
-        static const char* const kTitles[] = {"Address", "Name", "Session code", "Relay server"};
+        static const char* const kTitles[] = {"Address", "Name", "Session code", "Relay server", "Membership invitation"};
         keyboard_.open(kTitles[int(edit_)], after_edit_ == After::Nothing ? "OK" : "Join", edit_ == Edit::Code);
     }
     if (page_ == kPageStart) {
@@ -669,12 +666,19 @@ std::vector<LobbyRow> OnlineLobby::extra_rows() {
     }
     for (LobbyRow& r : start_rows()) rows.push_back(std::move(r));
     if (browser_ && browser_server_ == server_ && !browser_->name.empty())
-        rows.push_back(lobby_row_of(kDirectory, "Browse public races", browser_->name + (browser_->stock ? " (no mods)" : ""), true, false));
+        rows.push_back(lobby_row_of(kDirectory, !browser_->locked ? "Browse public races" :
+            browser_->invite_only ? "Enter membership invitation" : "Request membership",
+            browser_->name + (browser_->stock ? " (no mods)" : ""), true, false));
     return rows;
 }
 
 void OnlineLobby::extra_action(int id, int h) {
-    if (id == kDirectory) return directory_menu();
+    if (id == kDirectory) {
+        if (!browser_ || !browser_->locked) return directory_menu();
+        if (browser_->invite_only) return begin_edit(Edit::Invitation);
+        browser_->apply();
+        return status("Requesting membership...", false);
+    }
     if (id > kLanRowId) return start_row_action(id, h);
     const size_t i = size_t(kLanRowId - id);
     if (h || i >= lan_found_.size() || !lan_search_) return;
@@ -759,12 +763,17 @@ void OnlineLobby::update_start(MenuInput& m) {
         browser_server_ = server_;
     }
     if (!browser_ && !opening_ && !server_.empty() && !net::official_server(server_) &&
-        net::now_ms() >= browse_after_ && server_ == config().get("online", "server").value_or(""))
+        net::now_ms() >= browse_after_ && server_ == config().get("online", "server").value_or("")) {
         browser_ = std::make_unique<net::CommunityBrowser>(server_);
+        browser_->identity = net::CommunityIdentity::load(community_data_dir(), net::server_key(server_));
+    }
     if (browser_ && !opening_ && !pointer_.contact_pending() && !m.pressed(PadButton::Cross)) {
         const bool pending = browser_->refreshing;
         browser_->poll(net::online());
+        if (!browser_->error.empty()) return status(std::exchange(browser_->error, {}), true);
         if (pending && !browser_->refreshing) {
+            if (browser_->locked && browser_->identity)
+                return status("Awaiting approval. Your player number is " + std::to_string(browser_->identity->player()), false);
             if (browser_->name.empty()) return status("The server did not answer.", true);
             status("", false);
             return directory_menu();
@@ -871,22 +880,6 @@ bool OnlineLobby::has_mods() const {
     return std::any_of(vfs->mods().begin(), vfs->mods().end(), [](const auto& m) { return m.active(); });
 }
 
-// Independent, resettable numbers per relay. Don't send an account name,
-// machine identifier or a cross-community identifier to an operator.
-static u64 community_number(IniDocument& cfg, const std::string& address) {
-    const auto key = net::server_key(address);
-    const auto field = sha256_hex(ByteSpan(reinterpret_cast<const u8*>(key.data()), key.size()));
-    u64 id = 0;
-    if (auto saved = cfg.get("community_players", field)) {
-        auto [end, ec] = std::from_chars(saved->data(), saved->data() + saved->size(), id);
-        if (ec == std::errc{} && end == saved->data() + saved->size() && id) return id;
-    }
-    std::random_device rd;
-    do id = (u64(rd()) << 32) | rd(); while (!id);
-    cfg.set("community_players", field, std::to_string(id));
-    return id;
-}
-
 void OnlineLobby::open_session_at(const Opening& o, const net::Address& at, std::string err) {
     net::Session& ns = net::online();
     const bool host = o.row == kCreate;
@@ -900,7 +893,7 @@ void OnlineLobby::open_session_at(const Opening& o, const net::Address& at, std:
         return;
     }
     if (o.row != kJoinIp && !net::official_server(o.server))
-        ns.set_profile(community_number(config(), o.server), has_mods());
+        ns.set_profile(net::CommunityIdentity::load(community_data_dir(), net::server_key(o.server)), has_mods());
     stock_applied_ = false;
     public_room_ = false;
     session_opened(host);
@@ -1104,7 +1097,7 @@ void OnlineLobby::render_start(Ui& ui) {
     follow_ = false;
     if (editing_ && !keyboard_.is_open()) {
         const bool join = after_edit_ != After::Nothing;
-        static constexpr const char* names[] = {"Address", "Name", "Session code", "Relay server"};
+        static constexpr const char* names[] = {"Address", "Name", "Session code", "Relay server", "Membership invitation"};
         const std::string value = edit_target() + "_";
         UiRect no, yes;
         menu_dialog(ui, names[int(edit_)], std::span(&value, 1), "Cancel", join ? "Join" : "Done", true, no, yes);
@@ -1129,6 +1122,7 @@ std::string& OnlineLobby::edit_target() {
     case Edit::Address: return address_;
     case Edit::Name: return name_;
     case Edit::Code: return code_;
+    case Edit::Invitation: return invitation_;
     default: return server_;
     }
 }
@@ -1164,6 +1158,12 @@ void OnlineLobby::end_edit(MenuInput& m, bool keep) {
     remember();
     const After then = std::exchange(after_edit_, After::Nothing);
     if (!keep) return;
+    if (edit_ == Edit::Invitation) {
+        auto code = to_lower(trim(std::exchange(invitation_, {})));
+        if (!browser_ || net::invite_label(code).empty()) return status("Enter the 32-character membership invitation.", true);
+        browser_->apply(std::move(code));
+        return status("Checking invitation...", false);
+    }
     if (then == After::JoinCode && !code_.empty()) {
         if (!server_.empty()) join_code();
         else if (edit_ != Edit::Server) begin_edit(Edit::Server, After::JoinCode); // then the relay server
