@@ -7,7 +7,7 @@ COPY src/net /src/src/net
 COPY src/base/bytes.h /src/src/base/bytes.h
 COPY src/sim/sim_types.h /src/src/sim/sim_types.h
 COPY tools/gt3r-relay /src/tools/gt3r-relay
-RUN cmake -S /src/tools/gt3r-relay -B /build -DCMAKE_BUILD_TYPE=Release && cmake --build /build -j --target gt3r-relay
+RUN cmake -S /src/tools/gt3r-relay -B /build -DCMAKE_BUILD_TYPE=Release && cmake --build /build -j 2 --target gt3r-relay
 
 FROM debian:13-slim
 COPY --from=build /build/gt3r-relay /usr/local/bin/gt3r-relay

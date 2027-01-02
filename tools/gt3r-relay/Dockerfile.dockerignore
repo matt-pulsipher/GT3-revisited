@@ -1,0 +1,5 @@
+**
+!src/net/**
+!src/base/bytes.h
+!src/sim/sim_types.h
+!tools/gt3r-relay/**

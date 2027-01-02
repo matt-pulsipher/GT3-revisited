@@ -227,6 +227,7 @@ bool RelayServer::is_host(Session& s, const Address& from, double now) {
 void RelayServer::erase_session(std::map<std::string, Session>::iterator it, double now) {
     if (auto c = sessions_per_ip_.find(ip_key(it->second.host)); c != sessions_per_ip_.end() && --c->second == 0)
         sessions_per_ip_.erase(c);
+    if (it->second.listing.id) listings_.erase(it->second.listing.id);
     by_token_.erase(it->second.token);
     u64 serial = it->second.serial;
     sessions_.erase(it); // its nonces expire on their own (forget_nonce checks the serial)
@@ -320,7 +321,8 @@ void RelayServer::handle(const Address& from, ByteSpan data, double now) {
     // Creates nothing and answers with less than it was sent (no cookie needed).
     if (type == Rv::VersionQuery) return version_info(from, r, data.size());
     if (type != Rv::Register && type != Rv::Keepalive && type != Rv::Lookup && type != Rv::Bind &&
-        type != Rv::Unregister && type != Rv::Reserve && type != Rv::Release)
+        type != Rv::Unregister && type != Rv::Reserve && type != Rv::Release &&
+        (community_.empty() || (type != Rv::Browse && type != Rv::Publish && type != Rv::JoinPublic)))
         return; // replies (or unknown types) sent to us: silence
     get_u64(r); // the cookie (checked above)
     GameVersion game = get_version(r);
@@ -391,6 +393,64 @@ void RelayServer::other_line(const Address& to, const GameVersion& ours, const G
 void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const GameVersion& game, double now,
                                  IpSlot& ip) {
     switch (type) {
+    case Rv::Publish: {
+        auto it = sessions_.find(r.str());
+        const u64 token = get_u64(r);
+        const u32 revision = r.u32_();
+        const u16 protocol = r.u16_();
+        const std::string disc = r.str(), course = r.str();
+        const u8 players = r.u8_(), limit = r.u8_();
+        if (!r.ok() || it == sessions_.end() || it->second.token != token || !(from == it->second.host)) return;
+        Listing& l = it->second.listing;
+        if (revision <= l.revision) return; // delayed advertisement after a withdrawal
+        l.revision = revision;
+        if (course.empty() || course.size() > 64 || disc.size() > 64 || !players || players >= limit || limit > kMaxPlayers ||
+            std::any_of(course.begin(), course.end(), [](unsigned char c) { return c < 32 || c > 126; })) {
+            listings_.erase(l.id);
+            l.id = 0;
+            return;
+        }
+        if (!l.id || now - l.refreshed >= 15000) {
+            listings_.erase(l.id);
+            do l.id = random(); while (!l.id || listings_.count(l.id));
+            listings_[l.id] = it->first;
+        }
+        l.protocol = protocol;
+        l.disc = disc;
+        l.course = course;
+        l.players = players;
+        l.limit = limit;
+        l.refreshed = now;
+        return;
+    }
+    case Rv::Browse: {
+        const u16 protocol = r.u16_();
+        const std::string disc = r.str();
+        const u64 cursor = get_u64(r);
+        const auto tag = get_game_tag(r);
+        if (!r.ok() || outdated(game, tag)) return;
+        Writer w = rv_begin(Rv::Directory);
+        w.str(community_);
+        put_u64(w, cursor);
+        // Bound the work even if every room belongs to another game.
+        auto it = listings_.upper_bound(cursor);
+        u64 last = cursor;
+        for (int n = 0; n < 128 && it != listings_.end() && w.data.size() < 1050; ++n, ++it) {
+            last = it->first;
+            const auto& room = sessions_.at(it->second);
+            const Listing& l = room.listing;
+            if (now - l.refreshed >= 15000 || l.protocol != protocol || l.disc != disc || room.game != game_of(tag) ||
+                !same_online_line(tag ? tag->version : game, room.version)) continue;
+            put_u64(w, l.id);
+            w.str(l.course);
+            w.u8_(l.players);
+            w.u8_(l.limit);
+        }
+        put_u64(w, 0);
+        put_u64(w, it == listings_.end() ? 0 : last);
+        send(from, w);
+        return;
+    }
     case Rv::Register: {
         u64 token = get_u64(r);
         std::vector<std::string> eps = local_endpoints(get_endpoints(r, 4), from);
@@ -476,9 +536,16 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         it->second.last_seen = now;
         return reserve(from, it->second, links, now);
     }
+    case Rv::JoinPublic:
     case Rv::Lookup: {
-        std::string code = normalize_code(r.str());
-        r.u16_(); // the game's protocol (the host checks it in Hello)
+        const bool listed = type == Rv::JoinPublic;
+        const u64 id = listed ? get_u64(r) : 0;
+        const std::string disc = listed ? r.str() : "";
+        std::string code;
+        if (listed) {
+            if (auto room = listings_.find(id); room != listings_.end()) code = room->second;
+        } else code = normalize_code(r.str());
+        const u16 protocol = r.u16_(); // the game's protocol (the host checks it in Hello)
         std::vector<std::string> eps = local_endpoints(get_endpoints(r, 5), from);
         std::optional<GameTag> tag = get_game_tag(r);
         if (outdated(game, tag)) return update_required(from, tag);
@@ -490,6 +557,10 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
             return error(from, RvError::Busy, "too many lookups: try again in a minute");
         }
         auto it = sessions_.find(code);
+        if (listed && it != sessions_.end()) {
+            const Listing& l = it->second.listing;
+            if (now - l.refreshed >= 15000 || l.disc != disc || l.protocol != protocol) it = sessions_.end();
+        }
         if (it != sessions_.end() && it->second.game != game_of(tag)) it = sessions_.end(); // another game's: not there
         if (it == sessions_.end()) {
             ip.misses.take(limits_.ip_misses_per_s, limits_.ip_misses_burst, now);
@@ -536,6 +607,7 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         Writer in = rv_begin(Rv::Incoming);
         put_u64(in, nonce);
         put_endpoints(in, client_eps);
+        if (listed) in.u8_(1);
         send(s.host, in);
         log("join " + code + " from " + who(from));
         return;
@@ -554,6 +626,12 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         if (auto ch = channels_.find(key); ch != channels_.end())
             for (const Address& e : ch->second.end) ok = ok || (e.valid() && e == from);
         if (!ok && outdated(game, tag)) return update_required(from, tag); // a new channel or end: creates state
+        // Public guests never receive the private invite code. Resolve their
+        // binding from the server-issued join nonce or established pair token.
+        if (code.empty() && !community_.empty()) {
+            if (auto n = nonces_.find(key); n != nonces_.end()) code = n->second.code;
+            else if (auto s = by_token_.find(token); s != by_token_.end()) code = s->second;
+        }
         if (auto n = nonces_.find(key); n != nonces_.end() && n->second.code == code)
             ok = true, owner = n->second.serial; // a join pair
         if (auto s = sessions_.find(code); !ok && s != sessions_.end() && token == s->second.token && a != b &&

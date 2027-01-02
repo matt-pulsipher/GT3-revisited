@@ -131,6 +131,8 @@ public:
     };
 
     RelayServer();
+    // Empty on ordinary relays. Configure before opening the socket.
+    void set_community(std::string name) { community_ = std::move(name); }
     bool open(u16 port, std::string* error = nullptr);
     u16 port() const { return sock_.local_port(); }
     int set_buffers(int bytes) { return sock_.set_buffers(bytes); } // the kernel's receive buffer it got
@@ -173,7 +175,18 @@ private:
         Bucket msgs, misses; // msgs: with a valid cookie
         Bucket open;         // without one: anyone can forge the source, so these never use up the real one's msgs
     };
+    std::string community_;
+    std::map<u64, std::string> listings_; // public id -> private session code, never sent to browsers
+    struct Listing {
+        u64 id = 0;
+        u32 revision = 0;
+        double refreshed = 0;
+        std::string disc, course;
+        u16 protocol = 0;
+        u8 players = 0, limit = 0;
+    };
     struct Session {
+        Listing listing;
         std::string code;
         Address host;
         u64 token = 0;

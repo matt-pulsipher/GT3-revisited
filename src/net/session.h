@@ -189,7 +189,9 @@ public:
     bool host_via(const std::string& server, const std::string& name, const std::string& car, u8 paint,
                   std::string* error = nullptr, const Address& at = {});
     bool join_code(const std::string& server, const std::string& code, const std::string& name, const std::string& car,
-                   u8 paint, std::string* error = nullptr, const Address& at = {});
+                   u8 paint, std::string* error = nullptr, const Address& at = {}, u64 listing = 0);
+    Writer browse_request(u64 cookie, u64 cursor) const;
+    void list_publicly(bool show, int limit = kMaxPlayers);
     const std::string& code() const { return code_; } // empty until the server registered the host
     // The code players join this session with: the host's once the server registered it, a player's the
     // one they joined with. Empty for a direct or LAN session.
@@ -413,6 +415,12 @@ private:
     Address server_;
     std::string server_text_; // as given to host_via / join_code
     std::string code_, lookup_code_;
+    u64 public_join_ = 0;
+    int public_limit_ = 0;
+    u32 listing_revision_ = 0;
+    double listing_sent_ = -1e9;
+    bool advertised_ = false;
+    void publish(bool visible, double t);
     bool registered_ = false;
     double server_started_ = 0, server_sent_ = 0;
     u64 cookie_ = 0; // the server's return-routability cookie for our address (from its last Challenge)

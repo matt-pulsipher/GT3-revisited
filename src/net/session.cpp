@@ -286,12 +286,44 @@ bool Session::host_via(const std::string& server, const std::string& name, const
     return true;
 }
 
+Writer Session::browse_request(u64 cookie, u64 cursor) const {
+    Writer w = rv_request(Rv::Browse, cookie, relay_version());
+    w.u16_(kProtocolVersion);
+    w.str(disc_.id);
+    put_u64(w, cursor);
+    if (tag_) put_game_tag(w, *tag_);
+    rv_pad(w);
+    return w;
+}
+
+void Session::list_publicly(bool show, int limit) {
+    if (!host_ || !server_.valid()) return;
+    public_limit_ = show ? std::clamp(limit, 2, kMaxPlayers) : 0;
+    if (!show && advertised_) publish(false, now());
+}
+
+void Session::publish(bool visible, double t) {
+    Writer w = rv_request(Rv::Publish, cookie_, relay_version());
+    w.str(code_);
+    put_u64(w, token_);
+    w.u32_(++listing_revision_);
+    w.u16_(kProtocolVersion);
+    w.str(disc_.id);
+    w.str(visible ? course() : "");
+    w.u8_(u8(players_.size()));
+    w.u8_(u8(public_limit_));
+    send_server(w);
+    advertised_ = visible;
+    listing_sent_ = t;
+}
+
 bool Session::join_code(const std::string& server, const std::string& code, const std::string& name,
-                        const std::string& car, u8 paint, std::string* error, const Address& at) {
+                        const std::string& car, u8 paint, std::string* error, const Address& at, u64 listing) {
     close();
     update_required_.reset();
-    std::string c = normalize_code(code);
-    if (!valid_code(c)) {
+    public_join_ = listing;
+    std::string c = listing ? "" : normalize_code(code);
+    if (!listing && !valid_code(c)) {
         if (error) *error = "a session code is 8 letters and digits";
         return false;
     }
@@ -348,6 +380,10 @@ void Session::close() {
     server_text_.clear();
     code_.clear();
     lookup_code_.clear();
+    public_join_ = listing_revision_ = 0;
+    public_limit_ = 0;
+    advertised_ = false;
+    listing_sent_ = -1e9;
     registered_ = false;
     cookie_ = 0;
     joins_.clear();
@@ -921,6 +957,8 @@ void Session::handle_server(Rv type, Reader& r) {
     case Rv::Incoming: {
         u64 nonce = get_u64(r);
         std::vector<std::string> eps = get_endpoints(r);
+        if (r.remaining() && r.u8_() && (!public_limit_ || !advertised_ || !in_lobby() || wait_.waiting ||
+            int(players_.size()) >= public_limit_)) return;
         if (!r.ok() || !host_ || joins_.count(nonce)) return;
         Join j;
         j.eps = eps;
@@ -974,7 +1012,7 @@ void Session::handle_server(Rv type, Reader& r) {
         u64 cookie = get_u64(r);
         if (!r.ok()) return;
         cookie_ = cookie;
-        if (what == Rv::Register || what == Rv::Keepalive || what == Rv::Lookup) server_sent_ = 0;
+        if (what == Rv::Register || what == Rv::Keepalive || what == Rv::Lookup || what == Rv::JoinPublic) server_sent_ = 0;
         if (what == Rv::Reserve) reserve_sent_ = 0;
         if (what == Rv::Bind)
             for (auto& [key, bd] : binds_)
@@ -1058,6 +1096,10 @@ void Session::server_tick(double t) {
             send_server(w);
             server_sent_ = t;
         }
+        if (registered_ && public_limit_) {
+            const bool visible = in_lobby() && !wait_.waiting && !course().empty() && int(players_.size()) < public_limit_;
+            if (visible != advertised_ || (visible && t - listing_sent_ >= 4000)) publish(visible, t);
+        }
         if (registered_ && wait_.waiting) { // the race waits for its link slots
             int need = relay_links_needed();
             if (need == 0) { // the relayed players left: nothing to wait for
@@ -1104,8 +1146,11 @@ void Session::server_tick(double t) {
         } else if (!join_nonce_) {
             if (!c && t - server_started_ > 10000) return server_failed("the relay server does not answer");
             if (t - server_sent_ > 500) {
-                Writer w = rv_request(Rv::Lookup, cookie_, relay_version());
-                w.str(lookup_code_);
+                Writer w = rv_request(public_join_ ? Rv::JoinPublic : Rv::Lookup, cookie_, relay_version());
+                if (public_join_) {
+                    put_u64(w, public_join_);
+                    w.str(disc_.id);
+                } else w.str(lookup_code_);
                 w.u16_(kProtocolVersion);
                 put_endpoints(w, local_eps_, 4);
                 send_server(w);

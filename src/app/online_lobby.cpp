@@ -5,6 +5,7 @@
 #include "base/config.h"
 #include "base/log.h"
 #include "net/join_link.h"
+#include "net/saved_servers.h"
 #include "net/rendezvous.h"
 #include "net/start_delay.h"
 #include "net/socket.h"
@@ -290,7 +291,9 @@ bool OnlineLobby::session_event(const net::Event& e) {
         break;
     case K::Rejected:
     case K::Disconnected:
-        if (ns.update_required()) { // the relay server: this game is below its min_online
+        if (ns.update_required() && !net::official_server(ns.server_text())) {
+            status("This server requires another game version. Check for updates in Settings.", true);
+        } else if (ns.update_required()) {
             note_update_required(*ns.update_required());
             open_update_dialog();
             status(update_text(), true);
@@ -310,7 +313,7 @@ bool OnlineLobby::session_event(const net::Event& e) {
         if (start_race(e)) begin_race();
         return false;
     case K::Queue:
-        if (ns.update_required()) {
+        if (ns.update_required() && net::official_server(ns.server_text())) {
             note_update_required(*ns.update_required());
             open_update_dialog();
         }
@@ -342,7 +345,10 @@ void OnlineLobby::lobby_render(Ui& ui) {
         static const char* const kTitles[] = {"Address", "Name", "Session code", "Relay server"};
         keyboard_.open(kTitles[int(edit_)], after_edit_ == After::Nothing ? "OK" : "Join", edit_ == Edit::Code);
     }
-    if (page_ == kPageStart) render_start(ui);
+    if (page_ == kPageStart) {
+        render_start(ui);
+        if (choices_.active()) choices_.draw(ui);
+    }
     else if (page_ == kPageLobby) render_lobby(ui, ns);
     else side_page_render(ui);
     if (overlay_busy() && page_ == kPageLobby) render_overlay(ui);
@@ -417,7 +423,7 @@ void OnlineLobby::remember() {
     IniDocument& cfg = config();
     cfg.set("online", "name", name_);
     cfg.set("online", "address", address_);
-    cfg.set("online", "server", server_);
+    net::SavedServers(cfg).select(cfg, server_);
     cfg.set("online", "code", code_);
     cfg.set("online", "course", course_label());
     cfg.set("online", "laps", std::to_string(laps_));
@@ -527,7 +533,7 @@ void OnlineLobby::open_launch_session() {
     if (page_ != kPageStart || editing_ || discord_ || opening_ || net::online().active() || !launch_session_requested()) return;
     const LaunchSession s = std::exchange(launch_session(), {});
     // Too old for the relay: the update dialog, as the start page's rows (direct IP stays open).
-    if (update_required() && !server_.empty()) {
+    if (update_required() && net::official_server(s.server.empty() ? server_ : s.server)) {
         open_update_dialog();
         if (s.kind == LaunchSession::Kind::Join) code_ = s.code, sel_ = kJoinCode;
         return;
@@ -642,10 +648,13 @@ std::vector<LobbyRow> OnlineLobby::extra_rows() {
                                     std::to_string(f.players) + " of " + std::to_string(f.limit) + (f.open ? "" : ", racing"), true, false));
     }
     for (LobbyRow& r : start_rows()) rows.push_back(std::move(r));
+    if (browser_ && browser_server_ == server_ && !browser_->name.empty())
+        rows.push_back(lobby_row_of(kDirectory, "Browse public races", browser_->name, true, false));
     return rows;
 }
 
 void OnlineLobby::extra_action(int id, int h) {
+    if (id == kDirectory) return directory_menu();
     if (id > kLanRowId) return start_row_action(id, h);
     const size_t i = size_t(kLanRowId - id);
     if (h || i >= lan_found_.size() || !lan_search_) return;
@@ -664,9 +673,82 @@ void OnlineLobby::extra_action(int id, int h) {
     join();
 }
 
+void OnlineLobby::server_menu(bool remove) {
+    server_choices_ = net::SavedServers(config()).addresses;
+    std::vector<std::string> labels;
+    int current = 0;
+    for (size_t i = remove ? 2 : 0; i < server_choices_.size(); ++i) {
+        const auto& address = server_choices_[i];
+        if (net::server_key(address) == net::server_key(server_)) current = int(labels.size());
+        labels.push_back(i == 0 ? "Revisited Official" : i == 1 ? "None" : address);
+    }
+    if (!remove) {
+        labels.emplace_back("Add server");
+        if (server_choices_.size() > 2) labels.emplace_back("Remove server");
+    }
+    choice_ = remove ? Choice::RemoveServer : Choice::Server;
+    choices_.open(remove ? "Remove server" : "Community Servers", std::move(labels), current);
+}
+
+void OnlineLobby::directory_menu() {
+    if (!browser_ || browser_->name.empty()) return;
+    choice_ = Choice::Directory;
+    room_choices_ = browser_->rooms;
+    more_rooms_ = browser_->next;
+    std::vector<std::string> labels;
+    for (const auto& r : room_choices_)
+        labels.push_back(r.course + "   " + std::to_string(r.players) + " / " + std::to_string(r.limit));
+    if (more_rooms_) labels.emplace_back("Next page");
+    labels.emplace_back(labels.empty() ? "No open races - refresh" : "Refresh");
+    choices_.open(browser_->name, std::move(labels), 0);
+}
+
+void OnlineLobby::server_action(int index) {
+    if (index < 0) return;
+    const size_t i = size_t(index);
+    if (choice_ == Choice::Directory) {
+        if (i < room_choices_.size()) {
+            open_session({kJoinCode, server_, {}, room_choices_[i].id});
+        } else if (browser_) {
+            browser_->page(i == room_choices_.size() ? more_rooms_ : 0);
+            status("Refreshing public races...", false);
+        }
+        return;
+    }
+    if (choice_ == Choice::RemoveServer) {
+        if (i + 2 >= server_choices_.size()) return;
+        net::SavedServers saved(config());
+        if (net::server_key(server_choices_[i + 2]) == net::server_key(server_)) server_ = net::kOfficialServer;
+        std::erase(saved.addresses, server_choices_[i + 2]);
+        saved.select(config(), server_);
+    } else if (i == server_choices_.size()) {
+        begin_edit(Edit::Server);
+        server_.clear();
+        return;
+    } else if (i > server_choices_.size()) return server_menu(true);
+    else server_ = server_choices_[i];
+    remember();
+    status("", false);
+}
+
 void OnlineLobby::update_start(MenuInput& m) {
+    if (choices_.active()) return server_action(choices_.update(m, pointer_.take(), m.dt()));
+    if (browser_server_ != server_) {
+        browser_.reset();
+        browser_server_ = server_;
+        if (!server_.empty() && !net::official_server(server_))
+            browser_ = std::make_unique<net::CommunityBrowser>(server_);
+    }
+    if (browser_ && !opening_ && !pointer_.contact_pending() && !m.pressed(PadButton::Cross)) {
+        browser_->poll(net::online());
+        if (status_ == "Refreshing public races..." && !browser_->name.empty() && (!browser_->rooms.empty() || browser_->next)) {
+            status("", false);
+            return directory_menu();
+        }
+    }
     const std::vector<LobbyRow> extra = extra_rows();
     const int rows = start_row_count(extra);
+    if (sel_ >= rows) sel_ = kServer;
     const auto tap = input(m, primary_, &secondary_);
     if (opening_) { // only Back: it gives up
         if (tap.back || m.pressed(PadButton::Triangle)) leave();
@@ -703,7 +785,7 @@ void OnlineLobby::start_action(int row, bool circle) {
     // Below the relay's min_online: no sessions through it; the update dialog again (direct-IP
     // and offline play stay open).
     const bool blocked = update_required() && (sel_ == kCreate || (sel_ == kJoinCode && !circle));
-    if (blocked && !server_.empty()) {
+    if (blocked && net::official_server(server_)) {
         open_update_dialog();
         return;
     }
@@ -718,7 +800,7 @@ void OnlineLobby::start_action(int row, bool circle) {
     case kHostIp: host(); return;
     case kJoinIp: begin_edit(Edit::Address, circle ? After::Nothing : After::JoinAddress); return;
     case kName: begin_edit(Edit::Name); return;
-    case kServer: begin_edit(Edit::Server); return;
+    case kServer: server_menu(false); return;
     default: break;
     }
     const int k = sel_ - (kServer + 1);
@@ -742,7 +824,7 @@ void OnlineLobby::open_session(Opening o) {
     opening_.reset();
     const u16 port = o.row == kJoinIp ? net::kDefaultPort : net::kDefaultRelayPort;
     net::Address numbers;
-    if (net::parse_address(o.server, port, numbers) || (o.row == kJoinCode && !net::valid_code(net::normalize_code(o.code))))
+    if (net::parse_address(o.server, port, numbers) || (o.row == kJoinCode && !o.listing && !net::valid_code(net::normalize_code(o.code))))
         return open_session_at(o, {});
     start_row_ = o.row;
     if (page_ != kPageStart) to_start(); // (a Join from Discord in another session, now closed)
@@ -764,13 +846,15 @@ void OnlineLobby::open_session_at(const Opening& o, const net::Address& at, std:
     const bool host = o.row == kCreate;
     const auto open = [&] {
         if (host) return ns.host_via(o.server, name_, roster_label(), roster_paint(), &err, at);
-        if (o.row == kJoinCode) return ns.join_code(o.server, o.code, name_, roster_label(), roster_paint(), &err, at);
+        if (o.row == kJoinCode) return ns.join_code(o.server, o.code, name_, roster_label(), roster_paint(), &err, at, o.listing);
         return ns.join(o.server, name_, roster_label(), roster_paint(), &err, at);
     };
     if (!err.empty() || !open()) {
         status((host ? "Cannot create a session: " : "Cannot join: ") + err, true);
         return;
     }
+    community_host_ = host && browser_ && browser_server_ == o.server && !browser_->name.empty();
+    public_room_ = false;
     session_opened(host);
     to_lobby(o.row, host);
     if (host) status_.clear();
@@ -779,7 +863,7 @@ void OnlineLobby::open_session_at(const Opening& o, const net::Address& at, std:
 }
 
 std::string OnlineLobby::opening_text(const Opening& o) const {
-    if (o.row == kCreate) return "Connecting...";
+    if (o.row == kCreate || o.listing) return "Connecting...";
     if (o.row == kJoinCode) return "Looking for session " + net::format_code(net::normalize_code(o.code)) + "...";
     return "Connecting to " + address_ + "...";
 }
@@ -827,7 +911,7 @@ bool OnlineLobby::other_server(const std::string& server) const {
 }
 
 void OnlineLobby::join_through(const std::string& server, const std::string& code) {
-    if (update_required()) {
+    if (update_required() && net::official_server(server.empty() ? server_ : server)) {
         status(update_text(), true);
         open_update_dialog();
         return;
@@ -1041,6 +1125,7 @@ std::vector<OnlineLobby::Row> OnlineLobby::rows() const {
     r.push_back({Slot::Laps});
     r.push_back({Slot::Ghost});
     r.push_back({Slot::Overlays});
+    if (community_host_ && net::online().is_host() && net::online().via_server()) r.push_back({Slot::Visibility});
     for (int id : l.rules) r.push_back({Slot::Rules, id});
     for (int id : l.car) r.push_back({Slot::Car, id});
     r.push_back({Slot::Go});
@@ -1086,7 +1171,7 @@ std::vector<int> OnlineLobby::panel_rows(const std::vector<Row>& all) const {
     std::vector<int> out;
     for (int i = 0; i < int(all.size()); ++i) {
         const Slot s = all[size_t(i)].slot;
-        if (panel_ == RoomPanel::Race && (s == Slot::Laps || s == Slot::Ghost || s == Slot::Overlays || s == Slot::Rules)) out.push_back(i);
+        if (panel_ == RoomPanel::Race && (s == Slot::Laps || s == Slot::Ghost || s == Slot::Overlays || s == Slot::Visibility || s == Slot::Rules)) out.push_back(i);
         if (panel_ == RoomPanel::Vehicle && s == Slot::Car) out.push_back(i);
     }
     return out;
@@ -1223,6 +1308,7 @@ void OnlineLobby::update_lobby(MenuInput& m) {
             switch (row.slot) {
             case Slot::Grid: case Slot::Rules: case Slot::Car: return lobby_row(row.id).enabled;
             case Slot::Course: case Slot::Laps: case Slot::Ghost: return ns.is_host();
+            case Slot::Visibility: return ns.is_host();
             case Slot::Overlays: return can_change_overlays();
             default: return true; // Start / Ready is always present.
             }
@@ -1272,6 +1358,13 @@ void OnlineLobby::lobby_action(int index, int h, bool cross) {
         return;
     }
     switch (row.slot) {
+    case Slot::Visibility:
+        if (ns.is_host() && (cross || h)) {
+            public_room_ = !public_room_;
+            ns.list_publicly(public_room_, room_limit_);
+            status(public_room_ ? "Listed on this community server" : "Invite code only", false);
+        }
+        return;
     case Slot::Roster:
         roster_.jump(roster_.offset() + float(h) * roster_.row(0).h);
         return;
@@ -1687,6 +1780,9 @@ void OnlineLobby::render_lobby(Ui& ui, const net::Session& ns) {
             r.opens = r.enabled;
             break;
         case Slot::Laps: r = lobby_row_of(0, "Laps", std::to_string(host ? laps_ : shown_laps()), host, host); break;
+        case Slot::Visibility:
+            r = lobby_row_of(0, "List publicly", public_room_ ? "Yes" : "No", host, host);
+            break;
         case Slot::Ghost: r = lobby_row_of(0, bike ? "Ghost bikes" : "Ghost cars", ghost_text(shown_ghost_ms()), host, host); break;
         case Slot::Overlays: {
             const auto& opt = kOverlays[size_t(host ? hud_overlays_ : ns.settings().hud_overlays)];

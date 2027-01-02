@@ -87,6 +87,8 @@ enum class Rv : u8 {
     Release = 14,
     VersionQuery = 15,
     VersionInfo = 16,
+    // Optional Community Servers extension. Legacy servers ignore these.
+    Browse = 17, Directory = 18, Publish = 19, JoinPublic = 20,
 };
 
 // A Reservation's state.

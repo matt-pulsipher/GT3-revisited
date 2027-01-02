@@ -1,0 +1,16 @@
+services:
+  relay:
+    build:
+      context: .
+      dockerfile: tools/gt3r-relay/Dockerfile
+    command: ["--community", "${COMMUNITY_NAME:-Community Racing}"]
+    ports:
+      - "${RELAY_PORT:-47631}:47631/udp"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"

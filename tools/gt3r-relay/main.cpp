@@ -144,7 +144,7 @@ int main(int argc, char** argv) {
         {"--misses-per-s", &lim.misses_per_s},
     };
     gt3r::net::RelayServer::Versions flag_versions;
-    std::string versions_file, geoip_file;
+    std::string versions_file, geoip_file, community;
     bool bad_value = false;
     for (int i = 1; i < argc; ++i) {
         bool known = false;
@@ -160,6 +160,14 @@ int main(int argc, char** argv) {
         if (!known && !std::strcmp(argv[i], "--release-url") && i + 1 < argc) flag_versions.release_url = argv[++i], known = true;
         if (!known && !std::strcmp(argv[i], "--versions-file") && i + 1 < argc) versions_file = argv[++i], known = true;
         if (!known && !std::strcmp(argv[i], "--geoip") && i + 1 < argc) geoip_file = argv[++i], known = true;
+        if (!known && !std::strcmp(argv[i], "--community") && i + 1 < argc) {
+            community = argv[++i];
+            if (community.empty() || community.size() > 48 || community.find_first_of("\r\n\t") != std::string::npos) {
+                std::fprintf(stderr, "Community name must be 1-48 bytes on one line\n");
+                return 2;
+            }
+            known = true;
+        }
         if (known) continue;
         if (bad_value) break;
         if (!std::strcmp(argv[i], "--port") && i + 1 < argc) port = unsigned(std::atoi(argv[++i])), known = true;
@@ -176,7 +184,7 @@ int main(int argc, char** argv) {
             }
         if (!known) {
             std::fprintf(stderr,
-                         "usage: gt3r-relay [--port N] [--quiet] [--log-ips] [--geoip PATH] [--bench]\n"
+                         "usage: gt3r-relay [--community NAME] [--port N] [--quiet] [--log-ips] [--geoip PATH] [--bench]\n"
                          "  link slots: [--relay-links 1200] [--max-queue 100]\n"
                          "  guards:     [--channel-mbit 3] [--idle-channel-kbit 256] [--idle-mbit 20]\n"
                          "  limits:     [--max-sessions 4000] [--sessions-per-ip 8] [--max-channels 20000] [--max-pending 8192]\n"
@@ -201,6 +209,7 @@ int main(int argc, char** argv) {
 #endif
     gt3r::net::RelayServer srv;
     srv.set_limits(lim);
+    srv.set_community(community);
     {
         gt3r::net::RelayServer::Versions v = flag_versions;
         std::string note;
