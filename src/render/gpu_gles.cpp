@@ -137,7 +137,8 @@ bool load_gl() {
 
 namespace {
 
-constexpr int kSlots = 4;              // uniform buffers per stage; fragment samplers
+constexpr int kSlots = 4;              // uniform buffers per stage
+constexpr int kTextureSlots = 8;       // fragment samplers, including optional mod inputs
 constexpr GLuint kFragmentUboBase = 4; // uniform binding points: vertex 0..3, fragment 4..7
 
 std::vector<std::string> split_names(const char* s) {
@@ -338,6 +339,7 @@ struct SDL_GPUDevice {
     bool angle = true;                // Windows: ANGLE when bundled (off: the driver's OpenGL ES)
     std::string description;          // gles::description()
     GLint ubo_align = 256;
+    void(GL_APIENTRYP clip_control)(GLenum origin, GLenum depth) = nullptr;
     bool aniso = false;
     bool half_float_target = false; // RGBA16F renders and blends (EXT_color_buffer_half_float / _float)
     bool astc_4x4 = false;          // GL_KHR_texture_compression_astc_ldr
@@ -452,9 +454,9 @@ struct DrawRec {
     GLuint ib;
     Uint32 ib_offset;
     GLenum ib_type;
-    GLuint tex[kSlots];
-    GLenum tex_target[kSlots];
-    GLuint smp[kSlots];
+    GLuint tex[kTextureSlots];
+    GLenum tex_target[kTextureSlots];
+    GLuint smp[kTextureSlots];
     Uint32 ubo_offset[2][kSlots];
     Uint32 ubo_size[2][kSlots];
     Uint32 count, first_index, instances;
@@ -479,9 +481,9 @@ struct SDL_GPURenderPass {
     GLuint ib = 0;
     Uint32 ib_offset = 0;
     GLenum ib_type = GL_UNSIGNED_INT;
-    GLuint tex[kSlots] = {};
-    GLenum tex_target[kSlots] = {};
-    GLuint smp[kSlots] = {};
+    GLuint tex[kTextureSlots] = {};
+    GLenum tex_target[kTextureSlots] = {};
+    GLuint smp[kTextureSlots] = {};
     std::vector<DrawRec> draws;
     GLint vp[4] = {0, 0, 0, 0}, sc[4] = {0, 0, -1, -1}; // SDL_SetGPUViewport / SDL_SetGPUScissor
 };
@@ -548,8 +550,8 @@ struct ReplayState {
     const std::vector<VertexAttr>* attrs = nullptr; // (its pipeline's: the pitch with it)
     Uint32 enabled_attribs = 0;
     GLuint ib = ~0u;
-    GLuint tex[kSlots] = {~0u, ~0u, ~0u, ~0u};
-    GLuint smp[kSlots] = {~0u, ~0u, ~0u, ~0u};
+    GLuint tex[kTextureSlots] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u};
+    GLuint smp[kTextureSlots] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u};
     Uint32 ubo_offset[2][kSlots], ubo_size[2][kSlots];
     GLint vp[4] = {-1, -1, -1, -1}, sc[4] = {-1, -1, -1, -1};
     int scissor = 0; // run_pass turned it off
@@ -623,7 +625,7 @@ void replay(SDL_GPUDevice* dev, const std::vector<DrawRec>& draws, GLsizei w, GL
         }
         if (s.ib != d.ib) glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s.ib = d.ib);
 
-        for (Uint32 i = 0; i < p->fs_samplers && i < kSlots; ++i) {
+        for (Uint32 i = 0; i < p->fs_samplers && i < kTextureSlots; ++i) {
             if (s.tex[i] != d.tex[i]) {
                 glActiveTexture(GL_TEXTURE0 + i);
                 glBindTexture(d.tex_target[i] ? d.tex_target[i] : GL_TEXTURE_2D, s.tex[i] = d.tex[i]);
@@ -668,7 +670,7 @@ void replay(SDL_GPUDevice* dev, const std::vector<DrawRec>& draws, GLsizei w, GL
     glBindVertexArray(0);
     if (s.alpha_coverage == 1) glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE); // (not for SDL's own drawing after)
     glBindBuffer(GL_ARRAY_BUFFER, 0); // SDL's GLES2 renderer draws its vertices from client memory
-    for (GLuint i = 0; i < kSlots; ++i) {
+    for (GLuint i = 0; i < kTextureSlots; ++i) {
         if (s.smp[i] != ~0u && s.smp[i] != 0) glBindSampler(i, 0);
         if (s.tex[i] != ~0u && i > 0) { // unit 0: SDL rebinds its own texture
             glActiveTexture(GL_TEXTURE0 + i);
@@ -724,7 +726,12 @@ void run_pass(SDL_GPURenderPass* pass) {
         glBindBuffer(GL_UNIFORM_BUFFER, dev->ubo);
         glBufferData(GL_UNIFORM_BUFFER, GLsizeiptr(std::max<size_t>(cmd->arena.size(), 16)),
                      cmd->arena.empty() ? nullptr : cmd->arena.data(), GL_STREAM_DRAW);
+        // SDL's 2D renderer shares the context. Keep its lower-left origin and restore
+        // its default clip depth before handing the context back.
+        constexpr GLenum lower_left = 0x8CA1, zero_to_one = 0x935F, negative_one_to_one = 0x935E;
+        if (dev->clip_control) dev->clip_control(lower_left, zero_to_one);
         replay(dev, pass->draws, w, h);
+        if (dev->clip_control) dev->clip_control(lower_left, negative_one_to_one);
     }
 
     // Multisample resolve into the resolve texture (a cube face, for cube resolves).
@@ -768,6 +775,8 @@ SDL_GPUDevice* create_device(bool debug, bool angle) {
 }
 
 bool active() { return g_device != nullptr; }
+
+bool remaps_depth() { return g_device && !g_device->clip_control; }
 
 bool angle() { return g_device && g_device->angle; }
 
@@ -889,6 +898,8 @@ SDL_Renderer* gt3r_gl_CreateGPURenderer(SDL_GPUDevice* device, SDL_Window* windo
     device->renderer = r;
     SDL_FlushRenderer(r);
     glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &device->ubo_align);
+    if (has_extension("GL_EXT_clip_control"))
+        device->clip_control = reinterpret_cast<decltype(device->clip_control)>(SDL_GL_GetProcAddress("glClipControlEXT"));
     device->aniso = has_extension("GL_EXT_texture_filter_anisotropic");
     device->half_float_target = has_extension("GL_EXT_color_buffer_half_float") || has_extension("GL_EXT_color_buffer_float");
     device->astc_4x4 = has_extension("GL_KHR_texture_compression_astc_ldr");
@@ -911,7 +922,8 @@ SDL_Renderer* gt3r_gl_CreateGPURenderer(SDL_GPUDevice* device, SDL_Window* windo
     glGenFramebuffers(1, &device->scratch_draw);
     const char* gpu = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
     device->description = std::string(version) + "; " + (gpu ? gpu : "?");
-    LOG_INFO("OpenGL ES: %s%s", device->description.c_str(), device->draw_base_vertex ? "; base vertex draws" : "");
+    LOG_INFO("OpenGL ES: %s%s; %s", device->description.c_str(), device->draw_base_vertex ? "; base vertex draws" : "",
+             device->clip_control ? "EXT_clip_control" : "remapped depth");
     return r;
 }
 
@@ -1212,7 +1224,7 @@ SDL_GPUGraphicsPipeline* gt3r_gl_CreateGPUGraphicsPipeline(SDL_GPUDevice* device
     }
     p->vs_ubos = std::min<Uint32>(info->vertex_shader->num_uniform_buffers, kSlots);
     p->fs_ubos = std::min<Uint32>(info->fragment_shader->num_uniform_buffers, kSlots);
-    p->fs_samplers = std::min<Uint32>(info->fragment_shader->num_samplers, kSlots);
+    p->fs_samplers = std::min<Uint32>(info->fragment_shader->num_samplers, kTextureSlots);
     return p;
 }
 
@@ -1544,7 +1556,7 @@ SDL_GPURenderPass* gt3r_gl_BeginGPURenderPass(SDL_GPUCommandBuffer* cmd, const S
     p.pipe = nullptr;
     p.vb = p.ib = 0;
     p.vb_offset = p.ib_offset = 0;
-    for (int i = 0; i < kSlots; ++i) p.tex[i] = p.smp[i] = 0, p.tex_target[i] = 0;
+    for (int i = 0; i < kTextureSlots; ++i) p.tex[i] = p.smp[i] = 0, p.tex_target[i] = 0;
     p.draws.clear();
     p.vp[2] = 0, p.sc[2] = -1; // a pass starts with the whole target
     cmd->arena.clear();
@@ -1585,7 +1597,7 @@ void gt3r_gl_BindGPUFragmentSamplers(SDL_GPURenderPass* pass, Uint32 first_slot,
                                      Uint32 n) {
     if (!g_device) return SDL_BindGPUFragmentSamplers(pass, first_slot, b, n);
     if (!pass || !b) return;
-    for (Uint32 i = 0; i < n && first_slot + i < kSlots; ++i) {
+    for (Uint32 i = 0; i < n && first_slot + i < kTextureSlots; ++i) {
         const Uint32 k = first_slot + i;
         SDL_GPUTexture* t = b[i].texture;
         pass->tex[k] = t ? t->tex : 0;
@@ -1633,7 +1645,11 @@ void gt3r_gl_DrawGPUIndexedPrimitives(SDL_GPURenderPass* pass, Uint32 num_indice
     d.ib = pass->ib;
     d.ib_offset = pass->ib_offset;
     d.ib_type = pass->ib_type;
-    for (int i = 0; i < kSlots; ++i) d.tex[i] = pass->tex[i], d.tex_target[i] = pass->tex_target[i], d.smp[i] = pass->smp[i];
+    for (Uint32 i = 0; i < pass->pipe->fs_samplers; ++i) {
+        d.tex[i] = pass->tex[i];
+        d.tex_target[i] = pass->tex_target[i];
+        d.smp[i] = pass->smp[i];
+    }
     for (int st = 0; st < 2; ++st) {
         const Uint32 n = st == 0 ? pass->pipe->vs_ubos : pass->pipe->fs_ubos;
         for (Uint32 k = 0; k < n; ++k) {

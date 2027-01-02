@@ -1,3 +1,4 @@
+#include "net/saved_servers.h"
 #include "app/updates.h"
 
 #include "app/app.h"
@@ -50,12 +51,15 @@ void Updates::set_enabled(App& app, bool on) {
 
 void Updates::startup(App& app, bool network) {
     const IniDocument& cfg = app.config();
-    latest_ = read_version(cfg, "update_latest");
-    min_online_ = read_version(cfg, "update_min_online");
-    dismissed_ = read_version(cfg, "update_dismissed");
-    url_ = cfg.get("online", "update_url").value_or("");
-    if (!web_url(url_)) url_.clear();
-    checked_ = cfg.get("online", "update_checked").value_or("");
+    // Older caches could have come from any user-supplied relay.
+    if (cfg.get("online", "update_source") == net::kOfficialServer) {
+        latest_ = read_version(cfg, "update_latest");
+        min_online_ = read_version(cfg, "update_min_online");
+        dismissed_ = read_version(cfg, "update_dismissed");
+        url_ = cfg.get("online", "update_url").value_or("");
+        if (!web_url(url_)) url_.clear();
+        checked_ = cfg.get("online", "update_checked").value_or("");
+    }
     launcher_ = platform::launcher_installed();
     if (launcher_) LOG_INFO("Started by a launcher (RECOMPLAUNCHER=1): it installs updates; only an update online play needs is shown");
     update_due(); // the cached answer may already call for the prompt
@@ -64,12 +68,10 @@ void Updates::startup(App& app, bool network) {
 
 void Updates::check_now(App& app) { start(app); }
 
-void Updates::start(App& app) {
-    std::string server = app.config().get("online", "server").value_or(kDefaultServer);
-    if (server.empty()) server = kDefaultServer;
+void Updates::start(App&) {
     state_ = State::Checking;
     error_.clear();
-    check_.start(server, net::this_game_version(), net::this_platform());
+    check_.start(net::kOfficialServer, net::this_game_version(), net::this_platform());
 }
 
 void Updates::poll(App& app) {
@@ -104,6 +106,7 @@ void Updates::update_due() {
 
 void Updates::store(App& app) {
     IniDocument& cfg = app.config();
+    cfg.set("online", "update_source", net::kOfficialServer);
     cfg.set("online", "update_latest", latest_.known() ? latest_.number() : "");
     cfg.set("online", "update_min_online", min_online_.known() ? min_online_.number() : "");
     cfg.set("online", "update_url", url_);

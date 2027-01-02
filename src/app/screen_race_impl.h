@@ -265,6 +265,7 @@ public:
     bool follows_aspect() const override;
     void render(App& app, Ui& ui) override;
     bool landscape_ui() const override { return stage_ == Stage::Select && !from_menu_ && !online_ && !launch_failed_; }
+    bool uses_photo_keys() const override { return photo_ && !export_setup_ && !export_; }
     bool menu_input_any_device() const override { return landscape_ui(); }
     bool waits_for_picture() const override { return (from_menu_ || online_) && (!init_ || begin_pending_); } // (update: the loading picture first)
     bool clickable(float x, float y) const override;
@@ -465,6 +466,7 @@ private:
         size_t slot; // car_look's slot: 0 the player, 1 player 2, 2 + i opponent i
     };
     MapCar env_map_car(bool p2) const;
+    void shader_game(render::DrawOptions& opt, bool p2) const;
     bool update_env_cube(bool p2 = false);
     void draw_mirror(App& app, Ui& ui, const SDL_FRect& frame, const render::DrawOptions& main, bool p2 = false,
                      bool half = false);

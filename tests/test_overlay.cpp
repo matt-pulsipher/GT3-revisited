@@ -644,7 +644,7 @@ TEST(overlay_car_data_online_policy) {
 
 TEST(overlay_shift_point_example) {
     Mods m;
-    std::filesystem::copy(std::filesystem::path(GT3R_SOURCE_DIR) / "examples/mods/shift_point", m.root / "shift_point",
+    std::filesystem::copy(test::source_dir() / "examples/mods/shift_point", m.root / "shift_point",
                           std::filesystem::copy_options::recursive);
     m.load();
     m.allow("shift_point");
@@ -697,7 +697,7 @@ TEST(overlay_car_sheet) {
 
 TEST(overlay_example_mods) {
     namespace fs = std::filesystem;
-    const auto src = fs::path(GT3R_SOURCE_DIR) / "examples/mods";
+    const auto src = test::source_dir() / "examples/mods";
     for (const auto* game : {"gt3r", "gt4r", "ttr"}) {
         Game app(game);
         Mods m;
@@ -966,7 +966,7 @@ TEST(overlay_session_fields) {
 
 TEST(overlay_section_times_example) {
     Mods m;
-    std::filesystem::copy(std::filesystem::path(GT3R_SOURCE_DIR) / "examples/mods/section_times", m.root / "section_times", std::filesystem::copy_options::recursive);
+    std::filesystem::copy(test::source_dir() / "examples/mods/section_times", m.root / "section_times", std::filesystem::copy_options::recursive);
     m.load();
     m.allow("section_times");
     m.host.begin_race();
@@ -1307,7 +1307,7 @@ TEST(overlay_sound_file_that_is_missing) {
 TEST(overlay_race_radio_example) {
     namespace fs = std::filesystem;
     Mods m;
-    fs::copy(fs::path(GT3R_SOURCE_DIR) / "examples/mods/race_radio", m.root / "race_radio", fs::copy_options::recursive);
+    fs::copy(test::source_dir() / "examples/mods/race_radio", m.root / "race_radio", fs::copy_options::recursive);
     m.load();
     m.allow("race_radio");
     const auto* mod = m.host.find("race_radio");
@@ -1579,7 +1579,7 @@ TEST(overlay_broadcast_examples_large_grid) {
         Game game(title);
         Mods m;
         for (auto* id : {"tv_timing", "race_report", "race_director"}) {
-            const auto folder = std::filesystem::path(GT3R_SOURCE_DIR) / "examples/mods" / id;
+            const auto folder = test::source_dir() / "examples/mods" / id;
             std::filesystem::copy(folder, m.root / id, std::filesystem::copy_options::recursive);
         }
         m.load();
@@ -1820,7 +1820,7 @@ TEST(overlay_camera_manifest) {
 // Framing opens a trackside shot until the car fits its share at once on a cut, and holds while the car is beside the eye.
 TEST(overlay_camera_example_mods) {
     namespace fs = std::filesystem;
-    const auto src = fs::path(GT3R_SOURCE_DIR) / "examples/mods";
+    const auto src = test::source_dir() / "examples/mods";
     for (const auto* game : {"gt3r", "gt4r", "ttr"}) {
         Game app(game);
         Mods m;
@@ -1925,7 +1925,7 @@ TEST(overlay_contact_discards_failed_batch) {
 TEST(overlay_collision_sparks_example) {
     Game app("gt4r");
     Mods m;
-    std::filesystem::copy(std::filesystem::path(GT3R_SOURCE_DIR) / "examples/mods/collision_sparks",
+    std::filesystem::copy(test::source_dir() / "examples/mods/collision_sparks",
                           m.root / "collision_sparks", std::filesystem::copy_options::recursive);
     m.load();
     m.allow("collision_sparks");

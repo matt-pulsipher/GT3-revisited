@@ -112,9 +112,21 @@ CompiledShader compile_glsl(std::string_view prelude, std::string_view body, Sha
             // sampler reachable from main, keeping holes (e.g. a depth-only effect still uses slot 2).
             const auto active = reflect.get_active_interface_variables();
             for (const auto& r : res.sampled_images)
-                if (active.count(r.id))
-                    out.samplers = std::max(out.samplers, 1u + reflect.get_decoration(r.id, spv::DecorationBinding));
-            out.uniform_buffers = u32(res.uniform_buffers.size());
+                if (active.count(r.id)) {
+                    const u32 slot = reflect.get_decoration(r.id, spv::DecorationBinding);
+                    if (slot >= 32) return out.error = "sampler binding out of range", out;
+                    out.active_samplers |= 1u << slot;
+                    out.samplers = std::max(out.samplers, 1u + slot);
+                }
+            for (const auto& r : res.uniform_buffers) {
+                if (!active.count(r.id)) continue;
+                const u32 slot = reflect.get_decoration(r.id, spv::DecorationBinding);
+                if (slot > 1) return out.error = "only built-in uniform blocks can be used", out;
+                out.uniform_buffers = std::max(out.uniform_buffers, slot + 1);
+                if (slot == 1)
+                    for (const auto& range : reflect.get_active_buffer_ranges(r.id))
+                        if (range.index < 32) out.view_members |= 1u << range.index;
+            }
         }
         {
             // Metal: [[texture]]/[[sampler]] numbered as the sampled textures and [[buffer]] as the uniform buffers, each
@@ -144,6 +156,7 @@ CompiledShader compile_glsl(std::string_view prelude, std::string_view body, Sha
             const spirv_cross::ShaderResources res = es.get_shader_resources();
             std::string blocks, samplers;
             for (const auto& [binding, id] : by_binding(es, res.uniform_buffers)) {
+                if (binding >= out.uniform_buffers) break;
                 if (!blocks.empty()) blocks += ',';
                 blocks += es.get_name(es.get_type_from_variable(id).self);
             }

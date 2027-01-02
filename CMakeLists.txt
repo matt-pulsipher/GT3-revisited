@@ -30,6 +30,12 @@ endif()
 if(APPLE)
   enable_language(OBJCXX)
 endif()
+# MSVC: /utf-8 before the dependencies are added: a fetched project's precompiled header includes the
+# checkout's path, and MSVC reads a source file in the ANSI code page, so a path with non-ASCII
+# characters (in a user's name) would be mangled and the header not found.
+if(MSVC)
+  add_compile_options(/utf-8)
+endif()
 include(cmake/Dependencies.cmake)
 include(cmake/RetroAchievements.cmake)
 
@@ -55,7 +61,7 @@ if(TARGET glslang AND CMAKE_CXX_COMPILER_LAUNCHER MATCHES [[(^|[/\\])ccache(\.ex
 endif()
 
 if(MSVC)
-  add_compile_options(/W4 /permissive- /utf-8)
+  add_compile_options(/W4 /permissive-)
   # /MP: Visual Studio's MSBuild compiles a project's files one at a time without it. (Ninja runs one compiler per
   # file, and ccache caches no /MP compile.)
   if(CMAKE_GENERATOR MATCHES "Visual Studio")
@@ -74,7 +80,7 @@ endif()
 # edit this file: put new code under src/<area>/ (anything except src/app).
 file(GLOB_RECURSE GT3R_ENGINE_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/*.cpp)
 list(FILTER GT3R_ENGINE_SOURCES EXCLUDE REGEX "/src/app/")
-add_library(gt3r_engine STATIC ${GT3R_ENGINE_SOURCES})
+add_library(gt3r_engine STATIC ${GT3R_ENGINE_SOURCES} third_party/monocypher/monocypher.c)
 gt3r_add_achievements(gt3r_engine)
 target_include_directories(gt3r_engine PUBLIC src)
 gt3r_enable_gamebanana(gt3r_engine)
@@ -278,7 +284,8 @@ target_include_directories(${GT3R_APP_TARGET} SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}
 if(GT3R_BUILD_TOOLS AND NOT ANDROID AND NOT IOS)
   # The online relay server (also builds on its own: tools/gt3r-relay/CMakeLists.txt).
   add_executable(gt3r-relay tools/gt3r-relay/main.cpp src/net/socket.cpp src/net/protocol.cpp
-                 src/net/rendezvous.cpp src/net/relay_server.cpp src/net/geoip.cpp)
+                 src/net/rendezvous.cpp src/net/community_identity.cpp third_party/monocypher/monocypher.c
+                 src/net/community_rules.cpp src/net/relay_server.cpp src/net/geoip.cpp)
   target_include_directories(gt3r-relay PRIVATE src)
   find_package(Threads REQUIRED)
   target_link_libraries(gt3r-relay PRIVATE Threads::Threads)

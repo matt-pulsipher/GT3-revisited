@@ -1413,7 +1413,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
         auto& box_hi = frame.box_hi;
         const std::vector<Draw>* list = &draws; // the draws being emitted
         // The frame alpha an earlier pass left at point q of triangle k (as the renderer weights it).
-        auto alpha_at = [&](const TriWritten& k, const float* bary) {
+        auto alpha_at = [&](const TriWritten& k, const float* bary, bool include_under = true) {
             float va = 0, uv[2] = {0, 0};
             for (int j = 0; j < 3; ++j) {
                 va += bary[j] * float(k[size_t(j)].vertex_alpha);
@@ -1422,7 +1422,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
             float ta = 255;
             if (k[0].texture >= 0) {
                 ta = float(texel_alpha(model.textures[size_t(k[0].texture)], uv[0], uv[1]));
-                if (k[0].under_ref >= 0 && ta <= k[0].under_ref * 255.0f) ta = float(k[0].under);
+                if (include_under && k[0].under_ref >= 0 && ta <= k[0].under_ref * 255.0f) ta = float(k[0].under);
             }
             return std::min(255.0f, va * ta / 255.0f);
         };
@@ -1445,12 +1445,12 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
         // the destination alpha adds part of itself over the whole triangle where it adds all or
         // nothing (the Impreza's grille, the radiator behind its middle and the bumper's lip
         // behind its lower edge: public issue 362). `shell`: only an earlier reflection's
-        // triangles within 1 cm on either side and parallel to c within 18 degrees (a layer over
-        // the same pixels: the Celica's glass, 5 mm inside the first reflection's triangles), their
+        // triangles within 2 cm on either side and parallel to c within 18 degrees (a layer over
+        // the same pixels: the Celica's glass at 5 mm and the Corvette Z06's windshield), their
         // mean; a surface meeting c at an angle is not a layer over it (the RX-8 LM's windshield,
         // 27 degrees off the dashboard it meets, takes none of the dashboard's alpha). < 0: nothing there.
         auto alpha_behind = [&](const Corners& c, int pass, bool shell = false) -> float {
-            const float near = shell ? -0.01f : -0.002f, reach = shell ? 0.01f : 0.6f;
+            const float near = shell ? -0.02f : -0.002f, reach = shell ? 0.02f : 0.6f;
             if (behind_pass != pass) {
                 behind_pass = pass;
                 behind_list.clear();
@@ -1572,9 +1572,12 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                 static constexpr float kSamples[4][3] = { // barycentrics: the centre, halfway to each corner
                     {1.0f / 3, 1.0f / 3, 1.0f / 3}, {2.0f / 3, 1.0f / 6, 1.0f / 6},
                     {1.0f / 6, 2.0f / 3, 1.0f / 6}, {1.0f / 6, 1.0f / 6, 2.0f / 3}};
+                // Compare the layers' own alpha. On the Elise 190 one clear tint triangle
+                // otherwise wins on the cabin's full alpha, displacing the glass (219).
+                // Keep the winning layer's fallback for rendering its holes.
                 auto inside = [&](const TriWritten& k) {
                     float sum = 0;
-                    for (const auto& bary : kSamples) sum += alpha_at(k, bary);
+                    for (const auto& bary : kSamples) sum += alpha_at(k, bary, false);
                     return sum;
                 };
                 if (inside(tw) > inside(it->second)) it->second = tw;

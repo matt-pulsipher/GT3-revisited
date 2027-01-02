@@ -25,6 +25,7 @@
 #include "net/gamebanana_source.h"
 #include "net/protocol.h"
 #include "net/rendezvous.h"
+#include "net/community_identity.h"
 #include "net/socket.h"
 
 #include <array>
@@ -39,6 +40,8 @@
 #include <set>
 #include <string>
 #include <vector>
+
+#include <utility>
 
 namespace gt3r::net {
 
@@ -189,7 +192,18 @@ public:
     bool host_via(const std::string& server, const std::string& name, const std::string& car, u8 paint,
                   std::string* error = nullptr, const Address& at = {});
     bool join_code(const std::string& server, const std::string& code, const std::string& name, const std::string& car,
-                   u8 paint, std::string* error = nullptr, const Address& at = {});
+                   u8 paint, std::string* error = nullptr, const Address& at = {}, u64 listing = 0);
+    bool can_list() const { return community_ && host_; }
+    // Set by the game immediately after opening a relay session, before polling.
+    void set_profile(CommunityIdentity::Ptr key, bool mods) { profile_ = std::move(key); mods_active_ = mods; }
+    bool moderated() const { return (policy_ & kModerated) != 0; }
+    bool no_mods() const { return (policy_ & kNoMods) != 0; }
+    void report(u8 target, ReportReason reason);
+    std::string take_report_status() { return std::exchange(report_status_, {}); }
+    Writer link_request(u64 cookie, bool issue, const CommunityIdentity& device, const CommunityIdentity& code) const;
+    Writer browse_request(u64 cookie, u64 cursor, const CommunityIdentity* key = nullptr,
+                          bool apply = false, std::string_view invite = {}) const;
+    void list_publicly(bool show, int limit = kMaxPlayers);
     const std::string& code() const { return code_; } // empty until the server registered the host
     // The code players join this session with: the host's once the server registered it, a player's the
     // one they joined with. Empty for a direct or LAN session.
@@ -349,6 +363,13 @@ private:
     bool alive(const Conn* c) const;
     void handle_server(Rv type, Reader& r);
     void server_tick(double now);
+    CommunityIdentity::Ptr profile_;
+    u8 policy_ = 0;
+    bool mods_active_ = true, profile_requested_ = false;
+    std::string report_status_;
+    double report_sent_ = 0;
+    std::optional<std::pair<u8, ReportReason>> pending_report_;
+    void send_admission(Writer w);
     void send_server(Writer w) { // a request: the game tag, padded (the server ignores short ones)
         if (tag_) put_game_tag(w, *tag_);
         rv_pad(w);
@@ -413,11 +434,18 @@ private:
     Address server_;
     std::string server_text_; // as given to host_via / join_code
     std::string code_, lookup_code_;
-    bool registered_ = false;
+    u64 public_join_ = 0;
+    int public_limit_ = 0;
+    u32 listing_revision_ = 0;
+    double listing_sent_ = -1e9;
+    bool advertised_ = false;
+    void publish(bool visible, double t);
+    bool registered_ = false, community_ = false;
     double server_started_ = 0, server_sent_ = 0;
     u64 cookie_ = 0; // the server's return-routability cookie for our address (from its last Challenge)
     struct Join { // host: a join the server announced (client: our own join to the host)
         std::vector<std::string> eps;
+        std::vector<Address> confirmed; // source addresses that returned this join nonce
         double started = 0, last_sent = 0, last_reply = 0;
         bool heard = false;
         Address from;

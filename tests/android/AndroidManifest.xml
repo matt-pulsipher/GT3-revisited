@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.gt3revisited.saftestfixture">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+    <application>
+        <provider android:name="org.gt3revisited.gt3r.DocumentTreeTest$Provider"
+            android:authorities="org.gt3revisited.saftestfixture.documents" android:exported="true"
+            android:grantUriPermissions="true" android:permission="android.permission.MANAGE_DOCUMENTS" />
+    </application>
+    <instrumentation android:name="org.gt3revisited.gt3r.DocumentTreeTest" android:targetPackage="org.gt3revisited.saftestfixture" />
+</manifest>

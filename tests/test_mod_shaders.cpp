@@ -63,6 +63,16 @@ bool gles_compiles(const std::string& source, bool vertex, std::string* log) {
 
 } // namespace
 
+#if GT3R_SHADER_MODS
+TEST(mod_shader_gles_clip_control) {
+    auto v = compile_glsl("#version 450\nvoid main() { gl_Position = vec4(0,0,0,1); }", "", ShaderStage::Vertex, "test");
+    CHECK_NOTE(v.ok(), v.error);
+    CHECK(gles::remove_depth_fixup(v.gles));
+    std::string log;
+    CHECK_NOTE(gles_compiles(v.gles, true, &log), log);
+}
+#endif
+
 TEST(mod_shader_menu_cars_keep_their_mask) {
     DrawOptions o;
     CHECK(o.allows_mod_shaders());
@@ -141,6 +151,18 @@ TEST(mod_shader_depth_reflects_only_active_samples) {
     )");
     // The menu mask wrapper always reads the original scene in slot 1.
     CHECK(unused.samplers == 2);
+    CHECK(unused.view_members == 0);
+    const auto inputs = compile(R"(
+        mat4 unused_inverse() { return gt_inverse_view_projection; }
+        void main() { gt_out = vec4(gt_speed_kmh, gt_brake, gt_motion_vector(gt_uv)); }
+    )");
+    CHECK(inputs.view_members == (ModShaders::Speed | ModShaders::Brake));
+    CHECK(inputs.uniform_buffers == 2);
+    CHECK(compile("void main() { gt_out = vec4(float(gt_is_menu)); }").view_members == ModShaders::Mode);
+    CHECK(compile("void main() { gt_out = gt_inverse_view_projection[0]; }").view_members == ModShaders::Inverse);
+    CHECK(inputs.samplers == 8);
+    CHECK(inputs.active_samplers == ((1u << 1) | (1u << 7)));
+    CHECK(compile("void main() { gt_out = vec4(float(gt_has_masks || gt_has_history)); }").samplers == 2);
     CHECK(compile("void main() { gt_out = vec4(float(gt_has_depth)); }").samplers == 2);
     const auto depth = compile(R"(
         #define READ_Z(uv) gt_depth(uv)
@@ -246,6 +268,70 @@ TEST(mod_shader_gpu_depth) {
         CHECK((pixels[0] & 0xffffff) == (opt.transmission ? 0u : 0xff00ffu));
     };
     draw();
+    CHECK(write_text(dir / "context.glsl", R"(
+        void main() {
+            gt_out = gt_input(gt_uv);
+            if (!gt_is_replay || !gt_has_car || gt_track_id != 0xfedcba98u ||
+                gt_speed_kmh != 120.0 || gt_brake != 0.5 || gt_camera_position.z != 5.0 ||
+                gt_car_position.x != 3.0 || abs((gt_view_matrix * vec4(gt_camera_position, 1)).z) > 0.001)
+                gt_out = vec4(0);
+        }
+    )"));
+    opt.shader_game.emplace();
+    opt.shader_game->mode = 2;
+    opt.shader_game->has_car = 1;
+    opt.shader_game->track = 0xfedcba98u;
+    opt.shader_game->speed = 120;
+    opt.shader_game->brake = 0.5f;
+    opt.shader_game->car = translate({3, 0, 0});
+    CHECK(load({depth, {"test", (dir / "context.glsl").string(), {}}}));
+    draw();
+    opt.shader_game.emplace();
+    CHECK(write_text(dir / "history.glsl", R"(
+        void main() {
+            gt_out = gt_input(gt_uv);
+            if (gt_has_history != (gt_brake > 0.0) || gt_has_previous_scene != gt_has_history ||
+                (gt_has_history && abs(gt_history(gt_uv).b - gt_input(gt_uv).b) > 0.01) ||
+                (gt_has_previous_scene && abs(gt_previous_scene(gt_uv).r - gt_scene(gt_uv).r) > 0.01))
+                gt_out = vec4(0);
+        }
+    )"));
+    const ModShaderPass history{"test", (dir / "history.glsl").string(), {}};
+    CHECK(!load({history})); // higher bindings do not request depth
+    CHECK(load({depth, history}));
+    draw();
+    opt.shader_game->brake = 1;
+    draw();
+    ++opt.shader_cut;
+    opt.shader_game->brake = 0;
+    draw();
+    CHECK(write_text(dir / "adapt.glsl", R"(
+        void main() { gt_out = gt_state() + vec4(0.25); }
+    )"));
+    CHECK(write_text(dir / "read.glsl", R"(
+        void main() {
+            gt_out = gt_input(gt_uv);
+            if (!gt_has_state || abs(gt_state().a - gt_brake) > 0.01) gt_out = vec4(0);
+        }
+    )"));
+    ModShaderPass adapt{"test", (dir / "adapt.glsl").string(), {}};
+    adapt.state = true;
+    CHECK(!load({adapt, copy}));
+    CHECK(!ctx->mod_shaders()->needs_continuity());
+    CHECK(ctx->mod_shaders()->view_inputs() == 0);
+    CHECK(load({adapt, depth, {"test", (dir / "read.glsl").string(), {}}}));
+    for (float expected : {0.25f, 0.5f, 0.75f}) {
+        opt.shader_game->brake = expected;
+        draw();
+    }
+    ++opt.shader_cut;
+    opt.shader_game->brake = 0.25f;
+    draw();
+    auto small = copy;
+    small.divisor = 4;
+    CHECK(load({depth, small, copy}));
+    draw(); // 120x90 -> 30x23 -> 120x90, with a larger backing texture
+    CHECK(load({depth, copy, verify}));
     // A depth effect that writes opaque alpha must leave the menu background transparent.
     opt.mod_shaders = DrawOptions::ShaderMods::MenuCar;
     opt.clear[0] = opt.clear[1] = opt.clear[2] = 0;
@@ -265,9 +351,27 @@ TEST(mod_shader_gpu_depth) {
         while (!ctx->cinema_ready() && SDL_GetTicks() < end) SDL_Delay(1);
         CHECK(ctx->cinema_ready());
         if (!ctx->cinema_ready()) return;
+        CHECK(write_text(dir / "surface.glsl", R"(
+            void main() {
+                gt_out = gt_input(gt_uv);
+                if (!gt_has_masks || !gt_has_normals || !gt_has_motion_vectors ||
+                    (gt_depth_raw(gt_uv) > 0.0 && (gt_car_mask(gt_uv) != 1.0 ||
+                     gt_road_mask(gt_uv) + gt_scenery_mask(gt_uv) != 0.0 ||
+                     length(gt_normal(gt_uv)) < 0.95 || length(gt_motion_vector(gt_uv)) > 0.3)) ||
+                    (gt_depth_raw(gt_uv) == 0.0 && gt_sky_mask(gt_uv) != 1.0)) gt_out = vec4(0);
+            }
+        )"));
+        items[0].cinema_class = 3;
+        CHECK(load({depth, {"test", (dir / "surface.glsl").string(), {}}}));
+        CHECK(ctx->mod_shaders()->needs_surfaces());
+        draw(); // standalone geometry pass, no Cinema colour effects
+        opt.cinema.tier1 = true;
+        draw(); // bloom without built-in geometry effects
+        opt.cinema = {};
         opt.cinema.tier2 = true;
         draw();
     }
+    CHECK(load({depth, copy, verify}));
     // Switching away from Cinema must use fresh scene depth, including for a redisplayed photo.
     opt.cinema = {};
     opt.accumulate = DrawOptions::Accumulate::Add;
@@ -329,8 +433,8 @@ TEST(mod_shader_scan_reads_shader_sections) {
     const std::filesystem::path mods = temp_dir("mod_shader_scan");
     // Its passes in the order it lists them (a comment after the list), its parameters; bad ones left out.
     write_text(mods / "look" / "mod.ini",
-               "[mod]\nname = Look\npriority = 5\n[shader]\npasses = b.glsl, a.glsl, missing.glsl, ../x.glsl ; two\n"
-               "[shader.parameters]\nstrength = 0.5 ; half\ngt_time = 1\nbad name = 2\nnot_a_number = x\n");
+               "[mod]\nname = Look\npriority = 5\n[shader]\nstate = adapt.glsl\npasses = b.glsl, a.glsl, missing.glsl, ../x.glsl ; two\n"
+               "[shader.scale]\nb.glsl = 0.25\na.glsl = -1\n[shader.parameters]\nstrength = 0.5 ; half\ngt_time = 1\nbad name = 2\nnot_a_number = x\n");
     write_text(mods / "look" / "shaders" / "a.glsl", "void main() { gt_out = vec4(strength); }\n");
     write_text(mods / "look" / "shaders" / "b.glsl", "void main() { gt_out = gt_input(gt_uv); }\n");
     write_text(mods / "look" / "shaders" / "unused.glsl", "void main() {}\n");
@@ -340,6 +444,7 @@ TEST(mod_shader_scan_reads_shader_sections) {
     write_text(mods / "early" / "shaders" / "m.GLSL", "void main() { gt_out = vec4(0.0); }\n");
     write_text(mods / "early" / "shaders" / "notes.txt", "not a pass\n");
     write_text(mods / "bare" / "shaders" / "only.glsl", "void main() { gt_out = vec4(0.0); }\n");
+    write_text(mods / "look" / "shaders" / "adapt.glsl", "void main() { gt_out = gt_state(); }");
     // An empty list: none drawn.
     write_text(mods / "none" / "mod.ini", "[mod]\nname = None\n[shader]\npasses =\n");
     write_text(mods / "none" / "shaders" / "x.glsl", "void main() {}\n");
@@ -362,18 +467,21 @@ TEST(mod_shader_scan_reads_shader_sections) {
 
     // Lowest priority first, each mod's own order.
     std::vector<ModShaderPass> passes = vfs.shader_passes();
-    CHECK(passes.size() == size_t(5));
-    if (!(passes.size() == size_t(5))) return;
+    CHECK(passes.size() == size_t(6));
+    if (!(passes.size() == size_t(6))) return;
     CHECK(passes[0].path.ends_with("bare/shaders/only.glsl"));
     CHECK(passes[1].path.ends_with("early/shaders/m.GLSL"));
     CHECK(passes[2].path.ends_with("early/shaders/z.glsl"));
-    CHECK(passes[3].mod == std::string("Look"));
-    CHECK(passes[3].path.ends_with("look/shaders/b.glsl"));
-    CHECK(passes[4].params.size() == size_t(1));
+    CHECK(passes[3].state && passes[3].path.ends_with("look/shaders/adapt.glsl"));
+    CHECK(passes[4].divisor == 4);
+    CHECK(passes[5].divisor == 1);
+    CHECK(passes[4].mod == std::string("Look"));
+    CHECK(passes[4].path.ends_with("look/shaders/b.glsl"));
+    CHECK(passes[5].params.size() == size_t(1));
 
     // A mod turned off draws none.
     vfs.set_mod_enabled("early", false);
-    CHECK(vfs.shader_passes().size() == size_t(3));
+    CHECK(vfs.shader_passes().size() == size_t(4));
 
     if (!shader_compiler_available()) return;
     for (const ModShaderPass& p : vfs.shader_passes()) {

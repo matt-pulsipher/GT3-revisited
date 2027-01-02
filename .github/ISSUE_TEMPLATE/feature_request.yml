@@ -1,15 +1,15 @@
-name: Feature request
+name: Feature request (collaborators)
 description: Suggest a new option or feature.
 labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        GT3 Revisited aims to play exactly like GT3 on the PS2: where GT3 has its own way of doing something (physics, AI, rules, GT Mode), that comes first. New options and features around the game are welcome.
+        GT3 Revisited aims to play exactly like GT3 on the PS2: where GT3 has its own way of doing something (physics, AI, rules, GT Mode), that comes first.
 
-        Please request **one feature per issue**. For a list of suggestions or an open-ended idea, start a discussion in [Ideas](https://github.com/matt-pulsipher/GT3-revisited/discussions/categories/ideas).
+        Please request **one feature per issue**.
 
-        Keep replies focused on this request. Examples, logs and test results are welcome. For anything unrelated, search for an existing issue before opening a separate issue. Please avoid tagging maintainers for status updates.
+        Keep replies focused on this request. Examples, logs and test results are welcome. Please avoid tagging maintainers for status updates.
 
   - type: textarea
     id: request

@@ -59,6 +59,7 @@
 #include "base/sha256.h"
 #include "menu/flow/menu_set.h"
 #include "menu/flow/game_hooks.h"
+#include "net/saved_servers.h"
 #include "net/session.h"
 #include "race/exact_setup.h"
 #include "vfs/vfs.h"
@@ -206,6 +207,7 @@ private:
     // ---- The lobby's side (app/online_lobby.h).
 
     IniDocument& config() override { return app_->config(); }
+    std::string community_data_dir() const override { return app_->data_dir(); }
     void save_config() override { app_->save_config(); }
     SDL_Window* window() const override { return app_ ? app_->window() : nullptr; }
     bool game_keyboard() const override { return app_ && use_game_keyboard(*app_); }
@@ -221,6 +223,7 @@ private:
     std::string start_hint() const override { return "Internet & LAN"; }
     // Joining from Discord (app/presence.h).
     std::optional<std::string> take_discord_join() override { return discord_status().take_join(); }
+    const gt3r::Vfs* online_vfs() const override { return app_ ? app_->vfs() : nullptr; }
     std::string default_server() const override { return kDefaultServer; }
     // ASM / TCS on the start page.
     enum StartRow { kStartAsm, kStartTcs };
@@ -397,7 +400,8 @@ private:
         net::online().set_disc(disc);
         lan_disc_ = disc.id;
         // Too old for the relay: say so at once (every time Online battle opens).
-        if (updates().required() && !script_.have) updates().open_dialog(net::UpdatePrompt::Required);
+        if (updates().required() && !script_.have && net::official_server(app.config().get("online", "server").value_or(kDefaultServer)))
+            updates().open_dialog(net::UpdatePrompt::Required);
         app_ = &app;
         sources_ = std::async(std::launch::async, [data = app.data_dir()] {
             return std::make_shared<game::GameBananaSources>(data);
@@ -703,6 +707,7 @@ private:
     // Other players' mod cars we lack whose donor car is on this disc: ask once per
     // package (when the lobby allows mods). Their liveries as the setting says.
     void offer_downloads(const net::Session& ns) {
+        if (ns.no_mods()) return;
         const std::string liveries = app_ ? livery_setting(*app_) : "off";
         for (const net::Player& p : ns.players()) {
             if (int(p.id) == ns.my_id()) continue;
@@ -1073,6 +1078,7 @@ private:
             r.stock_settings = st.stock_settings;
             r.favorites_only = st.favorites_only;
         }
+        if (ns.no_mods()) r.allow_mods = false;
         const std::string course = ns.is_host() ? course_label() : ns.course();
         for (const data::Course& c : db_.courses())
             if (c.label == course) r.dirt_course = c.surface == 2;
@@ -1503,7 +1509,7 @@ private:
         auto cycle = [&](int& v, int n) { v = (v + step + n + 1) % (n + 1); };
         game::CarRules& r = rules_;
         switch (row) {
-        case kRMods: r.allow_mods = !r.allow_mods; break;
+        case kRMods: if (net::online().no_mods()) return; r.allow_mods = !r.allow_mods; break;
         case kRTuning: r.stock_only = !r.stock_only; break;
         case kRSettings: r.stock_settings = !r.stock_settings; break;
         case kRCars: r.favorites_only = !r.favorites_only; break;
@@ -1539,6 +1545,7 @@ private:
         // (a rule: its arrows the host's)
         auto rule = [&](const char* label, std::string value, const char* help) { p.rows.push_back({label, std::move(value), help, "", host, host}); };
         rule("Mod cars", r.allow_mods ? "Allowed: other players can download them" : "Not allowed", "Cars added by mods. Players who don't have one can download it.");
+        if (ns.no_mods()) p.rows.back() = {"Mod cars", "Not allowed", "Disabled by this server.", "", false, false};
         rule("Tuned cars", r.stock_only ? "Stock cars only" : "Allowed", "GT Mode garage cars with parts the stock car doesn't have. Tires are a separate rule.");
         rule("Car settings", r.stock_settings ? "Stock only" : "Allowed", "Car settings changed from stock, in GT Mode or in the lobby.");
         p.rows.push_back({"Tires", tire_rule_summary(r), "The tire types players may choose. Dirt courses always use dirt tires.", ">"});

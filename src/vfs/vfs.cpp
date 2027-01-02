@@ -139,8 +139,25 @@ bool read_mod_shaders(const IniDocument& ini, const std::string& root, ModInfo& 
             mod.shader_params.emplace_back(name, v);
         }
     }
+    if (const auto* scales = ini.find("shader.scale")) {
+        for (const auto& [key, value] : scales->entries) {
+            const auto scale = trim(value);
+            const int divisor = scale == "0.5" ? 2 : scale == "0.25" ? 4 : scale == "0.125" ? 8 : 1;
+            if (divisor == 1 && scale != "1")
+                LOG_WARN("Mod %s: unknown scale for %s, using full resolution", mod.id.c_str(), key.c_str());
+            mod.shader_divisors[root + "/shaders/" + std::string(trim(key))] = divisor;
+        }
+    }
     std::optional<std::string> list = ini.get("shader", "passes");
     if (!list) return false;
+    if (auto state = ini.get("shader", "state")) {
+        const std::string name(trim(*state));
+        if (!name.empty() && name.find_first_of("/\\:") == std::string::npos && name.find("..") == std::string::npos) {
+            const std::string path = root + "/shaders/" + name;
+            if (host_path_exists(path)) mod.shader_state = path;
+            else LOG_WARN("Mod %s: state shader %s not found", mod.id.c_str(), path.c_str());
+        }
+    }
     for (const char* comment : {" ;", "\t;", " #", "\t#"}) // (a comment after the list)
         if (const size_t at = list->find(comment); at != std::string::npos) list->erase(at);
     for (std::string_view item : split(*list, ',')) {
@@ -333,8 +350,13 @@ std::vector<ModInfo> Vfs::discover_mods(const std::string& mods_dir, const IniDo
 std::vector<render::ModShaderPass> Vfs::shader_passes() const {
     std::vector<render::ModShaderPass> out;
     for (const ModInfo& m : mods_) // (sorted by priority, then id)
-        if (m.active())
-            for (const std::string& path : m.shaders) out.push_back({m.name, path, m.shader_params});
+        if (m.active() && !m.shaders.empty()) {
+            if (!m.shader_state.empty()) out.push_back({m.name, m.shader_state, m.shader_params, 1, m.id, true});
+            for (const std::string& path : m.shaders) {
+                const auto scale = m.shader_divisors.find(path);
+                out.push_back({m.name, path, m.shader_params, scale == m.shader_divisors.end() ? 1 : scale->second, m.id});
+            }
+        }
     return out;
 }
 

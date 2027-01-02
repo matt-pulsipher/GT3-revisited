@@ -473,6 +473,10 @@ passed every test):
   macros and `PadRumble::small` cannot clash).
 - `_CRT_SECURE_NO_WARNINGS` is defined for MSVC (fopen/getenv/localtime
   deprecation noise).
+- A checkout under a path with non-ASCII characters (in a user's name) builds
+  and tests with MSVC: `/utf-8` is set before the fetched projects are added
+  (their precompiled headers include the checkout's path, which the ANSI code
+  page would mangle), and the tests read the checkout's own path as UTF-8.
 - Dev tools only: `gt3tool` opens some paths with
   `fopen` (ANSI code page on Windows, so non-ASCII paths fail there).
 

@@ -970,6 +970,22 @@ void CinemaPass::release_spray() {
     fluid_initialized_ = false;
 }
 
+bool CinemaPass::ensure_aux_targets(int pw, int ph) {
+    if (pw != w_ || ph != h_) {
+        release_targets();
+        w_ = pw, h_ = ph;
+        has_prev_ = false;
+    }
+    auto* dev = ctx_.device();
+    const auto rt = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    const auto du = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    if (!aux_dn_) aux_dn_ = make_tex(dev, dn_fmt_, rt, pw, ph);
+    if (!aux_vm_) aux_vm_ = make_tex(dev, GpuContext::kHdrFormat, rt, pw, ph);
+    if (!aux_alb_) aux_alb_ = make_tex(dev, GpuContext::kColorFormat, rt, pw, ph);
+    if (!aux_depth_) aux_depth_ = make_tex(dev, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, du, pw, ph);
+    return aux_dn_ && aux_vm_ && aux_alb_ && aux_depth_;
+}
+
 bool CinemaPass::ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bool need_ao, bool need_dof,
                                 bool need_mblur, bool need_tier3, bool need_fluid, bool need_bloom, int rt_mode) {
     SDL_GPUDevice* dev = ctx_.device();
@@ -989,11 +1005,7 @@ bool CinemaPass::ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bo
     if (!hdr_a_) hdr_a_ = make_tex(dev, kHdrRgb, rt, pw, ph);
 
     if (need_aux) {
-        const SDL_GPUTextureUsageFlags du = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        if (!aux_dn_) aux_dn_ = make_tex(dev, dn_fmt_, rt, pw, ph);
-        if (!aux_vm_) aux_vm_ = make_tex(dev, kHdr, rt, pw, ph);
-        if (!aux_alb_) aux_alb_ = make_tex(dev, kCol, rt, pw, ph);
-        if (!aux_depth_) aux_depth_ = make_tex(dev, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, du, pw, ph);
+        if (!ensure_aux_targets(pw, ph)) return false;
         if (!half_dn_) half_dn_ = make_tex(dev, kHdr, rt, hw, hh);
         if (!half_depth_) half_depth_ = make_tex(dev, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, rt, hw, hh);
         if (!half_vel_) half_vel_ = make_tex(dev, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, rt, hw, hh);
@@ -1719,9 +1731,9 @@ void CinemaPass::encode_csm(SDL_GPUCommandBuffer* cmd, const Mat4& view, const V
 SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SDL_GPUTexture* dst_color,
                                    bool src_is_hdr, int pw, int ph, int cap_w, int cap_h, const Mat4& view,
                                    const Mat4& proj, const Vec3& eye, std::span<const DrawItem> items,
-                                   const DrawOptions& opt, bool cycle) {
+                                   const DrawOptions& opt, bool cycle, bool mod_surfaces) {
     const CinemaOptions& ci = opt.cinema;
-    if (!ci.any() || pw <= 0 || ph <= 0) return nullptr;
+    if ((!ci.any() && !mod_surfaces) || pw <= 0 || ph <= 0) return nullptr;
     if (!ensure_pipelines()) return nullptr;
 
     const CinemaTargets targets{cycle};
@@ -1736,7 +1748,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
     const bool do_shadows = do_tier3 && ci.shadows && !ci.night_course;
     const bool do_dyn_lights = do_tier3 && ci.dyn_lights && ci.lights && !ci.lights->empty();
     const bool do_ssgi = do_tier3 && ci.ssgi;
-    const bool need_aux = ci.needs_aux();
+    const bool need_aux = ci.needs_aux() || mod_surfaces;
     int rt_mode = do_tier3 ? std::clamp(ci.rt_mode, 0, 3) : 0;
     if (rt_mode > 0 && !ensure_rt_pipelines()) rt_mode = 0;
     // Ray tracing switched off or to a lower tier: its targets and scene go (made again when it is back).
@@ -1752,7 +1764,23 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
 
     const Mat4 cur_vp = proj * view;
     const bool eye_jump = has_prev_ && length(eye - prev_eye_) > 8.0f;
-    const bool use_prev_vp = has_prev_ && !ci.camera_cut && !eye_jump;
+    const bool continuous = !mod_surfaces || (surface_frame_ != ~0ull && surface_frame_ + 1 == ctx_.frame_serial() &&
+                                              surface_cut_ == opt.shader_cut);
+    const bool use_prev_vp = has_prev_ && continuous && !ci.camera_cut && !eye_jump && pw == w_ && ph == h_;
+    if (mod_surfaces) {
+        surface_frame_ = ctx_.frame_serial();
+        surface_cut_ = opt.shader_cut;
+    }
+    if (!ci.any()) {
+        // No colour processing or reduced buffers. Only the scene attributes requested by a shader.
+        if (!ensure_aux_targets(pw, ph)) return nullptr;
+        encode_aux(cmd, view, proj, eye, items, opt, use_prev_vp, prev_vp_, targets);
+        prev_vp_ = cur_vp;
+        prev_view_ = view;
+        prev_eye_ = eye;
+        has_prev_ = true;
+        return aux_depth_;
+    }
     const bool do_mblur = ci.tier2 && ci.motion_blur && use_prev_vp;
 
     // The bloom mips serve tier1's bloom and tier3 (lights, materials, shadows, SSGI), whose lamps glow through them.
@@ -1801,7 +1829,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
 
         // The half-resolution G-buffer in one pass: half_dn_, half_depth_ and the decoded velocity half_vel_. The
         // bilateral blurs, GTAO, shadow evaluation, SSGI, light culling and motion blur read these.
-        if (half_dn_ && half_depth_ && half_vel_) {
+        if (ci.needs_aux() && half_dn_ && half_depth_ && half_vel_) {
             const SDL_GPUColorTargetInfo hcts[3]{
                 targets.color(half_dn_), targets.color(half_depth_), targets.color(half_vel_)};
             SDL_GPURenderPass* hp = SDL_BeginGPURenderPass(cmd, hcts, 3, nullptr);

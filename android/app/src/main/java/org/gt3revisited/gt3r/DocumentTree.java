@@ -9,6 +9,7 @@ import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.util.Log;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
@@ -30,6 +31,9 @@ final class DocumentTree {
     // Every file is plain bytes: a provider then keeps the name as given (with another type it
     // may add the type's extension).
     private static final String FILE_TYPE = "application/octet-stream";
+
+    // Reserved for an existing document while its replacement takes the original name.
+    private static final String ROLLBACK = ".gt3r-rollback";
 
     private final ContentResolver resolver;
     // A listed folder's path -> its children's names -> their document ids. Listing a folder
@@ -125,6 +129,24 @@ final class DocumentTree {
      */
     private synchronized ArrayList<Child> children(Path dir, String id) {
         ArrayList<Child> out = listChildren(dir, id);
+        // A process can die between the two provider renames. Repair before exposing the
+        // listing (save discovery also uses list, before opening any particular document).
+        if (out != null) {
+            for (int i = 0; i < out.size(); i++) {
+                Child child = out.get(i);
+                if (child.dir || !child.name.endsWith(ROLLBACK)) continue;
+                String name = child.name.substring(0, child.name.length() - ROLLBACK.length());
+                if (name.isEmpty() || named(out, name) != null) continue;
+                try {
+                    String restored = move(dir, child.id, name);
+                    out.set(i, new Child(restored, name, false, child.modified, child.size));
+                } catch (Exception e) {
+                    Log.w(TAG, "Cannot restore " + name + ": " + e);
+                    out = null; // do not create an empty save over a pending recovery
+                    break;
+                }
+            }
+        }
         remember(dir, out);
         return out;
     }
@@ -284,6 +306,11 @@ final class DocumentTree {
             parentId = find(parent);
             if (parentId == null) return null;
         }
+        // A failed listing (including a pending restore) is not evidence of an empty folder.
+        if (!folders.containsKey(parent.key(parent.names.length))) {
+            ArrayList<Child> files = children(parent, parentId);
+            if (files == null || named(files, p.name()) != null) return null;
+        }
         try {
             Uri made = DocumentsContract.createDocument(resolver, docUri(parent, parentId),
                                                         dir ? Document.MIME_TYPE_DIR : FILE_TYPE, p.name());
@@ -306,6 +333,14 @@ final class DocumentTree {
         String id = p != null && p.names.length > 0 ? find(p) : null;
         if (id == null) return false;
         try {
+            // A stop after publication but before cleanup must not resurrect a deleted save.
+            HashMap<String, String> siblings = folders.get(p.key(p.names.length - 1));
+            String previous = siblings == null ? null : siblings.get(p.name() + ROLLBACK);
+            if (previous != null) {
+                String[] info = query(p, previous);
+                if (info == null || Document.MIME_TYPE_DIR.equals(info[0]) || !removeId(p, previous)) return false;
+                siblings.remove(p.name() + ROLLBACK);
+            }
             boolean ok = DocumentsContract.deleteDocument(resolver, docUri(p, id));
             forget(p.key(p.names.length));
             return ok;
@@ -316,35 +351,63 @@ final class DocumentTree {
         }
     }
 
+    private static Child named(ArrayList<Child> files, String name) {
+        Child match = null;
+        for (Child file : files) {
+            if (file.name.equals(name)) return file;
+            if (file.name.equalsIgnoreCase(name)) match = file;
+        }
+        return match;
+    }
+
+    // A successful provider call may still have picked a different name (e.g. "garage (1)").
+    private String move(Path p, String id, String name) throws IOException {
+        Uri uri = DocumentsContract.renameDocument(resolver, docUri(p, id), name);
+        if (uri != null) {
+            try (Cursor c = resolver.query(uri, new String[] {Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
+                if (c != null && c.moveToFirst() && name.equals(c.getString(0)))
+                    return DocumentsContract.getDocumentId(uri);
+            }
+        }
+        throw new IOException("Cannot verify rename to " + name);
+    }
+
     /** Renames a file in its folder, replacing `to`. */
     synchronized boolean rename(String from, String to) {
         Path a = split(from), b = split(to);
         if (a == null || b == null || a.names.length == 0 || b.names.length == 0) return false;
-        if (!a.tree.equals(b.tree) || !a.parent().key(a.names.length - 1).equals(b.parent().key(b.names.length - 1)))
-            return false;
-        String id = find(a);
-        if (id == null) return false;
-        String old = find(b);
-        if (old != null && !old.equals(id)) {
-            try {
-                DocumentsContract.deleteDocument(resolver, docUri(b, old));
-            } catch (Exception e) {
-                Log.w(TAG, "Cannot replace " + to + ": " + e);
-                return false;
-            }
-        }
+        Path dir = a.parent();
+        if (!dir.key(dir.names.length).equals(b.key(b.names.length - 1))) return false;
+        String parent = find(dir);
+        ArrayList<Child> files = parent == null ? null : children(dir, parent);
+        if (files == null) return false;
+        Child source = named(files, a.name()), old = named(files, b.name());
+        if (source == null || (old != null && (old.dir || source.dir))) return false;
+        if (old != null && old.id.equals(source.id)) return true;
+        String backup = b.name() + ROLLBACK;
+        Child stale = named(files, backup);
+        if (stale != null && (old == null || stale.dir || stale == source || !removeId(b, stale.id))) return false;
         forget(a.key(a.names.length));
         forget(b.key(b.names.length));
+        folders.remove(dir.key(dir.names.length));
         try {
-            Uri now = DocumentsContract.renameDocument(resolver, docUri(a, id), b.name());
-            if (now != null) return true;
-        } catch (UnsupportedOperationException e) {
-            return copy(a, id, b) && removeId(a, id); // a provider that renames nothing
+            // Callers remove the staged file on failure. Never delete the previous save
+            // until the provider has published its replacement under the requested name.
+            String previous = old == null ? null : move(b, old.id, backup);
+            try {
+                move(a, source.id, b.name());
+            } catch (UnsupportedOperationException e) {
+                if (previous != null) throw e;
+                return copy(a, source.id, b) && removeId(a, source.id);
+            }
+            if (previous != null && !removeId(b, previous))
+                Log.w(TAG, "Kept previous version of " + to);
+            return true;
         } catch (Exception e) {
             Log.w(TAG, "Cannot rename " + from + ": " + e);
+            children(dir, parent); // restore now, or retry on the next lookup after a provider outage
             return false;
         }
-        return find(b) != null;
     }
 
     private boolean copy(Path from, String id, Path to) {

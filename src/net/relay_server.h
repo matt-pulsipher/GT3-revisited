@@ -27,9 +27,10 @@
 //   game has its own versions, its own sessions (a code is found only by players of the game
 //   that registered it) and its own counts; requests without a tag are the main game's.
 //
-// The server never sees game state it needs to understand; it keeps no data on disk.
+// Only managed servers persist invitation claims. No game state is stored on disk.
 // Single threaded: call step() in a loop.
 
+#include "net/community_rules.h"
 #include "net/rendezvous.h"
 #include "net/socket.h"
 
@@ -131,6 +132,9 @@ public:
     };
 
     RelayServer();
+    // Empty on ordinary relays. Configure before opening the socket.
+    void set_community(std::string name) { community_ = std::move(name); }
+    bool apply_rules(CommunityRules rules);
     bool open(u16 port, std::string* error = nullptr);
     u16 port() const { return sock_.local_port(); }
     int set_buffers(int bytes) { return sock_.set_buffers(bytes); } // the kernel's receive buffer it got
@@ -173,7 +177,50 @@ private:
         Bucket msgs, misses; // msgs: with a valid cookie
         Bucket open;         // without one: anyone can forge the source, so these never use up the real one's msgs
     };
+    std::string community_;
+    std::optional<CommunityRules> rules_;
+    u8 flags() const {
+        if (!rules_) return 0;
+        using Access = CommunityRules::Access;
+        return kModerated | (rules_->stock ? kNoMods : 0) |
+               (rules_->access == Access::Approval ? kApproval : rules_->access == Access::Invite ? kInvite : 0);
+    }
+    // Cookie validity spans the current and previous windows. Keep all accepted
+    // requests through that interval. Never evict a live entry to make space.
+    using Digest = std::array<u8, 16>;
+    std::map<u64, std::set<Digest>> accepted_;
+    Bucket signatures_, applications_, linking_;
+    struct LinkCode {
+        u64 owner, claimed;
+        double expires;
+    };
+    std::map<CommunityIdentity::Public, LinkCode> codes_;
+    bool supported(const Address& from, Reader tag);
+    bool authenticate(const Address& from, Reader tail, ByteSpan packet, CommunityProof& proof, double now);
+    void link_device(const Address& from, Reader r, ByteSpan packet, const GameVersion& game, double now);
+    struct Member {
+        u64 id = 0, credential = 0, nonce = 0;
+        Address address;
+        double last_report = -1e9;
+        bool removed = false;
+    };
+    bool admit(const Address& from, Reader tail, ByteSpan packet, Member& member, double now, u8* result = nullptr);
+    struct Room {
+        u64 id = 0;
+        std::map<u8, Member> members;
+    };
+    std::map<u64, std::string> listings_; // public id -> private session code, never sent to browsers
+    struct Listing {
+        u64 id = 0;
+        u32 revision = 0;
+        double refreshed = 0;
+        std::string disc, course;
+        u16 protocol = 0;
+        u8 players = 0, limit = 0;
+    };
     struct Session {
+        Listing listing;
+        std::optional<Room> room;
         std::string code;
         Address host;
         u64 token = 0;
@@ -185,11 +232,16 @@ private:
         size_t pending = 0; // its joins in nonces_
         Bucket joins;
     };
+    void roster(Session& s, Reader r);
+    void remove_member(Session& s, const Member& member);
+    void report(const Address& from, Reader r, double now);
     struct Nonce {
         std::string code;
         u64 serial = 0;
         double created = 0;
         std::string ip; // ip_key of the joining player
+        bool listed = false;
+        Member member{};
     };
     struct Channel {
         Address end[2];
@@ -218,7 +270,7 @@ private:
     };
 
     void handle(const Address& from, ByteSpan data, double now);
-    void handle_control(const Address& from, Rv type, Reader& r, const GameVersion& game, double now, IpSlot& ip);
+    void handle_control(const Address& from, Rv type, Reader& r, const GameVersion& game, double now, IpSlot& ip, ByteSpan packet);
     void version_info(const Address& from, Reader& r, size_t request_size);
     // The versions a request is held to: its game tag's game (none listed: no versions), else the main game's.
     GameVersions versions_for(const std::optional<GameTag>& tag) const;

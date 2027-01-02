@@ -19,6 +19,7 @@
 #include "game/wheel_offer.h"
 #include "game/course_package.h"
 #include "net/discovery.h"
+#include "net/community_browser.h"
 #include "net/lookup.h"
 #include "net/session.h"
 
@@ -33,6 +34,7 @@ struct SDL_Window;
 namespace gt3r {
 
 class IniDocument;
+class Vfs;
 class OpponentGrid;
 
 // A row of the lobby page that the side fills.
@@ -110,7 +112,10 @@ protected:
 
     // The app.
     virtual IniDocument& config() = 0;
+    virtual const Vfs* online_vfs() const { return nullptr; }
+    bool has_mods() const;
     virtual void save_config() = 0;
+    virtual std::string community_data_dir() const { return {}; }
     virtual SDL_Window* window() const = 0;
     virtual bool game_keyboard() const = 0; // the game's own keyboard for text (a headset, a phone or a tablet)
     virtual void leave_screen() = 0;        // the start page's Back
@@ -347,11 +352,11 @@ protected:
 
 private:
     enum StartRow { kCreate, kJoinCode, kHostIp, kJoinIp, kName, kServer };
-    enum class Edit { Address, Name, Code, Server };
+    enum class Edit { Address, Name, Code, Server, Invitation, Link };
     enum class After { Nothing, JoinCode, JoinAddress };
     // The lobby page's rows: the grid's scroll, the side's under the grid, Course, Laps, Ghost cars, the side's rules,
     // the side's car rows, Start / Ready, Remove a player.
-    enum class Slot { Roster, Grid, Course, Laps, Ghost, Overlays, Rules, Car, Go, Kick };
+    enum class Slot { Roster, Grid, Course, Laps, Ghost, Overlays, Visibility, Report, Rules, Car, Go, Kick };
     struct Row {
         Slot slot;
         int id = 0; // the side's
@@ -369,6 +374,7 @@ private:
     struct Opening {
         StartRow row = kCreate;              // what asked for it
         std::string server, code{};          // the relay server or the host's address; the code to join
+        u64 listing = 0;
         std::optional<net::Lookup> lookup{}; // of `server`'s name
     };
     void open_session(Opening o);
@@ -400,6 +406,17 @@ private:
     void extra_action(int id, int h);
 
     void update_start(MenuInput& m);
+    void server_menu(bool remove);
+    void directory_menu();
+    void server_action(int index);
+    std::string browser_server_, invitation_;
+    std::unique_ptr<net::CommunityBrowser> browser_;
+    std::vector<std::string> server_choices_;
+    std::vector<net::CommunityBrowser::Room> room_choices_;
+    u64 more_rooms_ = 0;
+    bool public_room_ = false;
+    double browse_after_ = 0;
+    static constexpr int kDirectory = -500, kLinkDevice = -501;
     void start_action(int row, bool circle);
     int start_row_count(const std::vector<LobbyRow>& extra) const { return kServer + 1 + int(extra.size()); }
     void render_start(Ui& ui);
@@ -446,7 +463,10 @@ private:
     double notice_seconds_ = 0;
     int last_page_ = -1;
     MenuChoices choices_;
-    enum class Choice { Laps, Ghost, Overlays, Address };
+    enum class Choice { Laps, Ghost, Overlays, Address, Server, RemoveServer, Directory, LinkDevice, Visibility, Subject, Reason };
+    std::vector<std::pair<u8, std::string>> subjects_;
+    int subject_ = -1;
+    bool stock_applied_ = false;
     Choice choice_ = Choice::Laps;
     int kick_sel_ = 0;
     bool in_race_ = false;

@@ -154,6 +154,36 @@ TEST(landscape_input_density_waits_for_release) {
     CHECK(devices.current(true, true) == MenuDevice::Keyboard);
 }
 
+TEST(photo_keyboard_input_and_prompts) {
+    InputManager input;
+    input.load(IniDocument::parse("[player1]\ncontroller = keyboard\n"));
+    auto press = [&](SDL_Scancode code) {
+        SDL_Event e{};
+        e.type = SDL_EVENT_KEY_DOWN;
+        e.key.scancode = code;
+        input.handle_event(e);
+        input.update(0.25);
+    };
+    input.set_photo_mode(true);
+    press(SDL_SCANCODE_W);
+    CHECK(input.pad(0).axis(PadAxis::LY) == 0);
+    CHECK(!input.menu_pad().down(PadButton::Cross));
+    CHECK(input.race_pad(0).down(PadButton::Cross));
+    press(SDL_SCANCODE_S);
+    CHECK(input.pad(0).axis(PadAxis::LY) == 255);
+    CHECK(!input.menu_pad().down(PadButton::Square));
+    press(SDL_SCANCODE_V);
+    CHECK(input.pad(0).down(PadButton::Square));
+    const auto hints = button_prompts(input, false, false);
+    CHECK(hints.text[size_t(Prompt::LStick)] == key_glyph(SDL_SCANCODE_W) + key_glyph(SDL_SCANCODE_A) +
+                                                key_glyph(SDL_SCANCODE_S) + key_glyph(SDL_SCANCODE_D));
+    CHECK(hints.text[size_t(Prompt::Square)] == key_glyph(SDL_SCANCODE_V));
+    input.set_photo_mode(false);
+    press(SDL_SCANCODE_W);
+    CHECK(input.pad(0).down(PadButton::Cross));
+    CHECK(input.pad(0).axis(PadAxis::LY) == 128);
+}
+
 TEST(landscape_mixed_devices_use_the_active_legend) {
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) SKIP("no SDL gamepad subsystem");
     SDL_VirtualJoystickDesc desc;

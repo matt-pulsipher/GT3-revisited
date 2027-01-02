@@ -23,10 +23,10 @@ GAMES = {
 
 # Restore and version migration match paths by position. Append new entries only.
 SAVE_PATHS = {
-    "GT3": ["saves", "replays", "config.ini"],
+    "GT3": ["saves", "replays", "config.ini", "community"],
     "GT4": ["games", "memorycard", "memorycard2", "config.ini", "spec-ii", "campaigns",
-            "replays", "photos", "usb", "gt4r-options.txt"],
-    "TT": ["tt", "replays", "config.ini", "gt4r-options.txt"],
+            "replays", "photos", "usb", "gt4r-options.txt", "community"],
+    "TT": ["tt", "replays", "config.ini", "gt4r-options.txt", "community"],
 }
 
 
