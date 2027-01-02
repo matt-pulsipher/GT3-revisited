@@ -235,13 +235,17 @@ int main(int argc, char** argv) {
             line("Community rules: " + error);
             return false;
         }
-        line(std::string("Community moderation enabled, mods ") + (rules.stock ? "off" : "on") +
-             ", player bans " + std::to_string(rules.bans.size()) + ", IP blocks " + std::to_string(rules.blocked_ips.size()));
-        srv.apply_rules(std::move(rules));
+        const auto summary = std::string("Community moderation enabled, mods ") + (rules.stock ? "off" : "on") +
+            ", player bans " + std::to_string(rules.bans.size()) + ", IP blocks " + std::to_string(rules.blocked_ips.size());
+        if (!srv.apply_rules(std::move(rules))) {
+            line("Failed to apply community rules");
+            return false;
+        }
+        line(summary);
         return true;
     };
-    if (!load_rules()) return 2;
     srv.set_community(community);
+    if (!load_rules()) return 2;
     if (!community.empty()) line("Community Servers enabled for " + community + " (hosts opt in to listing)");
     {
         gt3r::net::RelayServer::Versions v = flag_versions;

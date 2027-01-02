@@ -134,7 +134,7 @@ public:
     RelayServer();
     // Empty on ordinary relays. Configure before opening the socket.
     void set_community(std::string name) { community_ = std::move(name); }
-    void apply_rules(CommunityRules rules);
+    bool apply_rules(CommunityRules rules);
     bool open(u16 port, std::string* error = nullptr);
     u16 port() const { return sock_.local_port(); }
     int set_buffers(int bytes) { return sock_.set_buffers(bytes); } // the kernel's receive buffer it got

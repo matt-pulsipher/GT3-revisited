@@ -680,7 +680,10 @@ void Session::handle_punch(const Address& from, ByteSpan data) {
         auto it = joins_.find(token);
         if (it == joins_.end()) return;
         Join& j = it->second;
-        if (!j.heard) j.from = from;
+        // The two machines may see a different first path (LAN, v4, v6).
+        // Accept Hello on any path that demonstrated the same admission.
+        if (j.confirmed.size() < 8 && std::find(j.confirmed.begin(), j.confirmed.end(), from) == j.confirmed.end())
+            j.confirmed.push_back(from);
         j.heard = true;
         if (now() - j.last_reply > 50) send_join_punch(from, token, true, true), j.last_reply = now();
         return; // its Hello follows on this path
@@ -690,7 +693,10 @@ void Session::handle_punch(const Address& from, ByteSpan data) {
         if (!my_join_.heard) my_join_.from = from;
         my_join_.heard = true;
         if (now() - my_join_.last_reply > 50) send_join_punch(from, token, false, true), my_join_.last_reply = now();
-        if (heard) connect_host(my_join_.from, 0); // both directions work
+        if (heard) {
+            if (moderated()) send_join_punch(my_join_.from, token, false, true);
+            connect_host(my_join_.from, 0); // both directions work
+        }
         return;
     }
     if (host_ || my_id_ < 0) return;
@@ -829,9 +835,14 @@ Session::Conn* Session::accept_client(const Address& addr, u64 relay_key, ByteSp
     u8 type = r.u8_();
     if (!r.ok() || n == 0 || seq != 0 || type != u8(Msg::Hello)) return nullptr;
     if (relay_key) nc->join_nonce = relay_key;
-    else
-        for (const auto& [nonce, j] : joins_)
-            if (j.heard && j.from == addr) nc->join_nonce = nonce;
+    else {
+        double newest = -1;
+        for (const auto& [nonce, j] : joins_) {
+            if (j.started < newest || std::find(j.confirmed.begin(), j.confirmed.end(), addr) == j.confirmed.end()) continue;
+            newest = j.started;
+            nc->join_nonce = nonce;
+        }
+    }
     // A direct datagram must not bypass relay admission on a managed room.
     if (server_.valid() && (!registered_ || (moderated() && !nc->join_nonce))) return nullptr;
     conns_.push_back(std::move(nc));

@@ -476,9 +476,9 @@ void RelayServer::remove_member(Session& s, const Member& member) {
     log("community removed room=" + std::to_string(s.room->id) + " player=" + std::to_string(member.id));
 }
 
-void RelayServer::apply_rules(CommunityRules rules) {
+bool RelayServer::apply_rules(CommunityRules rules) {
     const bool changed = rules_ && rules_->stock != rules.stock;
-    if (community_.empty() || (!rules_ && !sessions_.empty())) return;
+    if (community_.empty() || (!rules_ && !sessions_.empty())) return false;
     rules_ = std::move(rules);
     // Re-admit everyone after a policy change. A lobby never changes its
     // content contract mid-race. Actions apply only at this reload.
@@ -520,6 +520,7 @@ void RelayServer::apply_rules(CommunityRules rules) {
         } else ++n;
     }
     schedule(now);
+    return true;
 }
 
 void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const GameVersion& game, double now,

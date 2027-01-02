@@ -442,6 +442,7 @@ private:
     u64 cookie_ = 0; // the server's return-routability cookie for our address (from its last Challenge)
     struct Join { // host: a join the server announced (client: our own join to the host)
         std::vector<std::string> eps;
+        std::vector<Address> confirmed; // source addresses that returned this join nonce
         double started = 0, last_sent = 0, last_reply = 0;
         bool heard = false;
         Address from;
