@@ -38,3 +38,6 @@ dist/
 # Optional local RetroAchievements session
 retroachievements.login
 retroachievements.login.tmp
+
+# Local Community Server moderation records
+/.community/

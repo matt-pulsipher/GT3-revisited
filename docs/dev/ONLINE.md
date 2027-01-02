@@ -519,7 +519,18 @@ While the start page is open it lists up to three lobbies of the local network u
 lobby", with the players in it and the most it holds ("2 of 16", and ", racing" during a race). Cross joins one by its
 address. Only lobbies of the same disc id are listed. Relay sessions never appear in LAN discovery.
 
-### Community Servers
+- A session hosted by address answers on the first free UDP port of 47644 .. 47647, for as long as it is open.
+- The start page asks once a second: a 10-byte question to each of those four ports on 127.0.0.1 and on every network's
+  broadcast address. An answer names the host, the disc id, the session's port, the players and whether it races. A lobby
+  not heard from for 4 s leaves the list.
+- Nothing is sent but the answer to a question, and nothing to a relay server.
+- Each game has its own first four bytes and its own ports (`DiscoveryWire`; GT3 `GT3L`), so two games on this engine
+  do not hear each other.
+- A scripted run (`GT3R_ONLINE`) asks and answers on 127.0.0.1 only.
+
+The cursor stays on its row when a lobby comes or goes above it. The rows stand closer together when the page is full.
+
+## Community Servers
 
 [Operator setup and smoke test](../../tools/gt3r-relay/README.md). A custom server selected under Relay server
 is saved in `[online] server`. The repeated `server` entries in `[community_servers]` keep the other addresses.
@@ -534,16 +545,18 @@ entries and returns a single datagram, filtered by game, protocol, release line 
 a cursor for the next page. JoinPublic exchanges a listing id for the usual rendezvous, with the nonce used
 for relay fallback. Browsers receive neither private invite codes nor player endpoints in directory replies.
 
-- A session hosted by address answers on the first free UDP port of 47644 .. 47647, for as long as it is open.
-- The start page asks once a second: a 10-byte question to each of those four ports on 127.0.0.1 and on every network's
-  broadcast address. An answer names the host, the disc id, the session's port, the players and whether it races. A lobby
-  not heard from for 4 s leaves the list.
-- Nothing is sent but the answer to a question, and nothing to a relay server.
-- Each game has its own first four bytes and its own ports (`DiscoveryWire`; GT3 `GT3L`), so two games on this engine
-  do not hear each other.
-- A scripted run (`GT3R_ONLINE`) asks and answers on 127.0.0.1 only.
+### Managed communities
 
-The cursor stays on its row when a lobby comes or goes above it. The rows stand closer together when the page is full.
+With `--rules`, the relay advertises `kModerated` in its challenge and adds `kNoMods` for a stock server.
+Register and join requests then include a game tag (an empty string for GT3), the `kProfile` marker,
+a per-server player number and the client's active-mod flag. The relay checks admission for hosts,
+invite codes and public joins. Older clients can still use unmanaged servers. These declarations
+depend on the client and provide no proof of identity or game integrity.
+
+The host includes seat numbers and join nonces in its keepalives so the relay can associate a report
+with a participant even when peers connect directly. Report carries a target seat and category.
+ReportResult acknowledges the outcome. Remove identifies the session by token and the guest by
+join nonce. The relay drops affected forwarding paths and the host disconnects the guest.
 
 ## Join links (`src/net/join_link.*`)
 

@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Local Community Server operator commands. Requires Python 3.9+ and Docker Compose."""
+
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+
+def compose(*args):
+    return subprocess.check_output(["docker", "compose", *args])
+
+
+def number(value):
+    if value.isascii() and value.isdecimal() and 0 < int(value) < 2**64:
+        return str(int(value))
+    raise argparse.ArgumentTypeError("expected a positive player or room number")
+
+
+def replace(path, data):
+    # Replace the file inside a mounted directory. Never expose a half-written
+    # ban list, and keep the original permissions for the container user.
+    mode = path.stat().st_mode & 0o777
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
+        tmp = Path(output.name)
+        output.write(data)
+    try:
+        tmp.chmod(mode)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def visible(data):
+    # File sharing on Docker Desktop can lag behind a local rename.
+    for _ in range(20):
+        if compose("exec", "-T", "relay", "cat", "/community/rules.ini") == data:
+            return
+        time.sleep(0.15)
+    raise SystemExit("Container rules differ. Check COMMUNITY_DIR and the mounted directory.")
+
+
+def reload_rules():
+    def recent():
+        return compose("logs", "--timestamps", "--tail", "100", "relay").splitlines()
+
+    previous = set(recent())
+    compose("kill", "-s", "HUP", "relay")
+    for _ in range(20):
+        for line in recent():
+            if line in previous:
+                continue
+            if b"Keeping previous community rules" in line:
+                raise SystemExit("Rules rejected. The relay kept its previous settings. Check the log.")
+            if b"Community moderation enabled," in line:
+                print(line.decode(errors="replace"))
+                return
+        time.sleep(0.15)
+    raise SystemExit("No reload confirmation. Check the relay log before retrying.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dir", type=Path, default=Path(os.getenv("COMMUNITY_DIR", ".community")))
+    commands = parser.add_subparsers(dest="action", required=True)
+    start = commands.add_parser("start", help="create a private rules directory and launch the relay")
+    start.add_argument("name")
+    start.add_argument("--stock", action="store_true", help="disable mods when creating a new rules file")
+    for action in ("ban", "unban", "suspend", "kick", "close"):
+        command = commands.add_parser(action)
+        command.add_argument("id", type=number, metavar="ROOM" if action == "close" else "PLAYER")
+        if action == "suspend":
+            command.add_argument("minutes", type=int)
+    for action in ("reports", "players", "reload"):
+        commands.add_parser(action)
+    args = parser.parse_args()
+    path = args.dir.resolve() / "rules.ini"
+    if path.parent == Path(__file__).resolve().parent / "defaults":
+        parser.error("choose a private directory outside the distributed defaults")
+    os.environ["COMMUNITY_DIR"] = str(path.parent)
+    action = args.action
+    if action == "start":
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not path.exists():
+            with path.open("x") as f:
+                f.write("mods = off\n" if args.stock else "mods = on\n")
+            path.chmod(0o644)  # readable by the non-root relay inside the mount
+        elif args.stock:
+            parser.error(f"existing rules kept. Set mods = off in {path} and reload")
+        os.environ["COMMUNITY_NAME"] = args.name
+        subprocess.run(["docker", "compose", "up", "-d", "--build", "relay"], check=True)
+        print(f"Using {path}")
+        return
+    if action in ("reports", "players"):
+        for line in compose("logs", "--no-color", "relay").decode(errors="replace").splitlines():
+            if "community " in line and ("community report " in line) == (action == "reports"):
+                print(line)
+        return
+
+    original = path.read_bytes()
+    visible(original)
+    if action == "reload":
+        reload_rules()
+    else:
+        transient = action in ("close", "kick")
+        lines = []
+        for line in original.decode().splitlines():
+            key, _, value = line.partition("#")[0].partition("=")
+            if not transient and key.strip() in ("ban", "suspend") and value.split()[:1] == [args.id]:
+                continue
+            lines.append(line)
+        if action != "unban":
+            rule = f"{action} = {args.id}"
+            if action == "suspend":
+                if not 1 <= args.minutes <= 525600:
+                    parser.error("suspension must be between one minute and one year")
+                rule += f" {int(time.time()) + 60 * args.minutes}"
+            lines.append(rule)
+        data = ("\n".join(lines) + "\n").encode()
+        if path.read_bytes() != original:
+            parser.error("rules changed during edit. Retry with the latest file")
+        replace(path, data)
+        try:
+            visible(data)
+            reload_rules()
+        finally:
+            if transient and path.read_bytes() == data:
+                replace(path, original)
+
+
+if __name__ == "__main__":
+    main()
