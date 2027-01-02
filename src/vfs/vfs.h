@@ -73,6 +73,7 @@ struct ModInfo {
     // every shaders/*.glsl by name), and their parameters ([shader.parameters]: name = number, at most 16).
     std::vector<std::string> shaders;
     std::map<std::string, int> shader_divisors;
+    std::string shader_state;
     std::vector<std::pair<std::string, float>> shader_params;
     std::map<std::string, float> sound_gains; // [sound_effects] and sound-bound sliders
     // Validated [setting.id] values, scoped to this mod. Conditions only filter discovered content.

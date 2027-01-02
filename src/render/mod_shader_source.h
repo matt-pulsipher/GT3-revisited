@@ -22,6 +22,7 @@ struct ModShaderPass {
     ModShaderParams params;
     int divisor = 1;
     std::string id{}; // package identity, independent of display name
+    bool state = false; // one-pixel side pass preceding this package
     bool operator==(const ModShaderPass&) const = default;
 };
 

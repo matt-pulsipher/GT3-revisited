@@ -622,6 +622,26 @@ void main() {
 See [Vivid look](../examples/mods/vivid_look), [Soft glow](../examples/mods/soft_glow)
 (two passes) and [Distance fog](../examples/mods/distance_fog) for complete examples.
 
+### Persistent values
+
+With an explicit `passes` list, add `state = adapt.glsl` under `[shader]`.
+Keep this file out of the colour pass list. It runs first at 1×1 and writes
+four values without replacing the colour input. For example, to ease focus
+towards the centre distance in metres, encoded over a 100 m range:
+
+```glsl
+void main() {
+    float target = clamp(gt_depth(vec2(0.5)) / 100.0, 0.0, 1.0);
+    float weight = gt_has_state ? 1.0 - exp(-4.0 * gt_frame_seconds) : 1.0;
+    gt_out = vec4(mix(gt_state().x, target, weight));
+}
+```
+
+In the state pass `gt_state()` reads the previous frame. The package's other
+passes read the new vec4. Missing state reads zero with `gt_has_state` false.
+Storage is per view and package with the same resets as history. It uses
+RGBA16F when `gt_state_is_float`, otherwise normalized RGBA8.
+
 ### Previous frame
 
 `gt_previous_scene(uv)` reads the view before mods in the previous frame.

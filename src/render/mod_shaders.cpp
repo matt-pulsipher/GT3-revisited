@@ -30,6 +30,7 @@ layout(set = 2, binding = 1) uniform sampler2D gt_scene_tex;
 layout(set = 2, binding = 2) uniform sampler2D gt_depth_tex;
 layout(set = 2, binding = 3) uniform sampler2D gt_previous_tex;
 layout(set = 2, binding = 4) uniform sampler2D gt_history_tex;
+layout(set = 2, binding = 5) uniform sampler2D gt_state_tex;
 layout(set = 3, binding = 0) uniform GtModUniforms {
     vec4 gt_size_;
     vec4 gt_uv_;
@@ -81,6 +82,9 @@ vec4 gt_input(vec2 uv) {
 }
 vec4 gt_scene(vec2 uv) { return texture(gt_scene_tex, gt_tex_uv_(uv)); }
 #define gt_has_previous_scene (gt_available_.x != 0.0)
+#define gt_has_state (gt_available_.z != 0.0)
+#define gt_state_is_float (gt_available_.w != 0.0)
+vec4 gt_state() { return gt_has_state ? texelFetch(gt_state_tex, ivec2(0), 0) : vec4(0); }
 #define gt_has_history (gt_available_.y != 0.0)
 vec4 gt_previous_scene(vec2 uv) { return texture(gt_previous_tex, gt_tex_uv_(uv)); }
 vec4 gt_history(vec2 uv) { return texture(gt_history_tex, gt_tex_uv_(uv)); }
@@ -172,7 +176,7 @@ CompiledShader compile_mod_pass(const ModShaderPass& pass) {
     }
     const std::string_view text(reinterpret_cast<const char*>(data->data()), data->size());
     auto out = compile_glsl(mod_shader_prelude(pass.params), mod_shader_body(text), ShaderStage::Fragment, name);
-    if (out.ok() && out.samplers > 5) out.error = "only the built-in samplers can be used";
+    if (out.ok() && out.samplers > 6) out.error = "only the built-in samplers can be used";
     return out;
 }
 
@@ -227,7 +231,7 @@ bool ModShaders::create_objects(Pass& p) {
     p.fs = ctx_.create_shader(p.compiled.code(), false, p.compiled.samplers, p.compiled.uniform_buffers);
     if (!p.fs) return false;
     SDL_GPUColorTargetDescription target{};
-    target.format = GpuContext::kColorFormat;
+    target.format = p.source.state ? ctx_.accum_format() : GpuContext::kColorFormat;
     auto pi = triangle_pipeline_info(vs_, p.fs);
     pi.target_info.color_target_descriptions = &target;
     pi.target_info.num_color_targets = 1;
@@ -245,7 +249,7 @@ void ModShaders::set(std::vector<ModShaderPass> passes) {
     stop();
     release();
     ++generation_;
-    history_count_ = 0;
+    history_count_ = state_count_ = 0;
     scene_history_ = -1;
     wanted_ = passes;
     if (passes.empty()) return;
@@ -295,7 +299,7 @@ bool ModShaders::ready() {
         for (Pass& p : passes_) {
             if (ctx_.gles() && p.compiled.ok()) create_objects(p);
             if (!p.pipeline) continue;
-            chain_.push_back(p.pipeline);
+            if (!p.source.state) chain_.push_back(p.pipeline);
             needs_depth_ |= (p.compiled.active_samplers & (1u << 2)) != 0;
             if ((p.compiled.active_samplers & (1u << 3)) && scene_history_ < 0) scene_history_ = history_count_++;
         }
@@ -304,6 +308,10 @@ bool ModShaders::ready() {
             if (std::any_of(first, end, [](const Pass& p) { return p.pipeline && (p.compiled.active_samplers & (1u << 4)); })) {
                 for (auto it = first; it != end; ++it) it->history = history_count_;
                 ++history_count_;
+            }
+            if (first->source.state && first->pipeline) {
+                for (auto it = first; it != end; ++it) it->state = state_count_;
+                ++state_count_;
             }
             first = end;
         }
@@ -333,9 +341,10 @@ std::vector<ModShaders::Error> ModShaders::errors() const {
 }
 
 void ModShaderHistory::release(SDL_GPUDevice* device) {
-    for (auto& pair : images)
-        for (auto* texture : pair.bank)
-            if (texture) SDL_ReleaseGPUTexture(device, texture);
+    for (auto* slots : {&images, &states})
+        for (auto& pair : *slots)
+            for (auto* texture : pair.bank)
+                if (texture) SDL_ReleaseGPUTexture(device, texture);
     *this = {};
 }
 
@@ -359,10 +368,12 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         history.height = h;
         // Bound retained pictures across all packages in a view, including both banks.
         const u64 limit = (256ull << 20) / (8ull * u64(tex_w) * u64(tex_h));
+        history.states.resize(size_t(state_count_));
         history.images.resize(size_t(std::min(u64(history_count_), limit)));
     }
     if (history.cut != cut) {
-        for (auto& pair : history.images) pair.written[0] = pair.written[1] = ~0ull;
+        for (auto* slots : {&history.images, &history.states})
+            for (auto& pair : *slots) pair.written[0] = pair.written[1] = ~0ull;
         history.cut = cut;
     }
     const int bank = int(serial & 1);
@@ -371,21 +382,25 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         auto& pair = history.images[size_t(slot)];
         return pair.written[1 - bank] == serial - 1 ? pair.bank[1 - bank] : nullptr;
     };
-    auto save = [&](int slot, SDL_GPUTexture* picture) {
-        if (size_t(slot) >= history.images.size()) return;
-        auto& pair = history.images[size_t(slot)];
+    auto target = [&](ModShaderHistory::Pair& pair, bool state) {
         auto*& texture = pair.bank[bank];
         if (!texture) {
             SDL_GPUTextureCreateInfo info{};
             info.type = SDL_GPU_TEXTURETYPE_2D;
-            info.format = GpuContext::kColorFormat;
+            info.format = state ? ctx_.accum_format() : GpuContext::kColorFormat;
             info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
-            info.width = u32(tex_w), info.height = u32(tex_h);
+            info.width = state ? 1 : u32(tex_w), info.height = state ? 1 : u32(tex_h);
             info.layer_count_or_depth = info.num_levels = 1;
             info.sample_count = SDL_GPU_SAMPLECOUNT_1;
             texture = SDL_CreateGPUTexture(ctx_.device(), &info);
-            if (!texture) return;
         }
+        return texture;
+    };
+    auto save = [&](int slot, SDL_GPUTexture* picture) {
+        if (size_t(slot) >= history.images.size()) return;
+        auto& pair = history.images[size_t(slot)];
+        auto* texture = target(pair, false);
+        if (!texture) return;
         auto* copy = SDL_BeginGPUCopyPass(cmd);
         if (!copy) return;
         SDL_GPUTextureLocation from{}, to{};
@@ -417,15 +432,24 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         const Pass& p = *it;
         if (!p.pipeline) continue;
         // A failed composite must never leave a reduced picture for another mod or presentation.
-        auto next = std::find_if(it + 1, passes_.end(), [](const Pass& pass) { return pass.pipeline != nullptr; });
+        auto next = std::find_if(it + 1, passes_.end(), [](const Pass& pass) { return pass.pipeline && !pass.source.state; });
         const int div = next != passes_.end() && next->source.id == p.source.id ? std::max(1, p.source.divisor) : 1;
-        const int pw = (w + div - 1) / div, ph = (h + div - 1) / div;
+        const bool update = p.source.state;
+        auto* values = p.state >= 0 ? &history.states[size_t(p.state)] : nullptr;
+        const int read = update ? 1 - bank : bank;
+        const bool valid = values && (!update || serial > 0) && values->written[read] == serial - u64(update);
+        auto* state = valid ? values->bank[read] : nullptr;
+        u.availability[2] = state ? 1.f : 0.f;
+        u.availability[3] = ctx_.accum_format() == GpuContext::kHdrFormat ? 1.f : 0.f;
+        const int pw = update ? 1 : (w + div - 1) / div, ph = update ? 1 : (h + div - 1) / div;
         const SDL_GPUViewport viewport{0, 0, float(pw), float(ph), 0, 1};
         const SDL_Rect scissor{0, 0, pw, ph};
         u.output[0] = float(pw), u.output[1] = float(ph);
         u.output[2] = 1.f / float(pw), u.output[3] = 1.f / float(ph);
-        SDL_GPUTexture* out = (k++ & 1) ? b : a;
-        u.time[3] = k == chain_.size() ? float(alpha) : 0.0f;
+        if (update && !values) continue;
+        SDL_GPUTexture* out = update ? target(*values, true) : ((k++ & 1) ? b : a);
+        if (!out) continue;
+        u.time[3] = !update && k == chain_.size() ? float(alpha) : 0.0f;
         // (the pass's own parameters: each mod gives its own)
         std::fill(std::begin(u.params), std::end(u.params), 0.0f);
         for (size_t i = 0; i < p.source.params.size() && i < size_t(kModShaderMaxParams); ++i) u.params[i] = p.source.params[i].second;
@@ -433,7 +457,7 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         ct.texture = out;
         ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
         ct.store_op = SDL_GPU_STOREOP_STORE;
-        ct.cycle = cycle;
+        ct.cycle = !update && cycle;
         SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
         if (!pass) return nullptr;
         SDL_SetGPUViewport(pass, &viewport);
@@ -445,11 +469,16 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         u.availability[1] = prior ? 1.f : 0.f;
         const SDL_GPUTextureSamplerBinding sb[] = {{in, sampler}, {src, sampler},
                                                    {have_depth ? depth.texture : src, have_depth ? nearest_ : sampler},
-                                                   {scene ? scene : src, sampler}, {prior ? prior : src, sampler}};
+                                                   {scene ? scene : src, sampler}, {prior ? prior : src, sampler},
+                                                   {state ? state : src, sampler}};
         if (p.compiled.samplers) SDL_BindGPUFragmentSamplers(pass, 0, sb, p.compiled.samplers);
         SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
         SDL_DrawGPUIndexedPrimitives(pass, 3, 1, 0, 0, 0);
         SDL_EndGPURenderPass(pass);
+        if (update) {
+            values->written[bank] = serial;
+            continue; // preserve the preceding colour input
+        }
         std::copy_n(u.output, 4, u.input);
         in = out;
         if (p.history >= 0 && (next == passes_.end() || next->source.id != p.source.id)) save(p.history, out);
